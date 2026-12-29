@@ -149,6 +149,39 @@ struct Kept {
     nodes: Vec<u8>,
 }
 
+struct Seen {
+    nodes: Vec<u8>,
+    newest: bool,
+}
+
+/// One resolve's folder snapshots, shared by every link in that resolve regardless of `keep`.
+#[derive(Default)]
+pub struct Scope {
+    seen: Mutex<HashMap<String, Seen>>,
+}
+
+impl Scope {
+    fn get(&self, folder: &str) -> Option<Nodes> {
+        let s = lock(&self.seen);
+        let seen = s.get(folder)?;
+        Some(Nodes { list: serde_json::from_slice(&seen.nodes).ok()?, newest: seen.newest })
+    }
+
+    fn put(&self, folder: &str, nodes: &Nodes) {
+        if let Ok(bytes) = serde_json::to_vec(&nodes.list) {
+            lock(&self.seen).insert(folder.into(), Seen { nodes: bytes, newest: nodes.newest });
+        }
+    }
+}
+
+tokio::task_local! {
+    static SCOPE: Arc<Scope>;
+}
+
+pub async fn in_resolve<F: std::future::Future>(scope: Arc<Scope>, f: F) -> F::Output {
+    SCOPE.scope(scope, f).await
+}
+
 /// The finished lists of the last minutes, in memory only.
 #[derive(Default)]
 pub struct Lists {
@@ -164,25 +197,36 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Lists {
     /// `keep`: how old a list may be; those who ask for a folder at the same time share one answer also with zero.
     pub async fn nodes(self: &Arc<Self>, http: &dyn Http, folder: &str, keep: Duration) -> Result<Nodes, MegaError> {
+        let scope = SCOPE.try_with(Arc::clone).ok();
+        if let Some(nodes) = scope.as_ref().and_then(|s| s.get(folder)) {
+            return Ok(nodes);
+        }
         let arrived = Instant::now();
         let turn = Arc::clone(lock(&self.asking).entry(folder.into()).or_default());
         let answer = {
             let _mine = turn.lock().await;
-            let known = lock(&self.kept).iter().find(|k| k.folder == folder && (k.at >= arrived || k.at.elapsed() < keep)).and_then(|k| serde_json::from_slice(&k.nodes).ok());
-            match known {
-                Some(list) => Ok(Nodes { list, newest: true }),
-                None => {
-                    let answer = ask(http, folder).await;
-                    // The map has one and this look another; more are waiting for it.
-                    let shared = Arc::strong_count(&turn) > 2;
-                    if let Ok(nodes) = &answer {
-                        lock(&self.kept).retain(|k| k.folder != folder);
-                        if nodes.newest && (shared || !keep.is_zero()) {
-                            self.keep(folder, &nodes.list, keep.max(Duration::from_secs(5)));
-                        }
-                    }
-                    answer
+            if let Some(nodes) = scope.as_ref().and_then(|s| s.get(folder)) {
+                Ok(nodes)
+            } else if let Some(list) = lock(&self.kept).iter().find(|k| k.folder == folder && (k.at >= arrived || k.at.elapsed() < keep)).and_then(|k| serde_json::from_slice(&k.nodes).ok()) {
+                let nodes = Nodes { list, newest: true };
+                if let Some(s) = &scope {
+                    s.put(folder, &nodes);
                 }
+                Ok(nodes)
+            } else {
+                let answer = ask(http, folder).await;
+                // The map has one and this look another; more are waiting for it.
+                let shared = Arc::strong_count(&turn) > 2;
+                if let Ok(nodes) = &answer {
+                    if let Some(s) = &scope {
+                        s.put(folder, nodes);
+                    }
+                    lock(&self.kept).retain(|k| k.folder != folder);
+                    if nodes.newest && (shared || !keep.is_zero()) {
+                        self.keep(folder, &nodes.list, keep.max(Duration::from_secs(5)));
+                    }
+                }
+                answer
             }
         };
         let mut asking = lock(&self.asking);

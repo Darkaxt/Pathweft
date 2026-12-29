@@ -104,9 +104,6 @@ impl Host for GoogleDrive {
             static DIR_RX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"href="https://drive\.google\.com/drive/folders/([A-Za-z0-9_-]+)[^"]*"[^>]*>.*?<div class="flip-entry-title">([^<]+)</div>"#).expect("valid"));
             let mut out = Listing { package: title(&html).map(clean_title), ..Default::default() };
             for c in FILE_RX.captures_iter(&html) {
-                if out.files.len() >= 500 {
-                    break;
-                }
                 out.files.push(HostFile { page: page_url(&c[1], None), name: Some(decode_entities(&c[2])), ..Default::default() });
             }
             for c in DIR_RX.captures_iter(&html) {
@@ -176,5 +173,16 @@ mod tests {
         assert_eq!((dl.url.as_str(), dl.connections), ("https://drive.usercontent.google.com/download?id=id1&confirm=t", Some(6)));
         let busy = GoogleDrive.direct(&web, &Url::parse("https://drive.google.com/file/d/busy/view").unwrap(), None).await;
         assert!(matches!(busy, Err(Refusal::Other(m)) if m.contains("download limit")));
+    }
+
+    #[tokio::test]
+    async fn lists_more_than_500_files() {
+        let rows: String = (1..=501).map(|i| format!(r#"<a href="https://drive.google.com/file/d/id{i}/view"><div class="flip-entry-title">f{i}.txt</div></a>"#)).collect();
+        let body = format!(r#"<title>Big - Google Drive</title>{rows}"#);
+        let web = Pages::new([("https://drive.google.com/embeddedfolderview?id=big", 200, body.as_str())]);
+        let dir = GoogleDrive.list(&web, &Url::parse("https://drive.google.com/drive/folders/big").unwrap(), None).await.unwrap();
+        assert_eq!(dir.files.len(), 501);
+        let last = dir.files.last().unwrap();
+        assert_eq!((last.page.as_str(), last.name.as_deref()), ("https://drive.google.com/file/d/id501/view", Some("f501.txt")));
     }
 }

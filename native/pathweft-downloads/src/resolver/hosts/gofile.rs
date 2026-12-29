@@ -121,9 +121,6 @@ impl Host for Gofile {
         let mut out = Listing { package: data["name"].as_str().map(str::to_string), ..Default::default() };
         if let Some(children) = data["children"].as_object() {
             for (cid, entry) in children {
-                if out.files.len() >= 500 {
-                    break;
-                }
                 match entry["type"].as_str() {
                     Some("file") => out.files.push(HostFile {
                         page: format!("https://gofile.io/d/{id}?file={cid}"),
@@ -201,5 +198,18 @@ mod tests {
         assert_eq!(list("https://gofile.io/d/locked", Some("secret")).await.unwrap(), Listing::file("https://gofile.io/d/locked?file=locked", Some("sec.bin".into()), Some(99)));
         let dl = Gofile.direct(&web, &Url::parse("https://gofile.io/d/fld1?file=f1").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://store1.gofile.io/download/f1/a.zip", Some(3)));
+    }
+
+    #[tokio::test]
+    async fn lists_more_than_500_files() {
+        let children: Vec<String> = (1..=501).map(|i| format!(r#""f{i:03}":{{"type":"file","name":"f{i}.bin","size":{i}}}"#)).collect();
+        let body = format!(r#"{{"status":"ok","data":{{"type":"folder","name":"Big","canAccess":true,"children":{{{}}}}}}}"#, children.join(","));
+        let web = Pages::new([
+            ("https://api.gofile.io/accounts", 200, r#"{"status":"ok","data":{"token":"tok123"}}"#),
+            ("https://api.gofile.io/contents/big?contentId=big", 200, body.as_str()),
+        ]);
+        let dir = Gofile.list(&web, &Url::parse("https://gofile.io/d/big").unwrap(), None).await.unwrap();
+        assert_eq!(dir.files.len(), 501);
+        assert!(dir.files.iter().any(|f| f.page == "https://gofile.io/d/big?file=f501" && f.name.as_deref() == Some("f501.bin")));
     }
 }

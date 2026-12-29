@@ -7,8 +7,9 @@ use crate::mega::link::shown;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use url::Url;
 
 pub const KEPT: Duration = Duration::from_secs(1800);
@@ -149,7 +150,13 @@ impl Sessions {
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
-        self.all().get(id).cloned()
+        let mut all = self.all();
+        let s = all.get(id)?;
+        if s.made.elapsed() >= KEPT {
+            all.remove(id);
+            return None;
+        }
+        Some(Arc::clone(s))
     }
 
     pub fn cancel(&self, id: &str) -> bool {
@@ -254,5 +261,21 @@ mod tests {
             let told: Vec<Value> = s.status()["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l["ready"].clone()).collect();
             assert_eq!(told, ready);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_session_is_gone_without_opening_another_list() {
+        let sessions = Sessions::default();
+        let web: Arc<dyn Web> = Arc::new(EmptyWeb);
+        let id = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &HashSet::new(), async { TorBoxScope::default() }, |_| async { None }).unwrap();
+        let session = sessions.get(&id).unwrap();
+        while !session.done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let guard = session.turn.lock().await;
+        tokio::time::advance(KEPT).await;
+        drop(guard);
+        let _turn = session.turn.lock().await;
+        assert!(sessions.get(&id).is_none());
     }
 }
