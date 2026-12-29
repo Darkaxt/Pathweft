@@ -19,29 +19,27 @@ pub const BT_METADATA_DATA_KEY: &str = "aria2-rust-bt-metadata-data";
 /// Interned, immutable BitTorrent metadata bytes paired with their SHA-256 hex digest.
 #[derive(Clone, Debug)]
 pub struct BtMetadata {
-    bytes: Arc<[u8]>,
+    // Not `Arc<[u8]>`: the table's weak entry would keep the bytes themselves alive after the last download let go of them.
+    bytes: Arc<Vec<u8>>,
     sha256: Arc<str>,
 }
 
 impl BtMetadata {
     /// Intern `data` in the process-wide weak table and compute its SHA-256 once.
     pub fn from_bytes(data: Vec<u8>) -> Self {
-        let digest = sha256_digest(&data);
-        let sha256: Arc<str> = Arc::from(hex::encode(digest));
-        let bytes = intern_bytes(digest, || Arc::from(data));
-        Self { bytes, sha256 }
+        Self::from(Arc::new(data))
     }
 
     /// Intern a byte slice in the process-wide weak table.
     pub fn from_slice(data: &[u8]) -> Self {
         let digest = sha256_digest(data);
         let sha256: Arc<str> = Arc::from(hex::encode(digest));
-        let bytes = intern_bytes(digest, || Arc::from(data));
+        let bytes = intern_bytes(digest, || Arc::new(data.to_vec()));
         Self { bytes, sha256 }
     }
 
     /// Return a cheap `Arc` handle to the shared metadata bytes.
-    pub fn bytes(&self) -> Arc<[u8]> {
+    pub fn bytes(&self) -> Arc<Vec<u8>> {
         Arc::clone(&self.bytes)
     }
 
@@ -53,6 +51,14 @@ impl BtMetadata {
     /// Lowercase 64-character SHA-256 hex digest of the metadata bytes.
     pub fn sha256(&self) -> &str {
         &self.sha256
+    }
+}
+
+impl std::ops::Deref for BtMetadata {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
     }
 }
 
@@ -68,8 +74,8 @@ impl From<&[u8]> for BtMetadata {
     }
 }
 
-impl From<Arc<[u8]>> for BtMetadata {
-    fn from(data: Arc<[u8]>) -> Self {
+impl From<Arc<Vec<u8>>> for BtMetadata {
+    fn from(data: Arc<Vec<u8>>) -> Self {
         let digest = sha256_digest(&data);
         let sha256: Arc<str> = Arc::from(hex::encode(digest));
         let bytes = intern_bytes(digest, || data);
@@ -83,12 +89,12 @@ fn sha256_digest(data: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-fn intern_table() -> &'static Mutex<HashMap<[u8; 32], Weak<[u8]>>> {
-    static TABLE: OnceLock<Mutex<HashMap<[u8; 32], Weak<[u8]>>>> = OnceLock::new();
+fn intern_table() -> &'static Mutex<HashMap<[u8; 32], Weak<Vec<u8>>>> {
+    static TABLE: OnceLock<Mutex<HashMap<[u8; 32], Weak<Vec<u8>>>>> = OnceLock::new();
     TABLE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn intern_bytes(digest: [u8; 32], make: impl FnOnce() -> Arc<[u8]>) -> Arc<[u8]> {
+fn intern_bytes(digest: [u8; 32], make: impl FnOnce() -> Arc<Vec<u8>>) -> Arc<Vec<u8>> {
     let mut table = intern_table()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -111,18 +117,16 @@ pub fn is_valid_sha256_hex(name: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Sidecar folder beside `session_path`: `<session stem>-torrents`.
+/// `<session file name><suffix>` beside the session. With the whole name, as `queue.gz` and `queue.txt` are two sessions.
+pub(crate) fn beside_session(session_path: &Path, suffix: &str) -> PathBuf {
+    let mut name = session_path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    session_path.with_file_name(name)
+}
+
+/// Sidecar folder beside `session_path`: `<session file name>-torrents`.
 pub fn torrents_dir_for_session(session_path: &Path) -> PathBuf {
-    let stem = session_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("session");
-    let dir_name = format!("{stem}-torrents");
-    match session_path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(dir_name),
-        _ => PathBuf::from(dir_name),
-    }
+    beside_session(session_path, "-torrents")
 }
 
 /// What a save keeps of a download's description when the download itself has not taken it in.
@@ -309,6 +313,6 @@ pub fn prune_unreferenced_metadata_files(session_path: &Path, referenced: &HashS
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "bittorrent"))]
 #[path = "bt_metadata_store_tests.rs"]
 mod tests;

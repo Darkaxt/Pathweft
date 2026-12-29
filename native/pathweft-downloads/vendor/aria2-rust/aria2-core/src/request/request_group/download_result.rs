@@ -141,6 +141,10 @@ pub struct DownloadResult {
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
     bt_metadata_data: Option<crate::session::bt_metadata_store::SavedBtMetadata>,
+    /// The torrent's own addresses, for the session too: those of `files` are only its web seeds, and it may have none.
+    #[cfg(feature = "bittorrent")]
+    #[serde(skip)]
+    torrent_uris: Vec<String>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -186,6 +190,8 @@ impl DownloadResult {
             bt_metadata: None,
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: None,
+            #[cfg(feature = "bittorrent")]
+            torrent_uris: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -213,6 +219,11 @@ impl DownloadResult {
         self.bt_metadata_data.as_ref()
     }
 
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn torrent_uris(&self) -> &[String] {
+        &self.torrent_uris
+    }
+
     /// Create a successful result (convenience for tests).
     pub fn finished() -> Self {
         Self {
@@ -238,6 +249,8 @@ impl DownloadResult {
             bt_metadata: None,
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: None,
+            #[cfg(feature = "bittorrent")]
+            torrent_uris: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -357,6 +370,9 @@ impl DownloadResult {
             };
             if resumable_result {
                 self.bt_metadata_data = group.bt_metadata_to_save();
+                if self.bt_metadata_data.is_some() {
+                    self.torrent_uris = group.uris().iter().map(|uri| uri.to_string()).collect();
+                }
             }
         }
 

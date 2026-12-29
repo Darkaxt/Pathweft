@@ -151,7 +151,7 @@ mod tests {
         cmd.execute().await.unwrap();
 
         assert!(path.exists(), "Target file should exist");
-        let tmp_path = path.with_extension("sess.tmp");
+        let tmp_path = crate::session::bt_metadata_store::beside_session(&path, ".sess.tmp");
         assert!(
             !tmp_path.exists(),
             "Temp file should have been renamed away"

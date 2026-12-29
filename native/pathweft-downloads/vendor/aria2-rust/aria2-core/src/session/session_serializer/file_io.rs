@@ -22,24 +22,33 @@ use super::deserialization::deserialize;
 use super::serialize::{SessionPart, group_parts, result_parts, serialize_parts_to_sidecar};
 use crate::request::request_group::DownloadResult;
 use crate::request::request_group_man::RequestGroupMan;
-use crate::session::bt_metadata_store::prune_unreferenced_metadata_files;
+use crate::session::bt_metadata_store::{
+    BT_METADATA_REF_KEY, beside_session, prune_unreferenced_metadata_files, torrents_dir_for_session,
+};
 
-pub(super) fn session_save_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    // By its folder: the file itself is not there before the first save, and the second save would get a lock of its own.
+/// One name for a session, however its path is written. By its folder, as the file itself is not there before the first save.
+fn session_key(path: &Path) -> PathBuf {
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let key = std::fs::canonicalize(folder)
+    std::fs::canonicalize(folder)
         .unwrap_or_else(|_| folder.to_path_buf())
-        .join(path.file_name().unwrap_or_default());
+        .join(path.file_name().unwrap_or_default())
+}
+
+pub(super) fn same_session(a: &Path, b: &Path) -> bool {
+    session_key(a) == session_key(b)
+}
+
+pub(super) fn session_save_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let mut map = LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Arc::clone(
-        map.entry(key)
+        map.entry(session_key(path))
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
     )
 }
@@ -178,7 +187,7 @@ pub(crate) async fn save_parts(
     let _guard = lock.lock().await;
     let parts = list();
     let count = parts.len();
-    let (text, referenced) = serialize_parts_to_sidecar(path, parts);
+    let (text, referenced) = serialize_parts_to_sidecar(path, parts)?;
     replace_session_file(path, &encode_session_content(path, &text)?).await?;
     prune_unreferenced_metadata_files(path, &referenced);
     Ok(count)
@@ -189,7 +198,7 @@ pub(crate) async fn save_parts(
 async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
     use tokio::io::AsyncWriteExt;
 
-    let tmp_path = path.with_extension("sess.tmp");
+    let tmp_path = beside_session(path, ".sess.tmp");
     let written = async {
         let mut file = tokio::fs::File::create(&tmp_path).await?;
         file.write_all(content).await?;
@@ -217,6 +226,12 @@ async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
     };
     if replaced.is_err() {
         let _ = tokio::fs::remove_file(&tmp_path).await;
+    } else {
+        // Versions before this one named it without the extension; what a crash of theirs left can be as large as a whole session.
+        let old_name = path.with_extension("sess.tmp");
+        if std::fs::symlink_metadata(&old_name).is_ok_and(|file| file.is_file()) {
+            let _ = tokio::fs::remove_file(&old_name).await;
+        }
     }
     replaced
 }
@@ -245,6 +260,13 @@ async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
 ///
 /// Same as [`save_to_file()`]: write to `.sess.tmp` then rename atomically.
 ///
+/// # Torrent descriptions
+///
+/// Pathweft: an entry goes into the file as it is. No description file is
+/// written or removed here, and an entry that refers to one that is not beside
+/// this session is refused, unless the session refers to it already. The
+/// service does not call it.
+///
 /// # Example
 ///
 /// ```rust,no_run
@@ -264,12 +286,33 @@ async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
 pub async fn save_to_file_with_entries(path: &Path, entries: &[SessionEntry]) -> Result<()> {
     let lock = session_save_lock(path);
     let _guard = lock.lock().await;
+    refuse_dangling_references(path, entries).await?;
     let mut text = String::new();
     for entry in entries {
         text.push_str(&entry.serialize());
         text.push('\n');
     }
     replace_session_file(path, &encode_session_content(path, &text)?).await
+}
+
+async fn refuse_dangling_references(path: &Path, entries: &[SessionEntry]) -> Result<()> {
+    let folder = torrents_dir_for_session(path);
+    let missing: Vec<&String> = entries
+        .iter()
+        .filter_map(|entry| entry.options.get(BT_METADATA_REF_KEY))
+        .filter(|sha256| !folder.join(sha256).is_file())
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let present = tokio::fs::read(path).await.unwrap_or_default();
+    let present = decode_session_content(path, &present).unwrap_or_default();
+    if missing.iter().all(|sha256| present.contains(sha256.as_str())) {
+        return Ok(());
+    }
+    Err(Aria2Error::Io(
+        "An entry refers to a torrent description that is not beside this session".to_string(),
+    ))
 }
 
 fn is_gzip_path(path: &Path) -> bool {

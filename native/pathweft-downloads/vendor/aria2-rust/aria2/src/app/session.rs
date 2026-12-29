@@ -11,10 +11,10 @@ use aria2_core::config::project_initial_options;
 use aria2_core::request::request_group::{BtDependency, BtFileMapping, MetadataInfo, RequestGroup};
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
+use aria2_core::session::bt_metadata_store::{BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY};
 #[cfg(feature = "bittorrent")]
 use aria2_core::session::bt_metadata_store::{
-    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, LoadMetadataOutcome, SavedBtMetadata,
-    load_metadata_from_ref_detailed,
+    BtMetadata, LoadMetadataOutcome, SavedBtMetadata, load_metadata_from_ref_detailed,
 };
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use aria2_core::session::session_entry::SessionEntry;
@@ -63,6 +63,22 @@ fn resolve_bt_session_metadata(
         }
     }
     None
+}
+
+/// A build without BitTorrent keeps no description, so its first save would lose those of the session for good.
+#[cfg(not(feature = "bittorrent"))]
+fn refuse_descriptions(
+    entries: &[aria2_core::session::session_entry::SessionEntry],
+) -> std::result::Result<(), String> {
+    let has_one = entries.iter().any(|entry| {
+        [BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY]
+            .iter()
+            .any(|key| entry.options.contains_key(*key))
+    });
+    if has_one {
+        return Err("the session holds torrents, and this build has no BitTorrent".to_string());
+    }
+    Ok(())
 }
 
 impl App {
@@ -118,6 +134,9 @@ impl App {
             info!("Session file is empty or has no recoverable entries");
             return Ok(0);
         }
+
+        #[cfg(not(feature = "bittorrent"))]
+        refuse_descriptions(&entries)?;
 
         let mut restored_count = 0;
         let entry_count = entries.len();
@@ -341,7 +360,9 @@ impl App {
         let memory_source = entry
             .options
             .get("aria2-rust-metadata-memory")
-            .is_some_and(|value| value == "true");
+            .is_some_and(|value| value == "true")
+            // The session keeps the description itself, so no file of it is needed.
+            || saved_metadata.is_some();
 
         let mut metadata_options = payload_options.clone();
         metadata_options.follow_torrent =
@@ -364,10 +385,13 @@ impl App {
             .set_option_snapshot(option_snapshot.clone());
         if memory_source {
             metadata.recover().mark_in_memory_download();
-            if let Some(SavedBtMetadata::Here(meta)) = &saved_metadata {
-                metadata
-                    .recover()
-                    .set_in_memory_data(meta.as_slice().to_vec());
+            match &saved_metadata {
+                Some(SavedBtMetadata::Here(meta)) => {
+                    metadata.recover().set_in_memory_data(meta.bytes());
+                }
+                // It tries the file again before it goes online.
+                Some(unread) => metadata.recover().set_saved_bt_metadata(unread.clone()),
+                None => {}
             }
         }
         metadata.recover().set_belongs_to_gid(payload_gid);
@@ -519,4 +543,35 @@ fn decode_session_uris(value: Option<&String>) -> Option<Vec<String>> {
 fn decode_session_mappings(value: Option<&String>) -> Option<Vec<BtFileMapping>> {
     let bytes = decode_session_bytes(value)?;
     serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(all(test, not(feature = "bittorrent")))]
+mod tests {
+    use super::*;
+    use aria2_core::config::OptionValue;
+
+    #[tokio::test]
+    async fn a_session_with_torrents_is_refused_and_a_plain_one_is_not() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let session = dir.path().join("session.txt");
+        let app = App::new();
+        app.config
+            .write()
+            .await
+            .set_global_option(
+                "input-file",
+                OptionValue::Str(session.to_string_lossy().into_owned()),
+            )
+            .await
+            .unwrap();
+        let plain = "https://example.test/plain.bin\n GID=0000000000000001\n\n";
+        for key in [BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY] {
+            let torrent = format!("bt://0000000000000002\n GID=0000000000000002\n {key}=00\n");
+            std::fs::write(&session, format!("{plain}{torrent}")).unwrap();
+            assert!(app.restore_session().await.is_err(), "{key}");
+            assert!(app.request_man.list_groups().is_empty(), "{key}");
+        }
+        std::fs::write(&session, plain).unwrap();
+        assert_eq!(app.restore_session().await, Ok(1));
+    }
 }

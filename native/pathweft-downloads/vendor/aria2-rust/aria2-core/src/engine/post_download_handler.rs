@@ -51,7 +51,7 @@ pub struct CompletedDownloadInfo {
     pub in_memory_download: bool,
     /// Raw file bytes (for in-memory downloads like magnet metadata).
     /// `None` for file-based downloads where the handler reads from disk.
-    pub in_memory_data: Option<Vec<u8>>,
+    pub in_memory_data: Option<Arc<Vec<u8>>>,
     /// Base URI from the first file entry's spent URIs (for Metalink).
     pub base_uri: Option<String>,
 }

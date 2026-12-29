@@ -7,7 +7,7 @@ use crate::engine::protocol_adapter::{
     ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices,
 };
 use crate::error::{Aria2Error, FatalError, Result};
-use crate::session::bt_metadata_store::load_metadata_from_ref;
+use crate::session::bt_metadata_store::{BtMetadata, load_metadata_from_ref};
 use crate::util::rwlock_ext::RwLockRecover;
 
 #[derive(Clone)]
@@ -37,9 +37,17 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
         if uri.starts_with("bt://") || uri.starts_with("magnet:") {
             return true;
         }
-        // One whose description could not be read is a torrent all the same; its web addresses are not files of their own.
         let group = request.group.recover();
-        group.bt_metadata_data().is_some() || group.unread_bt_metadata().is_some()
+        if group.bt_metadata_data().is_some() {
+            return true;
+        }
+        // One whose description could not be read is a torrent all the same; its web addresses are not files of their own. Two do
+        // fetch a file: the helper that fetches the description, and a link list's torrent that went on with its plain addresses.
+        let fetches_a_file = group.is_in_memory_download()
+            || group
+                .bt_dependency_descriptor()
+                .is_some_and(|(_, plain, _)| plain.contains(&request.first_uri));
+        group.unread_bt_metadata().is_some() && !fetches_a_file
     }
 
     async fn create(
@@ -58,8 +66,8 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                 load_metadata_from_ref(&session_path, &sha256)
             });
             if let Some(metadata) = read.await.ok().flatten() {
-                bt_metadata = Some(metadata.bytes());
-                request.group.recover().set_bt_metadata_data(metadata);
+                request.group.recover().set_bt_metadata_data(metadata.clone());
+                bt_metadata = Some(metadata);
             }
         }
         let is_torrent = uri_lower.starts_with("bt://") || bt_metadata.is_some();
@@ -73,7 +81,7 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                         .metadata_info()
                         .and_then(|info| info.metadata_path().map(std::path::PathBuf::from));
                     match metadata_path {
-                        Some(path) => tokio::fs::read(path).await.ok().map(Arc::from),
+                        Some(path) => tokio::fs::read(path).await.ok().map(BtMetadata::from_bytes),
                         None => None,
                     }
                 }
@@ -127,9 +135,11 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+    use crate::request::request_group::{
+        BtDependency, DownloadOptions, DownloadStatus, GroupId, MetadataInfo, RequestGroup,
+    };
     use crate::session::bt_metadata_store::{
-        BtMetadata, SavedBtMetadata, torrents_dir_for_session, write_metadata_file,
+        SavedBtMetadata, torrents_dir_for_session, write_metadata_file,
     };
 
     #[tokio::test]
@@ -183,6 +193,24 @@ mod tests {
         let group = Arc::clone(&magnet.group);
         assert!(adapter.create(magnet, &services).await.is_ok());
         assert!(group.recover().unread_bt_metadata().is_some());
+
+        // A link list's: its helper fetches the description, and when that fails the plain addresses are files of their own.
+        let mirror = "http://mirror.test/empty.bin";
+        let helper = request("http://list.test/empty.torrent");
+        helper.group.recover().mark_in_memory_download();
+        assert!(!adapter.supports(&helper));
+        let payload = request(mirror);
+        let dependency = BtDependency::new_memory_with_fallback(
+            GroupId::new(89),
+            Arc::clone(&payload.group),
+            Arc::clone(&helper.group),
+            dir.path().join("empty.bin"),
+            MetadataInfo::new(GroupId::new(89), "http://list.test/empty.torrent"),
+            vec![mirror.to_string()],
+        );
+        dependency.resolve_after_prerequisite(&DownloadStatus::Error("offline".to_string()));
+        payload.group.recover().set_dependency(Box::new(dependency));
+        assert!(!adapter.supports(&payload));
 
         write_metadata_file(&torrents_dir_for_session(&session_path), &meta).unwrap();
         let torrent = request("bt://000000000000005a");

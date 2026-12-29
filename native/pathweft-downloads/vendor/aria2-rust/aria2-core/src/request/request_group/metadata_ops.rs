@@ -21,13 +21,13 @@ impl RequestGroup {
     }
 
     /// Store the completed source bytes for a post-download handler.
-    pub fn set_in_memory_data(&self, data: Vec<u8>) {
+    pub fn set_in_memory_data(&self, data: impl Into<std::sync::Arc<Vec<u8>>>) {
         self.mark_in_memory_download();
-        *self.in_memory_data.recover_mut() = Some(data);
+        *self.in_memory_data.recover_mut() = Some(data.into());
     }
 
-    /// Return a snapshot of the completed in-memory source bytes.
-    pub fn in_memory_data(&self) -> Option<Vec<u8>> {
+    /// Return the completed in-memory source bytes, shared.
+    pub fn in_memory_data(&self) -> Option<std::sync::Arc<Vec<u8>>> {
         self.in_memory_data.recover().clone()
     }
 
@@ -85,21 +85,13 @@ impl RequestGroup {
         &self,
     ) -> Option<crate::session::bt_metadata_store::SavedBtMetadata> {
         use crate::session::bt_metadata_store::SavedBtMetadata;
-        self.bt_metadata_entry()
+        self.bt_metadata_data()
             .map(SavedBtMetadata::Here)
             .or_else(|| self.saved_bt_metadata.recover().clone())
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn bt_metadata_data(&self) -> Option<std::sync::Arc<[u8]>> {
-        self.bt_metadata_data
-            .recover()
-            .as_ref()
-            .map(|meta| meta.bytes())
-    }
-
-    #[cfg(feature = "bittorrent")]
-    pub fn bt_metadata_entry(&self) -> Option<crate::session::bt_metadata_store::BtMetadata> {
+    pub fn bt_metadata_data(&self) -> Option<crate::session::bt_metadata_store::BtMetadata> {
         self.bt_metadata_data.recover().clone()
     }
 
@@ -191,10 +183,10 @@ mod tests {
         assert_eq!(group.in_memory_data(), None);
 
         group.set_content_type("application/x-bittorrent");
-        group.set_in_memory_data(vec![1, 2, 3]);
+        group.set_in_memory_data(vec![1u8, 2, 3]);
 
         assert!(group.is_in_memory_download());
-        assert_eq!(group.in_memory_data(), Some(vec![1, 2, 3]));
+        assert_eq!(group.in_memory_data().as_deref(), Some(&vec![1, 2, 3]));
         assert_eq!(
             group.content_type().as_deref(),
             Some("application/x-bittorrent")

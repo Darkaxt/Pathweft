@@ -2,7 +2,9 @@ use super::*;
 use crate::request::request_group::{
     DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, GroupId, RequestGroup,
 };
-use crate::session::session_serializer::{load_from_file, save_to_file_with_results};
+use crate::session::session_serializer::{
+    load_from_file, save_to_file_with_entries, save_to_file_with_results,
+};
 use std::sync::RwLock;
 use std::time::Instant;
 use tempfile::TempDir;
@@ -13,10 +15,7 @@ fn make_bt_group(gid: u64, meta: Vec<u8>) -> Arc<RwLock<RequestGroup>> {
         vec![format!("magnet:?xt=urn:btih:{gid:040x}")],
         DownloadOptions::default(),
     );
-    #[cfg(feature = "bittorrent")]
     group.set_bt_metadata_data(meta);
-    #[cfg(not(feature = "bittorrent"))]
-    let _ = meta;
     Arc::new(RwLock::new(group))
 }
 
@@ -30,21 +29,13 @@ async fn thirty_six_downloads_one_12mb_torrent_single_sidecar_and_small_session(
         .map(|i| make_bt_group(i, payload.clone()))
         .collect();
 
-    // All 36 groups share the exact same Arc<[u8]> allocation in memory.
-    #[cfg(feature = "bittorrent")]
-    {
-        let first_ptr = groups[0]
-            .read()
-            .unwrap()
-            .bt_metadata_data()
-            .unwrap()
-            .as_ptr();
-        for g in &groups[1..] {
-            assert_eq!(
-                g.read().unwrap().bt_metadata_data().unwrap().as_ptr(),
-                first_ptr
-            );
-        }
+    // All 36 groups share the exact same allocation in memory.
+    let bytes_of = |group: &Arc<RwLock<RequestGroup>>| {
+        group.read().unwrap().bt_metadata_data().unwrap().bytes()
+    };
+    let first = bytes_of(&groups[0]);
+    for group in &groups[1..] {
+        assert!(Arc::ptr_eq(&first, &bytes_of(group)));
     }
 
     let t0 = Instant::now();
@@ -216,7 +207,6 @@ async fn locked_sidecar_keeps_unresolved_ref_across_save_and_recovers() {
             vec!["bt://0000000000000000000000000000000000000020".to_string()],
             DownloadOptions::default(),
         );
-        #[cfg(feature = "bittorrent")]
         restored.set_saved_bt_metadata(SavedBtMetadata::NotRead {
             sha256: sha.clone(),
             session_path: session_path.clone(),
@@ -314,7 +304,6 @@ async fn select_file_survives_session_save_and_reload_for_group_and_stopped_resu
         vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000050".to_string()],
         opts,
     );
-    #[cfg(feature = "bittorrent")]
     group.set_bt_metadata_data(meta.clone());
     let group = Arc::new(RwLock::new(group));
 
@@ -349,7 +338,6 @@ async fn select_file_survives_session_save_and_reload_for_group_and_stopped_resu
     assert_eq!(entries[1].options.get("select-file").map(String::as_str), Some("3"));
 }
 
-#[cfg(feature = "bittorrent")]
 #[tokio::test]
 async fn a_stopped_download_keeps_the_reference_of_a_file_that_could_not_be_read() {
     let dir = TempDir::new().unwrap();
@@ -397,12 +385,11 @@ async fn a_stopped_download_keeps_the_reference_of_a_file_that_could_not_be_read
     assert!(load_metadata_from_ref(&session_path, meta.sha256()).is_some());
 }
 
-#[cfg(feature = "bittorrent")]
 #[tokio::test]
 async fn a_save_that_fails_leaves_the_old_session_with_its_descriptions() {
     let dir = TempDir::new().unwrap();
     let session_path = dir.path().join("session.txt");
-    let tmp_path = session_path.with_extension("sess.tmp");
+    let tmp_path = beside_session(&session_path, ".sess.tmp");
     let old = make_bt_group(70, b"description-of-the-old-session".to_vec());
     let new = make_bt_group(71, b"description-of-the-new-session".to_vec());
     save_to_file_with_results(&session_path, &[old], &[])
@@ -450,7 +437,6 @@ async fn a_save_that_fails_leaves_the_old_session_with_its_descriptions() {
     assert!(load_metadata_from_ref(&session_path, &sha).is_none());
 }
 
-#[cfg(feature = "bittorrent")]
 #[tokio::test]
 async fn what_a_crash_leaves_is_read_and_goes_with_the_next_save() {
     let dir = TempDir::new().unwrap();
@@ -470,7 +456,14 @@ async fn what_a_crash_leaves_is_read_and_goes_with_the_next_save() {
     for meta in &unused {
         write_metadata_file(&torrents_dir, meta).unwrap();
     }
-    std::fs::write(session_path.with_extension("sess.tmp"), b"half").unwrap();
+    // And that half as versions before named it.
+    let halves = [
+        dir.path().join("session.txt.sess.tmp"),
+        dir.path().join("session.sess.tmp"),
+    ];
+    for half in &halves {
+        std::fs::write(half, b"half").unwrap();
+    }
 
     let entries = load_from_file(&session_path).await.unwrap();
     assert_eq!(entries.len(), 1);
@@ -485,5 +478,105 @@ async fn what_a_crash_leaves_is_read_and_goes_with_the_next_save() {
     for meta in &unused {
         assert!(!torrents_dir.join(meta.sha256()).exists());
     }
-    assert!(!session_path.with_extension("sess.tmp").exists());
+    for half in &halves {
+        assert!(!half.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_torrent_result_without_a_requested_address_stays_in_the_session() {
+    let dir = TempDir::new().unwrap();
+    let session_path = dir.path().join("session.txt");
+    let group = make_bt_group(90, b"description-of-a-stopped-torrent".to_vec());
+    let mut stopped = DownloadResult::new(
+        GroupId::new(90),
+        DownloadStatus::Error("no space".to_string()),
+        DownloadResultCode::NotEnoughDiskSpace,
+    );
+    stopped.fill_from_group(&group.read().unwrap());
+    // As its files are when only the second is chosen: none has an address.
+    stopped.files.iter_mut().for_each(|file| file.uris.clear());
+    save_to_file_with_results(&session_path, &[], &[stopped])
+        .await
+        .unwrap();
+    let entries = load_from_file(&session_path).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].uris, vec![format!("magnet:?xt=urn:btih:{:040x}", 90)]);
+    assert!(entries[0].options.contains_key(BT_METADATA_REF_KEY));
+}
+
+#[tokio::test]
+async fn sessions_that_differ_only_in_the_extension_keep_their_own_descriptions() {
+    let dir = TempDir::new().unwrap();
+    let (text, packed) = (dir.path().join("queue.txt"), dir.path().join("queue.gz"));
+    let first = make_bt_group(91, b"description-of-the-text".to_vec());
+    let second = make_bt_group(92, b"description-of-the-packed-one".to_vec());
+    save_to_file_with_results(&text, &[first], &[]).await.unwrap();
+    save_to_file_with_results(&packed, &[second], &[])
+        .await
+        .unwrap();
+    for (session, bytes) in [
+        (&text, &b"description-of-the-text"[..]),
+        (&packed, &b"description-of-the-packed-one"[..]),
+    ] {
+        let sha = BtMetadata::from_slice(bytes).sha256().to_string();
+        let loaded = load_metadata_from_ref(session, &sha);
+        assert_eq!(loaded.as_deref(), Some(bytes));
+    }
+}
+
+#[test]
+fn the_table_does_not_keep_a_description_that_no_download_holds() {
+    let bytes = b"held-by-two-and-then-by-none".to_vec();
+    let digest = sha256_digest(&bytes);
+    let first = BtMetadata::from_bytes(bytes.clone());
+    let second = BtMetadata::from_bytes(bytes);
+    let kept = Arc::downgrade(&first.bytes());
+    drop(first);
+    assert!(kept.upgrade().is_some());
+    drop(second);
+    assert!(kept.upgrade().is_none());
+    let table = intern_table().lock().unwrap();
+    // What the table still has is the empty handle, not the bytes: those are an allocation of their own.
+    let left: Option<&Weak<Vec<u8>>> = table.get(&digest);
+    assert!(left.is_none_or(|weak| weak.upgrade().is_none()));
+}
+
+#[tokio::test]
+async fn a_reference_goes_into_another_session_only_with_its_description() {
+    let dir = TempDir::new().unwrap();
+    let (source, target) = (dir.path().join("source.txt"), dir.path().join("target.txt"));
+    let meta = BtMetadata::from_slice(b"description-of-the-source");
+    let unread = RequestGroup::new(
+        GroupId::new(93),
+        vec!["bt://000000000000005d".to_string()],
+        DownloadOptions::default(),
+    );
+    unread.set_saved_bt_metadata(SavedBtMetadata::NotRead {
+        sha256: meta.sha256().to_string(),
+        session_path: source.clone(),
+    });
+    let groups = [Arc::new(RwLock::new(unread))];
+    std::fs::write(&target, b"the target as it was").unwrap();
+
+    // Neither there nor here: the target stays, and the source's own save keeps the reference.
+    assert!(save_to_file_with_results(&target, &groups, &[]).await.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"the target as it was");
+    save_to_file_with_results(&source, &groups, &[]).await.unwrap();
+    let entries = load_from_file(&source).await.unwrap();
+    assert!(entries[0].options.contains_key(BT_METADATA_REF_KEY));
+    assert!(save_to_file_with_entries(&target, &entries).await.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"the target as it was");
+    // The session that has the reference already may be written with it.
+    save_to_file_with_entries(&source, &entries).await.unwrap();
+
+    write_metadata_file(&torrents_dir_for_session(&source), &meta).unwrap();
+    save_to_file_with_results(&target, &groups, &[]).await.unwrap();
+    assert!(load_metadata_from_ref(&target, meta.sha256()).is_some());
+    save_to_file_with_entries(&target, &entries).await.unwrap();
+
+    // Once it is at the target, the source is not needed.
+    std::fs::remove_dir_all(torrents_dir_for_session(&source)).unwrap();
+    save_to_file_with_results(&target, &groups, &[]).await.unwrap();
+    assert!(load_metadata_from_ref(&target, meta.sha256()).is_some());
 }

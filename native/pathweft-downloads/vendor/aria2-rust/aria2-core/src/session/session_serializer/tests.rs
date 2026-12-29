@@ -525,7 +525,7 @@ async fn test_gzip_session_file_roundtrip_is_atomic() {
 
     let bytes = tokio::fs::read(&path).await.unwrap();
     assert_eq!(&bytes[..2], &[0x1f, 0x8b]);
-    assert!(!path.with_extension("sess.tmp").exists());
+    assert!(!directory.path().join("aria2.session.gz.sess.tmp").exists());
 
     let restored = load_from_file(&path).await.unwrap();
     assert_eq!(restored.len(), 1);

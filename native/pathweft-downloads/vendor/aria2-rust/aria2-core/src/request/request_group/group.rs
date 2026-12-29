@@ -253,7 +253,7 @@ pub struct RequestGroup {
     /// eventually parsed by a post-download handler.
     pub in_memory_download: AtomicBool,
     /// Bytes collected by an in-memory source download.
-    pub in_memory_data: std::sync::RwLock<Option<Vec<u8>>>,
+    pub in_memory_data: std::sync::RwLock<Option<std::sync::Arc<Vec<u8>>>>,
     /// Content-Type observed for the source response.
     pub content_type: std::sync::RwLock<Option<String>>,
 
