@@ -26,12 +26,14 @@ public partial class MainWindow
 
     List<DriveRow> AttachDriveConnections(List<DriveRow> rows)
     {
-        var names = rows.Where(d => !d.Network && d.Total > 0 && d.Format != "Cloud").Select(d => d.Name).ToArray();
-        string key = string.Join("|", names);
-        if (key != driveConnectionKey)
+        var eligible = rows.Where(d => !d.Network && d.Total > 0 && d.Format != "Cloud").ToArray();
+        string key = string.Join("|", eligible.Select(d => $"{d.Name}:{d.VolumeLabel}:{d.Total}"));
+        if (key != driveConnectionKey || eligible.Any(d => !driveConnectionCache.ContainsKey(d.Name)))
         {
-            var links = DriveConnections.Read(names);
-            driveConnectionCache = links.ToDictionary(kv => kv.Key, kv => kv.Value.Text, StringComparer.OrdinalIgnoreCase);
+            var links = DriveConnections.Read(eligible.Select(d => d.Name));
+            driveConnectionCache = links
+                .Where(kv => !string.IsNullOrEmpty(kv.Value.Text))
+                .ToDictionary(kv => kv.Key, kv => kv.Value.Text, StringComparer.OrdinalIgnoreCase);
             driveConnectionKey = key;
         }
         return rows.Select(row => driveConnectionCache.TryGetValue(row.Name, out var text) ? row with { Connection = text } : row).ToList();

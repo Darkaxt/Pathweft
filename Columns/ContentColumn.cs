@@ -77,8 +77,6 @@ public partial class PaneView
 
     async Task FillFolders(List<Entry> folders, CancellationToken token)
     {
-        // L4: folders still waiting on StartSizing get their Content counts from StartSizing in one pass.
-        folders = folders.Where(e => e.Size >= 0 || suspendSizing).ToList();
         if (folders.Count == 0) return;
         var counts = new Dictionary<string, FolderCounts>(StringComparer.OrdinalIgnoreCase);
         // a junction or folder link shows what the folder it points to holds

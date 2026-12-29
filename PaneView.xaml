@@ -400,12 +400,6 @@
                 TextSearch.TextPath="Name" VirtualizingPanel.IsVirtualizing="True"
                 VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                 ScrollViewer.HorizontalScrollBarVisibility="Auto">
-        <!-- L8: defer Entry.Tip string construction until ToolTipOpening instead of evaluating on every realized row -->
-        <ListView.ItemContainerStyle>
-          <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
-            <Setter Property="ToolTip" Value=""/>
-          </Style>
-        </ListView.ItemContainerStyle>
         <!-- Group by date (Details): a quiet heading per group, its count, and a rule to the edge -->
         <ListView.GroupStyle>
           <GroupStyle>

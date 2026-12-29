@@ -18,7 +18,14 @@ public partial class MainWindow : Window
 {
     PaneView active;
     readonly FolderJumpList folderJumpList;
-    PaneView Other => active == Left ? Right : Left;
+    PaneView Other
+    {
+        get
+        {
+            if (active == Left) { EnsureRightPaneLoaded(); return Right; }
+            return Left;
+        }
+    }
     internal string UpdateInstallationBlocker=>jobs.Any(job=>job.Active)?"Finish or cancel the active transfers before installing the update."
         :EditorWindow.HasOpenWindow?"Close the editor after saving your work, then install the update.":null;
 

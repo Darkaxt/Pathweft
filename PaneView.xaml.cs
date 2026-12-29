@@ -1076,6 +1076,7 @@ public partial class PaneView : UserControl
             // independent of Modified; replace its size in the same UI transaction as the totals.
             if(e.IsDir&&e.Size!=f.Size){e.Size=f.Size;resize|=f.Size==-1;}
         }
+        InvalidateFooterCache();
         // Recorded changes need a pass even when no row's cached size changed: a row whose walk
         // the change interrupted still shows its last total and waits for this one (CORE-28).
         if (resize || changedSizes.Count > 0) StartSizing();
