@@ -383,3 +383,85 @@ async fn file_complete_event_fires_and_open_file_budget_works() {
     let got = pf.read_piece_range(0, 0, 32, Some(&budget)).await.unwrap().unwrap();
     assert_eq!(got, vec![1u8; 32]);
 }
+
+#[tokio::test]
+async fn crash_between_copy_and_freeing_is_idempotent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("copycrash.part");
+
+    let mut payload = Vec::with_capacity(100);
+    payload.extend(std::iter::repeat_n(b'A', 40));
+    payload.extend(std::iter::repeat_n(b'B', 60));
+
+    let info = make_v1_info("cc", 100, vec![("a.bin", 40), ("b.bin", 60)], &payload);
+    let pf = Arc::new(PartFile::new(part_path.clone(), 100, 1));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf));
+    layout.set_selected_files(&[false, true]);
+    write_piece_to_multi_files_coalesced(&layout, 0, &Bytes::from(payload.clone()), 100)
+        .await
+        .unwrap();
+
+    // Simulate a crash right after copying A's bytes to a.bin and syncing,
+    // BEFORE freeing slot 0 in the part file.
+    std::fs::write(user_dir.join("a.bin"), vec![b'A'; 40]).unwrap();
+    assert!(pf.has_piece(0).await);
+
+    // On restart, both A and B are selected; import_selected_files_from_part_file
+    // re-copies idempotently, frees slot 0, and removes the empty part file.
+    let pf2 = Arc::new(PartFile::new(part_path.clone(), 100, 1));
+    let mut layout2 = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf2));
+    layout2.set_selected_files(&[true, true]);
+    assert!(layout2.import_selected_files_from_part_file(None).await.unwrap());
+    assert!(!pf2.has_piece(0).await);
+    assert!(!part_path.exists());
+    assert_eq!(std::fs::read(user_dir.join("a.bin")).unwrap(), vec![b'A'; 40]);
+    assert_eq!(std::fs::read(user_dir.join("b.bin")).unwrap(), vec![b'B'; 60]);
+}
+
+#[tokio::test]
+async fn v2_torrent_aligned_files_with_part_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("v2.part");
+
+    let info = InfoDict {
+        name: "v2pack".to_string(),
+        piece_length: 100,
+        pieces: Vec::new(),
+        length: None,
+        files: None,
+        private: None,
+        meta_version: Some(2),
+        v2_files: Some(vec![
+            ParserFileInfo {
+                length: 60,
+                path: vec!["a.bin".to_string()],
+                md5sum: None,
+            },
+            ParserFileInfo {
+                length: 50,
+                path: vec!["b.bin".to_string()],
+                md5sum: None,
+            },
+        ]),
+    };
+
+    let pf = Arc::new(PartFile::new(part_path, 100, 2));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    layout.set_selected_files(&[false, true]);
+    layout.create_directories().unwrap();
+
+    // Piece 1 is b.bin (50 bytes aligned at offset 100).
+    write_piece_to_multi_files_coalesced(&layout, 1, &Bytes::from(vec![0x33u8; 50]), 100)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(user_dir.join("b.bin")).unwrap(), vec![0x33u8; 50]);
+    assert!(!user_dir.join("a.bin").exists());
+}
