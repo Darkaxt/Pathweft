@@ -606,3 +606,74 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
         DownloadStatus::Complete
     );
 }
+
+#[tokio::test]
+async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
+    use crate::filesystem::file_allocation::AllocationStrategy;
+    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, shared};
+    use tokio::sync::Notify;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let man = shared();
+
+    for mode in ["pause", "remove", "choice"] {
+        let ctx = test_ctx(false);
+        let gid = ctx
+            .group_man
+            .add_group(
+                vec!["http://example.com/pre.bin".to_string()],
+                DownloadOptions::default(),
+            )
+            .unwrap();
+        ctx.group_man.fill_from_reserver();
+        let group = ctx.group_man.find_group(gid).unwrap();
+
+        let entered = Arc::new(Notify::new());
+        let proceed = Arc::new(Notify::new());
+        let path = temp.path().join(format!("never_created_{mode}.bin"));
+        let task = tokio::spawn({
+            let man = Arc::clone(&man);
+            let group = Arc::clone(&group);
+            let entered = Arc::clone(&entered);
+            let proceed = Arc::clone(&proceed);
+            let path = path.clone();
+            async move {
+                let cancel = group.recover().allocation_cancel_token();
+                entered.notify_one();
+                proceed.notified().await;
+                enqueue_path_with_cancel(
+                    &man,
+                    &path,
+                    1024 * 1024,
+                    AllocationStrategy::Prealloc,
+                    false,
+                    gid.value(),
+                    cancel,
+                )
+                .await
+            }
+        });
+
+        entered.notified().await;
+        match mode {
+            "pause" => ctx.group_man.pause_group(gid).unwrap(),
+            "remove" => ctx.group_man.remove_group(gid).unwrap(),
+            "choice" => ctx
+                .group_man
+                .change_group_options(
+                    &gid.to_hex_string(),
+                    std::collections::HashMap::from([
+                        ("select-file".to_string(), serde_json::json!("2")),
+                        ("pathweft-restart".to_string(), serde_json::json!("true")),
+                    ]),
+                )
+                .unwrap(),
+            _ => unreachable!(),
+        }
+        proceed.notify_one();
+
+        let result = task.await.expect("task join");
+        assert!(result.is_err(), "{mode} must cancel before admission");
+        assert!(!path.exists(), "{mode} must not create file on disk");
+    }
+}

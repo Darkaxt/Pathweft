@@ -20,6 +20,22 @@ pub(crate) struct BtCommandServices {
     pub(crate) open_file_budget: Arc<crate::filesystem::open_file_budget::OpenFileBudget>,
 }
 
+struct PauseForChoiceCommand {
+    status: crate::engine::command::CommandStatus,
+}
+
+#[async_trait]
+impl Command for PauseForChoiceCommand {
+    async fn execute(&mut self) -> Result<()> {
+        self.status = crate::engine::command::CommandStatus::Completed;
+        Ok(())
+    }
+
+    fn status(&self) -> crate::engine::command::CommandStatus {
+        self.status.clone()
+    }
+}
+
 pub(crate) struct BtCommandAdapter {
     services: BtCommandServices,
 }
@@ -94,6 +110,21 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                 };
                 Aria2Error::Fatal(FatalError::Config(msg.to_string()))
             })?;
+            // #764: a torrent with pause-metadata must list its files and pause
+            // before any payload command or file reservation runs.
+            if request.options.pause_metadata {
+                crate::engine::bittorrent::download::command::prepare_group_metadata(
+                    Arc::clone(&request.group),
+                    &torrent_bytes,
+                    &request.options,
+                    request.options.dir.as_deref(),
+                    &[],
+                )?;
+                request.group.recover_mut().pause()?;
+                return Ok(Box::new(PauseForChoiceCommand {
+                    status: crate::engine::command::CommandStatus::Pending,
+                }));
+            }
             let mut command = crate::engine::bittorrent::download::command::BtDownloadCommand::new_with_group_and_mappings_with_policy(
                 request.group,
                 &torrent_bytes,

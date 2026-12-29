@@ -606,3 +606,43 @@ async fn magnet_metadata_after_timeout_waits_for_choice() {
     assert!(g.waits_for_choice());
     assert_eq!(g.get_halt_reason(), HaltReason::None);
 }
+
+#[tokio::test]
+async fn pause_remove_unpause_all_then_cancel_stays_removed() {
+    let ctx = test_ctx(false);
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/file.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let group = ctx.group_man.find_group(gid).unwrap();
+    group.recover().inc_commands();
+
+    // Pause, then remove, then Resume all before cancellation drains.
+    ctx.group_man.pause_group(gid).unwrap();
+    ctx.group_man.remove_group(gid).unwrap();
+    let resumed = ctx.group_man.unpause_all();
+    assert!(resumed.is_empty());
+    assert_eq!(group.recover().get_halt_reason(), HaltReason::UserRequest);
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((
+        gid,
+        1,
+        TaskResult::Failed(Aria2Error::DownloadFailed("Download paused".into())),
+    ))
+    .unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    assert!(ctx.group_man.find_group(gid).is_none());
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid.to_hex_string())
+            .expect("removed result")
+            .status,
+        DownloadStatus::Removed
+    );
+}

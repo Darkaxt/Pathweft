@@ -138,6 +138,7 @@ enum EngineCommandCoalesceKey {
     PauseAll,
     ForcePauseAll,
     UnpauseAll,
+    Wake,
     HaltAll(HaltReason),
     ForceHaltAll(HaltReason),
 }
@@ -426,6 +427,9 @@ pub enum EngineCommand {
     /// Unpause all paused downloads.
     UnpauseAll,
 
+    /// Wake the engine loop after lifecycle state was updated directly.
+    Wake,
+
     /// Request graceful halt of all downloads (let in-flight chunks finish).
     HaltAll { reason: HaltReason },
 
@@ -500,6 +504,7 @@ impl EngineCommand {
             Self::PauseAll => Some(EngineCommandCoalesceKey::PauseAll),
             Self::ForcePauseAll => Some(EngineCommandCoalesceKey::ForcePauseAll),
             Self::UnpauseAll => Some(EngineCommandCoalesceKey::UnpauseAll),
+            Self::Wake => Some(EngineCommandCoalesceKey::Wake),
             Self::HaltAll { reason } => Some(EngineCommandCoalesceKey::HaltAll(*reason)),
             Self::ForceHaltAll { reason } => Some(EngineCommandCoalesceKey::ForceHaltAll(*reason)),
             _ => None,
@@ -517,6 +522,7 @@ impl EngineCommand {
                 | Self::PauseAll
                 | Self::ForcePauseAll
                 | Self::UnpauseAll
+                | Self::Wake
                 | Self::HaltAll { .. }
                 | Self::ForceHaltAll { .. }
                 | Self::SetMaxConcurrent { .. }
