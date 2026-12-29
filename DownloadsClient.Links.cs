@@ -331,6 +331,10 @@ internal sealed partial class DownloadsClient
             if (known.WithAccount.Contains(gid)) i = i with { WithAccount = true };
             list.Add(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i);
         }
+        // CHO-6: the engine starts it once the other download of that torrent has ended.
+        var running = list.Where(i => i.Status == "active" && !string.IsNullOrEmpty(i.InfoHash)).Select(i => i.InfoHash).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (int n = 0; n < list.Count; n++)
+            if (list[n] is { Status: "waiting", ModuleNote.Length: 0, InfoHash.Length: > 0 } i && running.Contains(i.InfoHash)) list[n] = i with { ModuleNote = "Another download of this torrent is running" };
         list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
         return (list, error);
     }
@@ -395,10 +399,17 @@ internal sealed partial class DownloadsClient
         return (Str(r, "id"), Str(r, "folder"));
     }
 
-    /// Everything paused or failed. What could not be started, with its name.
+    internal const string ChooseFirst = "Its files are still to be chosen";
+    internal static bool WaitsForChoice(DownloadItem i) => i.ModuleNote == "Choose files";
+    /// CHO-2: what resuming several downloads left alone.
+    internal static string StillWait(int torrents) => torrents == 1 ? "1 torrent still waits: choose its files first." : $"{torrents} torrents still wait: choose their files first.";
+
+    /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
     internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
     {
-        return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
+        var told = await CallLinksAsync("pathweft.resume", new { }, true, cancel);
+        int waiting = (int)ParseLong(told, "waiting");
+        return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. waiting > 0 ? new[] { StillWait(waiting) } : []];
     }
 
     /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.

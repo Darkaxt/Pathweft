@@ -171,6 +171,10 @@ fn apply_completion_state(
                     // Preserve the resumable state instead of turning
                     // the pause into a terminal completion.
                     group.mark_paused();
+                } else if matches!(halt_reason, HaltReason::Timeout) && group.waits_for_choice() {
+                    // Pathweft: metadata arrived under pause-metadata after a timeout was requested.
+                    *group.halt_reason.recover_mut() = HaltReason::None;
+                    group.mark_paused();
                 } else if matches!(halt_reason, HaltReason::None)
                     && matches!(group.status(), DownloadStatus::Waiting)
                     && group.knows_torrent()
@@ -220,7 +224,8 @@ fn apply_completion_state(
             let was_pause_requested = group.is_pause_requested() || group.is_paused_flag();
             let is_pause_error = matches!(
                 &error,
-                Aria2Error::DownloadFailed(message) if message == "Download paused"
+                Aria2Error::DownloadFailed(message)
+                    if message == "Download paused" || message == "file allocation cancelled"
             );
             let halt_reason = group.get_halt_reason();
 

@@ -403,3 +403,54 @@ fn test_is_multi_file_accessor() {
     assert!(multi_cmd.multi_file_layout.is_some());
     assert!(create_test_command().multi_file_layout.is_none());
 }
+
+#[tokio::test]
+async fn test_select_file_preallocates_only_selected_file() {
+    use crate::filesystem::file_allocation::AllocationStrategy;
+    use crate::filesystem::file_allocation_man;
+
+    let mut torrent = b"d4:infod5:filesl\
+        d6:lengthi4096e4:pathl5:a.binee\
+        d6:lengthi8192e4:pathl5:b.binee\
+        d6:lengthi4096e4:pathl5:c.binee\
+        e4:name5:three12:piece lengthi16384e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let options = DownloadOptions {
+        select_file: Some("2".to_string()),
+        file_allocation: "prealloc".to_string(),
+        ..DownloadOptions::default()
+    };
+    let cmd = BtDownloadCommand::new(GroupId::new(105), &torrent, &options, temp.path().to_str())
+        .expect("construct multi-file command");
+
+    let files: Vec<(std::path::PathBuf, u64)> = cmd
+        .allocation_files(16384)
+        .into_iter()
+        .map(|f| (f.path, f.length))
+        .collect();
+    assert_eq!(files.len(), 1);
+
+    file_allocation_man::enqueue_multi(
+        &file_allocation_man::shared(),
+        files,
+        AllocationStrategy::Prealloc,
+        false,
+        105,
+    )
+    .await
+    .expect("prealloc selected file");
+
+    let root = temp.path().join("three");
+    assert!(!root.join("a.bin").exists());
+    assert_eq!(
+        std::fs::metadata(root.join("b.bin"))
+            .expect("selected file created")
+            .len(),
+        8192
+    );
+    assert!(!root.join("c.bin").exists());
+}

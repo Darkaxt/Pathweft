@@ -567,3 +567,41 @@ async fn genuine_task_failure_still_marks_error() {
         status
     );
 }
+
+#[tokio::test]
+async fn magnet_metadata_after_timeout_waits_for_choice() {
+    let ctx = test_ctx(false);
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000902".to_string()],
+            DownloadOptions {
+                pause_metadata: true,
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let group = ctx.group_man.find_group(gid).unwrap();
+    group.recover().inc_commands();
+
+    // Timeout fires while metadata is still arriving.
+    assert!(ctx.group_man.timeout_group(gid));
+    assert_eq!(group.recover().get_halt_reason(), HaltReason::Timeout);
+
+    // Metadata arrives under pause-metadata and pauses the group.
+    {
+        let mut g = group.recover_mut();
+        g.set_bt_metadata_data(vec![1, 2, 3]);
+        g.pause().unwrap();
+    }
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((gid, 1, TaskResult::Success)).unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    let g = group.recover();
+    assert_eq!(g.status(), DownloadStatus::Paused);
+    assert!(g.waits_for_choice());
+    assert_eq!(g.get_halt_reason(), HaltReason::None);
+}

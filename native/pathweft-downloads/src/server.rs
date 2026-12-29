@@ -330,7 +330,10 @@ impl Api {
                     self.links.started_by_hand(&id);
                     Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] }))
                 }
-                None => Ok(json!({ "errors": self.links.resume_all().await? })),
+                None => {
+                    let (errors, waiting) = self.links.resume_all().await?;
+                    Ok(json!({ "errors": errors, "waiting": waiting }))
+                }
             },
             "pathweft.jobs" => {
                 let ids = |name: &str| p[name].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
