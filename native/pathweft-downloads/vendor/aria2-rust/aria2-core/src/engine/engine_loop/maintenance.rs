@@ -56,6 +56,10 @@ pub(super) async fn run_deadline_maintenance(
     let now = Instant::now();
     let mut timed_out = Vec::new();
     for (gid, rd) in running_downloads.iter_mut() {
+        if ctx.file_alloc_man.read().await.has_gid(gid.value()) {
+            rd.last_activity = now;
+            continue;
+        }
         let last_network_activity = ctx
             .group_man
             .find_group(*gid)
@@ -102,6 +106,11 @@ pub(super) async fn run_deadline_maintenance(
                 }
             }
             if man.timeout_group(gid) {
+                crate::filesystem::file_allocation_man::cancel_gid(
+                    &ctx.file_alloc_man,
+                    gid.value(),
+                )
+                .await;
                 // Timeout is a graceful halt: the command observes the halt
                 // flag, flushes its writer, saves resumable progress, and
                 // publishes the single completion used for accounting. Do not
