@@ -46,7 +46,7 @@ pub use accounts::SignedIn;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;
 use mirrors::Mirrors;
-pub use programs::{Go, Order, Routes, Take, gone, shown_name};
+pub use programs::{Go, Order, Routes, Take, gone, shown_name, waiting_for_choice};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
 pub use shared::texts;
@@ -648,10 +648,12 @@ impl Links {
     /// Pause, resume, or try a failed one again; None for every job. Nothing is changed when it cannot be written down (#476).
     pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
         let mut changed = Vec::new();
+        // CHO-2: resumed all together, those whose files are still to be chosen stay.
+        let unchosen = if id.is_none() && !paused { self.programs.torbox_waits() } else { HashSet::new() };
         let mut s = self.store();
         let before = (s.jobs.clone(), s.names.clone());
         s.names.left_to_the_user(id);
-        for j in s.jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
+        for j in s.jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id) && !unchosen.contains(&j.id)) {
             if j.step == Step::Failed && paused {
                 continue;
             }

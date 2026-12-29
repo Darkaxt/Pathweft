@@ -96,14 +96,13 @@ impl Book {
     /// The links whose files are not known yet, with the download that finds them.
     fn unnamed(&self) -> Vec<(String, usize, String)> {
         let of = |s: &Submission, n: usize| s.items.iter().find(|i| i.part == n && i.state == State::Open && !i.id.is_empty() && !i.id.starts_with("job-")).map(|i| (s.id.clone(), n, i.id.clone()));
-        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| p.names && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
+        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| (p.names || p.started) && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
     }
 }
 
 /// The files a torrent's row names, by their place inside the torrent; none while its description is not there.
 pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
-    let total: u64 = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
-    if total == 0 {
+    if waiting::length(d) == 0 {
         return Vec::new();
     }
     let dir = PathBuf::from(d["dir"].as_str().unwrap_or(""));
@@ -153,9 +152,17 @@ impl Links {
         let mut changed = false;
         for (id, part, gid) in open {
             let Some(d) = all.iter().find(|d| d["gid"] == gid.as_str()) else { continue };
+            if waiting::length(d) == 0 {
+                continue;
+            }
+            // CHO-5: one that waits for a choice keeps its one row.
+            let (rows, new) = self.programs.book().described(&id, part, &gid, d);
+            changed |= new;
+            if !rows {
+                continue;
+            }
             let mut row = d.clone();
-            let has_desc = row["totalLength"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) > 0;
-            if has_desc && !row["files"].is_array() {
+            if !row["files"].is_array() {
                 match self.rpc.call("aria2.getFiles", vec![json!(gid)]).await {
                     Ok(files) => row["files"] = files,
                     Err(_) => continue,
@@ -270,15 +277,18 @@ impl Links {
             }
             let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part).collect();
             // One torrent in the engine has all of its files, also those that were not taken before.
-            let whole = items.first().filter(|f| f.file > 0 && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
+            let whole = items.first().filter(|f| (f.file > 0 || s.holds_place(f)) && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
             let whole = match whole {
                 Some(gid) => Some((self.rpc.tell_status(&gid).await?, gid)),
                 None => None,
             };
-            let there: Vec<usize> = match &whole {
+            let there: HashSet<usize> = match &whole {
                 Some((d, _)) => named(d).into_iter().map(|(n, ..)| n).collect(),
                 None => items.iter().filter(|i| i.file > 0 && !matches!(i.state, State::Cancelled)).map(|i| i.file).collect(),
             };
+            if there.is_empty() && whole.is_some() {
+                return Ok(refused("not_ready", "Its files are not known yet; ask for the state again."));
+            }
             if let Some(n) = files.iter().find(|n| !there.contains(n)) {
                 return Ok(refused("not_in_list", &format!("There is no file {n} to choose.")));
             }

@@ -352,6 +352,41 @@ internal static partial class DownloadsVerification
             check(waitingMsg && noStopped && panel.DownloadsRowsForVerification.Count == 1,
                 "#736: first unanswered tellActive with running service shows 'has not answered yet' without Stopped banner, then rows appear on next answer");
 
+            // CHO-2: Resume all and several selected rows leave a torrent that waits for a choice waiting and say so; that row alone starts.
+            string Paused(string gid, string status, string choose) => $$"""{"gid":"{{gid}}","status":"{{status}}","dir":"D:\\Out","infoHash":"00112233445566778899aabbccddeeff00112233","pathweftChoose":"{{choose}}","pathweftFiles":{"count":1,"selectedCount":1,"first":{"index":"1","path":"D:\\Out\\{{gid}}.bin","length":"10","completedLength":"0","uris":[] } } }""";
+            client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(JsonDocument.Parse(method switch
+            {
+                "aria2.tellActive" => "[" + Paused("0000000000000009", "active", "false") + "]",
+                "aria2.tellWaiting" => "[" + string.Join(",", Paused("0000000000000006", "paused", "true"), Paused("0000000000000007", "paused", "false"), Paused("0000000000000008", "waiting", "false")) + "]",
+                _ => "[]",
+            }).RootElement.Clone());
+            var resumed = new List<string>();
+            int stillWaiting = 3;
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                if (method != "pathweft.resume") return Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
+                string id = JsonSerializer.SerializeToElement(args).TryGetProperty("id", out var given) ? given.GetString() : "all";
+                resumed.Add(id);
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { id, errors = Array.Empty<string>(), waiting = stillWaiting }));
+            };
+            async Task<string> ResumeRowsAsync(params string[] gids)
+            {
+                await panel.RefreshDownloadsAsync();
+                var shown = panel.DownloadsListForVerification;
+                shown.SelectedItems.Clear();
+                foreach (var row in shown.Items.OfType<DownloadRow>().Where(r => gids.Contains(r.Gid)).ToArray()) shown.SelectedItems.Add(row);
+                return await panel.ResumeForVerification(all: false);
+            }
+            string allThree = await panel.ResumeForVerification(all: true);
+            stillWaiting = 1;
+            string allOne = await panel.ResumeForVerification(all: true);
+            string two = await ResumeRowsAsync("0000000000000006", "0000000000000007"), alone = await ResumeRowsAsync("0000000000000006");
+            check(allThree == "3 torrents still wait: choose their files first." && allOne == "1 torrent still waits: choose its files first." && two == allOne && string.IsNullOrEmpty(alone)
+                && resumed.SequenceEqual(["all", "all", "0000000000000007", "0000000000000006"]),
+                $"CHO-2: resuming several leaves a torrent that waits for a choice, one alone starts: {string.Join(" | ", allThree, allOne, two, alone)} ({string.Join(", ", resumed)})");
+            string behind = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == "0000000000000008")?.StatusText;
+            check(behind == "Waiting (Another download of this torrent is running)", "CHO-6: a second download of a running torrent says what it waits for: " + behind);
+
             // 5. #747: the card on a page of its own. A missing totals answer says "Stopped" only without the process.
             bool totalsSilent = true;
             int waitingCount = 0; // with one waiting the list is asked for, and it does not come

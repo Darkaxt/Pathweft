@@ -47,12 +47,16 @@ pub(super) struct Part {
     /// This run gave it to the engine, whose answer may still be on its way.
     #[serde(skip)]
     pub(super) here: bool,
+    /// It waited for a choice and was seen to run.
+    #[serde(skip)]
+    pub(super) started: bool,
 }
 
 /// A download that carries the mark of a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     id: String,
+    /// To be let go; not one that has its description and waits for a choice.
     waits: bool,
     /// It has a place in the queue.
     queued: bool,
@@ -84,7 +88,7 @@ fn marked(all: &[Value], mark: &str, gone: impl Fn(&str) -> bool) -> Vec<Held> {
         let (Some(id), Some(numbers)) = (d["gid"].as_str(), d["pathweftMark"].as_str().and_then(|m| numbers(m, mark))) else { continue };
         // One can stand in two of the engine's lists that were read one after the other.
         if !gone(id) && rows.iter().all(|r| r.id != id) {
-            rows.push(Held { id: id.into(), waits: d["status"] == "paused", queued: d["status"] == "paused" || d["status"] == "waiting", numbers });
+            rows.push(Held { id: id.into(), waits: d["status"] == "paused" && d["pathweftChoose"] != "true", queued: d["status"] == "paused" || d["status"] == "waiting", numbers });
         }
     }
     rows
@@ -199,6 +203,7 @@ impl Links {
             if b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked) && !b.take_over(id, part, &rows, last) {
                 return;
             }
+            b.shorten();
             rows
         };
         if self.programs.save().is_err() {
@@ -232,6 +237,8 @@ impl Links {
         for r in rows.iter().filter(|r| r.waits) {
             if !self.stays_paused(id, part) {
                 self.engine_does("aria2.unpause", &r.id).await?;
+            } else {
+                self.hold_for_choice(&r.id).await?;
             }
         }
         Ok(())

@@ -180,8 +180,12 @@ internal sealed partial class DownloadProgramsCommand
             foreach (var i in ready.Where(i => i.Status == "paused" && !ask.StartNow)) fail(i.Gid, "It is paused; only a waiting download can be moved");
             foreach (var (id, error) in await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue)) fail(id, error);
         }
-        if (ask.StartNow)
-            foreach (var (id, error) in await client.StartNowAsync(ready, list)) fail(id, error);
+        if (!ask.StartNow) return;
+        // CHO-2: of several, those whose files are still to be chosen are left alone.
+        var waits = ask.All || ids.Count > 1 ? ready.Where(DownloadsClient.WaitsForChoice).ToArray() : [];
+        if (ask.All && waits.Length > 0) fail(null, DownloadsClient.StillWait(waits.Length));
+        else foreach (var i in waits) fail(i.Gid, DownloadsClient.ChooseFirst);
+        foreach (var (id, error) in await client.StartNowAsync(ready.Except(waits), list)) fail(id, error);
     }
 
     /// One change leaves the others as they are, also among the headers (Contract 8).
