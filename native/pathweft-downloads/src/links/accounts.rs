@@ -2,7 +2,7 @@
 
 use super::Links;
 use crate::mega::account::{SignInError, Standing};
-use crate::mega::signed::{Account, Kept};
+use crate::mega::signed::{Account, Kept, Revision, Saved};
 use crate::resolver::hosts::mega::Api;
 use crate::resolver::web::RealWeb;
 use crate::settings::Settings;
@@ -13,15 +13,35 @@ use std::sync::{Arc, RwLock};
 
 const MEGA: &str = "mega.nz";
 
-/// Reads the saved Mega `(user, revision)` from settings.json on disk when present, else from in-memory settings (I1, I2).
-fn saved_mega(dir: &Path, settings: &RwLock<Settings>) -> Option<(String, String)> {
+/// Reads the saved Mega `(user, revision)` from settings.json on disk when present.
+/// An unreadable or damaged settings.json is `Saved::Unreadable`, never a removal (I1, I2).
+fn read_saved_mega(dir: &Path, settings: &RwLock<Settings>) -> Saved {
     let path = dir.join("settings.json");
-    let sites = if path.exists() {
-        Settings::load(&path).ok().map(|(s, _)| s.sites).unwrap_or_default()
-    } else {
-        settings.read().map(|s| s.sites.clone()).unwrap_or_default()
-    };
-    sites.into_iter().find(|s| s.host.trim().eq_ignore_ascii_case(MEGA)).map(|s| (s.user, s.revision))
+    if path.exists() {
+        return match Settings::load(&path) {
+            Ok((s, _)) => match s.sites.into_iter().find(|s| s.host.trim().eq_ignore_ascii_case(MEGA)) {
+                Some(entry) => Saved::Present(entry.user, entry.revision),
+                None => Saved::Absent,
+            },
+            Err(_) => Saved::Unreadable,
+        };
+    }
+    match settings.read().ok().and_then(|s| s.sites.iter().find(|e| e.host.trim().eq_ignore_ascii_case(MEGA)).cloned()) {
+        Some(entry) => Saved::Present(entry.user, entry.revision),
+        None => Saved::Absent,
+    }
+}
+
+/// For starting a request: falls back to in-memory settings when settings.json is momentarily unreadable.
+fn saved_mega_or_memory(dir: &Path, settings: &RwLock<Settings>) -> Option<(String, String)> {
+    match read_saved_mega(dir, settings) {
+        Saved::Present(u, r) => Some((u, r)),
+        Saved::Absent => None,
+        Saved::Unreadable | Saved::Untracked => settings
+            .read()
+            .ok()
+            .and_then(|s| s.sites.iter().find(|e| e.host.trim().eq_ignore_ascii_case(MEGA)).map(|e| (e.user.clone(), e.revision.clone()))),
+    }
 }
 
 /// Credential Manager + settings.json: the password, saved identity and session.
@@ -44,8 +64,8 @@ impl Kept for Secrets {
     fn keep(&self, session: Option<&str>) -> Result<(), String> {
         crate::win::write_credential(&session_target().ok_or("no place for it")?, "Mega", session)
     }
-    fn saved(&self) -> Option<Option<(String, String)>> {
-        Some(saved_mega(&self.dir, &self.settings))
+    fn saved(&self) -> Saved {
+        read_saved_mega(&self.dir, &self.settings)
     }
 }
 
@@ -62,19 +82,21 @@ impl Accounts {
     }
 }
 
-/// The account a file's address is asked for with.
+/// The account a file's address is asked for with, carrying the single identity snapshot for the whole request.
 pub struct SignedIn<'a> {
     pub account: &'a Account,
     pub user: String,
     pub revision: String,
+    pub identity: Revision,
 }
 
 impl Links {
     /// None: the host has no sign-in of its own, or the user has none there.
     pub(super) fn signed_in(&self, host: &str) -> Option<SignedIn<'_>> {
         (host == "mega").then_some(())?;
-        let (user, revision) = saved_mega(&self.accounts.dir, &self.accounts.settings)?;
-        Some(SignedIn { account: &self.accounts.mega, user, revision })
+        let (user, revision) = saved_mega_or_memory(&self.accounts.dir, &self.accounts.settings)?;
+        let identity = self.accounts.mega.revision_for(&user, &revision);
+        Some(SignedIn { account: &self.accounts.mega, user, revision, identity })
     }
 
     /// The sign-ins as they are saved now. A changed settings file is taken every 2 s only, and a check right after Save, or a file added
@@ -105,7 +127,7 @@ impl Links {
         (site == MEGA).then_some(()).ok_or("This site has no account that can be checked")?;
         self.read_sign_ins();
         let signed = self.signed_in("mega").ok_or("There is no sign-in for Mega")?;
-        let answer = signed.account.check(&Api(&self.account_web()), &signed.user, code).await;
+        let answer = signed.account.check_for(&Api(&self.account_web()), &signed.identity, &signed.user, code).await;
         Ok(told(answer, &signed.revision))
     }
 

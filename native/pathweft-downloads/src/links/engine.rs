@@ -308,10 +308,13 @@ impl Links {
         if let Some(why) = self.held_by_limit(source) {
             return Err(why);
         }
-        let paid_rev = self.large_file_gate_before(source, size).await?;
+        let account = match source {
+            Source::Host { host, .. } => self.signed_in(host),
+            _ => None,
+        };
+        let paid_checked = self.large_file_gate_before(source, size, account.as_ref()).await?;
         match source {
             Source::Host { host, page, key } => {
-                let account = self.signed_in(host);
                 let web = if account.is_some() { self.account_web() } else { web.public() }; // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
@@ -327,7 +330,7 @@ impl Links {
                     }
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
-                self.large_file_gate_after(source, size, &direct, account.as_ref(), paid_rev).await?;
+                self.large_file_gate_after(source, size, &direct, account.as_ref(), paid_checked).await?;
                 web.refuse_private(&direct.url).await.map_err(|e| NotGiven { out_of_reach: no_answer(&e), message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
                 let used = if direct.with_account { account.map(|s| s.user).unwrap_or_default() } else { String::new() };
                 Ok((direct, web, used))
@@ -591,7 +594,7 @@ impl Links {
     }
 
     /// Its address ran out. A source that wants nothing from the user is asked at once. True when it has to be looked at again.
-    async fn refresh(&self, d: &Value) -> bool {
+    pub(super) async fn refresh(&self, d: &Value) -> bool {
         let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
         let Some(h) = self.store().downloads.get(gid).cloned() else { return false };
         if may_ask(&h.source) || h.mirrors.several() {

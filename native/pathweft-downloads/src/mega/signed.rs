@@ -10,15 +10,28 @@ use std::sync::Mutex as Shared;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
+/// Result of reading the saved Mega sign-in from settings.json (I1, I2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// A saved sign-in `(user, revision)`.
+    Present(String, String),
+    /// Confirmed absent in settings.json (removed).
+    Absent,
+    /// settings.json exists but could not be read or parsed; not a removal.
+    Unreadable,
+    /// Mock does not track settings.json; fall back to caller's user and empty revision.
+    Untracked,
+}
+
 /// Where the password comes from, the saved sign-in lives, and the session stays: Credential Manager + settings.json, or made up in checks.
 pub trait Kept: Send + Sync {
     fn password(&self) -> Option<String>;
     fn session(&self) -> Option<String>;
     /// None forgets it.
     fn keep(&self, session: Option<&str>) -> Result<(), String>;
-    /// The saved `(user, revision)` in settings.json: `Some(Some(..))` when present, `Some(None)` when removed, `None` when not tracked by a mock.
-    fn saved(&self) -> Option<Option<(String, String)>> {
-        None
+    /// The saved `(user, revision)` in settings.json.
+    fn saved(&self) -> Saved {
+        Saved::Untracked
     }
 }
 
@@ -154,29 +167,43 @@ impl Account {
         Self { kept, state: Mutex::default(), trouble: Shared::default(), paid: Shared::default() }
     }
 
-    fn current_owner(&self, fallback_user: &str) -> Option<Owner> {
+    fn current_owner(&self, fallback_user: &str) -> Result<Option<Owner>, ()> {
         let (user, revision) = match self.kept.saved() {
-            Some(Some((u, r))) => (u, r),
-            Some(None) => return None,
-            None => (fallback_user.to_string(), String::new()),
+            Saved::Present(u, r) => (u, r),
+            Saved::Absent => return Ok(None),
+            Saved::Unreadable => return Err(()),
+            Saved::Untracked => (fallback_user.to_string(), String::new()),
         };
-        let password = self.kept.password().filter(|p| !p.is_empty())?;
-        Some(Owner::new(&user, &password, &revision))
+        let password = match self.kept.password().filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => return Ok(None),
+        };
+        Ok(Some(Owner::new(&user, &password, &revision)))
+    }
+
+    /// Snapshot of a specific `(user, revision)` paired with the current password (one identity per request).
+    pub fn revision_for(&self, user: &str, revision: &str) -> Revision {
+        let owner = self.kept.password().filter(|p| !p.is_empty()).map(|p| Owner::new(user, &p, revision));
+        Revision { owner }
     }
 
     /// Snapshot of the saved sign-in identity for `user` (I2).
     pub fn revision(&self, user: &str) -> Revision {
-        Revision { owner: self.current_owner(user) }
+        Revision { owner: self.current_owner(user).ok().flatten() }
     }
 
     /// True if the saved sign-in identity has not changed since `before` (I2).
+    /// An unreadable settings.json is not a removal or change.
     pub fn unchanged(&self, before: &Revision, user: &str) -> bool {
-        self.current_owner(user) == before.owner
+        match self.current_owner(user) {
+            Ok(now) => now == before.owner,
+            Err(()) => before.owner.is_some(),
+        }
     }
 
     /// Whether the saved sign-in has a durable refusal (I3, I6). Never looks at passing trouble text.
     pub fn is_refused(&self, user: &str) -> bool {
-        let Some(owner) = self.current_owner(user) else { return false };
+        let Ok(Some(owner)) = self.current_owner(user) else { return false };
         if let Ok(st) = self.state.try_lock()
             && st.owner.as_ref() == Some(&owner)
         {
@@ -187,9 +214,9 @@ impl Account {
 
     pub fn trouble(&self) -> Option<String> {
         let current = match self.kept.saved() {
-            Some(Some((u, r))) => self.kept.password().filter(|p| !p.is_empty()).map(|p| Owner::new(&u, &p, &r)),
-            Some(None) => return None,
-            None => None,
+            Saved::Present(u, r) => self.kept.password().filter(|p| !p.is_empty()).map(|p| Owner::new(&u, &p, &r)),
+            Saved::Absent => return None,
+            Saved::Unreadable | Saved::Untracked => None,
         };
         if let Some(ref owner) = current {
             if let Some((o, msg)) = self.trouble.lock().unwrap().as_ref()
@@ -274,11 +301,15 @@ impl Account {
     }
 
     /// The session to use, signing in when there is none. One at a time: files that start together share one sign-in.
-    /// `ended`: a session that MEGA no longer takes.
-    async fn session(&self, http: &dyn Http, user: &str, code: Option<&str>, ended: Option<&Session>, again: bool) -> Result<Session, SignInError> {
+    /// `expected`: the identity snapshotted at the start of the request; returns `Changed` immediately if the saved sign-in no longer matches.
+    async fn session(&self, http: &dyn Http, expected: &Revision, user: &str, code: Option<&str>, ended: Option<&Session>, again: bool) -> Result<Session, SignInError> {
         let mut state = self.state.lock().await;
-        let owner = self.current_owner(user).ok_or(SignInError::Wrong)?;
-        let before = Revision { owner: Some(owner.clone()) };
+        let Some(owner) = expected.owner.clone() else {
+            return Err(if self.unchanged(expected, user) { SignInError::Wrong } else { SignInError::Changed });
+        };
+        if !self.unchanged(expected, user) {
+            return Err(SignInError::Changed);
+        }
         let stale = self.load_for(&mut state, &owner);
         if ended.is_some() && state.session.as_ref() == ended {
             state.session = None;
@@ -293,15 +324,18 @@ impl Account {
             let _ = account::sign_out(http, &old).await;
         }
         let password = self.kept.password().filter(|p| !p.is_empty()).ok_or(SignInError::Changed)?;
+        if !self.unchanged(expected, user) {
+            return Err(SignInError::Changed);
+        }
         let answer = account::sign_in(http, &owner.user, &password, code).await;
         // A transfer limit met during sign-in is never turned into a 5 s retry (S2).
         if let Err(SignInError::Mega(MegaError::Limit { seconds })) = answer {
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(expected, user) {
                 *state = State::default();
             }
             return Err(SignInError::Mega(MegaError::Limit { seconds }));
         }
-        if !self.unchanged(&before, user) {
+        if !self.unchanged(expected, user) {
             *state = State::default();
             if let Ok(session) = answer {
                 let _ = account::sign_out(http, &session).await;
@@ -336,17 +370,22 @@ impl Account {
     /// Same as `address`, returning the actual user whose session made the request (or `None` for anonymous) on both success and error (S2, S3).
     pub async fn address_used(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<(Address, Option<String>), (MegaError, Option<String>)> {
         let before = self.revision(user);
+        self.address_for(http, &before, user, link).await
+    }
+
+    /// Same as `address_used`, bound to a `before` identity snapshotted once by the caller (one identity per request).
+    pub async fn address_for(&self, http: &dyn Http, before: &Revision, user: &str, link: &FileLink) -> Result<(Address, Option<String>), (MegaError, Option<String>)> {
         let owner_user = before.owner.as_ref().map(|o| o.user.clone()).unwrap_or_else(|| user.trim().to_lowercase());
         let mut ended = None;
         // A session that has ended is renewed once.
         for _ in 0..2 {
-            let session = match self.session(http, user, None, ended.as_ref(), false).await {
+            let session = match self.session(http, before, user, None, ended.as_ref(), false).await {
                 Ok(session) => session,
                 // Limit during sign-in must be booked on that account and must not fall back to anonymous (S2).
                 Err(SignInError::Mega(MegaError::Limit { seconds })) => return Err((MegaError::Limit { seconds }, Some(owner_user))),
                 Err(SignInError::Changed) => return Err((MegaError::Again { seconds: 5 }, None)),
                 Err(_) => {
-                    if !self.unchanged(&before, user) {
+                    if !self.unchanged(before, user) {
                         return Err((MegaError::Again { seconds: 5 }, None));
                     }
                     break;
@@ -358,7 +397,7 @@ impl Account {
                 return Err((MegaError::Limit { seconds }, Some(owner_user)));
             }
             // Check unchanged BEFORE renewing a late SignedOut (S3).
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(before, user) {
                 return Err((MegaError::Again { seconds: 5 }, None));
             }
             match answer {
@@ -373,23 +412,27 @@ impl Account {
         if let Err(MegaError::Limit { seconds }) = answer {
             return Err((MegaError::Limit { seconds }, None));
         }
-        if !self.unchanged(&before, user) {
+        if !self.unchanged(before, user) {
             return Err((MegaError::Again { seconds: 5 }, None));
         }
         answer.map(|a| (a, None)).map_err(|e| (e, None))
     }
 
-    /// Whether files are asked for with a paid account. Asked once for a sign-in; one that does not work is none.
-    pub async fn paid(&self, http: &dyn Http, user: &str) -> Result<bool, MegaError> {
+    /// Whether files are asked for with a paid account, bound to `before`.
+    pub async fn paid_for(&self, http: &dyn Http, before: &Revision, user: &str) -> Result<bool, MegaError> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        self.paid_at(http, user, now).await
+        self.paid_for_at(http, before, user, now).await
     }
 
     pub(crate) async fn paid_at(&self, http: &dyn Http, user: &str, now: u64) -> Result<bool, MegaError> {
         let before = self.revision(user);
+        self.paid_for_at(http, &before, user, now).await
+    }
+
+    async fn paid_for_at(&self, http: &dyn Http, before: &Revision, user: &str, now: u64) -> Result<bool, MegaError> {
         let mut ended = None;
         loop {
-            let session = match self.session(http, user, None, ended.as_ref(), false).await {
+            let session = match self.session(http, before, user, None, ended.as_ref(), false).await {
                 Ok(session) => session,
                 Err(SignInError::Changed) => return Err(MegaError::Again { seconds: 5 }),
                 Err(SignInError::Mega(e)) => return Err(e),
@@ -405,7 +448,7 @@ impl Account {
             if let Err(SignInError::Mega(MegaError::Limit { seconds })) = answer {
                 return Err(MegaError::Limit { seconds });
             }
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(before, user) {
                 return Err(MegaError::Again { seconds: 5 });
             }
             if matches!(answer, Err(SignInError::Mega(MegaError::SignedOut))) && ended.is_none() {
@@ -413,7 +456,7 @@ impl Account {
                 continue;
             }
             let mut state = self.state.lock().await;
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(before, user) {
                 return Err(MegaError::Again { seconds: 5 });
             }
             let Some(owner) = before.owner.as_ref() else { return Ok(false) };
@@ -425,6 +468,12 @@ impl Account {
         }
     }
 
+    /// The user asks what the account has, or types its code, bound to `before`.
+    pub async fn check_for(&self, http: &dyn Http, before: &Revision, user: &str, code: Option<&str>) -> Result<Standing, SignInError> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.check_for_at(http, before, user, code, now).await
+    }
+
     /// The user asks what the account has, or types its code.
     pub async fn check(&self, http: &dyn Http, user: &str, code: Option<&str>) -> Result<Standing, SignInError> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -433,11 +482,15 @@ impl Account {
 
     pub(crate) async fn check_at(&self, http: &dyn Http, user: &str, code: Option<&str>, now: u64) -> Result<Standing, SignInError> {
         let before = self.revision(user);
+        self.check_for_at(http, &before, user, code, now).await
+    }
+
+    async fn check_for_at(&self, http: &dyn Http, before: &Revision, user: &str, code: Option<&str>, now: u64) -> Result<Standing, SignInError> {
         let mut ended = None;
         loop {
-            let session = self.session(http, user, code, ended.as_ref(), true).await?;
+            let session = self.session(http, before, user, code, ended.as_ref(), true).await?;
             let answer = account::standing(http, &session, now).await;
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(before, user) {
                 return Err(SignInError::Changed);
             }
             if matches!(answer, Err(SignInError::Mega(MegaError::SignedOut))) && ended.is_none() {
@@ -445,7 +498,7 @@ impl Account {
                 continue;
             }
             let mut state = self.state.lock().await;
-            if !self.unchanged(&before, user) {
+            if !self.unchanged(before, user) {
                 return Err(SignInError::Changed);
             }
             let Some(owner) = before.owner.as_ref() else { return Err(SignInError::Changed) };
@@ -455,9 +508,12 @@ impl Account {
     }
 
     /// Ends every session that does NOT belong to the currently saved sign-in, never touching the current one (I5).
+    /// When settings.json cannot be read, ends nothing.
     pub async fn forget(&self, http: &dyn Http) -> Result<(), String> {
         let mut state = self.state.lock().await;
-        let current = self.current_owner("");
+        let Ok(current) = self.current_owner("") else {
+            return Ok(());
+        };
         let mut to_end: Vec<Session> = Vec::new();
         if state.owner != current {
             if let Some(s) = state.session.take() {

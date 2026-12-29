@@ -140,7 +140,7 @@ impl Host for Mega {
             MegaLink::Refused(why) => return Err(Refusal::Other(why.to_string())),
         };
         let (address, used_user) = match account {
-            Some(own) => own.account.address_used(&Api(web), &own.user, &link).await,
+            Some(own) => own.account.address_for(&Api(web), &own.identity, &own.user, &link).await,
             None => api::address(&Api(web), &link, None).await.map(|a| (a, None)).map_err(|e| (e, None)),
         }
         .map_err(|(e, user)| refusal(e, user))?;
