@@ -175,6 +175,10 @@ public partial class MainWindow
             SizeCache.OpenFailure=null;SizeCache.ResetForVerification();SizeCache.StartLoading();
         }
         check(SizeCache.Get(kept,keptStamp)==41&&SizeCache.Unavailable==null,"The cache opens normally again once the failure is gone");
+        SizeCache.Set(kept,keptStamp,42);
+        SizeCache.Save();
+        SizeCache.ResetForVerification();
+        check(SizeCache.Get(kept,keptStamp)==42,"A record set just before a normal Save/close is kept after reopen");
         await VerifyLinkFolderSizes(root,check);
         check(HiddenTrialPresentation.ForegroundViolations==0,"Live folder-size qualification caused no foreground activation");
     }
