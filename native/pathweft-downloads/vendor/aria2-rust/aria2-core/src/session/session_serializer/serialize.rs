@@ -140,6 +140,12 @@ pub(crate) fn group_to_entry_parts(
 
             #[cfg(feature = "bittorrent")]
             let bt_meta = group.bt_metadata_entry();
+            #[cfg(feature = "bittorrent")]
+            if bt_meta.is_none()
+                && let Some(unresolved_ref) = group.unresolved_bt_metadata_ref()
+            {
+                options.insert(BT_METADATA_REF_KEY.to_string(), unresolved_ref);
+            }
             #[cfg(not(feature = "bittorrent"))]
             let bt_meta: Option<BtMetadata> = None;
             // Pathweft DL-26: stopped only to start again with new options, it goes on after a restart too.
@@ -466,6 +472,8 @@ pub(crate) fn serialize_groups_with_results_to_sidecar(
                         .insert(BT_METADATA_DATA_KEY.to_string(), encoded);
                 }
             }
+        } else if let Some(existing_ref) = entry.options.get(BT_METADATA_REF_KEY) {
+            referenced.insert(existing_ref.clone());
         }
         output.push_str(&entry.serialize());
         output.push('\n');

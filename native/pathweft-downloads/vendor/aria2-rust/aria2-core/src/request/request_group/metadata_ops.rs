@@ -55,6 +55,17 @@ impl RequestGroup {
         data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
     ) {
         *self.bt_metadata_data.recover_mut() = Some(data.into());
+        *self.unresolved_bt_metadata_ref.recover_mut() = None;
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub fn set_unresolved_bt_metadata_ref(&self, sha256: String) {
+        *self.unresolved_bt_metadata_ref.recover_mut() = Some(sha256);
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub fn unresolved_bt_metadata_ref(&self) -> Option<String> {
+        self.unresolved_bt_metadata_ref.recover().clone()
     }
 
     #[cfg(feature = "bittorrent")]

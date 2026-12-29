@@ -61,9 +61,12 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                 }
             }
             .ok_or_else(|| {
-                Aria2Error::Fatal(FatalError::Config(
-                    "Resolved BitTorrent payload has no metadata source".to_string(),
-                ))
+                let msg = if request.group.recover().unresolved_bt_metadata_ref().is_some() {
+                    "Torrent description file is missing; re-add the .torrent file to resume"
+                } else {
+                    "Resolved BitTorrent payload has no metadata source"
+                };
+                Aria2Error::Fatal(FatalError::Config(msg.to_string()))
             })?;
             let mut command = crate::engine::bittorrent::download::command::BtDownloadCommand::new_with_group_and_mappings_with_policy(
                 request.group,

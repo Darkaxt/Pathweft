@@ -125,13 +125,28 @@ pub fn torrents_dir_for_session(session_path: &Path) -> PathBuf {
     }
 }
 
+/// Outcome of loading a sidecar torrent metadata file by SHA-256 reference.
+#[derive(Debug)]
+pub enum LoadMetadataOutcome {
+    /// Loaded and verified against its SHA-256 digest.
+    Loaded(BtMetadata),
+    /// The file was read, its SHA-256 did not match, and the damaged file was removed.
+    Corrupt,
+    /// The file could not be read (locked, missing, or drive unavailable); keep the ref.
+    Unavailable,
+    /// The reference string itself is not a valid 64-char lowercase hex SHA-256.
+    InvalidRef,
+}
+
 /// Ensure the sidecar metadata file for `meta` exists in `torrents_dir`.
 ///
-/// Writes atomically (temp file, `sync_all`, rename) only when the target file
-/// does not already exist.
+/// Writes atomically (temp file, `sync_all`, rename) when the target file does
+/// not exist or has a different length than `meta`.
 pub fn write_metadata_file(torrents_dir: &Path, meta: &BtMetadata) -> std::io::Result<()> {
     let target = torrents_dir.join(meta.sha256());
-    if std::fs::metadata(&target).is_ok() {
+    if let Ok(md) = std::fs::metadata(&target)
+        && md.len() == meta.as_slice().len() as u64
+    {
         return Ok(());
     }
     std::fs::create_dir_all(torrents_dir)?;
@@ -154,7 +169,9 @@ pub fn write_metadata_file(torrents_dir: &Path, meta: &BtMetadata) -> std::io::R
     }
     if let Err(err) = std::fs::rename(&tmp_path, &target) {
         let _ = std::fs::remove_file(&tmp_path);
-        if std::fs::metadata(&target).is_ok() {
+        if let Ok(md) = std::fs::metadata(&target)
+            && md.len() == meta.as_slice().len() as u64
+        {
             return Ok(());
         }
         return Err(err);
@@ -165,10 +182,10 @@ pub fn write_metadata_file(torrents_dir: &Path, meta: &BtMetadata) -> std::io::R
 /// Load and verify a sidecar torrent metadata file referenced by `sha256`.
 ///
 /// Warnings intentionally omit file paths and names.
-pub fn load_metadata_from_ref(session_path: &Path, sha256: &str) -> Option<BtMetadata> {
+pub fn load_metadata_from_ref_detailed(session_path: &Path, sha256: &str) -> LoadMetadataOutcome {
     if !is_valid_sha256_hex(sha256) {
         tracing::warn!("Ignoring invalid torrent metadata reference in session");
-        return None;
+        return LoadMetadataOutcome::InvalidRef;
     }
     let path = torrents_dir_for_session(session_path).join(sha256);
     let bytes = match std::fs::read(&path) {
@@ -177,23 +194,54 @@ pub fn load_metadata_from_ref(session_path: &Path, sha256: &str) -> Option<BtMet
             tracing::warn!(
                 "Torrent metadata file is missing or unreadable; entry will continue without it"
             );
-            return None;
+            return LoadMetadataOutcome::Unavailable;
         }
     };
     let meta = BtMetadata::from_bytes(bytes);
     if meta.sha256() != sha256 {
+        let _ = std::fs::remove_file(&path);
         tracing::warn!(
-            "Torrent metadata file failed integrity check; entry will continue without it"
+            "Torrent metadata file failed integrity check; removed damaged file"
         );
-        return None;
+        return LoadMetadataOutcome::Corrupt;
     }
-    Some(meta)
+    LoadMetadataOutcome::Loaded(meta)
+}
+
+/// Convenience wrapper returning `Some(BtMetadata)` only when loaded and verified.
+pub fn load_metadata_from_ref(session_path: &Path, sha256: &str) -> Option<BtMetadata> {
+    match load_metadata_from_ref_detailed(session_path, sha256) {
+        LoadMetadataOutcome::Loaded(meta) => Some(meta),
+        _ => None,
+    }
+}
+
+/// Returns true if `name` matches our temp file naming `.<64-hex>.<digits>.<8-hex>.tmp`.
+fn is_our_temp_file(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('.') else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(".tmp") else {
+        return false;
+    };
+    let mut parts = rest.split('.');
+    let (Some(sha), Some(pid), Some(rand_hex), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    is_valid_sha256_hex(sha)
+        && !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && rand_hex.len() == 8
+        && rand_hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Remove sidecar metadata files in `<session>-torrents` that are no longer
-/// referenced by the saved session.
+/// referenced by the saved session, plus any leftover temp files of our naming.
 ///
-/// Only removes regular files whose name is a 64-character lowercase hex string.
+/// Only removes regular files whose name is a 64-character lowercase hex string
+/// or our `.<sha>.<pid>.<rand>.tmp` temp naming.
 pub fn prune_unreferenced_metadata_files(session_path: &Path, referenced: &HashSet<String>) {
     let dir = torrents_dir_for_session(session_path);
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -210,7 +258,7 @@ pub fn prune_unreferenced_metadata_files(session_path: &Path, referenced: &HashS
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if is_valid_sha256_hex(name) && !referenced.contains(name) {
+        if (is_valid_sha256_hex(name) && !referenced.contains(name)) || is_our_temp_file(name) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -397,5 +445,169 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert!(entries[0].options.get(BT_METADATA_REF_KEY).is_none());
         assert!(entries[0].options.get(BT_METADATA_DATA_KEY).is_some());
+    }
+
+    #[tokio::test]
+    async fn locked_sidecar_keeps_unresolved_ref_across_save_and_recovers() {
+        let dir = TempDir::new().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let meta = b"locked-torrent-metadata-bytes".to_vec();
+        let g1 = make_bt_group(20, meta.clone());
+        save_to_file_with_results(&session_path, &[g1], &[])
+            .await
+            .unwrap();
+
+        let entries = load_from_file(&session_path).await.unwrap();
+        let sha = entries[0].options.get(BT_METADATA_REF_KEY).unwrap().clone();
+        let sidecar = torrents_dir_for_session(&session_path).join(&sha);
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&sidecar)
+                .unwrap();
+
+            assert!(matches!(
+                load_metadata_from_ref_detailed(&session_path, &sha),
+                LoadMetadataOutcome::Unavailable
+            ));
+
+            // Simulate restored group keeping its unresolved ref and saving while locked.
+            let restored = RequestGroup::new(
+                GroupId::new(20),
+                vec!["bt://0000000000000000000000000000000000000020".to_string()],
+                DownloadOptions::default(),
+            );
+            #[cfg(feature = "bittorrent")]
+            restored.set_unresolved_bt_metadata_ref(sha.clone());
+            let restored = Arc::new(RwLock::new(restored));
+
+            save_to_file_with_results(&session_path, &[restored], &[])
+                .await
+                .unwrap();
+            let after_save = load_from_file(&session_path).await.unwrap();
+            assert_eq!(
+                after_save[0].options.get(BT_METADATA_REF_KEY).map(String::as_str),
+                Some(sha.as_str())
+            );
+            assert!(sidecar.exists(), "locked sidecar must not be pruned");
+        }
+
+        // After lock is released, loading succeeds again.
+        let recovered = load_metadata_from_ref(&session_path, &sha).unwrap();
+        assert_eq!(recovered.as_slice(), meta.as_slice());
+    }
+
+    #[tokio::test]
+    async fn concurrent_saves_are_serialized_and_preserve_sidecars() {
+        let dir = TempDir::new().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let g1 = make_bt_group(30, b"concurrent-meta-a".to_vec());
+        let g2 = make_bt_group(31, b"concurrent-meta-b".to_vec());
+
+        let (r1, r2) = tokio::join!(
+            save_to_file_with_results(&session_path, &[g1.clone()], &[]),
+            save_to_file_with_results(&session_path, &[g1.clone(), g2.clone()], &[]),
+        );
+        r1.unwrap();
+        r2.unwrap();
+
+        let entries = load_from_file(&session_path).await.unwrap();
+        for entry in &entries {
+            let sha = entry.options.get(BT_METADATA_REF_KEY).unwrap();
+            assert!(
+                load_metadata_from_ref(&session_path, sha).is_some(),
+                "every ref in final session must exist on disk"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn damaged_sidecar_is_removed_on_load_and_repaired_on_save_and_leftover_tmp_pruned() {
+        let dir = TempDir::new().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let meta = b"good-torrent-metadata-bytes".to_vec();
+        let g1 = make_bt_group(40, meta.clone());
+        save_to_file_with_results(&session_path, &[g1.clone()], &[])
+            .await
+            .unwrap();
+
+        let entries = load_from_file(&session_path).await.unwrap();
+        let sha = entries[0].options.get(BT_METADATA_REF_KEY).unwrap().clone();
+        let torrents_dir = torrents_dir_for_session(&session_path);
+        let sidecar = torrents_dir.join(&sha);
+
+        // Corrupt with wrong content; load must remove the damaged file.
+        std::fs::write(&sidecar, b"bad").unwrap();
+        assert!(matches!(
+            load_metadata_from_ref_detailed(&session_path, &sha),
+            LoadMetadataOutcome::Corrupt
+        ));
+        assert!(!sidecar.exists(), "corrupt sidecar must be removed on load");
+
+        // Also plant a leftover crash temp file and a wrong-length file.
+        let leftover = torrents_dir.join(format!(".{sha}.99999.deadbeef.tmp"));
+        std::fs::write(&leftover, b"partial").unwrap();
+        std::fs::write(&sidecar, b"short").unwrap();
+
+        save_to_file_with_results(&session_path, &[g1], &[])
+            .await
+            .unwrap();
+        assert!(!leftover.exists(), "leftover tmp file must be pruned");
+        let repaired = load_metadata_from_ref(&session_path, &sha).unwrap();
+        assert_eq!(repaired.as_slice(), meta.as_slice());
+    }
+
+    #[tokio::test]
+    async fn select_file_survives_session_save_and_reload_for_group_and_stopped_result() {
+        let dir = TempDir::new().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let meta = b"three-file-torrent-bytes".to_vec();
+
+        let opts = DownloadOptions {
+            select_file: Some("2".to_string()),
+            ..Default::default()
+        };
+        let group = RequestGroup::new(
+            GroupId::new(50),
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000050".to_string()],
+            opts,
+        );
+        #[cfg(feature = "bittorrent")]
+        group.set_bt_metadata_data(meta.clone());
+        let group = Arc::new(RwLock::new(group));
+
+        let mut stopped = DownloadResult::new(
+            GroupId::new(51),
+            DownloadStatus::Complete,
+            DownloadResultCode::Finished,
+        );
+        stopped.set_option_snapshot(Some(std::collections::HashMap::from([
+            ("force-save".to_string(), serde_json::Value::String("true".to_string())),
+            ("select-file".to_string(), serde_json::Value::String("3".to_string())),
+        ])));
+        stopped.fill_from_group(&group.read().unwrap());
+        stopped.files.push(crate::request::request_group::FileEntry {
+            index: 1,
+            path: "f3".to_string(),
+            length: 1,
+            completed_length: 1,
+            selected: true,
+            uris: vec![crate::request::request_group::UriStatus {
+                uri: "magnet:?xt=urn:btih:0000000000000000000000000000000000000051".to_string(),
+                status: "used".to_string(),
+            }],
+        });
+
+        save_to_file_with_results(&session_path, &[group], &[stopped])
+            .await
+            .unwrap();
+        let entries = load_from_file(&session_path).await.unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].options.get("select-file").map(String::as_str), Some("2"));
+        assert_eq!(entries[1].options.get("select-file").map(String::as_str), Some("3"));
     }
 }

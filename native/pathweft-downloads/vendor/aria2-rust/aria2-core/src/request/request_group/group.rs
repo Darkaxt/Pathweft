@@ -241,6 +241,10 @@ pub struct RequestGroup {
     /// In-memory torrent metadata supplied by a CLI/RPC caller (shared via Arc).
     #[cfg(feature = "bittorrent")]
     pub bt_metadata_data: std::sync::RwLock<Option<crate::session::bt_metadata_store::BtMetadata>>,
+    /// Sidecar SHA-256 ref kept when the metadata file could not be read at startup
+    /// (e.g. locked or drive late), so the next save preserves it and prune does not delete it.
+    #[cfg(feature = "bittorrent")]
+    pub unresolved_bt_metadata_ref: std::sync::RwLock<Option<String>>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -335,6 +339,8 @@ impl RequestGroup {
             metadata_info: std::sync::RwLock::new(None),
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: std::sync::RwLock::new(None),
+            #[cfg(feature = "bittorrent")]
+            unresolved_bt_metadata_ref: std::sync::RwLock::new(None),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),

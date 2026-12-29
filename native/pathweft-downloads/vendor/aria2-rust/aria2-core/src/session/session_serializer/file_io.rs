@@ -3,10 +3,11 @@
 //! Provides async functions for loading and saving session files
 //! using atomic write patterns for data integrity.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -20,6 +21,19 @@ use super::deserialization::deserialize;
 use super::serialize::serialize_groups_with_results_to_sidecar;
 use crate::request::request_group::DownloadResult;
 use crate::session::bt_metadata_store::prune_unreferenced_metadata_files;
+
+fn session_save_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut map = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        map.entry(key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
 
 /// Loads and deserializes session entries from a file
 ///
@@ -126,6 +140,8 @@ pub async fn save_to_file_with_results(
     groups: &[Arc<std::sync::RwLock<RequestGroup>>],
     results: &[DownloadResult],
 ) -> Result<()> {
+    let lock = session_save_lock(path);
+    let _guard = lock.lock().await;
     let (text, referenced) = serialize_groups_with_results_to_sidecar(path, groups, results)?;
     let content = encode_session_content(path, &text)?;
     let tmp_path = path.with_extension("sess.tmp");
@@ -191,6 +207,8 @@ pub async fn save_to_file_with_results(
 /// }
 /// ```
 pub async fn save_to_file_with_entries(path: &Path, entries: &[SessionEntry]) -> Result<()> {
+    let lock = session_save_lock(path);
+    let _guard = lock.lock().await;
     let mut text = String::new();
     for entry in entries {
         text.push_str(&entry.serialize());

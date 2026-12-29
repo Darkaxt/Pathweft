@@ -13,7 +13,8 @@ use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
 #[cfg(feature = "bittorrent")]
 use aria2_core::session::bt_metadata_store::{
-    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, load_metadata_from_ref,
+    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, LoadMetadataOutcome,
+    load_metadata_from_ref_detailed,
 };
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use aria2_core::session::session_entry::SessionEntry;
@@ -36,17 +37,32 @@ fn decode_bt_session_metadata(encoded: &str) -> std::result::Result<Vec<u8>, Str
 }
 
 #[cfg(feature = "bittorrent")]
+enum ResolvedSessionBtMetadata {
+    Loaded(BtMetadata),
+    UnresolvedRef(String),
+    None,
+}
+
+#[cfg(feature = "bittorrent")]
 fn resolve_bt_session_metadata(
     session_path: &Path,
     options: &std::collections::HashMap<String, String>,
     gid: u64,
-) -> Option<BtMetadata> {
+) -> ResolvedSessionBtMetadata {
     if let Some(sha) = options.get(BT_METADATA_REF_KEY) {
-        return load_metadata_from_ref(session_path, sha);
+        return match load_metadata_from_ref_detailed(session_path, sha) {
+            LoadMetadataOutcome::Loaded(meta) => ResolvedSessionBtMetadata::Loaded(meta),
+            LoadMetadataOutcome::Unavailable => {
+                ResolvedSessionBtMetadata::UnresolvedRef(sha.clone())
+            }
+            LoadMetadataOutcome::Corrupt | LoadMetadataOutcome::InvalidRef => {
+                ResolvedSessionBtMetadata::None
+            }
+        };
     }
     if let Some(encoded) = options.get(BT_METADATA_DATA_KEY) {
         match decode_bt_session_metadata(encoded) {
-            Ok(data) => return Some(BtMetadata::from_bytes(data)),
+            Ok(data) => return ResolvedSessionBtMetadata::Loaded(BtMetadata::from_bytes(data)),
             Err(error) => warn!(
                 gid = %gid,
                 error = %error,
@@ -54,7 +70,7 @@ fn resolve_bt_session_metadata(
             ),
         }
     }
-    None
+    ResolvedSessionBtMetadata::None
 }
 
 impl App {
@@ -208,7 +224,7 @@ impl App {
                         if (entry.paused || entry.status == "paused")
                             && !entry.options.contains_key("aria2-rust-file-mappings")
                             && let Some(group) = man.find_group(gid)
-                            && let Some(meta) = resolved_bt_meta.as_ref()
+                            && let ResolvedSessionBtMetadata::Loaded(meta) = &resolved_bt_meta
                         {
                             let options = group.recover().options().clone();
                             if let Err(error) =
@@ -244,8 +260,14 @@ impl App {
                                 );
                             }
                             #[cfg(feature = "bittorrent")]
-                            if let Some(meta) = resolved_bt_meta {
-                                group.set_bt_metadata_data(meta);
+                            match resolved_bt_meta {
+                                ResolvedSessionBtMetadata::Loaded(meta) => {
+                                    group.set_bt_metadata_data(meta);
+                                }
+                                ResolvedSessionBtMetadata::UnresolvedRef(sha) => {
+                                    group.set_unresolved_bt_metadata_ref(sha);
+                                }
+                                ResolvedSessionBtMetadata::None => {}
                             }
                             group.update_progress(entry.completed_length);
                             group.set_total_length(entry.total_length);
@@ -321,8 +343,10 @@ impl App {
         let file_mappings = decode_session_mappings(entry.options.get("aria2-rust-file-mappings"))
             .unwrap_or_default();
         let metadata_data =
-            resolve_bt_session_metadata(session_path, &entry.options, entry.gid)
-                .map(|meta| meta.as_slice().to_vec());
+            match resolve_bt_session_metadata(session_path, &entry.options, entry.gid) {
+                ResolvedSessionBtMetadata::Loaded(meta) => Some(meta.as_slice().to_vec()),
+                _ => None,
+            };
         let memory_source = entry
             .options
             .get("aria2-rust-metadata-memory")
