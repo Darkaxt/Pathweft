@@ -201,11 +201,97 @@ internal static partial class DownloadsVerification
             }
             check(lockedFailed && client.ReadSettings().Unpack.Enabled,
                 "DL-18: locked settings.json fails save without overwriting");
+
+            await VerifySummaryAndCutListAsync(check);
         }
         finally
         {
             DownloadsSecrets.TargetPrefix = realPrefix;
             settings.Close();
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
+
+    internal static async Task VerifySummaryAndCutListAsync(Action<bool, string> check)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-sum-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            // 1. Row parsed from pathweftFiles summary equals row parsed from full files.
+            using var fullDoc = JsonDocument.Parse("""
+                {
+                  "gid": "0000000000000001", "status": "active", "dir": "D:\\Out",
+                  "totalLength": "300", "completedLength": "150", "downloadSpeed": "10", "uploadSpeed": "0",
+                  "bittorrent": { "info": { "name": "Pack" } },
+                  "files": [
+                    { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100", "selected": "true", "uris": [] },
+                    { "index": "2", "path": "D:\\Out\\Pack\\b.bin", "length": "50", "completedLength": "0", "selected": "false", "uris": [] },
+                    { "index": "3", "path": "D:\\Out\\Pack\\c.bin", "length": "200", "completedLength": "50", "selected": "true", "uris": [] }
+                  ]
+                }
+                """);
+            using var sumDoc = JsonDocument.Parse("""
+                {
+                  "gid": "0000000000000001", "status": "active", "dir": "D:\\Out",
+                  "totalLength": "300", "completedLength": "150", "downloadSpeed": "10", "uploadSpeed": "0",
+                  "bittorrent": { "info": { "name": "Pack" } },
+                  "pathweftFiles": {
+                    "count": 3, "selectedCount": 2,
+                    "first": { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100", "uris": [] },
+                    "selected": [
+                      { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100" },
+                      { "index": "3", "path": "D:\\Out\\Pack\\c.bin", "length": "200", "completedLength": "50" }
+                    ]
+                  }
+                }
+                """);
+            var fromFull = DownloadsClient.ParseItemForVerification(fullDoc.RootElement);
+            var fromSum = DownloadsClient.ParseItemForVerification(sumDoc.RootElement);
+            check(fromFull.Files.SequenceEqual(fromSum.Files)
+                && fromFull.FileLengths.SequenceEqual(fromSum.FileLengths)
+                && fromFull.FirstFile == fromSum.FirstFile
+                && fromFull.FileCount == fromSum.FileCount
+                && fromFull.SelectedFileCount == fromSum.SelectedFileCount,
+                "#732: row parsed from pathweftFiles summary matches row parsed from files");
+
+            // 2. Cut list (300 selected) returns all 300 paths via SelectedFilesAsync.
+            var client = new DownloadsClient(scratch);
+            string sharedPath = Path.Combine(scratch, "shared_299.bin");
+            File.WriteAllText(sharedPath, "keep-me");
+            var cutFilesJson = JsonSerializer.Serialize(Enumerable.Range(0, 300).Select(i => new
+            {
+                index = (i + 1).ToString(),
+                path = i == 299 ? sharedPath : Path.Combine(scratch, $"f_{i}.bin"),
+                length = "7",
+                completedLength = "7",
+                selected = "true",
+                uris = Array.Empty<object>()
+            }));
+            bool unreadable = false;
+            client.RpcReadOverrideForVerification = (method, args) =>
+            {
+                if (method == "aria2.getFiles")
+                {
+                    if (unreadable) return Task.FromResult<JsonElement?>(null);
+                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(cutFilesJson).RootElement.Clone());
+                }
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
+            };
+            var cutItem = new DownloadItem("0000000000000002", "Big", "active", 2100, 2100, 0, 0, scratch,
+                [Path.Combine(scratch, "f_0.bin")], "", "", true, "", [7], FileCount: 300, SelectedFileCount: 300);
+            var allPaths = await client.SelectedFilesAsync(cutItem, fresh: true);
+            check(allPaths is { Length: 300 } && allPaths.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
+                "#732: cut list (300 selected) returns all paths through SelectedFilesAsync");
+
+            // 3. Unreadable getFiles returns null so callers refuse to delete.
+            unreadable = true;
+            var failedPaths = await client.SelectedFilesAsync(cutItem, fresh: true);
+            check(failedPaths == null && File.Exists(sharedPath),
+                "#732: unreadable cut list returns null and keeps shared file");
+        }
+        finally
+        {
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
     }

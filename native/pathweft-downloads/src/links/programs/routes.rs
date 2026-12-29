@@ -152,7 +152,16 @@ impl Links {
         let Ok(all) = self.everything().await else { return };
         let mut changed = false;
         for (id, part, gid) in open {
-            let files = all.iter().find(|d| d["gid"] == gid.as_str()).map(named).unwrap_or_default();
+            let Some(d) = all.iter().find(|d| d["gid"] == gid.as_str()) else { continue };
+            let mut row = d.clone();
+            let has_desc = row["totalLength"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) > 0;
+            if has_desc && !row["files"].is_array() {
+                match self.rpc.call("aria2.getFiles", vec![json!(gid)]).await {
+                    Ok(files) => row["files"] = files,
+                    Err(_) => continue,
+                }
+            }
+            let files = named(&row);
             if !files.is_empty() {
                 self.programs.book().name(&id, part, &files);
                 changed = true;

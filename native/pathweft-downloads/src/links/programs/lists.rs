@@ -183,26 +183,37 @@ impl Links {
             Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false).await,
         }
     }
+}
 
-    /// Fetches `aria2.getFiles` for marked multi-file downloads whose row only has a summary.
+/// Indices of rows whose summary is cut (`selectedCount > 256`) and therefore need `aria2.getFiles`.
+pub(super) fn rows_needing_get_files(
+    rows: &[Value],
+    only_gids: Option<&HashSet<String>>,
+) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            d["pathweftMark"].is_string()
+                && !d["files"].is_array()
+                && d["pathweftFiles"]["selectedCount"].as_u64().unwrap_or(0) > 256
+                && only_gids
+                    .is_none_or(|set| d["gid"].as_str().is_some_and(|g| set.contains(g)))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+impl Links {
+    /// Fetches `aria2.getFiles` only for asked marked downloads whose summary is cut (>256 selected).
     pub(super) async fn hydrate_marked_files(
         &self,
         rows: &mut [Value],
         only_gids: Option<&HashSet<String>>,
     ) -> Result<(), String> {
-        for d in rows.iter_mut() {
-            if !d["pathweftMark"].is_string()
-                || d["files"].is_array()
-                || d["pathweftFiles"]["count"].as_u64().unwrap_or(0) <= 1
-            {
-                continue;
-            }
-            let Some(gid) = d["gid"].as_str() else { continue };
-            if only_gids.is_some_and(|set| !set.contains(gid)) {
-                continue;
-            }
+        for idx in rows_needing_get_files(rows, only_gids) {
+            let Some(gid) = rows[idx]["gid"].as_str().map(str::to_string) else { continue };
             let files = self.rpc.call("aria2.getFiles", vec![json!(gid)]).await?;
-            d["files"] = files;
+            rows[idx]["files"] = files;
         }
         Ok(())
     }
@@ -213,8 +224,7 @@ impl Links {
         if self.rpc.save_session().await.is_err() {
             return;
         }
-        let Ok(mut all) = self.everything().await else { return };
-        if self.hydrate_marked_files(&mut all, None).await.is_err() { return; }
+        let Ok(all) = self.everything().await else { return };
         let mark = mark(id, part);
         let rows = {
             let s = self.store();
@@ -467,9 +477,9 @@ mod tests {
     }
 
     #[test]
-    fn marked_skips_belongs_to_helper_and_inside_reads_hydrated_three_file_torrent() {
+    fn marked_skips_belongs_to_helper_and_summary_selected_matches_full_files() {
         let helper = json!({ "gid": "1", "pathweftMark": "m", "belongsTo": "2" });
-        let payload = json!({
+        let full_row = json!({
             "gid": "2",
             "pathweftMark": "m",
             "files": [
@@ -478,13 +488,44 @@ mod tests {
                 { "index": "3", "path": "D:/Out/T/c.bin", "length": "300", "completedLength": "150", "selected": "true" }
             ]
         });
-        let rows = marked(&[helper, payload.clone()], "m", |_| false);
+        let summary_row = json!({
+            "gid": "2",
+            "pathweftMark": "m",
+            "pathweftFiles": {
+                "count": 3,
+                "selectedCount": 2,
+                "first": { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100", "uris": [] },
+                "selected": [
+                    { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100" },
+                    { "index": "3", "path": "D:/Out/T/c.bin", "length": "300", "completedLength": "150" }
+                ]
+            }
+        });
+        let rows = marked(&[helper, full_row.clone()], "m", |_| false);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["gid"], "2");
-        let inside = super::super::full::inside(&payload);
-        assert_eq!(inside.len(), 3);
-        assert_eq!((inside[0].index, inside[0].size, inside[0].done, inside[0].chosen), (1, 100, 100, true));
-        assert_eq!((inside[1].index, inside[1].size, inside[1].done, inside[1].chosen), (2, 200, 0, false));
-        assert_eq!((inside[2].index, inside[2].size, inside[2].done, inside[2].chosen), (3, 300, 150, true));
+        assert_eq!(rows[0].id, "2");
+
+        let from_full = super::super::full::inside(&full_row);
+        let from_summary = super::super::full::inside(&summary_row);
+        assert_eq!(from_summary.len(), 2);
+        assert_eq!((from_summary[0].index, from_summary[0].size, from_summary[0].done, from_summary[0].chosen),
+                   (from_full[0].index, from_full[0].size, from_full[0].done, from_full[0].chosen));
+        assert_eq!((from_summary[1].index, from_summary[1].size, from_summary[1].done, from_summary[1].chosen),
+                   (from_full[2].index, from_full[2].size, from_full[2].done, from_full[2].chosen));
+
+        // 34 asked rows with <= 256 chosen files must trigger zero getFiles calls; >256 triggers 1.
+        let asked: HashSet<String> = (0..35).map(|i| format!("{i:016x}")).collect();
+        let mut batch: Vec<Value> = (0..34).map(|i| json!({
+            "gid": format!("{i:016x}"),
+            "pathweftMark": "m",
+            "pathweftFiles": { "count": 14375, "selectedCount": 1 }
+        })).collect();
+        assert!(rows_needing_get_files(&batch, Some(&asked)).is_empty());
+        batch.push(json!({
+            "gid": format!("{:016x}", 34),
+            "pathweftMark": "m",
+            "pathweftFiles": { "count": 14375, "selectedCount": 300 }
+        }));
+        assert_eq!(rows_needing_get_files(&batch, Some(&asked)), vec![34]);
     }
 }

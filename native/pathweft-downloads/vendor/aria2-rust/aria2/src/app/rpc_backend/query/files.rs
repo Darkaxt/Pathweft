@@ -287,6 +287,11 @@ pub(super) fn build_files_summary_with_bitfield(
     if let Some(context) = group.get_download_context() {
         let entries = context.get_file_entries();
         let count = entries.len();
+        let completion = bt_completion_bitfield(
+            group.get_bt_piece_length(),
+            group.get_total_length_atomic(),
+            bt_bitfield,
+        );
         let mut selected_count = 0usize;
         let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
@@ -301,6 +306,12 @@ pub(super) fn build_files_summary_with_bitfield(
                         index: index + 1,
                         path: resolve_entry_path(group, resolved_ref, index, file.path()),
                         length: file.length(),
+                        completed_length: completed_length_for_file(
+                            completion.as_ref(),
+                            completed,
+                            file.offset(),
+                            file.length(),
+                        ),
                     });
                 } else if !selected_buf.is_empty() {
                     selected_buf.clear();
@@ -308,24 +319,17 @@ pub(super) fn build_files_summary_with_bitfield(
                 }
             }
         }
-        let first = first_selected.map(|(index, file)| {
-            let completion = bt_completion_bitfield(
-                group.get_bt_piece_length(),
-                group.get_total_length_atomic(),
-                bt_bitfield,
-            );
-            PathweftFirstFile {
-                index: index + 1,
-                path: resolve_entry_path(group, resolved_ref, index, file.path()),
-                length: file.length(),
-                completed_length: completed_length_for_file(
-                    completion.as_ref(),
-                    completed,
-                    file.offset(),
-                    file.length(),
-                ),
-                uris: build_uri_entries(file),
-            }
+        let first = first_selected.map(|(index, file)| PathweftFirstFile {
+            index: index + 1,
+            path: resolve_entry_path(group, resolved_ref, index, file.path()),
+            length: file.length(),
+            completed_length: completed_length_for_file(
+                completion.as_ref(),
+                completed,
+                file.offset(),
+                file.length(),
+            ),
+            uris: build_uri_entries(file),
         });
         let selected = (2..=MAX_INLINE_SELECTED)
             .contains(&selected_count)
@@ -370,6 +374,7 @@ pub(super) fn build_files_summary_from_result(
                     index: file.index,
                     path: file.path.clone(),
                     length: file.length,
+                    completed_length: file.completed_length,
                 });
             } else if !selected_buf.is_empty() {
                 selected_buf.clear();

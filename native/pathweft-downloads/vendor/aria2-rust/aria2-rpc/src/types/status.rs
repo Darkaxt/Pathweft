@@ -336,6 +336,12 @@ pub struct PathweftSelectedFile {
         deserialize_with = "wire::deserialize_string_or_number"
     )]
     pub length: u64,
+    #[serde(
+        default,
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub completed_length: u64,
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].

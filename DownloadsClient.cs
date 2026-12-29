@@ -312,10 +312,20 @@ internal sealed partial class DownloadsClient
     internal Func<string, bool> SilentForVerification;
     /// Write methods the service is taken to be stopped before sending.
     internal Func<string, bool> OfflineForVerification;
+    /// Scripted read RPC answers for unit verification without a live engine.
+    internal Func<string, object[], Task<JsonElement?>> RpcReadOverrideForVerification;
+    internal static DownloadItem ParseItemForVerification(JsonElement el) => ParseItem(el, []);
 #endif
 
     async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
     {
+#if DEBUG
+        if (RpcReadOverrideForVerification != null)
+        {
+            var scripted = await RpcReadOverrideForVerification(method, extraParams ?? Array.Empty<object>());
+            return (scripted, scripted == null);
+        }
+#endif
         var info = ReadRpcInfo();
         if (info == null || !IsDownloaddProcess(info.Value.Pid))
         {
