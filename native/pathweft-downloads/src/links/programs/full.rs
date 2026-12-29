@@ -230,7 +230,7 @@ impl Links {
             let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
             let given = (list || magnet) && !routes.through_torbox(&t.found);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], first: plan.start == "next", here: true, released: false });
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], first: plan.start == "next", here: true, released: false, started: false });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -240,7 +240,8 @@ impl Links {
             }
             let mut one = Item::of(&t.found);
             one.part = part;
-            if !list {
+            // CHO-5: the files of a torrent stay with the engine until some are chosen.
+            if !list || given && held[part] && matches!(t.found.kind, Kind::Torrent(_)) {
                 items.push(one);
                 continue;
             }
@@ -264,7 +265,8 @@ impl Links {
             let through = routes.through_torbox(&t.found);
             if !through && matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_) | Kind::Magnet) {
                 let dir = self.place(&plan, &settings, &t.found);
-                self.give_list(&id, part, &t.found, &t.files, &dir, &Plan { choose: held[part], ..plan.clone() }, routes.upload).await;
+                let chosen: &[usize] = if held[part] && matches!(t.found.kind, Kind::Torrent(_)) { &[] } else { &t.files };
+                self.give_list(&id, part, &t.found, chosen, &dir, &Plan { choose: held[part], ..plan.clone() }, routes.upload).await;
                 continue;
             }
             let number = numbers[part];

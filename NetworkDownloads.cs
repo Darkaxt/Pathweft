@@ -550,21 +550,25 @@ internal sealed partial class PerformancePanel
 
     // DL-34, DL-46: a failed one starts again too. A waiting row of ours (job or returning engine error) asks at once.
     Task ResumeSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid)),
-        "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+        "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid), starts: true);
 
-    /// Each selected row by itself: one that is refused is named, and the others still go on.
-    async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action)
+    /// Each selected row by itself: one that is refused is named, and the others still go on. `starts`: of several, one that waits for the choice of
+    /// its files is left alone (CHO-2).
+    async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action, bool starts = false)
     {
         var selected = SelectedDownloadRows();
         if (selected.Length == 0) return;
         var rows = selected.Where(r => fits(r.Item)).ToArray();
         if (rows.Length == 0) { ShowDownloadsMessage(noneFits); return; }
+        int still = starts && selected.Length > 1 ? rows.Count(r => DownloadsClient.WaitsForChoice(r.Item)) : 0;
+        if (still > 0) rows = rows.Where(r => !DownloadsClient.WaitsForChoice(r.Item)).ToArray();
         var errors = new List<string>();
         foreach (var row in rows)
         {
             try { await action(row.Item); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(rows.Length == 1 ? ex.Message : $"{row.Item.Name}: {ex.Message}"); }
         }
+        if (still > 0) errors.Add(DownloadsClient.StillWait(still));
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
@@ -643,8 +647,12 @@ internal sealed partial class PerformancePanel
         var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
         if (targets.Length == 0) return;
         var rows = downloadsRows.Select(r => r.Item).ToArray();
+        int still = SelectedDownloadRows().Length > 1 ? targets.Count(DownloadsClient.WaitsForChoice) : 0;
+        if (still > 0) targets = targets.Where(i => !DownloadsClient.WaitsForChoice(i)).ToArray();
         var errors = await DownloadsClientInstance.StartNowAsync(targets, rows);
-        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error)));
+        var said = errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error).ToList();
+        if (still > 0) said.Add(DownloadsClient.StillWait(still));
+        if (said.Count > 0) ShowDownloadsMessage(string.Join("\n", said));
         await RefreshDownloadsAsync();
     }
 
