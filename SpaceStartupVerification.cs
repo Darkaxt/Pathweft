@@ -61,6 +61,27 @@ public partial class MainWindow
             check(Left.Items.Any()&&Left.SpaceSummary.Status is "Measured" or "Indexed"&&Left.SpaceActivity.Visibility==Visibility.Collapsed,"Read-only analysis of the reported Modern VLC path reaches a populated terminal tree");
             await Left.EndSpaceAsync();
         }
+        // L8: lazy row tooltip populates on open, suppresses tip-less rows, and updates on recycled icon-view tiles.
+        var tipDir = Path.Combine(root, "tip-check");
+        Directory.CreateDirectory(tipDir);
+        for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(tipDir, $"item-{i:D2}.txt"), "x");
+        await S1Verification.Navigate(Left, tipDir);
+        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var upItem = Left.Items.FirstOrDefault(e => e.IsUp);
+        var fileItem = Left.Items.FirstOrDefault(e => !e.IsUp);
+        var fileRow = fileItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(fileItem) as ListViewItem : null;
+        check(fileRow != null && !Left.OpenToolTipForVerification(fileRow) && Equals(fileRow.ToolTip, fileItem.Tip), "Lazy tooltip populates Entry.Tip on ToolTipOpening");
+        var upRow = upItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(upItem) as ListViewItem : null;
+        check(upRow != null && Left.OpenToolTipForVerification(upRow), "Lazy tooltip suppresses rows without a tip");
+        Left.SetView(PaneView.ViewMode.IconsL);
+        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var lastItem = Left.Items.Last();
+        Left.List.ScrollIntoView(lastItem);
+        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var lastTile = Left.List.ItemContainerGenerator.ContainerFromItem(lastItem) as ListViewItem;
+        check(lastTile != null && !Left.OpenToolTipForVerification(lastTile) && Equals(lastTile.ToolTip, lastItem.Tip), "Recycled icon tile shows the new item's tooltip after scrolling");
+        Left.SetView(PaneView.ViewMode.Details);
+        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
     async Task VerifyCapacityColors23(string root,Action<bool,string> check)
     {
@@ -109,32 +130,6 @@ public partial class MainWindow
             DriveConnectionsReaderForVerification = null;
             ClearDriveConnectionCache();
         }
-        // L8: lazy row tooltip populates on open, suppresses tip-less rows, and updates on recycled icon-view tiles.
-        var tipDir = Path.Combine(root, "tip-check");
-        Directory.CreateDirectory(tipDir);
-        for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(tipDir, $"item-{i:D2}.txt"), "x");
-        await S1Verification.Navigate(Left, tipDir); await Settle();
-        var upItem = Left.Items.FirstOrDefault(e => e.IsUp);
-        var fileItem = Left.Items.FirstOrDefault(e => !e.IsUp);
-        if (fileItem != null && Left.List.ItemContainerGenerator.ContainerFromItem(fileItem) is ListViewItem fileRow)
-        {
-            bool handled = Left.OpenToolTipForVerification(fileRow);
-            check(!handled && Equals(fileRow.ToolTip, fileItem.Tip), "Lazy tooltip populates Entry.Tip on ToolTipOpening");
-        }
-        if (upItem != null && Left.List.ItemContainerGenerator.ContainerFromItem(upItem) is ListViewItem upRow)
-        {
-            bool handled = Left.OpenToolTipForVerification(upRow);
-            check(handled, "Lazy tooltip suppresses rows without a tip");
-        }
-        Left.SetView(PaneView.ViewMode.IconsL); await Settle();
-        var lastItem = Left.Items.Last();
-        Left.List.ScrollIntoView(lastItem); await Settle();
-        if (Left.List.ItemContainerGenerator.ContainerFromItem(lastItem) is ListViewItem lastTile)
-        {
-            bool handled = Left.OpenToolTipForVerification(lastTile);
-            check(!handled && Equals(lastTile.ToolTip, lastItem.Tip), "Recycled icon tile shows the new item's tooltip after scrolling");
-        }
-        Left.SetView(PaneView.ViewMode.Details); await Settle();
         check(((SolidColorBrush)DrivePresentation.Fill(79.9)).Color==Color.FromRgb(0,120,212)&&((SolidColorBrush)new Entry{DriveTotal=1000,DriveFree=201}.DriveColor).Color==Color.FromRgb(0,120,212),"Healthy blue and the This PC binding remain independent of the custom accent");
     }
 }
