@@ -163,7 +163,8 @@ async fn a_sign_in_removed_meanwhile_does_not_come_back() {
         account.forget(&mega).await.unwrap();
     });
     assert_eq!(checked, Err(SignInError::Changed));
-    assert_eq!((store.session.lock().unwrap().clone(), account.trouble()), (None, None));
+    let kept_session = store.session.lock().unwrap().clone();
+    assert_eq!((kept_session, account.trouble()), (None, None));
     assert_eq!(mega.asked().last(), Some(&"sml"));
 }
 
