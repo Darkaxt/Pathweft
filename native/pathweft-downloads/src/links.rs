@@ -550,7 +550,7 @@ impl Links {
 
     /// DL-24: what waits for its files to be chosen, by the engine's own word.
     pub async fn paused_metadata_notes(&self) -> BTreeMap<String, String> {
-        let waiting = self.rpc.tell_waiting_all().await.unwrap_or_default();
+        let waiting = self.rpc.tell_waiting_all_keys(&["gid", "pathweftChoose"]).await.unwrap_or_default();
         waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| Some((item["gid"].as_str()?.to_string(), "Choose files".to_string()))).collect()
     }
 
@@ -596,7 +596,8 @@ impl Links {
     /// which of them go on by themselves (DL-46), and under which id one does that was added again meanwhile.
     /// `complete` are its complete rows: one of them may be a page in place of the file, before the next address is asked (#470).
     pub async fn view(&self, failed: Vec<String>, complete: Vec<String>) -> Result<Value, String> {
-        let stopped = if self.may_come_back(&failed) || self.may_be_a_page(&complete) { self.rpc.tell_stopped_all().await? } else { Vec::new() };
+        const VIEW_KEYS: &[&str] = &["gid", "status", "errorCode", "errorMessage", "totalLength", "completedLength", "writtenFile", "infoHash", "pathweftFiles"];
+        let stopped = if self.may_come_back(&failed) || self.may_be_a_page(&complete) { self.rpc.tell_stopped_all_keys(VIEW_KEYS).await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let turn = self.turn();
         let s = self.store();
@@ -745,9 +746,15 @@ impl Links {
     }
 
     async fn everything(&self) -> Result<Vec<Value>, String> {
-        let mut all = self.rpc.tell_active().await?;
-        all.extend(self.rpc.tell_waiting_all().await?);
-        all.extend(self.rpc.tell_stopped_all().await?);
+        const ALL_KEYS: &[&str] = &[
+            "gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed",
+            "uploadSpeed", "dir", "errorCode", "errorMessage", "infoHash", "seeder", "bittorrent",
+            "stopping", "writtenFile", "belongsTo", "pathweftSize", "pathweftMark", "pathweftChoose",
+            "pathweftFiles",
+        ];
+        let mut all = self.rpc.tell_active_keys(ALL_KEYS).await?;
+        all.extend(self.rpc.tell_waiting_all_keys(ALL_KEYS).await?);
+        all.extend(self.rpc.tell_stopped_all_keys(ALL_KEYS).await?);
         Ok(all)
     }
 }

@@ -31,7 +31,7 @@ pub type FailedBaseline = Arc<std::sync::Mutex<Vec<String>>>;
 /// The GIDs of every failed download right now.
 pub async fn snapshot_failed(rpc: &RpcClient) -> Result<Vec<String>, String> {
     Ok(rpc
-        .tell_stopped_all()
+        .tell_stopped_all_keys(&["gid", "status"])
         .await?
         .iter()
         .filter(|item| item.get("status").and_then(Value::as_str) == Some("error"))

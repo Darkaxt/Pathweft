@@ -263,11 +263,11 @@ impl Links {
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
         let mut errors = Vec::new();
-        let stopped = self.rpc.tell_stopped_all().await?;
+        let stopped = self.rpc.tell_stopped_all_keys(&["gid", "status", "pathweftFiles"]).await?;
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
-                let path = d["files"][0]["path"].as_str().unwrap_or("");
+                let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("");
                 let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("A download");
                 errors.push(format!("{name}: {e}"));
             }
@@ -531,7 +531,8 @@ impl Links {
         if self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
             return;
         }
-        let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
+        const FOLLOW_KEYS: &[&str] = &["gid", "status", "errorCode", "errorMessage", "totalLength", "completedLength", "writtenFile", "infoHash", "pathweftFiles"];
+        let Ok(stopped) = self.rpc.tell_stopped_all_keys(FOLLOW_KEYS).await else { return };
         let mut open = false;
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.
         for d in stopped.iter().filter(|d| d["status"] == "complete") {

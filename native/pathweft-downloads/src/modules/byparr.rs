@@ -213,6 +213,16 @@ impl ByparrModule {
     }
 
     fn extract_http_uri(item: &Value) -> Option<String> {
+        let first = crate::rpc_client::first_file(item);
+        if let Some(uris) = first.get("uris").and_then(Value::as_array) {
+            for u in uris {
+                if let Some(uri) = u.get("uri").and_then(Value::as_str)
+                    && (uri.starts_with("http://") || uri.starts_with("https://"))
+                {
+                    return Some(uri.to_string());
+                }
+            }
+        }
         let files = item.get("files")?.as_array()?;
         for file in files {
             if let Some(uris) = file.get("uris").and_then(Value::as_array) {
@@ -558,7 +568,11 @@ impl DownloadModule for ByparrModule {
         if !ctx.settings.byparr.enabled {
             return;
         }
-        let stopped = match ctx.rpc.tell_stopped_all().await {
+        let stopped = match ctx
+            .rpc
+            .tell_stopped_all_keys(&["gid", "status", "errorCode", "errorMessage", "dir", "pathweftFiles"])
+            .await
+        {
             Ok(list) => list,
             Err(_) => return,
         };
@@ -575,6 +589,22 @@ impl DownloadModule for ByparrModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_http_uri_reads_pathweft_files_summary() {
+        let row = json!({
+            "gid": "1",
+            "pathweftFiles": {
+                "count": 1,
+                "selectedCount": 1,
+                "first": { "index": "1", "path": "D:/Out/a.bin", "length": "10", "completedLength": "0", "uris": [{ "uri": "https://example.test/a.bin", "status": "used" }] }
+            }
+        });
+        assert_eq!(
+            ByparrModule::extract_http_uri(&row).as_deref(),
+            Some("https://example.test/a.bin")
+        );
+    }
 
     #[test]
     fn detects_retryable_http_statuses_only() {

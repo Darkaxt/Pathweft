@@ -146,7 +146,10 @@ impl Links {
             return;
         }
         // In this order a row that starts meanwhile is met.
-        let (Ok(waiting), Ok(active)) = (self.rpc.tell_waiting_all().await, self.rpc.tell_active().await) else { return };
+        let (Ok(waiting), Ok(active)) = (
+            self.rpc.tell_waiting_all_keys(&["gid", "status"]).await,
+            self.rpc.tell_active_keys(&["gid", "status"]).await,
+        ) else { return };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let jobs: HashSet<&String> = in_flight.difference(&asking).collect();
         let theirs = self.rows_of(jobs.iter().copied());
@@ -166,8 +169,9 @@ impl Links {
             let flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             s.jobs.iter().map(|j| &j.id).filter(|j| flights.contains_key(*j) && !asking.contains(*j)).cloned().collect()
         };
-        let Ok(mut waiting) = self.rpc.tell_waiting_all().await else { return };
-        let (Ok(mut active), Ok(stat)) = (self.rpc.tell_active().await, self.rpc.get_global_stat().await) else { return };
+        const KEYS: &[&str] = &["gid", "status", "downloadSpeed", "completedLength", "totalLength", "infoHash", "seeder"];
+        let Ok(mut waiting) = self.rpc.tell_waiting_all_keys(KEYS).await else { return };
+        let (Ok(mut active), Ok(stat)) = (self.rpc.tell_active_keys(KEYS).await, self.rpc.get_global_stat().await) else { return };
         let permits = self.permits.list();
         // A start was given or used while the lists were read: they do not belong together, the next look decides.
         if self.permits.changes() != before {

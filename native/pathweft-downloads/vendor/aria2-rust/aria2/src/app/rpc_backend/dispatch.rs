@@ -69,20 +69,17 @@ impl RpcBackend for CoreRpcBackend {
             BackendRequest::Pause { gid } => self.pause(gid, false),
             BackendRequest::ForcePause { gid } => self.pause(gid, true),
             BackendRequest::Unpause { gid } => self.unpause(gid),
-            BackendRequest::TellStatus { gid, .. } => self.tell_status(gid),
-            BackendRequest::TellActive { .. } => self.tell_active(Vec::new()),
-            BackendRequest::TellWaiting { offset, num, .. } => {
-                self.tell_waiting(offset, num, Vec::new())
+            BackendRequest::TellStatus { gid, keys } => self.tell_status(gid, keys),
+            BackendRequest::TellActive { keys } => self.tell_active(keys),
+            BackendRequest::TellWaiting { offset, num, keys } => {
+                self.tell_waiting(offset, num, keys)
             }
-            BackendRequest::TellStopped { offset, num, .. } => {
-                self.tell_stopped(offset, num, Vec::new())
+            BackendRequest::TellStopped { offset, num, keys } => {
+                self.tell_stopped(offset, num, keys)
             }
-            BackendRequest::GetGlobalStat => {
-                let snapshot = self.capture_snapshot();
-                Ok(BackendResult::response(BackendResponse::GlobalStat(
-                    snapshot.global_stat,
-                )))
-            }
+            BackendRequest::GetGlobalStat => Ok(BackendResult::response(
+                BackendResponse::GlobalStat(self.global_stat_fast()),
+            )),
             BackendRequest::GetUris { gid } => self.get_uris(gid),
             BackendRequest::GetFiles { gid } => self.get_files(gid),
             BackendRequest::GetServers { gid } => self.get_servers(gid),
@@ -257,6 +254,18 @@ impl RpcBackend for CoreRpcBackend {
         request: BackendRequest,
         snapshot: Option<Arc<BackendReadSnapshot>>,
     ) -> Result<BackendResult, BackendError> {
+        let wants_summary = match &request {
+            BackendRequest::TellActive { keys }
+            | BackendRequest::TellWaiting { keys, .. }
+            | BackendRequest::TellStopped { keys, .. }
+            | BackendRequest::TellStatus { keys, .. } => {
+                keys.iter().any(|k| k == "pathweftFiles")
+            }
+            _ => false,
+        };
+        if wants_summary {
+            return self.execute(request).await;
+        }
         match (&request, snapshot) {
             (BackendRequest::TellActive { .. }, Some(snapshot)) => Ok(BackendResult::response(
                 BackendResponse::Statuses(snapshot.active.clone()),

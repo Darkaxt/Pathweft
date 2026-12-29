@@ -441,4 +441,90 @@ mod tests {
         assert_eq!(check(&HashMap::new(), true, &[1]), Err("not_added"));
         assert_eq!((check(&english, false, &[1]), check(&english, false, &[2]), check(&english, true, &[7])), (Ok(()), Err("needs_upload"), Err("not_in_list")));
     }
+
+    #[test]
+    fn marked_skips_belongs_to_helper_and_summary_selected_matches_full_files() {
+        let helper = json!({ "gid": "1", "pathweftMark": "m", "belongsTo": "2" });
+        let full_row = json!({
+            "gid": "2",
+            "pathweftMark": "m",
+            "files": [
+                { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100", "selected": "true" },
+                { "index": "2", "path": "D:/Out/T/b.bin", "length": "200", "completedLength": "0", "selected": "false" },
+                { "index": "3", "path": "D:/Out/T/c.bin", "length": "300", "completedLength": "150", "selected": "true" }
+            ]
+        });
+        let summary_row = json!({
+            "gid": "2",
+            "pathweftMark": "m",
+            "pathweftFiles": {
+                "count": 3,
+                "selectedCount": 2,
+                "first": { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100", "uris": [] },
+                "selected": [
+                    { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100" },
+                    { "index": "3", "path": "D:/Out/T/c.bin", "length": "300", "completedLength": "150" }
+                ]
+            }
+        });
+        let rows = marked(&[helper, full_row.clone()], "m", |_| false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "2");
+
+        let from_full = super::super::full::inside(&full_row);
+        let from_summary = super::super::full::inside(&summary_row);
+        assert_eq!(from_summary.len(), 2);
+        assert_eq!((from_summary[0].index, from_summary[0].size, from_summary[0].done, from_summary[0].chosen),
+                   (from_full[0].index, from_full[0].size, from_full[0].done, from_full[0].chosen));
+        assert_eq!((from_summary[1].index, from_summary[1].size, from_summary[1].done, from_summary[1].chosen),
+                   (from_full[2].index, from_full[2].size, from_full[2].done, from_full[2].chosen));
+
+        // Held magnet / submitted torrent waiting for choice (summary has `first` only, no `selected`):
+        // Items created with empty `path` (via `named`) get the exact same path, name, size and done as with full `files`.
+        let held_full = json!({
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m", "totalLength": "600",
+            "bittorrent": { "info": { "name": "Pack" } },
+            "files": [
+                { "index": "1", "path": "D:/Out/Pack/a.bin", "length": "100", "completedLength": "0", "selected": "true" },
+                { "index": "2", "path": "D:/Out/Pack/sub/b.bin", "length": "200", "completedLength": "0", "selected": "true" },
+                { "index": "3", "path": "D:/Out/Pack/c.bin", "length": "300", "completedLength": "0", "selected": "true" }
+            ]
+        });
+        let held_summary = json!({
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m", "totalLength": "600",
+            "bittorrent": { "info": { "name": "Pack" } },
+            "pathweftFiles": {
+                "count": 3, "selectedCount": 3,
+                "first": { "index": "1", "path": "D:/Out/Pack/a.bin", "length": "100", "completedLength": "0", "uris": [] }
+            }
+        });
+        let seen_full = super::super::from_engine(&held_full);
+        let seen_sum = super::super::from_engine(&held_summary);
+        let named_files = super::super::routes::named(&held_full);
+        assert_eq!(named_files.len(), 3);
+        let open_state = serde_json::to_value(super::super::State::Open).unwrap();
+        for (index, name, size) in &named_files {
+            let item: super::super::Item = serde_json::from_value(json!({
+                "url": "magnet:?xt=urn:btih:0000000000000000000000000000000000000003",
+                "name": name,
+                "size": size,
+                "file": index,
+                "state": open_state,
+                "part": 0
+            }))
+            .unwrap();
+            let (of, df) = item.seen_as(&seen_full);
+            let (os, ds) = item.seen_as(&seen_sum);
+            assert_eq!(os.path, of.path);
+            if *index == 2 {
+                assert_eq!(os.path, r"D:\Out\Pack\sub\b.bin");
+            }
+            assert_eq!(os.name, of.name);
+            assert_eq!(os.done, of.done);
+            assert_eq!(ds, df);
+            let eff_size_f = if of.size > 0 { of.size } else { item.size };
+            let eff_size_s = if os.size > 0 { os.size } else { item.size };
+            assert_eq!(eff_size_s, eff_size_f);
+        }
+    }
 }

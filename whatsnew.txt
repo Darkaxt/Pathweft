@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.296 | 2026-12-30 | The Downloads page answers again with large torrents
+- **An empty Downloads page:** when several downloads came from one torrent with thousands of files, the page could stay empty with "The downloads service is slow to answer". The list is now read with a short summary of each download, so it shows at once.
+- **Until the first answer** the page says that the downloads service has not answered yet and is asked again.
+
 ## 1.1.295 | 2026-12-29 | Mega with your account, and folders of any length
 - **Your Mega account, free or paid:** add a site sign-in for mega.nz in Settings, Downloads, and downloads use its transfer allowance. Check, under Mega, shows the kind of account, when it ends and the traffic left. An account with two-factor sign-in asks once for its code. If Mega refuses the sign-in, Pathweft says so and files go on without it.
 - **Folders of any length:** a shared folder is listed whole, not only its first 500 files. The Add box groups files by folder, each with its whole path, and has a search; All then works on what the search shows.

@@ -126,22 +126,39 @@ impl RpcClient {
         self.call("aria2.changeGlobalOption", vec![val]).await
     }
 
+    #[cfg(test)]
     pub async fn tell_stopped(&self, offset: i64, num: i64) -> Result<Vec<Value>, String> {
-        let val = self
-            .call("aria2.tellStopped", vec![json!(offset), json!(num)])
-            .await?;
+        self.tell_stopped_keys(offset, num, &[]).await
+    }
+
+    pub async fn tell_stopped_keys(
+        &self,
+        offset: i64,
+        num: i64,
+        keys: &[&str],
+    ) -> Result<Vec<Value>, String> {
+        let mut params = vec![json!(offset), json!(num)];
+        if !keys.is_empty() {
+            params.push(json!(keys));
+        }
+        let val = self.call("aria2.tellStopped", params).await?;
         val.as_array()
             .cloned()
             .ok_or_else(|| "aria2.tellStopped did not return a list".to_string())
     }
 
     /// Page through `aria2.tellStopped` until all stopped entries are retrieved (#231).
+    #[cfg(test)]
     pub async fn tell_stopped_all(&self) -> Result<Vec<Value>, String> {
+        self.tell_stopped_all_keys(&[]).await
+    }
+
+    pub async fn tell_stopped_all_keys(&self, keys: &[&str]) -> Result<Vec<Value>, String> {
         const PAGE_SIZE: i64 = 100;
         let mut all = Vec::new();
         let mut offset: i64 = 0;
         loop {
-            let page = self.tell_stopped(offset, PAGE_SIZE).await?;
+            let page = self.tell_stopped_keys(offset, PAGE_SIZE, keys).await?;
             let count = page.len() as i64;
             all.extend(page);
             if count < PAGE_SIZE {
@@ -152,16 +169,35 @@ impl RpcClient {
         Ok(all)
     }
 
+    #[cfg(test)]
     pub async fn tell_active(&self) -> Result<Vec<Value>, String> {
-        let val = self.call("aria2.tellActive", vec![]).await?;
+        self.tell_active_keys(&[]).await
+    }
+
+    pub async fn tell_active_keys(&self, keys: &[&str]) -> Result<Vec<Value>, String> {
+        let params = if keys.is_empty() {
+            vec![]
+        } else {
+            vec![json!(keys)]
+        };
+        let val = self.call("aria2.tellActive", params).await?;
         val.as_array().cloned().ok_or_else(|| "aria2.tellActive did not return a list".to_string())
     }
 
     /// Waiting and paused downloads, all pages.
+    #[cfg(test)]
     pub async fn tell_waiting_all(&self) -> Result<Vec<Value>, String> {
+        self.tell_waiting_all_keys(&[]).await
+    }
+
+    pub async fn tell_waiting_all_keys(&self, keys: &[&str]) -> Result<Vec<Value>, String> {
         let mut all = Vec::new();
         loop {
-            let val = self.call("aria2.tellWaiting", vec![json!(all.len()), json!(200)]).await?;
+            let mut params = vec![json!(all.len()), json!(200)];
+            if !keys.is_empty() {
+                params.push(json!(keys));
+            }
+            let val = self.call("aria2.tellWaiting", params).await?;
             let page = val.as_array().cloned().ok_or_else(|| "aria2.tellWaiting did not return a list".to_string())?;
             let count = page.len();
             all.extend(page);
@@ -225,6 +261,18 @@ impl RpcClient {
         self.call("aria2.changePosition", vec![json!(gid), json!(pos), json!(how)])
             .await
     }
+}
+
+/// First selected file object from either `pathweftFiles.first` or `files[0]`.
+pub fn first_file(row: &Value) -> &Value {
+    let pf = &row["pathweftFiles"]["first"];
+    if pf.is_object() { pf } else { &row["files"][0] }
+}
+
+/// Whether `row` represents a single-file download from either `pathweftFiles.count` or `files.len()`.
+pub fn is_single_file(row: &Value) -> bool {
+    row["pathweftFiles"]["count"].as_u64() == Some(1)
+        || row["files"].as_array().is_some_and(|f| f.len() == 1)
 }
 
 /// How a call failed: refused by the engine (nothing happened) or unknown (the reply was lost).

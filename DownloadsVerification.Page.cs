@@ -201,11 +201,159 @@ internal static partial class DownloadsVerification
             }
             check(lockedFailed && client.ReadSettings().Unpack.Enabled,
                 "DL-18: locked settings.json fails save without overwriting");
+
+            await VerifySummaryAndCutListAsync(check);
         }
         finally
         {
             DownloadsSecrets.TargetPrefix = realPrefix;
             settings.Close();
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
+
+    internal static async Task VerifySummaryAndCutListAsync(Action<bool, string> check)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-sum-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            // 1. Row parsed from pathweftFiles summary equals row parsed from full files.
+            using var fullDoc = JsonDocument.Parse("""
+                {
+                  "gid": "0000000000000001", "status": "active", "dir": "D:\\Out",
+                  "totalLength": "300", "completedLength": "150", "downloadSpeed": "10", "uploadSpeed": "0",
+                  "bittorrent": { "info": { "name": "Pack" } },
+                  "files": [
+                    { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100", "selected": "true", "uris": [] },
+                    { "index": "2", "path": "D:\\Out\\Pack\\b.bin", "length": "50", "completedLength": "0", "selected": "false", "uris": [] },
+                    { "index": "3", "path": "D:\\Out\\Pack\\c.bin", "length": "200", "completedLength": "50", "selected": "true", "uris": [] }
+                  ]
+                }
+                """);
+            using var sumDoc = JsonDocument.Parse("""
+                {
+                  "gid": "0000000000000001", "status": "active", "dir": "D:\\Out",
+                  "totalLength": "300", "completedLength": "150", "downloadSpeed": "10", "uploadSpeed": "0",
+                  "bittorrent": { "info": { "name": "Pack" } },
+                  "pathweftFiles": {
+                    "count": 3, "selectedCount": 2,
+                    "first": { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100", "uris": [] },
+                    "selected": [
+                      { "index": "1", "path": "D:\\Out\\Pack\\a.bin", "length": "100", "completedLength": "100" },
+                      { "index": "3", "path": "D:\\Out\\Pack\\c.bin", "length": "200", "completedLength": "50" }
+                    ]
+                  }
+                }
+                """);
+            var fromFull = DownloadsClient.ParseItemForVerification(fullDoc.RootElement);
+            var fromSum = DownloadsClient.ParseItemForVerification(sumDoc.RootElement);
+            check(fromFull.Files.SequenceEqual(fromSum.Files)
+                && fromFull.FileLengths.SequenceEqual(fromSum.FileLengths)
+                && fromFull.FirstFile == fromSum.FirstFile
+                && fromFull.SelectedFileCount == fromSum.SelectedFileCount,
+                "#732: row parsed from pathweftFiles summary matches row parsed from files");
+
+            // 2. Row with pathweftChoose gets "Choose files" note.
+            using var chooseDoc = JsonDocument.Parse("""
+                { "gid": "0000000000000002", "status": "paused", "dir": "D:\\Out", "pathweftChoose": "true",
+                  "pathweftFiles": { "count": 3, "selectedCount": 3, "first": { "index": "1", "path": "D:\\Out\\a.bin", "length": "10", "completedLength": "0", "uris": [] } } }
+                """);
+            var chooseItem = DownloadsClient.ParseItemForVerification(chooseDoc.RootElement);
+            check(chooseItem.ModuleNote == "Choose files", "#737: pathweftChoose sets ModuleNote to Choose files");
+
+            // 3. Earlier service returning neither pathweftFiles nor files is retried without keys,
+            // and RemoveAndDeleteAsync keeps a shared file while deleting a file only the removed download owns.
+            var client = new DownloadsClient(scratch);
+            string sharedPath = Path.Combine(scratch, "shared.bin");
+            string onlyPath = Path.Combine(scratch, "only.bin");
+            File.WriteAllText(sharedPath, "keep-me");
+            File.WriteAllText(onlyPath, "delete-me");
+            // Both are unfinished, so the engine's control file is beside each: only the other download's list keeps the shared pair.
+            File.WriteAllText(sharedPath + ".aria2", "control");
+            File.WriteAllText(onlyPath + ".aria2", "control");
+            bool sawNoKeysRetry = false;
+            bool removedGid3 = false;
+            client.RpcReadOverrideForVerification = (method, args) =>
+            {
+                if (method == "aria2.tellStatus")
+                {
+                    string gid = args.Length > 0 ? args[0]?.ToString() : "";
+                    if (gid == "0000000000000003")
+                    {
+                        string st = JsonSerializer.Serialize(new
+                        {
+                            gid = "0000000000000003",
+                            status = removedGid3 ? "removed" : "paused",
+                            dir = scratch,
+                            files = new[]
+                            {
+                                new { index = "1", path = sharedPath, length = "7", completedLength = "0", selected = "true", uris = Array.Empty<object>() },
+                                new { index = "2", path = onlyPath, length = "9", completedLength = "0", selected = "true", uris = Array.Empty<object>() }
+                            }
+                        });
+                        return Task.FromResult<JsonElement?>(JsonDocument.Parse(st).RootElement.Clone());
+                    }
+                    return Task.FromResult<JsonElement?>(null);
+                }
+                if (method == "aria2.tellActive")
+                {
+                    if (args.Length > 0)
+                        return Task.FromResult<JsonElement?>(JsonDocument.Parse("""[{"gid":"0000000000000004","status":"active","dir":"D:\\Out"}]""").RootElement.Clone());
+                    sawNoKeysRetry = true;
+                    string full = JsonSerializer.Serialize(new[]
+                    {
+                        new { gid = "0000000000000004", status = "active", dir = scratch, files = new[] { new { index = "1", path = sharedPath, length = "7", completedLength = "7", selected = "true", uris = Array.Empty<object>() } } }
+                    });
+                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(full).RootElement.Clone());
+                }
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
+            };
+            client.RpcWriteOverrideForVerification = (method, args) =>
+            {
+                if (method is "aria2.remove" or "aria2.forceRemove") removedGid3 = true;
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("\"OK\"").RootElement.Clone());
+            };
+            client.ResolverOverrideForVerification = (_, _) => Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
+            var fallbackList = await client.ListAllPagedAsync();
+            check(sawNoKeysRetry && fallbackList is { Complete: true, Items.Count: 1 } && fallbackList.Items[0].Files.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
+                "#734: earlier service without pathweftFiles is retried without keys and keeps files");
+
+            sawNoKeysRetry = false;
+            var delRes = await client.RemoveAndDeleteAsync("0000000000000003", deleteFiles: true);
+            check(sawNoKeysRetry && removedGid3 && delRes.Removed && File.Exists(sharedPath) && File.Exists(sharedPath + ".aria2") && !File.Exists(onlyPath) && !File.Exists(onlyPath + ".aria2"),
+                "#734: RemoveAndDeleteAsync with earlier-service list keeps shared file and deletes unshared file: " + delRes.Error);
+
+            // 4. First tellActive unanswered while service process is running shows "has not answered yet" and no Stopped banner; next good answer shows rows.
+            bool firstSilent = true;
+            client.ServiceProcessRunningForVerification = true;
+            client.Enabled = true; // the page reads nothing while Downloads is off
+            client.RpcReadOverrideForVerification = (method, args) =>
+            {
+                if (method == "aria2.tellActive")
+                {
+                    if (firstSilent) return Task.FromResult<JsonElement?>(null);
+                    string ok = JsonSerializer.Serialize(new[]
+                    {
+                        new { gid = "0000000000000005", status = "active", dir = scratch, totalLength = "10", completedLength = "5", downloadSpeed = "1", uploadSpeed = "0",
+                            pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = sharedPath, length = "10", completedLength = "5", uris = Array.Empty<object>() } } }
+                    });
+                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(ok).RootElement.Clone());
+                }
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
+            };
+            var panel = new PerformancePanel { DownloadsClientInstance = client };
+            panel.BuildDownloadsForVerification();
+            await panel.RefreshDownloadsAsync();
+            bool waitingMsg = panel.DownloadsMessageForVerification.Contains("has not answered yet", StringComparison.OrdinalIgnoreCase);
+            bool noStopped = !panel.DownloadsStoppedShownForVerification;
+            firstSilent = false;
+            await panel.RefreshDownloadsAsync();
+            check(waitingMsg && noStopped && panel.DownloadsRowsForVerification.Count == 1,
+                "#736: first unanswered tellActive with running service shows 'has not answered yet' without Stopped banner, then rows appear on next answer");
+        }
+        finally
+        {
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
     }

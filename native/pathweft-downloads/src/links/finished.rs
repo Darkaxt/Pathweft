@@ -161,15 +161,19 @@ impl Links {
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
         let count = |n: &str| stat[n].as_str().unwrap_or("").to_string();
         let counts = ["numActive", "numWaiting", "numStopped", "numStoppedTotal"].map(count).join(":");
+        const FINISHED_KEYS: &[&str] = &[
+            "gid", "status", "totalLength", "completedLength", "dir", "infoHash",
+            "seeder", "bittorrent", "followedBy", "pathweftFiles", "writtenFile",
+        ];
         let mut rows = Vec::new();
         if self.finished.state().counts != counts {
-            let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
+            let Ok(stopped) = self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await else { return };
             rows = stopped;
             self.finished.state().counts = counts;
         }
         // A torrent changes no count when it goes from downloading to seeding.
         if count("numActive") != "0" {
-            rows.extend(self.rpc.tell_active().await.unwrap_or_default());
+            rows.extend(self.rpc.tell_active_keys(FINISHED_KEYS).await.unwrap_or_default());
         }
         let at = now();
         let mut new = false;

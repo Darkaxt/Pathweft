@@ -16,7 +16,10 @@ pub type TaskOptions = Arc<RwLock<HashMap<String, HashMap<String, serde_json::Va
 pub use session::{
     DhtStatus, GlobalStat, SessionInfo, VersionInfo, create_gid, generate_session_id,
 };
-pub use status::{BittorrentInfo, BittorrentMetaInfo, DownloadStatus, FileInfo, StatusInfo};
+pub use status::{
+    BittorrentInfo, BittorrentMetaInfo, DownloadStatus, FileInfo, PathweftFilesSummary,
+    PathweftFirstFile, PathweftSelectedFile, StatusInfo,
+};
 pub use transfer::{
     PeerDetails, PeerFlags, PeerInfo, PeerStats, ServerInfo, ServerInfoIndex, TrackerInfo,
     UriEntry, UriStatus,

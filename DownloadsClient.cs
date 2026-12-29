@@ -20,7 +20,8 @@ internal sealed record DownloadItem(
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
     long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
     string Unpack = null, // DL-29: what happened to the archive
-    long Uploaded = 0, bool Seeding = false, bool WithAccount = false)
+    long Uploaded = 0, bool Seeding = false, bool WithAccount = false,
+    int SelectedFileCount = 0)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -290,6 +291,9 @@ internal sealed partial class DownloadsClient
     {
         var (res, transportFailed) = await TryReadOnceAsync(method, extraParams, cancel);
         if (res != null || !transportFailed) return res;
+#if DEBUG
+        if (RpcReadOverrideForVerification != null) return null; // scripted silence never starts the real service
+#endif
         if (allowRestart && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {
             recoveryAttempts++;
@@ -311,10 +315,37 @@ internal sealed partial class DownloadsClient
     internal Func<string, bool> SilentForVerification;
     /// Write methods the service is taken to be stopped before sending.
     internal Func<string, bool> OfflineForVerification;
+    /// Scripted read RPC answers for unit verification without a live engine.
+    internal Func<string, object[], Task<JsonElement?>> RpcReadOverrideForVerification;
+    /// Scripted write RPC answers for unit verification without a live engine.
+    internal Func<string, object[], Task<JsonElement?>> RpcWriteOverrideForVerification;
+    /// Override for whether the downloads service process is considered running in verification.
+    internal bool? ServiceProcessRunningForVerification;
+    internal static DownloadItem ParseItemForVerification(JsonElement el) => ParseItem(el, []);
 #endif
+
+    /// True when the downloads service process recorded in rpc.json is currently running.
+    internal bool ServiceProcessRunning
+    {
+        get
+        {
+#if DEBUG
+            if (ServiceProcessRunningForVerification is { } over) return over;
+#endif
+            var info = ReadRpcInfo();
+            return info != null && IsDownloaddProcess(info.Value.Pid);
+        }
+    }
 
     async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
     {
+#if DEBUG
+        if (RpcReadOverrideForVerification != null)
+        {
+            var scripted = await RpcReadOverrideForVerification(method, extraParams ?? Array.Empty<object>());
+            return (scripted, scripted == null);
+        }
+#endif
         var info = ReadRpcInfo();
         if (info == null || !IsDownloaddProcess(info.Value.Pid))
         {
@@ -348,6 +379,10 @@ internal sealed partial class DownloadsClient
     // unsaved: what to say when the engine did it but could not write it down.
     internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default, string unsaved = null)
     {
+#if DEBUG
+        if (RpcWriteOverrideForVerification != null)
+            return await RpcWriteOverrideForVerification(method, extraParams ?? Array.Empty<object>());
+#endif
         var info = ReadRpcInfo();
         if ((info == null || !IsDownloaddProcess(info.Value.Pid)) && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {
@@ -485,11 +520,34 @@ internal sealed partial class DownloadsClient
             (int)ParseLong(obj, "numStopped"));
     }
 
+    static readonly string[] ListKeys =
+    [
+        "gid", "status", "totalLength", "completedLength", "uploadLength",
+        "downloadSpeed", "uploadSpeed", "dir", "errorCode", "errorMessage",
+        "bittorrent", "stopping", "seeder", "pathweftFiles", "pathweftChoose",
+        "pathweftMark", "pathweftSize", "writtenFile", "infoHash",
+        "followedBy", "following", "belongsTo"
+    ];
+
+    static bool MissingFileInfo(JsonElement arr)
+    {
+        foreach (var el in arr.EnumerateArray())
+            if (!el.TryGetProperty("pathweftFiles", out _) && !el.TryGetProperty("files", out _))
+                return true;
+        return false;
+    }
+
     // #231: page tellActive/tellWaiting/tellStopped until all rows are read; mark incomplete if a page fails.
     internal async Task<DownloadListResult> ListAllPagedAsync(CancellationToken cancel = default, bool allowRestart = true)
     {
-        var active = await CallReadAsync("aria2.tellActive", null, cancel, allowRestart);
+        var active = await CallReadAsync("aria2.tellActive", [ListKeys], cancel, allowRestart);
         if (active is not { ValueKind: JsonValueKind.Array } first) return null;
+        if (MissingFileInfo(first))
+        {
+            var retry = await CallReadAsync("aria2.tellActive", null, cancel, allowRestart: false);
+            if (retry is not { ValueKind: JsonValueKind.Array } fullFirst) return null;
+            first = fullFirst;
+        }
         var modules = ReadModules();
         var list = new List<DownloadItem>();
         bool complete = true;
@@ -507,12 +565,23 @@ internal sealed partial class DownloadsClient
             const int pageSize = 200;
             for (int offset = 0; ; offset += pageSize)
             {
-                var page = await CallReadAsync(method, [offset, pageSize], cancel, allowRestart: false);
+                var page = await CallReadAsync(method, [offset, pageSize, ListKeys], cancel, allowRestart: false);
                 if (page is not { ValueKind: JsonValueKind.Array } arr)
                 {
                     complete = false;
                     error ??= LastError ?? $"Failed to read {method} at offset {offset}.";
                     break;
+                }
+                if (MissingFileInfo(arr))
+                {
+                    var retry = await CallReadAsync(method, [offset, pageSize], cancel, allowRestart: false);
+                    if (retry is not { ValueKind: JsonValueKind.Array } fullArr)
+                    {
+                        complete = false;
+                        error ??= LastError ?? $"Failed to read {method} at offset {offset}.";
+                        break;
+                    }
+                    arr = fullArr;
                 }
                 int count = arr.GetArrayLength();
                 AddArray(arr);
@@ -640,6 +709,7 @@ internal sealed partial class DownloadsClient
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
         var lengths = new List<long>();
+        int selectedFileCount = 0;
         string name = null, address = null;
         if (isTorrent && bt.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
             name = Str(info, "name");
@@ -650,6 +720,7 @@ internal sealed partial class DownloadsClient
                 string p = Str(f, "path");
                 if (address == null && f.TryGetProperty("uris", out var given) && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() > 0) address = Str(given[0], "uri");
                 bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
+                if (selected) selectedFileCount++;
                 if (!string.IsNullOrEmpty(p))
                 {
                     if (selected) { files.Add(p); lengths.Add(ParseLong(f, "length", -1)); }
@@ -667,10 +738,54 @@ internal sealed partial class DownloadsClient
                 }
             }
         }
+        else if (el.TryGetProperty("pathweftFiles", out var pf) && pf.ValueKind == JsonValueKind.Object)
+        {
+            selectedFileCount = (int)ParseLong(pf, "selectedCount");
+            bool hasSelected = pf.TryGetProperty("selected", out var selArr) && selArr.ValueKind == JsonValueKind.Array;
+            if (hasSelected)
+            {
+                foreach (var sf in selArr.EnumerateArray())
+                {
+                    string sp = Str(sf, "path");
+                    if (!string.IsNullOrEmpty(sp))
+                    {
+                        files.Add(sp);
+                        lengths.Add(ParseLong(sf, "length", -1));
+                        name ??= Path.GetFileName(sp);
+                    }
+                }
+            }
+            if (pf.TryGetProperty("first", out var f) && f.ValueKind == JsonValueKind.Object)
+            {
+                string p = Str(f, "path");
+                if (address == null && f.TryGetProperty("uris", out var given) && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() > 0) address = Str(given[0], "uri");
+                if (!string.IsNullOrEmpty(p))
+                {
+                    if (!hasSelected)
+                    {
+                        files.Add(p);
+                        lengths.Add(ParseLong(f, "length", -1));
+                    }
+                    name ??= Path.GetFileName(p);
+                }
+                else if (name == null && f.TryGetProperty("uris", out var uris) && uris.ValueKind == JsonValueKind.Array && uris.GetArrayLength() > 0)
+                {
+                    string u = Str(uris[0], "uri");
+                    if (!string.IsNullOrEmpty(u))
+                    {
+                        if (Uri.TryCreate(u, UriKind.Absolute, out var parsed))
+                            name = Path.GetFileName(parsed.LocalPath);
+                        if (string.IsNullOrEmpty(name)) name = DownloadSource.Shown(u);
+                    }
+                }
+            }
+        }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
+        if (string.IsNullOrEmpty(note) && Str(el, "pathweftChoose") == "true") note = "Choose files";
         return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
-            From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address));
+            From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
+            SelectedFileCount: selectedFileCount);
     }
 
     static string Str(JsonElement el, string prop) =>
