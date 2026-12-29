@@ -854,14 +854,23 @@ async fn a_removed_and_readded_damaged_download_gets_its_own_retry() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(
-        site.given.load(SeqCst) >= 4,
-        "re-added download did not retry: given={} jobs={} downloads={:?} stopped={:?}",
-        site.given.load(SeqCst),
-        s.links.store().jobs.len(),
-        s.links.store().downloads.iter().map(|(g, h)| (g.clone(), h.settled(), h.note.clone())).collect::<Vec<_>>(),
-        s.rpc.tell_stopped_all().await
-    );
+    if site.given.load(SeqCst) < 4 {
+        let (jobs, downloads) = {
+            let st = s.links.store();
+            (
+                st.jobs.len(),
+                st.downloads.iter().map(|(g, h)| (g.clone(), h.settled(), h.note.clone())).collect::<Vec<_>>(),
+            )
+        };
+        let stopped = s.rpc.tell_stopped_all().await;
+        panic!(
+            "re-added download did not retry: given={} jobs={} downloads={:?} stopped={:?}",
+            site.given.load(SeqCst),
+            jobs,
+            downloads,
+            stopped
+        );
+    }
     s.end().await;
 }
 
