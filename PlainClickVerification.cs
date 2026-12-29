@@ -61,9 +61,19 @@ public partial class MainWindow
         // Type-to-find had the same line: a letter that finds the first of several selected files selects only that one.
         await S1Verification.Navigate(Left, folder);
         SetActive(Left);
+        await Settle();
+        Entry a = Left.Items.Single(e => e.Name == "a.txt"), c = Left.Items.Single(e => e.Name == "c.txt");
+        bool Only(Entry one) => active.Selected.SequenceEqual(new[] { one }) && ReferenceEquals(Left.List.AnchorForVerification, one);
+        Left.List.SelectOnly(c); // as a click on it leaves the anchor
         Left.SetSelection(e => e.Name != "d.txt");
+        bool fromC = active.Selected.Count == 3 && ReferenceEquals(Left.List.AnchorForVerification, c);
         Left.List.Find("a", unchecked(Environment.TickCount + 60000));
-        check(active.Selected.Select(e => e.Name).SequenceEqual(new[] { "a.txt" }), "#746: typing the first letter of the first selected file leaves only that file selected");
+        await Settle(); // the focus and the anchor follow later
+        check(fromC && Only(a), "#746, #761: typing the first letter of the first selected file leaves only that file selected, and the next Shift+click or arrow starts from it, not from the file clicked before (without a held Shift key, which a hidden window cannot have)");
+        Left.List.Find("a", unchecked(Environment.TickCount + 120000));
+        Left.List.SelectOnly(c);
+        await Settle();
+        check(Only(c), "#761: a file selected right after a typed letter stays the selected one and the start of the next Shift+click");
         SetSinglePane(true);
         SetActive(Left);
     }

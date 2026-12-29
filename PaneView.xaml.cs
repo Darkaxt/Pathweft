@@ -435,7 +435,9 @@ public class FileList : ListView
             if (name == null || !name.StartsWith(key, StringComparison.CurrentCultureIgnoreCase)) continue;
             SetSelectedItems(new[] { row }); // not SelectedItem: see SelectOnly
             ScrollIntoView(row);
-            Dispatcher.BeginInvoke(() => { if (ItemContainerGenerator.ContainerFromItem(row) is UIElement r) r.Focus(); }, DispatcherPriority.Loaded);
+            // With Shift held (Shift+A) the focus selects from the anchor up to this row, so the anchor moves here first (#761).
+            // A newer match, a click or another folder has changed the selection: then the focus stays where that put it.
+            Dispatcher.BeginInvoke(() => { if (SelectedItems.Count == 1 && ReferenceEquals(SelectedItems[0], row)) SelectOnly(row); }, DispatcherPriority.Loaded);
             return row;
         }
         return null;
