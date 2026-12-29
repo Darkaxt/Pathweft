@@ -5,7 +5,7 @@ namespace FileExplorer;
 
 /// What a site says of the account that is signed in (MEGA-R1). Code: it asks for the code of a second factor.
 internal sealed record SiteAccount(bool Ok, bool Code, string Message, string Kind = null, bool Paid = false, DateTime? Until = null, bool Expired = false, string Cycle = null,
-    SiteTraffic Traffic = null, (double Percent, long? Reserved)? Shared = null)
+    SiteTraffic Traffic = null, (double Percent, long? Reserved)? Shared = null, string Revision = null)
 {
     static string TrafficLine(SiteTraffic t) => t switch
     {
@@ -50,7 +50,8 @@ internal sealed partial class DownloadsClient
             e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n) ? n : null;
         return new(Is("ok"), Is("code"), Str(r, "message"), Str(r, "kind"), Is("paid"), LongOrNull(r, "until") is long until and > 0 ? DateTimeOffset.FromUnixTimeSeconds(until).LocalDateTime : null, Is("expired"), Str(r, "cycle"),
             Has("traffic", out var t) && LongOrNull(t, "most") is { } most ? new(most, LongOrNull(t, "left"), LongOrNull(t, "used"), LongOrNull(t, "reserved"), LongOrNull(t, "usable")) : null,
-            Has("shared", out var s) && s.TryGetProperty("percent", out var percent) && percent.ValueKind == JsonValueKind.Number ? (percent.GetDouble(), LongOrNull(s, "reserved")) : null);
+            Has("shared", out var s) && s.TryGetProperty("percent", out var percent) && percent.ValueKind == JsonValueKind.Number ? (percent.GetDouble(), LongOrNull(s, "reserved")) : null,
+            Str(r, "revision"));
     }
 
     /// The site ends the session; the service keeps nothing of it, whatever the site answers.

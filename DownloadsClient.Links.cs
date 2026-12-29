@@ -253,13 +253,16 @@ internal sealed partial class DownloadsClient
 
     static DownloadItem Waiting(DownloadItem ended, string why) => ended with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
 
-    /// DL-46: one failed or complete row, as waiting while it goes on by itself.
+    /// DL-46, MEGA-R1: enriches one engine row with service state (waiting-on-retry for ended rows, and withAccount for all states).
     async Task<(DownloadItem Item, string Error)> GoesOnAsync(DownloadItem item, CancellationToken cancel)
     {
-        if (item?.Status is not ("error" or "complete")) return (item, null);
+        if (item == null || IsJob(item.Gid)) return (item, null);
+        bool ended = item.Status is "error" or "complete";
         var known = await ReadJobsAsync([item], cancel);
-        if (known.Error != null) return (null, known.Error);
-        return (known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item, null);
+        if (known.Error != null) return ended ? (null, known.Error) : (item, null);
+        if (ended) item = known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item;
+        if (known.WithAccount.Contains(item.Gid)) item = item with { WithAccount = true };
+        return (item, null);
     }
 
     /// The engine's rows and the waiting ones as one list. They are read one after the other while downloads move between them: each download is in it

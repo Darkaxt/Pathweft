@@ -16,7 +16,7 @@ internal sealed partial class DownloadsSettingsView
     CheckBox megaAllWait, megaLargeNeedPaid;
     ComboBox megaDamaged;
     SiteAccount megaAnswer;
-    long megaAnswerRevision = -1;
+    string megaAnswerRevision;
     int megaCheckSeq;
     bool megaAsking;
 
@@ -83,8 +83,13 @@ internal sealed partial class DownloadsSettingsView
     /// running: the service, which is what asks Mega.
     void ShowMega(bool running)
     {
+        string savedRev = DownloadSignIns.MegaRevision(Client);
         var site = DownloadSignIns.List(Client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega);
-        if (site == null || megaAnswerRevision != DownloadSignIns.MegaRevision) megaAnswer = null;
+        if (site == null || !string.Equals(megaAnswerRevision, savedRev, StringComparison.Ordinal))
+        {
+            megaAnswer = null;
+            megaAnswerRevision = null;
+        }
         string trouble = running ? lastState?.Accounts?.GetValueOrDefault(DownloadSignIns.Mega) : null;
         megaAccount.Text = site == null ? "No account; add a site sign-in for mega.nz above" : site.User;
         megaCheck.Visibility = site == null ? Visibility.Collapsed : Visibility.Visible;
@@ -106,25 +111,42 @@ internal sealed partial class DownloadsSettingsView
     async Task CheckMegaAsync(string code = null)
     {
         int seq = ++megaCheckSeq;
-        long rev = DownloadSignIns.MegaRevision;
+        string rev = DownloadSignIns.MegaRevision(Client);
         megaAsking = true;
         megaAnswer = null;
-        megaAnswerRevision = -1;
+        megaAnswerRevision = null;
         ShowMega(true);
         SiteAccount answer;
         try
         {
-            await DownloadSignIns.Ending;
-            if (seq != megaCheckSeq || rev != DownloadSignIns.MegaRevision)
+            if (code == null)
             {
-                if (seq == megaCheckSeq) { megaAsking = false; await RefreshStateAsync(); RebuildSitesList(); }
-                return;
+                answer = await DownloadSignIns.CheckAfterSaveAsync(DownloadSignIns.Mega, rev, Client, quietOnError: false);
+                if (answer == null)
+                {
+                    if (seq == megaCheckSeq) { megaAsking = false; await RefreshStateAsync(); RebuildSitesList(); }
+                    return;
+                }
             }
-            answer = await Client.CheckSiteAsync(DownloadSignIns.Mega, code);
+            else
+            {
+                await DownloadSignIns.Ending;
+                if (seq != megaCheckSeq || !string.Equals(rev, DownloadSignIns.MegaRevision(Client), StringComparison.Ordinal))
+                {
+                    if (seq == megaCheckSeq) { megaAsking = false; await RefreshStateAsync(); RebuildSitesList(); }
+                    return;
+                }
+                answer = await Client.CheckSiteAsync(DownloadSignIns.Mega, code);
+            }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { answer = new(false, false, ex.Message); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { answer = new(false, false, ex.Message, Revision: rev); }
         if (seq != megaCheckSeq) return;
-        if (rev == DownloadSignIns.MegaRevision) { megaAnswer = answer; megaAnswerRevision = rev; }
+        string answerRev = answer.Revision ?? rev;
+        if (string.Equals(answerRev, DownloadSignIns.MegaRevision(Client), StringComparison.Ordinal))
+        {
+            megaAnswer = answer;
+            megaAnswerRevision = answerRev;
+        }
         megaAsking = false;
         await RefreshStateAsync();
         RebuildSitesList();

@@ -14,13 +14,18 @@ namespace FileExplorer;
 /// What the Add box was closed with: links of a finished list (DL-13, DL-24, DL-26), where to, and how.
 internal sealed record DownloadAddRequest(
     string ListId, ResolvedLink[] Links, string Folder, bool Subfolders, bool TorBox,
-    Dictionary<string, string> Options = null, Dictionary<string, int[]> Files = null, string Start = "now")
+    Dictionary<string, string> Options = null, Dictionary<string, int[]> Files = null, string Start = "now", string AccountTrouble = null)
 {
     internal async Task<DownloadAddResult> AddAsync(DownloadsClient client)
     {
-        try { return await client.AddResolvedAsync(ListId, Links, Folder, Subfolders, TorBox, options: Options, files: Files, start: Start); }
-        catch (DownloadUncertainOutcomeException ex) { return new(Links.Length, [], [("", ex.Message)], true, 0); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new(Links.Length, [], [("", ex.Message)], false, 0); }
+        try
+        {
+            var result = await client.AddResolvedAsync(ListId, Links, Folder, Subfolders, TorBox, options: Options, files: Files, start: Start);
+            return string.IsNullOrEmpty(result.AccountTrouble) && !string.IsNullOrEmpty(AccountTrouble)
+                ? result with { AccountTrouble = AccountTrouble } : result;
+        }
+        catch (DownloadUncertainOutcomeException ex) { return new(Links.Length, [], [("", ex.Message)], true, 0, AccountTrouble); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new(Links.Length, [], [("", ex.Message)], false, 0, AccountTrouble); }
     }
 }
 
@@ -521,20 +526,29 @@ internal sealed class DownloadAddDialog : Window
             var opts = BuildOptions(ResolvedLink.FilesOf(links).Length, out string optErr);
             if (optErr != null) { summary.Text = optErr; found.Visibility = Visibility.Visible; return; }
 
-            // DL-21, DL-26: save sign-in for the link's host if typed.
+            // DL-21, DL-26, MEGA-R1: save sign-in for the link's host if typed, and check Mega once on save.
             string signUser = optSignInUserBox.Text.Trim();
             string signPass = optSignInPassBox.Password;
+            string signTrouble = null;
             if (!string.IsNullOrEmpty(signUser) && !string.IsNullOrEmpty(signPass))
             {
                 var hosts = ResolvedLink.SitesOf(links);
                 if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
-                try { if (hosts.Length == 1) { DownloadSignIns.Save(hosts[0], signUser, signPass, client); await DownloadSignIns.Ending; } }
+                try
+                {
+                    if (hosts.Length == 1)
+                    {
+                        var (checkedAccount, _) = await DownloadSignIns.SaveAndCheckAsync(hosts[0], signUser, signPass, client);
+                        signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
+                    }
+                }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { summary.Text = ex.Message; found.Visibility = Visibility.Visible; return; }
             }
 
             string start = (optStartCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "now";
             Request = new(listId, links, folder, subfolders.Visibility == Visibility.Visible && subfolders.IsChecked == true,
-                torBox.Visibility == Visibility.Visible && torBox.IsChecked == true, opts, selectedFiles, start);
+                torBox.Visibility == Visibility.Visible && torBox.IsChecked == true, opts, selectedFiles, start, signTrouble);
             if (modal) DialogResult = true;
         }
         finally

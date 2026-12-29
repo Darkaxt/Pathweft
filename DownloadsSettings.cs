@@ -102,6 +102,9 @@ internal sealed class DownloadsSiteSignIn
 {
     [JsonPropertyName("host")] public string Host { get; set; } = "";
     [JsonPropertyName("user")] public string User { get; set; } = "";
+    /// Saved identity of this sign-in (MEGA-R1): new GUID on every save. Never shown in UI, logs or program answers.
+    [JsonPropertyName("revision"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string Revision { get; set; }
 }
 
 internal sealed class DownloadsScheduleSettings
@@ -197,11 +200,15 @@ internal static class DownloadSignIns
     internal const string Mega = "mega.nz";
 
     static readonly object endingLock = new();
-    static long megaRevision;
     static Task ending = Task.CompletedTask;
 
-    /// Increments on every Mega sign-in save or removal, so late checks and stale UI answers are dropped (MEGA-R1).
-    internal static long MegaRevision => Interlocked.Read(ref megaRevision);
+    /// Saved revision of the Mega sign-in (null when none is saved; "" when saved by an older version without one).
+    internal static string MegaRevision(DownloadsClient client = null)
+    {
+        var site = (client ?? DownloadsClient.Shared).ReadSettings().Sites
+            .FirstOrDefault(s => string.Equals(s.Host, Mega, StringComparison.OrdinalIgnoreCase));
+        return site == null ? null : site.Revision ?? "";
+    }
 
     /// Done once the service has let go of the session of a sign-in that was saved or removed here. Never fails.
     internal static Task Ending { get { lock (endingLock) return ending; } }
@@ -210,7 +217,6 @@ internal static class DownloadSignIns
     static void EndSession(string host, DownloadsClient client)
     {
         if (host != Mega) return;
-        Interlocked.Increment(ref megaRevision);
         client ??= DownloadsClient.Shared;
         lock (endingLock)
         {
@@ -259,36 +265,162 @@ internal static class DownloadSignIns
             .Select(s => new DownloadsSiteSignIn { Host = s.Host, User = s.User })
             .ToList();
 
-    internal static void Save(string host, string user, string password, DownloadsClient client = null)
+    static string ReadSecretOrNull(string target)
+    {
+        try { return RemoteCredentials.Read(target); }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    static void RestoreSecret(string target, string prevUser, string prevSecret)
+    {
+        try
+        {
+            if (prevSecret != null) DownloadsSecrets.Save(target, prevUser, prevSecret);
+            else DownloadsSecrets.Remove(target);
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    internal static string Save(string host, string user, string password, DownloadsClient client = null) =>
+        SaveWithRollback(host, user, password, client).Revision;
+
+    /// Saves credential, settings entry and a new revision in one hold of the settings mutex, and returns a rollback that
+    /// puts the former sign-in back (with a new revision) only if the saved revision is still the one written here.
+    internal static (string Revision, Action Rollback) SaveWithRollback(string host, string user, string password, DownloadsClient client = null)
     {
         string normalized = NormalizeHost(host);
         if (normalized.Length == 0) throw new ArgumentException("Enter a host name.", nameof(host));
         string trimmedUser = (user ?? "").Trim();
         if (trimmedUser.Length == 0) throw new ArgumentException("Enter a user name.", nameof(user));
-        DownloadsSecrets.Save(DownloadsSecrets.SiteTarget(normalized), trimmedUser, password ?? "");
-        (client ?? DownloadsClient.Shared).UpdateSettings(s =>
+        client ??= DownloadsClient.Shared;
+        string target = DownloadsSecrets.SiteTarget(normalized);
+        string revision = Guid.NewGuid().ToString("N");
+        DownloadsSiteSignIn prevSite = null;
+        string prevSecret = null;
+        client.WithSettingsLock(() =>
         {
-            s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
-            s.Sites.Add(new DownloadsSiteSignIn { Host = normalized, User = trimmedUser });
+            prevSite = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+            prevSecret = ReadSecretOrNull(target);
+            DownloadsSecrets.Save(target, trimmedUser, password ?? "");
+            try
+            {
+                client.UpdateSettings(s =>
+                {
+                    s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+                    s.Sites.Add(new DownloadsSiteSignIn { Host = normalized, User = trimmedUser, Revision = revision });
+                });
+            }
+            catch
+            {
+                RestoreSecret(target, prevSite?.User ?? trimmedUser, prevSecret);
+                throw;
+            }
+            return true;
         });
         EndSession(normalized, client);
+        Action rollback = () =>
+        {
+            bool restored = client.WithSettingsLock(() =>
+            {
+                var current = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+                if (current == null || !string.Equals(current.Revision, revision, StringComparison.Ordinal)) return false;
+                string curSecret = ReadSecretOrNull(target);
+                if (prevSite != null && prevSecret != null)
+                {
+                    string backRev = Guid.NewGuid().ToString("N");
+                    DownloadsSecrets.Save(target, prevSite.User, prevSecret);
+                    try
+                    {
+                        client.UpdateSettings(s =>
+                        {
+                            s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+                            s.Sites.Add(new DownloadsSiteSignIn { Host = prevSite.Host, User = prevSite.User, Revision = backRev });
+                        });
+                    }
+                    catch
+                    {
+                        RestoreSecret(target, current.User, curSecret);
+                        throw;
+                    }
+                }
+                else
+                {
+                    DownloadsSecrets.Remove(target);
+                    try
+                    {
+                        client.UpdateSettings(s => s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
+                    }
+                    catch
+                    {
+                        RestoreSecret(target, current.User, curSecret);
+                        throw;
+                    }
+                }
+                return true;
+            });
+            if (restored) EndSession(normalized, client);
+        };
+        return (revision, rollback);
     }
 
-    /// Puts back what is saved for this host now.
-    internal static Action Former(string host, DownloadsClient client = null)
+    /// MEGA-R1: asks the service once after an explicit save of a mega.nz sign-in (never per file).
+    /// Returns the answer while its revision still matches the saved one, or null when not Mega, service is off/unreachable, or superseded.
+    internal static async Task<SiteAccount> CheckAfterSaveAsync(string host, string savedRevision, DownloadsClient client = null, CancellationToken cancel = default, bool quietOnError = true)
     {
-        string normalized = NormalizeHost(host), secret = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(normalized));
-        var site = List(client).FirstOrDefault(s => string.Equals(s.Host, normalized, StringComparison.OrdinalIgnoreCase));
-        return () => { if (site != null && secret != null) Save(site.Host, site.User, secret, client); else Remove(normalized, client); };
+        if (NormalizeHost(host) != Mega) return null;
+        client ??= DownloadsClient.Shared;
+        await Ending;
+        if (!string.Equals(savedRevision, MegaRevision(client), StringComparison.Ordinal)) return null;
+#if DEBUG
+        bool overridden = client.ResolverOverrideForVerification != null;
+#else
+        bool overridden = false;
+#endif
+        if (!overridden && (!client.Enabled || !await client.IsAliveAsync(cancel))) return null;
+        try
+        {
+            var answer = await client.CheckSiteAsync(Mega, cancel: cancel);
+            string answerRev = answer.Revision ?? savedRevision;
+            return string.Equals(answerRev, MegaRevision(client), StringComparison.Ordinal) ? answer : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException || ex is OperationCanceledException && !cancel.IsCancellationRequested)
+        {
+            return quietOnError ? null : new(false, false, ex.Message, Revision: savedRevision);
+        }
     }
+
+    internal static async Task<(SiteAccount Checked, Action Rollback)> SaveAndCheckAsync(string host, string user, string password, DownloadsClient client = null, CancellationToken cancel = default)
+    {
+        var (rev, rollback) = SaveWithRollback(host, user, password, client);
+        var checkedAccount = await CheckAfterSaveAsync(host, rev, client, cancel);
+        return (checkedAccount, rollback);
+    }
+
+    internal static string TroubleOf(SiteAccount account) =>
+        account is { Ok: false, Message: { Length: > 0 } msg } ? msg : null;
 
     internal static void Remove(string host, DownloadsClient client = null)
     {
         string normalized = NormalizeHost(host);
         if (normalized.Length == 0) return;
-        DownloadsSecrets.Remove(DownloadsSecrets.SiteTarget(normalized));
-        (client ?? DownloadsClient.Shared).UpdateSettings(s =>
-            s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
+        client ??= DownloadsClient.Shared;
+        string target = DownloadsSecrets.SiteTarget(normalized);
+        client.WithSettingsLock(() =>
+        {
+            var prevSite = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+            string prevSecret = ReadSecretOrNull(target);
+            DownloadsSecrets.Remove(target);
+            try
+            {
+                client.UpdateSettings(s => s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
+            }
+            catch
+            {
+                RestoreSecret(target, prevSite?.User, prevSecret);
+                throw;
+            }
+            return true;
+        });
         EndSession(normalized, client);
     }
 }

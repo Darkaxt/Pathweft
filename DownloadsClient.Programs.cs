@@ -38,6 +38,13 @@ internal sealed record ProgramAnswer(JsonObject Submission, string Refused, stri
     internal string[] Shared => Texts("shared");
     /// MEGA-R1: why the saved site account was not used for this add, if any.
     internal string AccountTrouble => (string)More?["account_trouble"];
+
+    internal ProgramAnswer WithAccountTrouble(string trouble)
+    {
+        var more = More?.DeepClone().AsObject() ?? new JsonObject();
+        more["account_trouble"] = trouble;
+        return this with { More = more };
+    }
 }
 
 // docs/DOWNLOADS-PROGRAMS.md: the service's calls for submissions of other programs.

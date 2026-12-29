@@ -89,13 +89,14 @@ internal sealed partial class DownloadsClient
 
     internal DownloadsSettings ReadSettings() => ReadSettingsMerged();
 
-    internal void WriteSettings(DownloadsSettings settings)
+    internal void WriteSettings(DownloadsSettings settings) => WithSettingsLock(() =>
     {
         Directory.CreateDirectory(DownloadsDir);
         string tmp = SettingsPath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOpts), new UTF8Encoding(false));
         File.Move(tmp, SettingsPath, overwrite: true);
-    }
+        return true;
+    });
 
     // DL-03: HKCU Run value "Pathweft Downloads"; tests redirect RunKeyPath to HKCU\Software\Pathweft\Tests\<guid>\Run.
     internal void SetStartupEntry(bool on)
@@ -202,7 +203,7 @@ internal sealed partial class DownloadsClient
         try
         {
             Enabled = on;
-            if (on && !File.Exists(SettingsPath)) WriteSettings(ReadSettings());
+            if (on && !File.Exists(SettingsPath)) UpdateSettings(_ => { });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

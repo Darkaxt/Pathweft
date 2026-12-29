@@ -258,12 +258,16 @@ internal sealed partial class DownloadProgramsCommand
             if (ask.ProxyPassword == null) DownloadsSecrets.Remove(DownloadsSecrets.ProxyTarget);
             else DownloadsSecrets.Save(DownloadsSecrets.ProxyTarget, client.ReadSettings().Proxy.User, ask.ProxyPassword);
         });
-        foreach (var i in ask.SignIns) Keep("secrets.sign_ins " + i.Host, true, () => { if (i.Password == null) DownloadSignIns.Remove(i.Host, client); else DownloadSignIns.Save(i.Host, i.User, i.Password, client); });
+        string megaRev = null;
+        foreach (var i in ask.SignIns) Keep("secrets.sign_ins " + i.Host, true, () =>
+        {
+            if (i.Password == null) DownloadSignIns.Remove(i.Host, client);
+            else { string rev = DownloadSignIns.Save(i.Host, i.User, i.Password, client); if (i.Host == DownloadSignIns.Mega) megaRev = rev; }
+        });
         if (plan.Enable is { } on && !await client.SetEnabledAsync(on)) Fail("enabled", client.LastError ?? (on ? "The downloads service did not start." : "The downloads service did not stop."));
         // MEGA-R1: whether it works is said at once; a code is the owner's to type, in Settings.
-        if (plan.Ids.Contains("secrets.sign_ins " + DownloadSignIns.Mega) && ask.SignIns.Any(i => i.Host == DownloadSignIns.Mega && i.Password != null) && client.Enabled && !ask.Do.Contains("check_sign_ins"))
-            try { await DownloadSignIns.Ending; await client.CheckSiteAsync(DownloadSignIns.Mega); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail("secrets.sign_ins " + DownloadSignIns.Mega, ex.Message); }
+        if (megaRev != null && plan.Ids.Contains("secrets.sign_ins " + DownloadSignIns.Mega) && !ask.Do.Contains("check_sign_ins"))
+            await DownloadSignIns.CheckAfterSaveAsync(DownloadSignIns.Mega, megaRev, client);
         foreach (string action in Actions.Where(ask.Do.Contains))
             try { did[action] = await DoAsync(action); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { did[action] = new JsonObject { ["ok"] = false, ["message"] = Public(ex.Message) }; Fail(action, ex.Message); }

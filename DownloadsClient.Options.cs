@@ -51,12 +51,18 @@ internal sealed partial class DownloadsClient
         return fresh;
     }
 
+    /// Cross-process lock for settings.json and paired Credential Manager entries (mutex first, then SettingsGate).
+    /// Never await or call the service while holding this lock.
+    internal T WithSettingsLock<T>(Func<T> body) =>
+        AllowedPrograms.WithFileLock(@"Local\Pathweft.DownloadsSettings.", SettingsPath, "The settings are in use, try again", () =>
+        {
+            lock (SettingsGate) return body();
+        });
+
     /// Reads the current settings.json strictly, applies mutate, and writes atomically.
     /// IOException/UnauthorizedAccessException fail without overwriting; JsonException preserves the damaged file as settings.damaged.json.
-    internal DownloadsSettings UpdateSettings(Action<DownloadsSettings> mutate)
-    {
-        lock (SettingsGate) return ChangeSettings(mutate);
-    }
+    internal DownloadsSettings UpdateSettings(Action<DownloadsSettings> mutate) =>
+        WithSettingsLock(() => ChangeSettings(mutate));
 
     /// The Downloads page and Settings may change it at the same moment.
     static readonly object SettingsGate = new();
