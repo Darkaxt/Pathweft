@@ -292,7 +292,8 @@ pub(super) fn build_files_summary_with_bitfield(
             bt_bitfield,
         );
         let mut selected_count = 0usize;
-        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
+        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> =
+            None;
         let include_selected = !group.waits_for_choice();
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
         for (index, file) in entries.iter().enumerate() {

@@ -274,6 +274,10 @@ pub struct MultiFileChunkValidator {
     total_length: u64,
     expected: Vec<Vec<u8>>,
     algo: HashType,
+    #[cfg(feature = "bittorrent")]
+    layout: Option<crate::engine::bittorrent::torrent::file_layout::MultiFileLayout>,
+    #[cfg(feature = "bittorrent")]
+    v2_merkle: bool,
     current_piece: usize,
     finished: bool,
     passed: bool,
@@ -309,6 +313,39 @@ impl MultiFileChunkValidator {
             finished: expected.is_empty(),
             expected,
             algo,
+            #[cfg(feature = "bittorrent")]
+            layout: None,
+            #[cfg(feature = "bittorrent")]
+            v2_merkle: false,
+            current_piece: 0,
+            passed: true,
+            failed_indices: Vec::new(),
+            verified_indices: Vec::new(),
+        })
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub fn with_layout(
+        layout: crate::engine::bittorrent::torrent::file_layout::MultiFileLayout,
+        expected_hex: Vec<String>,
+        algo: HashType,
+        v2_merkle: bool,
+    ) -> Result<Self> {
+        let piece_length = u64::from(layout.piece_length()).max(1);
+        let total_length = layout.piece_space_size();
+        let expected = expected_hex
+            .iter()
+            .map(|h| hex::decode(h).map_err(|e| Aria2Error::Io(format!("bad digest hex: {e}"))))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            files: Vec::new(),
+            piece_length,
+            total_length,
+            finished: expected.is_empty(),
+            expected,
+            algo,
+            layout: Some(layout),
+            v2_merkle,
             current_piece: 0,
             passed: true,
             failed_indices: Vec::new(),
@@ -317,6 +354,25 @@ impl MultiFileChunkValidator {
     }
 
     async fn read_piece(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
+        #[cfg(feature = "bittorrent")]
+        if let Some(ref layout) = self.layout {
+            let piece_idx = (offset / self.piece_length) as u32;
+            let read_len = if self.v2_merkle {
+                layout.content_bytes_in_piece(piece_idx) as u32
+            } else {
+                length as u32
+            };
+            if read_len == 0 {
+                return Ok(Vec::new());
+            }
+            return Ok(
+                crate::engine::bittorrent::piece::downloader::read_piece_range_from_files(
+                    layout, piece_idx, 0, read_len,
+                )
+                .await
+                .unwrap_or_default(),
+            );
+        }
         let piece_end = offset + length as u64;
         let mut logical_start = 0u64;
         let mut output = Vec::with_capacity(length);
@@ -379,10 +435,33 @@ impl CheckIntegrityTask for MultiFileChunkValidator {
             return Ok(());
         }
         let offset = self.current_piece as u64 * self.piece_length;
-        let length = (self.total_length - offset).min(self.piece_length) as usize;
+        let length = (self.total_length.saturating_sub(offset)).min(self.piece_length) as usize;
         let data = self.read_piece(offset, length).await?;
-        let actual = hash_bytes_async(self.algo, data).await?;
-        if self.expected.get(self.current_piece) != Some(&actual) {
+        let matched = {
+            #[cfg(feature = "bittorrent")]
+            if self.v2_merkle {
+                if data.is_empty() {
+                    false
+                } else {
+                    aria2_protocol::bittorrent::torrent::merkle::piece_root(
+                        &data,
+                        self.piece_length as usize,
+                    )
+                    .is_some_and(|root| {
+                        self.expected.get(self.current_piece) == Some(&root.to_vec())
+                    })
+                }
+            } else {
+                let actual = hash_bytes_async(self.algo, data).await?;
+                self.expected.get(self.current_piece) == Some(&actual)
+            }
+            #[cfg(not(feature = "bittorrent"))]
+            {
+                let actual = hash_bytes_async(self.algo, data).await?;
+                self.expected.get(self.current_piece) == Some(&actual)
+            }
+        };
+        if !matched {
             self.passed = false;
             self.failed_indices.push(self.current_piece);
         } else {

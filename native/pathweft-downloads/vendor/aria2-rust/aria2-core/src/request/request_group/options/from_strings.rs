@@ -384,7 +384,12 @@ impl DownloadOptions {
             utp_listen_port: positive_u16("utp-listen-port"),
             // Pathweft DL-26: one header per line; a comma belongs to its value ("Accept-Language: en-US,en;q=0.9").
             header: options.get("header").map_or_else(Vec::new, |value| {
-                value.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+                value
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_string)
+                    .collect()
             }),
             user_agent: options.get("user-agent").cloned(),
             referer: options.get("referer").cloned(),
@@ -416,9 +421,17 @@ impl DownloadOptions {
                 .get("pathweft-encrypted")
                 .map(|v| v == "true")
                 .unwrap_or(false),
-            pathweft_mark: options.get("pathweft-mark").filter(|v| !v.is_empty()).cloned(),
-            pathweft_no_torrents: options.get("pathweft-no-torrents").is_some_and(|v| v == "true"),
-            pathweft_output: options.get("pathweft-output").filter(|v| !v.is_empty()).cloned(),
+            pathweft_mark: options
+                .get("pathweft-mark")
+                .filter(|v| !v.is_empty())
+                .cloned(),
+            pathweft_no_torrents: options
+                .get("pathweft-no-torrents")
+                .is_some_and(|v| v == "true"),
+            pathweft_output: options
+                .get("pathweft-output")
+                .filter(|v| !v.is_empty())
+                .cloned(),
             pathweft_size: options.get("pathweft-size").and_then(|v| v.parse().ok()),
             pathweft_part_dir: options
                 .get("pathweft-part-dir")

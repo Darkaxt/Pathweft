@@ -312,7 +312,9 @@ impl MultiFileLayout {
 
         // Binary search on `file_starts`: find the first file with start > global_byte,
         // then walk backward past any zero-length files at the same start offset.
-        let upper = self.file_starts.partition_point(|&start| start <= global_byte);
+        let upper = self
+            .file_starts
+            .partition_point(|&start| start <= global_byte);
         let mut idx = upper;
         while idx > 0 {
             idx -= 1;
@@ -556,6 +558,112 @@ impl MultiFileLayout {
             .any(|(idx, f)| f.selected && !errors.contains_key(&idx))
     }
 
+    pub fn first_selected_file_error(&self) -> Option<String> {
+        let errors = self
+            .file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.files
+            .iter()
+            .enumerate()
+            .find_map(|(idx, f)| f.selected.then(|| errors.get(&idx).cloned()).flatten())
+    }
+
+    pub fn is_file_healthy(&self, file_index: usize) -> bool {
+        self.file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&file_index)
+            .is_none()
+    }
+
+    pub fn piece_has_healthy_selected_file(&self, piece_idx: u32) -> bool {
+        let errors = self
+            .file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.files_overlapping_piece(piece_idx)
+            .into_iter()
+            .any(|idx| self.files[idx].selected && !errors.contains_key(&idx))
+    }
+
+    /// Pieces needed by at least one selected file that currently has no error.
+    pub fn healthy_selected_pieces(&self) -> Vec<u32> {
+        let errors = self
+            .file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut needed = vec![false; self.total_pieces as usize];
+        for (idx, file) in self.files.iter().enumerate() {
+            if !file.selected || errors.contains_key(&idx) || file.length == 0 {
+                continue;
+            }
+            for p in file.start_piece..=file.end_piece {
+                if let Some(slot) = needed.get_mut(p as usize) {
+                    *slot = true;
+                }
+            }
+        }
+        needed
+            .into_iter()
+            .enumerate()
+            .filter_map(|(p, want)| want.then_some(p as u32))
+            .collect()
+    }
+
+    /// Returns whether any file overlapping `piece_idx` still relies on the
+    /// part file (either unselected or currently errored).
+    pub fn piece_needs_part_file(&self, piece_idx: u32) -> bool {
+        let errors = self
+            .file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.files_overlapping_piece(piece_idx)
+            .into_iter()
+            .any(|idx| !self.files[idx].selected || errors.contains_key(&idx))
+    }
+
+    /// Returns whether all non-padding bytes of `piece_idx` are currently
+    /// available either in the part file (for unselected/errored files) or on
+    /// disk at each file's destination path (Point 2 & Point 3).
+    pub async fn piece_bytes_available(&self, piece_idx: u32) -> bool {
+        let pl = u64::from(self.piece_length);
+        let piece_start = u64::from(piece_idx) * pl;
+        let piece_end = (piece_start + pl).min(self.piece_space_size);
+        for file_idx in self.files_overlapping_piece(piece_idx) {
+            let file = &self.files[file_idx];
+            let file_start = self.file_starts[file_idx];
+            let file_end = file_start + file.length;
+            let overlap_start = file_start.max(piece_start);
+            let overlap_end = file_end.min(piece_end);
+            if overlap_start >= overlap_end {
+                continue;
+            }
+            let offset_in_piece = (overlap_start - piece_start) as u32;
+            let len = (overlap_end - overlap_start) as u32;
+            let file_offset = overlap_start - file_start;
+            let need_end = file_offset + u64::from(len);
+
+            let in_part = if (!file.selected || !self.is_file_healthy(file_idx))
+                && let Some(pf) = self.part_file.as_ref()
+            {
+                pf.has_piece_range(piece_idx, offset_in_piece, len).await
+            } else {
+                false
+            };
+            if in_part {
+                continue;
+            }
+            let on_disk = std::fs::metadata(&file.absolute_path)
+                .map(|m| m.len() >= need_end)
+                .unwrap_or(false);
+            if !on_disk {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn files_overlapping_piece(&self, piece_idx: u32) -> Vec<usize> {
         let piece_start = u64::from(piece_idx) * u64::from(self.piece_length);
         let piece_end = (piece_start + u64::from(self.piece_length)).min(self.piece_space_size);
@@ -608,21 +716,36 @@ impl MultiFileLayout {
 
     /// Copy any bytes of currently selected files that reside in the part file
     /// into their destination paths, sync each written file, and free slots
-    /// that no unselected file needs.
+    /// that no unselected or errored file needs.
+    ///
+    /// Never stops at the first file error: records each failing file's error,
+    /// keeps its part-file slots, and returns `(any_copied, failed_file_indices)`.
     pub async fn import_selected_files_from_part_file(
         &self,
         budget: Option<&Arc<OpenFileBudget>>,
-    ) -> Result<bool, String> {
+    ) -> (bool, Vec<usize>) {
         if self.part_file.is_none() {
-            return Ok(false);
+            return (false, Vec::new());
         }
         let mut any_copied = false;
+        let mut failed_files = Vec::new();
         for idx in 0..self.files.len() {
-            if self.files[idx].selected && self.copy_file_from_part_file(idx, budget).await? {
-                any_copied = true;
+            if !self.files[idx].selected {
+                continue;
+            }
+            match self.copy_file_from_part_file(idx, budget).await {
+                Ok(copied) => {
+                    if copied {
+                        any_copied = true;
+                    }
+                }
+                Err(error) => {
+                    self.set_file_error(idx, error);
+                    failed_files.push(idx);
+                }
             }
         }
-        Ok(any_copied)
+        (any_copied, failed_files)
     }
 
     async fn copy_file_from_part_file(
@@ -649,9 +772,6 @@ impl MultiFileLayout {
         let mut dest_file: Option<tokio::fs::File> = None;
 
         for piece_idx in file.start_piece..=file.end_piece {
-            if !pf.has_piece(piece_idx).await {
-                continue;
-            }
             let piece_start = u64::from(piece_idx) * pl;
             let piece_end = (piece_start + pl).min(self.piece_space_size);
             let overlap_start = file_start.max(piece_start);
@@ -663,12 +783,22 @@ impl MultiFileLayout {
             let len = (overlap_end - overlap_start) as u32;
             let file_offset = overlap_start - file_start;
 
-            let Some(bytes) = pf
+            // Point 1: only copy ranges that were actually written to the slot.
+            if !pf.has_piece_range(piece_idx, offset_in_piece, len).await {
+                continue;
+            }
+
+            let bytes = match pf
                 .read_piece_range(piece_idx, offset_in_piece, len, budget)
                 .await
-                .map_err(|e| format!("part file read failed: {e}"))?
-            else {
-                continue;
+            {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => {
+                    return Err(format!(
+                        "part file slot for piece {piece_idx} is unreadable or truncated"
+                    ));
+                }
+                Err(e) => return Err(format!("part file read failed: {e}")),
             };
 
             if dest_file.is_none() {
@@ -707,7 +837,7 @@ impl MultiFileLayout {
                 .map_err(|e| format!("sync destination failed: {e}"))?;
             drop(f);
             for piece_idx in copied_pieces {
-                if !self.piece_has_unselected_file(piece_idx) {
+                if !self.piece_needs_part_file(piece_idx) {
                     pf.free_piece(piece_idx, budget)
                         .await
                         .map_err(|e| format!("part file free failed: {e}"))?;

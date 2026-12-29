@@ -63,13 +63,22 @@ impl BtDownloadCommand {
         }
 
         // Remove the part file when every file in the torrent is chosen and
-        // complete; keep it while seeding with unselected files.
-        if let Some(ref layout) = self.multi_file_layout
+        // complete, and no other download in this process shares it.
+        if let Some(ref mut layout) = self.multi_file_layout
             && layout.all_files_selected()
-            && let Some(part_file) = layout.part_file()
-            && let Err(error) = part_file.remove().await
+            && let Some(part_file) = layout.part_file().cloned()
         {
-            warn!(%error, "Failed to remove part file after all files completed");
+            let part_path = part_file.path().to_path_buf();
+            layout.set_part_file(None);
+            drop(part_file);
+            self.group.recover().set_bt_part_file(None);
+            if let Err(error) =
+                crate::engine::bittorrent::torrent::part_file::PartFile::remove_if_unused(
+                    &part_path, None,
+                )
+            {
+                warn!(%error, "Failed to remove part file after all files completed");
+            }
         }
 
         // All output/checkpoint cleanup is complete. Release the reservation

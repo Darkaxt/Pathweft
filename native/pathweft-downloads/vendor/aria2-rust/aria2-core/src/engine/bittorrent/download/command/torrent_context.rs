@@ -373,8 +373,8 @@ mod tests {
         apply_file_mapping, apply_file_mappings, file_web_seed_urls, normalized_announce_list,
         normalized_web_seed_list,
     };
-    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::download::file_entry::FileEntry;
+    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::request::request_group::BtFileMapping;
 
     #[test]
@@ -447,7 +447,10 @@ mod tests {
             requested(&["b.bin", "pack/b.bin"]).unwrap(),
             to(&[(0, "b.bin"), (1, "pack/b.bin")])
         );
-        assert_eq!(requested(&["pack/c.bin"]).unwrap(), to(&[(2, "pack/c.bin")]));
+        assert_eq!(
+            requested(&["pack/c.bin"]).unwrap(),
+            to(&[(2, "pack/c.bin")])
+        );
         assert!(requested(&["pack/d.bin"]).is_err());
     }
 

@@ -91,15 +91,18 @@ impl BtDownloadCommand {
                     .collect()
             };
             (options.select_file.is_some() || options.pathweft_file_places.is_some())
-                && chosen_now.as_ref().is_some_and(|now| choice(now) != choice(context))
+                && chosen_now
+                    .as_ref()
+                    .is_some_and(|now| choice(now) != choice(context))
         };
         let existing_context = group.recover().get_download_context();
         let parsed_context = if existing_context.as_ref().is_some_and(|context| {
-            !choice_changed(context) && context.get_bt_info_hash_hex().is_some_and(|info_hash| {
-                current_info_hash
-                    .as_deref()
-                    .is_some_and(|current| info_hash.eq_ignore_ascii_case(current))
-            })
+            !choice_changed(context)
+                && context.get_bt_info_hash_hex().is_some_and(|info_hash| {
+                    current_info_hash
+                        .as_deref()
+                        .is_some_and(|current| info_hash.eq_ignore_ascii_case(current))
+                })
         }) {
             // A dependency may have already installed a context carrying
             // Metalink-selected paths and mirrors. Reuse it only when it
@@ -206,13 +209,14 @@ impl BtDownloadCommand {
             {
                 let part_path =
                     std::path::PathBuf::from(part_dir).join(format!("{info_hash_hex}.part"));
-                let pf = std::sync::Arc::new(
-                    crate::engine::bittorrent::torrent::part_file::PartFile::new(
-                        part_path,
-                        layout.piece_length(),
-                        layout.total_pieces(),
-                    ),
+                let pf = crate::engine::bittorrent::torrent::part_file::PartFile::open_shared(
+                    part_path,
+                    layout.piece_length(),
+                    layout.total_pieces(),
                 );
+                self.group
+                    .recover()
+                    .set_bt_part_file(Some(std::sync::Arc::clone(&pf)));
                 layout.set_part_file(Some(pf));
             }
         } else if let Some(path) = paths.into_iter().next()

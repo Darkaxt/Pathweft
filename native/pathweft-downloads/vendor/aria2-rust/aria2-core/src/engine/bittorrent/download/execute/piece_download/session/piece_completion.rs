@@ -149,15 +149,42 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PieceCommitOutcome {
+    Committed,
+    HashRejected,
+    FileErrorIsolated,
+}
+
 impl PieceDownloadSession<'_> {
-    async fn commit_piece_work(&mut self, piece_index: u32, data: Vec<u8>) -> Result<bool> {
+    pub(super) fn refresh_healthy_allowed_pieces(&mut self) -> Result<()> {
+        if let Some(ref layout) = self.command.multi_file_layout {
+            let allowed = layout.healthy_selected_pieces();
+            self.piece_picker.set_allowed_pieces(&allowed);
+            self.swarm
+                .set_wanted_pieces(Arc::from(self.piece_picker.missing_pieces_bitfield()));
+            if !layout.any_selected_file_healthy()
+                && let Some(error) = layout.first_selected_file_error()
+            {
+                return Err(Aria2Error::FileIo(error));
+            }
+        }
+        Ok(())
+    }
+
+    async fn commit_piece_work(
+        &mut self,
+        piece_index: u32,
+        data: Vec<u8>,
+    ) -> Result<PieceCommitOutcome> {
         let mut committer = PieceWorkCommitter {
             session: self,
             piece_index,
             progress_index: piece_index as usize,
         };
         match commit_work_result(&mut committer, data).await {
-            Ok(outcome) => Ok(matches!(outcome, WorkCommitOutcome::Committed)),
+            Ok(WorkCommitOutcome::Committed) => Ok(PieceCommitOutcome::Committed),
+            Ok(WorkCommitOutcome::Rejected) => Ok(PieceCommitOutcome::HashRejected),
             Err(Aria2Error::FileIo(error))
                 if self
                     .command
@@ -168,10 +195,12 @@ impl PieceDownloadSession<'_> {
                 tracing::warn!(
                     piece_index,
                     %error,
-                    "File I/O error isolated to failed file; other chosen files continue"
+                    "File I/O error isolated to failed file; excluding its pieces while other chosen files continue"
                 );
                 self.piece_picker.mark_reserved(piece_index, false);
-                Ok(false)
+                self.in_flight_pieces.remove(&piece_index);
+                self.refresh_healthy_allowed_pieces()?;
+                Ok(PieceCommitOutcome::FileErrorIsolated)
             }
             Err(error) => Err(error),
         }
@@ -194,12 +223,15 @@ impl PieceDownloadSession<'_> {
                 return Ok(false);
             }
         };
-        if !self.commit_piece_work(piece_index, web_seed_data).await? {
-            tracing::warn!(piece_index, "WebSeed piece failed hash verification");
-            self.piece_picker.mark_reserved(piece_index, false);
-            return Ok(false);
+        match self.commit_piece_work(piece_index, web_seed_data).await? {
+            PieceCommitOutcome::Committed => Ok(true),
+            PieceCommitOutcome::HashRejected => {
+                tracing::warn!(piece_index, "WebSeed piece failed hash verification");
+                self.piece_picker.mark_reserved(piece_index, false);
+                Ok(false)
+            }
+            PieceCommitOutcome::FileErrorIsolated => Ok(false),
         }
-        Ok(true)
     }
 
     async fn try_web_seed_fallback(
@@ -251,6 +283,7 @@ impl PieceDownloadSession<'_> {
         peer_actor_ids: Vec<crate::engine::bittorrent::peer::connection::PeerActorId>,
     ) -> Result<PieceLoopAction> {
         let mut piece_ok = false;
+        let mut file_error_isolated = false;
         match download_result {
             Ok(piece_result) => {
                 let piece_data = piece_result.data;
@@ -292,51 +325,59 @@ impl PieceDownloadSession<'_> {
                     "[BT] All blocks received for piece {}, verifying...",
                     next_piece_idx
                 );
-                if self
+                match self
                     .commit_piece_work(next_piece_idx as u32, piece_data)
                     .await?
                 {
-                    tracing::info!("[BT] Piece {} verified OK", next_piece_idx);
-                    piece_ok = true;
-                } else {
-                    self.in_flight_pieces.remove(&(next_piece_idx as u32));
-                    tracing::warn!(
-                        "[BT] SHA1 mismatch on piece {}, retrying...",
-                        next_piece_idx
-                    );
-                    tracing::warn!(
-                        "[BT] Piece {} hash verification FAILED - potential bad peer detected",
-                        next_piece_idx
-                    );
-                    let mut peer_bytes = piece_result.peer_bytes.iter();
-                    let unique_peer = peer_bytes
-                        .next()
-                        .filter(|first| peer_bytes.all(|peer| peer.peer == first.peer));
-                    let bad_peer = unique_peer.map(|peer_download| peer_download.peer);
-                    if let Some(peer) = bad_peer {
-                        let peer_ip = peer.ip().to_string();
-                        self.command.reject_peer_temporarily(&peer_ip);
+                    PieceCommitOutcome::Committed => {
+                        tracing::info!("[BT] Piece {} verified OK", next_piece_idx);
+                        piece_ok = true;
+                    }
+                    PieceCommitOutcome::FileErrorIsolated => {
+                        file_error_isolated = true;
+                    }
+                    PieceCommitOutcome::HashRejected => {
+                        self.in_flight_pieces.remove(&(next_piece_idx as u32));
                         tracing::warn!(
-                            peer = %peer,
-                            piece = next_piece_idx,
-                            "Rejected and removed peer after a piece hash mismatch"
+                            "[BT] SHA1 mismatch on piece {}, retrying...",
+                            next_piece_idx
                         );
-                        for actor in self.swarm.iter_mut().filter(|actor| actor.endpoint == peer) {
-                            actor.dead = true;
+                        tracing::warn!(
+                            "[BT] Piece {} hash verification FAILED - potential bad peer detected",
+                            next_piece_idx
+                        );
+                        let mut peer_bytes = piece_result.peer_bytes.iter();
+                        let unique_peer = peer_bytes
+                            .next()
+                            .filter(|first| peer_bytes.all(|peer| peer.peer == first.peer));
+                        let bad_peer = unique_peer.map(|peer_download| peer_download.peer);
+                        if let Some(peer) = bad_peer {
+                            let peer_ip = peer.ip().to_string();
+                            self.command.reject_peer_temporarily(&peer_ip);
+                            tracing::warn!(
+                                peer = %peer,
+                                piece = next_piece_idx,
+                                "Rejected and removed peer after a piece hash mismatch"
+                            );
+                            for actor in
+                                self.swarm.iter_mut().filter(|actor| actor.endpoint == peer)
+                            {
+                                actor.dead = true;
+                            }
+                            if self.remove_dead_swarm_peers().await {
+                                self.apply_upload_choke_round();
+                            }
+                            self.command.update_tracker_peer_state(self.swarm.len());
+                            super::super::sync_peer_snapshots_with_swarm(
+                                &self.command.group.recover(),
+                                self.swarm,
+                            );
+                        } else {
+                            tracing::debug!(
+                                piece = next_piece_idx,
+                                "Piece used multiple or unknown peers; no peer was rejected"
+                            );
                         }
-                        if self.remove_dead_swarm_peers().await {
-                            self.apply_upload_choke_round();
-                        }
-                        self.command.update_tracker_peer_state(self.swarm.len());
-                        super::super::sync_peer_snapshots_with_swarm(
-                            &self.command.group.recover(),
-                            self.swarm,
-                        );
-                    } else {
-                        tracing::debug!(
-                            piece = next_piece_idx,
-                            "Piece used multiple or unknown peers; no peer was rejected"
-                        );
                     }
                 }
             }
@@ -350,7 +391,7 @@ impl PieceDownloadSession<'_> {
             Err(error) => return Err(error),
         }
 
-        if !piece_ok {
+        if !piece_ok && !file_error_isolated {
             // Try Web Seeds as fallback (BEP 19)
             piece_ok = self
                 .try_web_seed_fallback(next_piece_idx, actual_piece_len)

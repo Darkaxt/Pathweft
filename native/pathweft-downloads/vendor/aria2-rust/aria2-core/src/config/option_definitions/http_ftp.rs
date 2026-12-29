@@ -491,8 +491,9 @@ impl crate::config::OptionRegistry {
             name: "pathweft-file-places".into(),
             opt_type: OptionType::String,
             default_value: OptionValue::None,
-            description: "Per-file absolute destination paths (lines N=path), overriding index-out and dir"
-                .into(),
+            description:
+                "Per-file absolute destination paths (lines N=path), overriding index-out and dir"
+                    .into(),
             category: OptionCategory::HttpFtp,
             ..Default::default()
         });

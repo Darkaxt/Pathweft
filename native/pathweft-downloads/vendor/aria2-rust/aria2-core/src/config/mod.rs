@@ -15,8 +15,7 @@ pub use option::{
     ChoiceValidator, DependencyChecker, OptionCategory, OptionDef, OptionDefinition, OptionError,
     OptionOwner, OptionRegistry, OptionType, OptionValidator, OptionValue, PathValidator,
     PiecePriorityRule, RangeValidator, RegexValidator, UrlValidator, parse_file_places,
-    parse_index_out,
-    parse_integer_segments, parse_piece_priority,
+    parse_index_out, parse_integer_segments, parse_piece_priority,
 };
 pub use parser::{ConfigError, ConfigErrorContext, ConfigParser, ConfigSource};
 pub use runtime::{

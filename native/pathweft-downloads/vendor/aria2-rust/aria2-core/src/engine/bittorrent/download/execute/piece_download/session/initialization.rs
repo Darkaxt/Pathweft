@@ -473,7 +473,7 @@ impl<'a> PieceDownloadSession<'a> {
             })
             .unwrap_or_default();
 
-        Ok(Self {
+        let mut session = Self {
             command,
             swarm,
             meta,
@@ -520,7 +520,16 @@ impl<'a> PieceDownloadSession<'a> {
                 }
                 initially_complete
             },
-        })
+        };
+        if session
+            .command
+            .multi_file_layout
+            .as_ref()
+            .is_some_and(|layout| layout.first_selected_file_error().is_some())
+        {
+            session.refresh_healthy_allowed_pieces()?;
+        }
+        Ok(session)
     }
 }
 

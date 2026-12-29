@@ -20,7 +20,20 @@ use std::sync::Arc;
 struct CoalescedWrite {
     file_idx: usize,
     file_offset: u64,
+    piece_offset: u32,
     data: bytes::Bytes,
+}
+
+fn map_part_file_io_error(path: &std::path::Path, error: std::io::Error) -> Aria2Error {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => Aria2Error::Fatal(FatalError::PermissionDenied {
+            path: path.display().to_string(),
+        }),
+        _ => Aria2Error::Fatal(FatalError::Config(format!(
+            "part file write failed ({}): {error}",
+            path.display()
+        ))),
+    }
 }
 
 /// Maximum gap (in bytes) between two writes to the same file that will still
@@ -103,15 +116,13 @@ pub async fn write_piece_to_multi_files(
 
             let chunk = &piece_data[data_offset..data_offset + write_len];
 
-            if !layout.is_file_selected(file_idx)
+            if (!layout.is_file_selected(file_idx) || !layout.is_file_healthy(file_idx))
                 && let Some(part_file) = layout.part_file()
             {
                 part_file
                     .write_piece_range(piece_idx, piece_offset, chunk, None)
                     .await
-                    .map_err(|error| {
-                        Aria2Error::FileIo(format!("part file write failed: {error}"))
-                    })?;
+                    .map_err(|error| map_part_file_io_error(part_file.path(), error))?;
                 data_offset += write_len;
                 continue;
             }
@@ -329,7 +340,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
     // ------------------------------------------------------------------
     // bytes::Bytes::slice() is zero-copy (just bumps the refcount),
     // avoiding a full data clone for each file boundary.
-    let mut raw_writes: Vec<(usize, u64, bytes::Bytes)> = Vec::new();
+    let mut raw_writes: Vec<(usize, u64, u32, bytes::Bytes)> = Vec::new();
     let mut part_writes: Vec<(u32, bytes::Bytes)> = Vec::new();
     let mut data_offset = 0usize;
 
@@ -346,10 +357,12 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
 
             if write_len > 0 {
                 let slice = piece_data.slice(data_offset..data_offset + write_len);
-                if !layout.is_file_selected(file_idx) && layout.part_file().is_some() {
+                if (!layout.is_file_selected(file_idx) || !layout.is_file_healthy(file_idx))
+                    && layout.part_file().is_some()
+                {
                     part_writes.push((piece_offset, slice));
                 } else {
-                    raw_writes.push((file_idx, file_offset, slice));
+                    raw_writes.push((file_idx, file_offset, piece_offset, slice));
                 }
                 data_offset += write_len;
             } else {
@@ -372,7 +385,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             part_file
                 .write_piece_range(piece_idx, piece_offset, &slice, budget)
                 .await
-                .map_err(|error| Aria2Error::FileIo(format!("part file write failed: {error}")))?;
+                .map_err(|error| map_part_file_io_error(part_file.path(), error))?;
         }
     }
 
@@ -389,7 +402,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
     // BytesMut for efficient concatenation, then freeze back to Bytes.
     let mut coalesced: Vec<CoalescedWrite> = Vec::new();
 
-    for (file_idx, file_offset, data) in raw_writes {
+    for (file_idx, file_offset, piece_offset, data) in raw_writes {
         if let Some(last) = coalesced.last_mut() {
             let last_end = last.file_offset + last.data.len() as u64;
             if last.file_idx == file_idx && file_offset <= last_end + COALESCE_GAP {
@@ -408,6 +421,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
         coalesced.push(CoalescedWrite {
             file_idx,
             file_offset,
+            piece_offset,
             data,
         });
     }
@@ -445,6 +459,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
         let batch = batch_start..batch_end;
         let mut file_writers: HashMap<usize, PositionedDiskWriter> = HashMap::new();
         let mut first_file_error: Option<String> = None;
+        let mut failed_writes: Vec<(usize, u32, bytes::Bytes)> = Vec::new();
 
         for cw in &coalesced[batch.clone()] {
             let file_path = layout
@@ -464,6 +479,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                     {
                         let msg = format!("mkdir failed: {error}");
                         layout.set_file_error(cw.file_idx, msg.clone());
+                        failed_writes.push((cw.file_idx, cw.piece_offset, cw.data.clone()));
                         if first_file_error.is_none() {
                             first_file_error = Some(msg);
                         }
@@ -473,6 +489,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                     if let Err(error) = writer.open().await {
                         let msg = format!("open failed: {error}");
                         layout.set_file_error(cw.file_idx, msg.clone());
+                        failed_writes.push((cw.file_idx, cw.piece_offset, cw.data.clone()));
                         if first_file_error.is_none() {
                             first_file_error = Some(msg);
                         }
@@ -484,6 +501,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             if let Err(error) = writer.write_bytes_at(cw.file_offset, cw.data.clone()).await {
                 let msg = format!("write failed: {error}");
                 layout.set_file_error(cw.file_idx, msg.clone());
+                failed_writes.push((cw.file_idx, cw.piece_offset, cw.data.clone()));
                 if first_file_error.is_none() {
                     first_file_error = Some(msg);
                 }
@@ -494,6 +512,11 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             if let Err(error) = writer.flush().await {
                 let msg = format!("flush failed: {error}");
                 layout.set_file_error(file_idx, msg.clone());
+                for cw in &coalesced[batch.clone()] {
+                    if cw.file_idx == file_idx {
+                        failed_writes.push((cw.file_idx, cw.piece_offset, cw.data.clone()));
+                    }
+                }
                 if first_file_error.is_none() {
                     first_file_error = Some(msg);
                 }
@@ -501,7 +524,24 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
         }
         drop(reservation);
         if let Some(error) = first_file_error {
-            return Err(Aria2Error::FileIo(error));
+            // Point 5: if a healthy selected file shares this piece and a part
+            // file is active, route the failed file's bytes into the part file
+            // so the piece completes and the healthy neighbour can finish.
+            if let Some(part_file) = layout.part_file()
+                && layout.piece_has_healthy_selected_file(piece_idx)
+            {
+                let mut failed_indices = std::collections::HashSet::new();
+                for (file_idx, piece_offset, data) in failed_writes {
+                    failed_indices.insert(file_idx);
+                    part_file
+                        .write_piece_range(piece_idx, piece_offset, &data, budget)
+                        .await
+                        .map_err(|e| map_part_file_io_error(part_file.path(), e))?;
+                }
+                touched_file_indices.retain(|idx| !failed_indices.contains(idx));
+            } else {
+                return Err(Aria2Error::FileIo(error));
+            }
         }
         processed_unique_files += file_indices[batch.clone()]
             .windows(2)

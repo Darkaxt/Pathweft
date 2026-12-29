@@ -133,6 +133,11 @@ impl PieceDownloadSession<'_> {
             )?;
 
             if BtPieceSelector::is_complete(&self.piece_picker) {
+                if let Some(ref layout) = self.command.multi_file_layout
+                    && let Some(error) = layout.first_selected_file_error()
+                {
+                    return Err(Aria2Error::FileIo(error));
+                }
                 if self.endgame_state.is_endgame_active() {
                     self.endgame_state.exit_endgame();
                 }
