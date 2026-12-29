@@ -288,10 +288,12 @@ mod tests {
         let err = account.address_used(&LimitAndSwitchHttp { kept: Arc::clone(&kept), answer: b"[-17]", time_left: Some(3600) }, "me@example.com", &link).await.unwrap_err();
         assert_eq!(err, (mega::MegaError::Limit { seconds: 3600 }, None));
         // A stale SUCCESS (not a limit) during sign-in change becomes Again { seconds: 5 }.
+        kept.0.lock().unwrap().0 = None;
         let err = account.address_used(&LimitAndSwitchHttp { kept: Arc::clone(&kept), answer: br#"[{"g":"https://g.example/f","s":10}]"#, time_left: None }, "me@example.com", &link).await.unwrap_err();
         assert_eq!(err, (mega::MegaError::Again { seconds: 5 }, None));
 
         // #707(b): anonymous fallback hitting a limit reports user=None so the account is not held.
+        kept.0.lock().unwrap().0 = None;
         struct AnonLimitHttp;
         #[async_trait]
         impl Http for AnonLimitHttp {
