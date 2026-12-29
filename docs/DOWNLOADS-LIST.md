@@ -10,7 +10,7 @@ One torrent with 14,375 files was in the list 34 times. Each entry was saved wit
 | SESS-4 | Descriptions that no saved download needs any more are removed, after a save that succeeded. |
 | SESS-5 | Measured with 36 downloads of one torrent with a description of 12 MB: the session stays under 1 MB and a second save writes no description. |
 | SESS-6 | Every way a list is saved or read follows it: the timed save, the save the app asks for, pause, remove, shutdown, stopped results, restart, link lists with torrents, uploaded torrents. |
-| SESS-7 | Reading the list sends a short summary of each download's files. The whole list of files is sent for one download, when its details, its file choice or a program's file list are asked for. With 36 downloads of a torrent with 14,000 files a reading is under 200 KB and 200 ms. Rows, details and what programs and agents get stay the same. |
+| SESS-7 | Reading the list sends of each download only the chosen files, all of them and in a short form, and how many files there are; while the files are still to be chosen it sends only the first. The whole list of files is sent for one download, when its details, its file choice or a program's file list are asked for. With 36 downloads of one chosen file each out of a torrent with 14,000 files a reading is under 200 KB and 200 ms. Rows, details and what programs and agents get stay the same. |
 | SESS-8 | Before the first answer the page says that the service has not answered yet and is asked again, not that it shows a list as last read. |
 
 ## Where it applies
