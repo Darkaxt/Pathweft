@@ -265,10 +265,12 @@ internal sealed partial class PerformancePanel
     }
 
 #if DEBUG
-    internal double NetworkColumnScrollForVerification(int index, double? offset = null)
+    internal double NetworkColumnScrollForVerification(int index, double? offset = null, double? maxHeight = null)
     {
         EnsureNetworkColumns();
-        var sv = FindScrollViewer(networkColumnViews[index].List);
+        var list = networkColumnViews[index].List;
+        if (maxHeight is { } h) { list.MaxHeight = h; list.UpdateLayout(); }
+        var sv = FindScrollViewer(list);
         if (sv == null) return 0;
         if (offset is { } target) { sv.ScrollToVerticalOffset(target); sv.UpdateLayout(); }
         return sv.VerticalOffset;
