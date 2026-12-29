@@ -54,15 +54,24 @@ impl RequestGroup {
         &self,
         data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
     ) {
-        *self.bt_metadata_data.recover_mut() = Some(data.into());
+        let metadata: crate::session::bt_metadata_store::BtMetadata = data.into();
+        let parsed_keys =
+            crate::request::request_group_man::info_hash_index::parse_info_hashes_from_metadata_bytes(
+                &metadata,
+            );
+        if !parsed_keys.is_empty() {
+            self.merge_bt_info_hash_keys(&parsed_keys);
+            let mut hex_slot = self.bt_info_hash_hex.recover_mut();
+            if hex_slot.is_none() {
+                *hex_slot = Some(parsed_keys[0].to_hex());
+            }
+        }
+        *self.bt_metadata_data.recover_mut() = Some(metadata);
         *self.saved_bt_metadata.recover_mut() = None;
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn set_saved_bt_metadata(
-        &self,
-        saved: crate::session::bt_metadata_store::SavedBtMetadata,
-    ) {
+    pub fn set_saved_bt_metadata(&self, saved: crate::session::bt_metadata_store::SavedBtMetadata) {
         *self.saved_bt_metadata.recover_mut() = Some(saved);
     }
 

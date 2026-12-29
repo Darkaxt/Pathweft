@@ -19,6 +19,37 @@ pub enum InfoHashKey {
     V2([u8; 32]),
 }
 
+impl InfoHashKey {
+    /// Lowercase hex representation (40 chars for v1, 64 chars for v2).
+    pub fn to_hex(&self) -> String {
+        let bytes: &[u8] = match self {
+            Self::V1(b) => b,
+            Self::V2(b) => b,
+        };
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+pub(crate) static BT_METADATA_PARSE_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Parse v1/v2 info-hash keys from raw bencoded `.torrent` bytes (counted in test builds).
+#[cfg(feature = "bittorrent")]
+pub(crate) fn parse_info_hashes_from_metadata_bytes(bytes: &[u8]) -> Vec<InfoHashKey> {
+    #[cfg(test)]
+    BT_METADATA_PARSE_COUNT.fetch_add(1, Ordering::Relaxed);
+    match aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(bytes) {
+        Ok(meta) => info_hashes_from_meta(&meta),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Metadata carried by an incoming torrent or magnet that may join an existing download.
 #[derive(Debug, Clone, Default)]
 pub struct IncomingTorrentJoin {
@@ -115,37 +146,9 @@ pub fn info_hash_from_hex(hex: &str) -> Option<InfoHashKey> {
     }
 }
 
-/// Extract all known info-hash keys from a `RequestGroup`.
+/// Return cached info-hash keys for a `RequestGroup` without re-parsing descriptions.
 pub fn info_hashes_from_group(group: &RequestGroup) -> Vec<InfoHashKey> {
-    #[cfg(feature = "bittorrent")]
-    {
-        if let Some(data) = group.get_bt_metadata_data()
-            && let Ok(meta) = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
-        {
-            return info_hashes_from_meta(&meta);
-        }
-    }
-    let mut keys = Vec::new();
-    if let Some(hex) = group.get_bt_info_hash_hex()
-        && let Some(key) = info_hash_from_hex(&hex)
-    {
-        keys.push(key);
-    }
-    #[cfg(feature = "bittorrent")]
-    {
-        for uri in group.uris() {
-            if uri.to_ascii_lowercase().starts_with("magnet:?")
-                && let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri)
-            {
-                for key in info_hashes_from_magnet(&magnet) {
-                    if !keys.contains(&key) {
-                        keys.push(key);
-                    }
-                }
-            }
-        }
-    }
-    keys
+    group.bt_info_hash_keys()
 }
 
 impl RequestGroupMan {
@@ -239,6 +242,7 @@ impl RequestGroupMan {
             .first()
             .is_some_and(|uri| options.uses_memory_download_for_uri(uri));
         let mut group = RequestGroup::new(gid, uris, options);
+        group.merge_bt_info_hash_keys(&incoming.info_hashes);
         if memory_download {
             group.mark_in_memory_download();
         }
@@ -483,6 +487,7 @@ impl RequestGroupMan {
         self.register_info_hashes_unlocked(existing_gid, &incoming.info_hashes);
 
         let mut group = group_lock.recover_mut();
+        group.merge_bt_info_hash_keys(&incoming.info_hashes);
 
         // Check if existing torrent is private.
         let existing_private = is_group_private(&group);

@@ -415,6 +415,86 @@ mod bittorrent_one_torrent_tests {
     }
 
     #[test]
+    fn removing_rows_does_not_parse_torrent_descriptions() {
+        use crate::request::request_group_man::info_hash_index::BT_METADATA_PARSE_COUNT;
+        use std::sync::atomic::Ordering;
+
+        let man = RequestGroupMan::new();
+        let mut gids = Vec::new();
+        for i in 0..10usize {
+            let data = make_multi_file_torrent(
+                &format!("t{i}"),
+                &[("a.bin", 16384)],
+                false,
+                "http://t1.example/a",
+            );
+            let gid = man.next_available_gid();
+            let g = RequestGroup::new(gid, vec![format!("bt://{i}")], DownloadOptions::default());
+            g.set_bt_metadata_data(data);
+            man.add_restored_group(Arc::new(std::sync::RwLock::new(g)))
+                .unwrap();
+            gids.push(gid);
+        }
+
+        // Removing every row (each scanning remaining groups in unregister_info_hashes_unlocked)
+        // must read cached keys only and perform zero description parses.
+        let before = BT_METADATA_PARSE_COUNT.load(Ordering::Relaxed);
+        for gid in gids {
+            man.remove_group(gid).unwrap();
+        }
+        let after = BT_METADATA_PARSE_COUNT.load(Ordering::Relaxed);
+        assert_eq!(
+            after - before,
+            0,
+            "removing rows must not re-parse any torrent description"
+        );
+    }
+
+    #[test]
+    fn fill_from_reserver_defers_duplicate_v2_and_hybrid_torrents_using_shared_keys() {
+        let man = RequestGroupMan::new();
+        man.set_max_concurrent(4);
+
+        let v1 = [0x55u8; 20];
+        let v2 = [0x66u8; 32];
+
+        // Restored hybrid torrent (v1 + v2) and a second restored download sharing only its v2 hash.
+        let gid1 = man.next_available_gid();
+        let g1 = RequestGroup::new(
+            gid1,
+            vec!["bt://hybrid-1".into()],
+            DownloadOptions::default(),
+        );
+        g1.merge_bt_info_hash_keys(&[InfoHashKey::V1(v1), InfoHashKey::V2(v2)]);
+        assert_eq!(g1.known_info_hash_hex(), Some(InfoHashKey::V1(v1).to_hex()));
+        man.add_restored_group(Arc::new(std::sync::RwLock::new(g1)))
+            .unwrap();
+
+        let gid2 = man.next_available_gid();
+        let g2 = RequestGroup::new(
+            gid2,
+            vec!["bt://v2-only-2".into()],
+            DownloadOptions::default(),
+        );
+        g2.merge_bt_info_hash_keys(&[InfoHashKey::V2(v2)]);
+        assert_eq!(g2.known_info_hash_hex(), Some(InfoHashKey::V2(v2).to_hex()));
+        man.add_restored_group(Arc::new(std::sync::RwLock::new(g2)))
+            .unwrap();
+
+        // First promotion starts gid1 and defers gid2 because both share v2!
+        let promoted = man.fill_from_reserver();
+        assert_eq!(promoted.len(), 1);
+        assert_eq!(promoted[0].recover().gid(), gid1);
+        assert_eq!(man.reserved_count(), 1);
+
+        // Once gid1 leaves active, gid2 is promoted cleanly.
+        man.remove_group_by_id(gid1);
+        let promoted2 = man.fill_from_reserver();
+        assert_eq!(promoted2.len(), 1);
+        assert_eq!(promoted2[0].recover().gid(), gid2);
+    }
+
+    #[test]
     fn private_torrent_does_not_mix_trackers() {
         let man = RequestGroupMan::new();
         let data =

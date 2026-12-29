@@ -152,6 +152,10 @@ pub struct RequestGroup {
     pub bt_piece_length: AtomicU32,
     /// Info hash hex string for torrent identification (None for non-BT).
     pub bt_info_hash_hex: std::sync::RwLock<Option<String>>,
+    /// Cached canonical info-hash keys (v1 and/or v2) so lookups and removals
+    /// never re-parse multi-megabyte torrent descriptions (TORR-01).
+    pub(crate) bt_info_hash_keys:
+        std::sync::RwLock<Vec<crate::request::request_group_man::InfoHashKey>>,
     /// Owned BT metadata retained when the live download context is released.
 
     /// Handle to the download's `RateLimiter` for dynamic rate adjustment.
@@ -298,6 +302,25 @@ impl RequestGroup {
         let bt_max_peers_limit = Arc::new(AtomicUsize::new(options.bt_max_peers));
         let bt_peer_exchange_enabled = Arc::new(AtomicBool::new(options.enable_peer_exchange));
 
+        let mut initial_hash_keys = Vec::new();
+        #[cfg(feature = "bittorrent")]
+        for uri in &uris {
+            let trimmed = uri.trim();
+            if trimmed.to_ascii_lowercase().starts_with("magnet:?")
+                && let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(trimmed)
+            {
+                for key in
+                    crate::request::request_group_man::info_hash_index::info_hashes_from_magnet(
+                        &magnet,
+                    )
+                {
+                    if !initial_hash_keys.contains(&key) {
+                        initial_hash_keys.push(key);
+                    }
+                }
+            }
+        }
+
         RequestGroup {
             gid,
             event_scope_id: 0,
@@ -332,6 +355,7 @@ impl RequestGroup {
             bt_num_pieces: AtomicU32::new(0),
             bt_piece_length: AtomicU32::new(0),
             bt_info_hash_hex: std::sync::RwLock::new(None),
+            bt_info_hash_keys: std::sync::RwLock::new(initial_hash_keys),
             rate_limiter: std::sync::RwLock::new(None),
             global_net_stat: std::sync::RwLock::new(None),
             num_commands: AtomicU32::new(0),
