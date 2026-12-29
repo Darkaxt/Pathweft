@@ -209,7 +209,7 @@ internal sealed partial class PerformancePanel
     internal string NetworkCsvForVerification=>NetworkCsv();
     internal bool NetworkAppsCloseShownForVerification=>networkAppsClose.Visibility==Visibility.Visible;
     internal void NetworkClickForVerification(bool close)=>(close?networkAppsClose:networkFilter).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-    internal double NetworkColumnsWidthForVerification=>((ScrollViewer)networkColumns.Tag).ActualWidth;
+    internal double NetworkColumnsWidthForVerification=>networkColumns.ActualWidth;
     internal bool NetworkExportShownForVerification=>networkExport.Visibility==Visibility.Visible;
 #endif
 
@@ -350,7 +350,7 @@ internal sealed partial class PerformancePanel
         if(selected!=Network)return;
         // NET-57: the tab opens at once with what the widgets already loaded; a load still running
         // finishes into it instead of being cancelled and started again.
-        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else if(tab==3)LoadControlD();else if(tab==4){if(downloadsRefreshTask.IsCompleted)downloadsRefreshTask=RefreshDownloadsAsync();}else if(tab==5)_=networkInbox.RefreshAsync();else LoadScanner();
+        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectDigestDirty){protectDigestDirty=false;ShowProtect();}if(protectLoad.IsCompleted)LoadProtect();}else if(tab==3)LoadControlD();else if(tab==4){if(downloadsRefreshTask.IsCompleted)downloadsRefreshTask=RefreshDownloadsAsync();}else if(tab==5)_=networkInbox.RefreshAsync();else LoadScanner();
     }
     void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",3=>"Control D",4=>"Downloads",5=>"Events",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
     // The status line belongs to the Traffic Monitor and shows only an error or an absent service.
@@ -503,9 +503,7 @@ internal sealed partial class PerformancePanel
         var zoomOut=NetworkSegment(new Button(),"\uE738",null,"Zoom out");zoomOut.Click+=(_,_)=>networkMap.ZoomBy(0.8);
         var zoom=NetworkPill(zoomIn,zoomOut);zoom.HorizontalAlignment=HorizontalAlignment.Right;zoom.VerticalAlignment=VerticalAlignment.Bottom;zoom.Margin=new Thickness(0,0,0,10);
         networkMapHost.Children.Add(zoom);networkZoomPill=zoom;
-        var columnsScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkColumns,Visibility=Visibility.Collapsed};
-        Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
-        networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
+        Grid.SetRow(networkColumns,1);main.Children.Add(networkColumns);
         for(int i=0;i<3;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
         BuildNetworkLookups(main);
         // NET-35: the gauge and the WAN, LAN and Tailscale bars under the graph, then the navigator.
@@ -581,7 +579,7 @@ internal sealed partial class PerformancePanel
         ((FrameworkElement)networkChart.Parent).Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
         networkSummary.Visibility=mode is 1 or 3?Visibility.Collapsed:Visibility.Visible;
         networkLookupsList.Visibility=mode==3?Visibility.Visible:Visibility.Collapsed;
-        ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
+        networkColumns.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         // NET-41, NET-45: in Columns the apps panel is the left column; its close button collapses it and the Filter
@@ -1210,50 +1208,5 @@ internal sealed partial class PerformancePanel
         return grid;
     }
 
-    // NET-18, NET-36, NET-41: GlassWire's columns, flat and separated by thin lines, beside the apps panel:
-    // Hosts (with their country's flag), Traffic Type and Countries, each item on one line with its size and a thin download/upload bar under it; the first 34,
-    // then "+N more" with the rest's total, which opens the whole list.
-    void ShowNetworkColumnsData()
-    {
-        networkColumns.Children.Clear();
-        var hosts=NetworkScoped(networkHostRows).ToArray();
-        Column(0,"Hosts",hosts.Select(h=>(h.Host,h.In,h.Out,NetworkGeo.Flag(h.Country))),null);
-        Column(1,"Traffic Type",networkPortRows.Select(p=>(p.Name,p.In,p.Out,(ImageSource)null)),networkPortsCovered?null:"Ports are kept with the connection rows (14 days); this range is older.");
-        Column(2,"Countries",NetworkCountries(hosts).Select(c=>(NetworkGeo.Name(c.Code),c.In,c.Out,NetworkGeo.Flag(c.Code))),networkHostRows.Length>=1000?"From the 1000 largest hosts of the range.":null);
-        FrameworkElement Row(string name,long down,long up,ImageSource icon,string glyph,long top)
-        {
-            var row=new StackPanel{Margin=new(0,0,0,7)};
-            var line=new DockPanel();
-            if(icon!=null){var image=new Image{Source=icon,Width=16,Height=16,Margin=new(0,0,6,0)};DockPanel.SetDock(image,Dock.Left);line.Children.Add(image);}
-            else if(glyph!=null){var mark=new TextBlock{Text=glyph,FontFamily=new("Segoe Fluent Icons"),FontSize=12,Margin=new(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(mark,Dock.Left);line.Children.Add(mark);}
-            if(down+up>0){var size=new TextBlock{Text=MainWindow.Fmt(down+up),FontSize=12,Margin=new(8,0,0,0)};size.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(size,Dock.Right);line.Children.Add(size);}
-            line.Children.Add(new TextBlock{Text=name,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,ToolTip=$"{name}\n↓ {MainWindow.Fmt(down)} ↑ {MainWindow.Fmt(up)}"});
-            row.Children.Add(line);
-            if(down+up>0){var bar=NetworkBar(down,up,(double)(down+up)/top,2,track:false);bar.Margin=new Thickness(0,3,0,0);row.Children.Add(bar);}
-            AutomationProperties.SetName(row,$"{name}: download {MainWindow.Fmt(down)}, upload {MainWindow.Fmt(up)}");
-            return row;
-        }
-        void Column(int index,string title,IEnumerable<(string Name,long In,long Out,ImageSource Icon)> items,string note)
-        {
-            const int Shown=34;
-            var all=items.OrderByDescending(i=>i.In+i.Out).ToArray();
-            var column=new Border{Padding=new(index==0?0:12,0,10,0),BorderThickness=new(index==0?0:1,0,0,0)};column.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-            var stack=new StackPanel();column.Child=stack;
-            var head=new TextBlock{Text=title,FontSize=12,Margin=new(0,0,0,8)};head.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(head);
-            if(note!=null){var n=new TextBlock{Text=note,FontSize=11,TextWrapping=TextWrapping.Wrap};n.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(n);}
-            if(all.Length==0&&note==null){var n=new TextBlock{Text="Nothing recorded",FontSize=11};n.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(n);}
-            long top=all.Length==0?1:Math.Max(1,all[0].In+all[0].Out);
-            bool open=networkExpanded.Contains(title);
-            foreach(var item in open?all.Take(500):all.Take(Shown))stack.Children.Add(Row(item.Name,item.In,item.Out,item.Icon,null,top));
-            if(all.Length>Shown)
-            {
-                var rest=all.Skip(Shown).ToArray();
-                var more=new Button{Content=Row(open?"Show fewer":$"+{rest.Length} more",open?0:rest.Sum(x=>x.In),open?0:rest.Sum(x=>x.Out),null,"",top),HorizontalContentAlignment=HorizontalAlignment.Stretch};
-                more.SetResourceReference(StyleProperty,"Ghost");more.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
-                more.Click+=(_,_)=>{if(!networkExpanded.Remove(title))networkExpanded.Add(title);ShowNetworkColumnsData();};
-                AutomationProperties.SetName(more,(open?"Show fewer ":"Show all ")+title);stack.Children.Add(more);
-            }
-            Grid.SetColumn(column,index);networkColumns.Children.Add(column);
-        }
-    }
+    // NET-18, NET-36, NET-41: implemented in PerformanceNetworkColumns.cs with virtualized column lists.
 }

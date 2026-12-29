@@ -137,7 +137,7 @@ public partial class SettingsWindow
         int generation = ++networkServiceRefresh;
         NetworkServiceStatus.Text = "Reading the network monitor's status…";
         NetworkServiceStatus.Visibility = Visibility.Visible;
-        string state = ServicesNetwork == NetworkClient.Shared ? ServiceState(NetworkServiceName, out _) : "Running";
+        string state = ServicesNetwork == NetworkClient.Shared ? await Task.Run(() => ServiceState(NetworkServiceName, out _)) : "Running";
         JsonElement? health = null, protect = null, moves = null; string failure = null, protectFailure = null;
         try { health = await ServicesNetwork.RequestAsync("health", null, CancellationToken.None); }
         catch (Exception ex) when (ex is InvalidOperationException or IOException) { failure = ex.Message; }
