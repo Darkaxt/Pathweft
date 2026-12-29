@@ -202,15 +202,28 @@ internal sealed partial class DownloadsClient
 
     async Task<JobsRead> ReadJobsAsync(string[] failed, string[] complete, CancellationToken cancel)
     {
-        if (ReadRpcInfo() is not { } info || info.Resolver == 0) return JobsRead.Failed("The downloads service descriptor could not be read.");
-        if (info.Resolver is not int port) // only a readable pre-resolver descriptor for a live service proves no jobs list
-            return JobsRead.Failed(IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
+        int port = 0;
+        string secret = null;
+#if DEBUG
+        // A wholly scripted client has no service. A scripted resolver alone changes nothing here.
+        bool scripted = RpcReadOverrideForVerification != null && ResolverOverrideForVerification != null;
+        if (!scripted)
+#endif
+        {
+            if (ReadRpcInfo() is not { } info || info.Resolver == 0) return JobsRead.Failed("The downloads service descriptor could not be read.");
+            if (info.Resolver is not int resolver) // only a readable pre-resolver descriptor for a live service proves no jobs list
+                return JobsRead.Failed(IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
+            (port, secret) = (resolver, info.Secret);
+        }
         try
         {
 #if DEBUG
             if (SilentForVerification?.Invoke("pathweft.jobs") == true) throw new TaskCanceledException();
+            var r = scripted ? await ResolverOverrideForVerification("pathweft.jobs", new { failed, complete })
+                : (await CallRawAsync(port, secret, "pathweft.jobs", [new { failed, complete }], cancel)).Value;
+#else
+            var r = (await CallRawAsync(port, secret, "pathweft.jobs", [new { failed, complete }], cancel)).Value;
 #endif
-            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { failed, complete }], cancel)).Value;
             var jobs = new List<DownloadItem>();
             foreach (var j in r.GetProperty("jobs").EnumerateArray())
             {

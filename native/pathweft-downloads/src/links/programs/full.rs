@@ -61,13 +61,35 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
         return Vec::new();
     }
     let number = |v: &Value| v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
-    d["files"].as_array().into_iter().flatten().map(|f| Inside {
-        index: number(&f["index"]) as usize,
-        path: f["path"].as_str().unwrap_or("").replace('/', "\\"),
-        size: number(&f["length"]),
-        done: number(&f["completedLength"]),
-        chosen: f["selected"] == "true",
-    }).collect()
+    if let Some(files) = d["files"].as_array() {
+        return files.iter().map(|f| Inside {
+            index: number(&f["index"]) as usize,
+            path: f["path"].as_str().unwrap_or("").replace('/', "\\"),
+            size: number(&f["length"]),
+            done: number(&f["completedLength"]),
+            chosen: f["selected"] == "true",
+        }).collect();
+    }
+    if let Some(selected) = d["pathweftFiles"]["selected"].as_array() {
+        return selected.iter().map(|f| Inside {
+            index: number(&f["index"]) as usize,
+            path: f["path"].as_str().unwrap_or("").replace('/', "\\"),
+            size: number(&f["length"]),
+            done: number(&f["completedLength"]),
+            chosen: true,
+        }).collect();
+    }
+    let first = &d["pathweftFiles"]["first"];
+    if first.is_object() {
+        return vec![Inside {
+            index: number(&first["index"]) as usize,
+            path: first["path"].as_str().unwrap_or("").replace('/', "\\"),
+            size: number(&first["length"]),
+            done: number(&first["completedLength"]),
+            chosen: true,
+        }];
+    }
+    Vec::new()
 }
 
 impl Item {
@@ -90,7 +112,21 @@ impl Item {
         }
         match self.own(has) {
             Some(f) => (Own { name: String::new(), path: f.path.clone(), size: f.size, done: f.done }, f.size > 0 && f.done >= f.size),
-            None => (Own { path: self.path.clone(), done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false),
+            None => {
+                let path = if !self.path.is_empty() {
+                    self.path.clone()
+                } else if has.file_count > 1 && !has.dir.is_empty() && !has.torrent_name.is_empty() && !self.name.is_empty() {
+                    format!(
+                        "{}\\{}\\{}",
+                        has.dir.trim_end_matches('\\'),
+                        has.torrent_name.trim_matches('\\'),
+                        self.name.replace('/', "\\").trim_start_matches('\\')
+                    )
+                } else {
+                    String::new()
+                };
+                (Own { path, done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false)
+            }
         }
     }
 }

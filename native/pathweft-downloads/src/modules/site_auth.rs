@@ -93,6 +93,19 @@ impl SiteAuthModule {
     }
 
     fn extract_uri(item: &Value) -> Option<String> {
+        let first = crate::rpc_client::first_file(item);
+        if let Some(uris) = first.get("uris").and_then(Value::as_array) {
+            for u in uris {
+                if let Some(uri) = u.get("uri").and_then(Value::as_str)
+                    && (uri.starts_with("http://")
+                        || uri.starts_with("https://")
+                        || uri.starts_with("ftp://")
+                        || uri.starts_with("sftp://"))
+                {
+                    return Some(uri.to_string());
+                }
+            }
+        }
         let files = item.get("files")?.as_array()?;
         for file in files {
             if let Some(uris) = file.get("uris").and_then(Value::as_array) {
@@ -295,7 +308,11 @@ impl DownloadModule for SiteAuthModule {
         if ctx.settings.sites.is_empty() {
             return;
         }
-        let Ok(stopped) = ctx.rpc.tell_stopped_all().await else {
+        let Ok(stopped) = ctx
+            .rpc
+            .tell_stopped_all_keys(&["gid", "status", "errorCode", "errorMessage", "dir", "pathweftFiles"])
+            .await
+        else {
             return;
         };
         for item in &stopped {
@@ -318,6 +335,22 @@ mod tests {
         assert!(host_matches("*.example.com", "sub.example.com"));
         assert!(host_matches("*.example.com", "example.com"));
         assert!(!host_matches("*.example.com", "notexample.com"));
+    }
+
+    #[test]
+    fn extract_uri_reads_pathweft_files_summary() {
+        let row = serde_json::json!({
+            "gid": "1",
+            "pathweftFiles": {
+                "count": 1,
+                "selectedCount": 1,
+                "first": { "index": "1", "path": "D:/Out/a.bin", "length": "10", "completedLength": "0", "uris": [{ "uri": "https://site.test/file.zip", "status": "used" }] }
+            }
+        });
+        assert_eq!(
+            SiteAuthModule::extract_uri(&row).as_deref(),
+            Some("https://site.test/file.zip")
+        );
     }
 
     #[test]

@@ -5,8 +5,8 @@ use aria2_core::request::request_group::{DownloadStatus, RequestGroup};
 use aria2_core::segment::piece_storage::BitfieldMan;
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{
-    BackendError, BackendResponse, BackendResult, FileInfo, ServerInfo, ServerInfoIndex, UriEntry,
-    UriStatus,
+    BackendError, BackendResponse, BackendResult, FileInfo, PathweftFilesSummary,
+    PathweftFirstFile, PathweftSelectedFile, ServerInfo, ServerInfoIndex, UriEntry, UriStatus,
 };
 
 use super::CoreRpcBackend;
@@ -113,6 +113,46 @@ impl CoreRpcBackend {
     }
 }
 
+fn fallback_path_for_group(group: &RequestGroup, resolved_path: Option<&str>) -> String {
+    if let Some(path) = resolved_path {
+        return path.to_owned();
+    }
+    let name = group
+        .options()
+        .out
+        .clone()
+        .or_else(|| group.output_name())
+        .or_else(|| {
+            group
+                .uris()
+                .first()
+                .map(|uri| aria2_core::validation::uri::sanitize_filename_from_uri(uri))
+        })
+        .unwrap_or_default();
+    match group.options().dir.as_deref().filter(|dir| !dir.is_empty()) {
+        Some(dir) if !name.is_empty() => PathBuf::from(dir).join(name).to_string_lossy().into(),
+        _ => name,
+    }
+}
+
+fn resolve_entry_path(
+    group: &RequestGroup,
+    resolved_path: Option<&str>,
+    index: usize,
+    file_path: &str,
+) -> String {
+    if index == 0
+        && let Some(path) = resolved_path
+    {
+        return path.to_owned();
+    }
+    if file_path.is_empty() {
+        fallback_path_for_group(group, resolved_path)
+    } else {
+        file_path.to_owned()
+    }
+}
+
 pub(super) fn build_file_infos(group: &RequestGroup, completed: u64) -> Vec<FileInfo> {
     let bt_bitfield = group.get_bt_bitfield();
     build_file_infos_with_bitfield(group, completed, bt_bitfield.as_deref())
@@ -124,27 +164,7 @@ pub(super) fn build_file_infos_with_bitfield(
     bt_bitfield: Option<&[u8]>,
 ) -> Vec<FileInfo> {
     let resolved_path = group.resolved_output_path();
-    let fallback_path = || {
-        if let Some(path) = &resolved_path {
-            return path.clone();
-        }
-        let name = group
-            .options()
-            .out
-            .clone()
-            .or_else(|| group.output_name())
-            .or_else(|| {
-                group
-                    .uris()
-                    .first()
-                    .map(|uri| aria2_core::validation::uri::sanitize_filename_from_uri(uri))
-            })
-            .unwrap_or_default();
-        match group.options().dir.as_deref().filter(|dir| !dir.is_empty()) {
-            Some(dir) if !name.is_empty() => PathBuf::from(dir).join(name).to_string_lossy().into(),
-            _ => name,
-        }
-    };
+    let resolved_ref = resolved_path.as_deref();
 
     if let Some(context) = group.get_download_context() {
         let completion = bt_completion_bitfield(
@@ -157,19 +177,7 @@ pub(super) fn build_file_infos_with_bitfield(
             .iter()
             .enumerate()
             .map(|(index, file)| {
-                let path = if index == 0 {
-                    resolved_path.clone().unwrap_or_else(|| {
-                        if file.path().is_empty() {
-                            fallback_path()
-                        } else {
-                            file.path().to_owned()
-                        }
-                    })
-                } else if file.path().is_empty() {
-                    fallback_path()
-                } else {
-                    file.path().to_owned()
-                };
+                let path = resolve_entry_path(group, resolved_ref, index, file.path());
                 let mut info = FileInfo::new(path, file.length())
                     .with_index(index + 1)
                     .with_completed(completed_length_for_file(
@@ -185,10 +193,13 @@ pub(super) fn build_file_infos_with_bitfield(
             .collect();
     }
 
-    let mut info = FileInfo::new(fallback_path(), group.get_total_length_atomic())
-        .with_index(1)
-        .with_completed(completed)
-        .with_uris(group.uris().iter().cloned().map(UriEntry::new).collect());
+    let mut info = FileInfo::new(
+        fallback_path_for_group(group, resolved_ref),
+        group.get_total_length_atomic(),
+    )
+    .with_index(1)
+    .with_completed(completed)
+    .with_uris(group.uris().iter().cloned().map(UriEntry::new).collect());
     info.selected = true;
     vec![info]
 }
@@ -261,4 +272,127 @@ pub(super) fn build_file_infos_from_result(
             info
         })
         .collect()
+}
+
+pub(super) fn build_files_summary_with_bitfield(
+    group: &RequestGroup,
+    completed: u64,
+    bt_bitfield: Option<&[u8]>,
+) -> PathweftFilesSummary {
+    let resolved_path = group.resolved_output_path();
+    let resolved_ref = resolved_path.as_deref();
+
+    if let Some(context) = group.get_download_context() {
+        let entries = context.get_file_entries();
+        let count = entries.len();
+        let completion = bt_completion_bitfield(
+            group.get_bt_piece_length(),
+            group.get_total_length_atomic(),
+            bt_bitfield,
+        );
+        let mut selected_count = 0usize;
+        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
+        let include_selected = !group.waits_for_choice();
+        let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
+        for (index, file) in entries.iter().enumerate() {
+            if file.is_requested() {
+                selected_count += 1;
+                if first_selected.is_none() {
+                    first_selected = Some((index, file));
+                }
+                if include_selected {
+                    selected_buf.push(PathweftSelectedFile {
+                        index: index + 1,
+                        path: resolve_entry_path(group, resolved_ref, index, file.path()),
+                        length: file.length(),
+                        completed_length: completed_length_for_file(
+                            completion.as_ref(),
+                            completed,
+                            file.offset(),
+                            file.length(),
+                        ),
+                    });
+                }
+            }
+        }
+        let first = first_selected.map(|(index, file)| PathweftFirstFile {
+            index: index + 1,
+            path: resolve_entry_path(group, resolved_ref, index, file.path()),
+            length: file.length(),
+            completed_length: completed_length_for_file(
+                completion.as_ref(),
+                completed,
+                file.offset(),
+                file.length(),
+            ),
+            uris: build_uri_entries(file),
+        });
+        let selected = (include_selected && !selected_buf.is_empty()).then_some(selected_buf);
+        return PathweftFilesSummary {
+            count,
+            selected_count,
+            first,
+            selected,
+        };
+    }
+
+    PathweftFilesSummary {
+        count: 1,
+        selected_count: 1,
+        first: Some(PathweftFirstFile {
+            index: 1,
+            path: fallback_path_for_group(group, resolved_ref),
+            length: group.get_total_length_atomic(),
+            completed_length: completed,
+            uris: group.uris().iter().cloned().map(UriEntry::new).collect(),
+        }),
+        selected: None,
+    }
+}
+
+pub(super) fn build_files_summary_from_result(
+    result: &aria2_core::request::request_group::DownloadResult,
+) -> PathweftFilesSummary {
+    let count = result.files.len();
+    let mut selected_count = 0usize;
+    let mut first_selected: Option<&aria2_core::request::request_group::FileEntry> = None;
+    let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
+    for file in &result.files {
+        if file.selected {
+            selected_count += 1;
+            if first_selected.is_none() {
+                first_selected = Some(file);
+            }
+            selected_buf.push(PathweftSelectedFile {
+                index: file.index,
+                path: file.path.clone(),
+                length: file.length,
+                completed_length: file.completed_length,
+            });
+        }
+    }
+    let first = first_selected.map(|file| PathweftFirstFile {
+        index: file.index,
+        path: file.path.clone(),
+        length: file.length,
+        completed_length: file.completed_length,
+        uris: file
+            .uris
+            .iter()
+            .map(|uri| UriEntry {
+                uri: uri.uri.clone(),
+                status: match uri.status.as_str() {
+                    "used" | "spent" => UriStatus::Used,
+                    _ => UriStatus::Waiting,
+                },
+            })
+            .collect(),
+    });
+    let selected = (!selected_buf.is_empty()).then_some(selected_buf);
+    PathweftFilesSummary {
+        count,
+        selected_count,
+        first,
+        selected,
+    }
 }

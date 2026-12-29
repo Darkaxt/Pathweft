@@ -13,7 +13,39 @@ use super::CoreRpcBackend;
 mod bittorrent;
 mod files;
 
-use files::{build_file_infos_from_result, build_file_infos_with_bitfield};
+use files::{
+    build_file_infos_from_result, build_file_infos_with_bitfield, build_files_summary_from_result,
+    build_files_summary_with_bitfield,
+};
+
+#[derive(Clone, Copy)]
+struct StatusFileMode {
+    include_files: bool,
+    include_summary: bool,
+}
+
+impl StatusFileMode {
+    fn from_keys(keys: &[String]) -> Self {
+        if keys.is_empty() {
+            Self {
+                include_files: true,
+                include_summary: false,
+            }
+        } else {
+            Self {
+                include_files: keys.iter().any(|k| k == "files"),
+                include_summary: keys.iter().any(|k| k == "pathweftFiles"),
+            }
+        }
+    }
+
+    fn full() -> Self {
+        Self {
+            include_files: true,
+            include_summary: false,
+        }
+    }
+}
 
 fn encode_bitfield_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -27,6 +59,14 @@ fn encode_bitfield_hex(bytes: &[u8]) -> String {
 
 impl CoreRpcBackend {
     pub(super) fn status_from_group(group: &RequestGroup, gid: &str) -> StatusInfo {
+        Self::status_from_group_mode(group, gid, StatusFileMode::full())
+    }
+
+    fn status_from_group_mode(
+        group: &RequestGroup,
+        gid: &str,
+        file_mode: StatusFileMode,
+    ) -> StatusInfo {
         let snapshot = group.status_snapshot();
         let status = map_status(snapshot.status.clone());
         let bt = snapshot.bt.as_ref();
@@ -43,12 +83,21 @@ impl CoreRpcBackend {
                 snapshot.http2_sessions,
                 snapshot.http2_streams,
             )
-            .with_dir(group.options().dir.clone().unwrap_or_default())
-            .with_files(build_file_infos_with_bitfield(
+            .with_dir(group.options().dir.clone().unwrap_or_default());
+        if file_mode.include_files {
+            info = info.with_files(build_file_infos_with_bitfield(
                 group,
                 snapshot.completed_length,
                 bt.and_then(|bt| bt.bitfield.as_deref()),
             ));
+        }
+        if file_mode.include_summary {
+            info.pathweft_files = Some(build_files_summary_with_bitfield(
+                group,
+                snapshot.completed_length,
+                bt.and_then(|bt| bt.bitfield.as_deref()),
+            ));
+        }
 
         // Pathweft DL-20: a pause is reported before its work has ended, and a download resumed meanwhile goes on with its old
         // connections and options. Whoever changes options waits for this to be gone.
@@ -148,6 +197,13 @@ impl CoreRpcBackend {
     pub(super) fn status_from_result(
         result: &aria2_core::request::request_group::DownloadResult,
     ) -> StatusInfo {
+        Self::status_from_result_mode(result, StatusFileMode::full())
+    }
+
+    fn status_from_result_mode(
+        result: &aria2_core::request::request_group::DownloadResult,
+        file_mode: StatusFileMode,
+    ) -> StatusInfo {
         let mut info = StatusInfo::new(result.gid_hex())
             .with_status(map_status(result.status.clone()))
             .with_total_length(result.total_length)
@@ -158,10 +214,15 @@ impl CoreRpcBackend {
             .with_error_code(result.code.as_code() as i32)
             .with_error_message(result.message.clone())
             .with_dir(result.dir.clone())
-            .with_files(build_file_infos_from_result(result))
             .with_connections(0)
             .with_piece_length(result.piece_length as u64)
             .with_num_pieces(result.num_pieces);
+        if file_mode.include_files {
+            info = info.with_files(build_file_infos_from_result(result));
+        }
+        if file_mode.include_summary {
+            info.pathweft_files = Some(build_files_summary_from_result(result));
+        }
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
         info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
@@ -267,33 +328,60 @@ impl CoreRpcBackend {
         }
     }
 
-    pub(super) fn tell_status(&self, gid: String) -> Result<BackendResult, BackendError> {
+    pub(super) fn global_stat_fast(&self) -> GlobalStat {
+        let active = self.group_man.get_active_groups();
+        let waiting = self.group_man.get_waiting_groups();
+        let stopped = self.group_man.stopped_results_len();
+        let mut download_speed = 0u64;
+        let mut upload_speed = 0u64;
+        for group in active.iter().chain(waiting.iter()) {
+            let group = group.recover();
+            let snapshot = group.status_snapshot();
+            download_speed = download_speed.saturating_add(snapshot.download_speed);
+            upload_speed = upload_speed.saturating_add(snapshot.upload_speed);
+        }
+        GlobalStat {
+            download_speed,
+            upload_speed,
+            num_active: active.len(),
+            num_waiting: waiting.len(),
+            num_stopped: stopped,
+            num_stopped_total: stopped,
+        }
+    }
+
+    pub(super) fn tell_status(
+        &self,
+        gid: String,
+        keys: Vec<String>,
+    ) -> Result<BackendResult, BackendError> {
+        let file_mode = StatusFileMode::from_keys(&keys);
         let gid = self.parse_gid(&gid)?.to_hex_string();
         if let Some(group) = self.group_man.group_by_hex(&gid) {
             let group = group.recover();
             return Ok(BackendResult::response(BackendResponse::Status(
-                Self::status_from_group(&group, &group.gid().to_hex_string()),
+                Self::status_from_group_mode(&group, &group.gid().to_hex_string(), file_mode),
             )));
         }
         if let Some(result) = self.group_man.find_stopped_result(&gid) {
             return Ok(BackendResult::response(BackendResponse::Status(
-                Self::status_from_result(&result),
+                Self::status_from_result_mode(&result, file_mode),
             )));
         }
         Err(Self::execution(format!("No such download for GID#{gid}")))
     }
 
     pub(super) fn tell_active(&self, keys: Vec<String>) -> Result<BackendResult, BackendError> {
+        let file_mode = StatusFileMode::from_keys(&keys);
         let statuses = self
             .group_man
             .get_active_groups()
             .into_iter()
             .map(|group| {
                 let group = group.recover();
-                Self::status_from_group(&group, &group.gid().to_hex_string())
+                Self::status_from_group_mode(&group, &group.gid().to_hex_string(), file_mode)
             })
             .collect();
-        let _ = keys;
         Ok(BackendResult::response(BackendResponse::Statuses(statuses)))
     }
 
@@ -303,19 +391,16 @@ impl CoreRpcBackend {
         num: usize,
         keys: Vec<String>,
     ) -> Result<BackendResult, BackendError> {
-        let statuses = self
-            .group_man
-            .get_waiting_groups()
+        let file_mode = StatusFileMode::from_keys(&keys);
+        let page = paginate(self.group_man.get_waiting_groups(), offset, num);
+        let statuses = page
             .into_iter()
             .map(|group| {
                 let group = group.recover();
-                Self::status_from_group(&group, &group.gid().to_hex_string())
+                Self::status_from_group_mode(&group, &group.gid().to_hex_string(), file_mode)
             })
             .collect::<Vec<_>>();
-        let _ = keys;
-        Ok(BackendResult::response(BackendResponse::Statuses(
-            paginate(statuses, offset, num),
-        )))
+        Ok(BackendResult::response(BackendResponse::Statuses(statuses)))
     }
 
     pub(super) fn tell_stopped(
@@ -324,16 +409,13 @@ impl CoreRpcBackend {
         num: usize,
         keys: Vec<String>,
     ) -> Result<BackendResult, BackendError> {
-        let statuses = self
-            .group_man
-            .get_stopped_results(0, usize::MAX)
+        let file_mode = StatusFileMode::from_keys(&keys);
+        let page = paginate(self.group_man.get_stopped_results(0, usize::MAX), offset, num);
+        let statuses = page
             .iter()
-            .map(Self::status_from_result)
+            .map(|r| Self::status_from_result_mode(r, file_mode))
             .collect::<Vec<_>>();
-        let _ = keys;
-        Ok(BackendResult::response(BackendResponse::Statuses(
-            paginate(statuses, offset, num),
-        )))
+        Ok(BackendResult::response(BackendResponse::Statuses(statuses)))
     }
 
     pub(super) async fn get_option(&self, gid: String) -> Result<BackendResult, BackendError> {

@@ -1,6 +1,39 @@
 # Pathweft specification
 
-Version 1.255 - 2026-12-28. Owner: Darkaxt.
+Version 1.256 - 2026-12-29. Owner: Darkaxt.
+
+## Standing requests of the owner
+
+These hold for the product as a whole. Every new design is checked against all of them, not only against the request that started it. The words are his, typing errors included; the line after each says what it means here.
+
+1. 2026-12-14: "The end goal of Pathweft is to make like PowerToys, to have a single manager instead of 20 different unoptimized tools each one with their own polling and resource requirements. So everything that falls under the Pathweft umbrella should be considered for integration."
+   One program, shared services, one place per job.
+2. 2026-12-29: "each new source must be integrated in parity with what is already in place". 2026-12-27: "there should be full parity between identical feature types".
+   A new source, format, device or provider gets everything those in place have, in the same workflow. The same holds for the window, programs and agents.
+3. 2026-12-26: "every feature that is left out should be justify as to why. And it should only do it if there is already a better feature in place". 2026-11-15: "if you are going to replicate it, you shouldn't offer less capabilities". 2026-11-16: "Please reach full parity with native behavior. Stop giving me bread crumbs".
+4. 2026-12-05: "I want GlassWire but adapated to PathWeft to make it look native. I want all features and panel [...] but into the color scheme, fonts... from PathWeft."
+   What is taken over from another program looks and works like the rest of Pathweft.
+5. 2026-12-13: "why don't you first check which controls are in place before creating new ones that don't follow the preivous design decissions?" 2026-12-12: "I think the network design in much more intuitive and consistent." 2026-12-22, panels opened from the taskbar: "The design should be ocnsistent with the taskbar".
+6. 2026-12-22: "I don't think we need 2 icons." 2026-12-24: "Since when a toggle in this toolbar open a taskbar widget instead of its own page?" and, of a long list, "It is too long of a table for the settings page itself."
+   One entry point per job; a toolbar toggle opens its page; long lists get their own table with a scroll bar.
+7. 2026-11-15, of a status line: "What is the balue in that string using valuable screen space?" 2026-12-07: "it looks like an actual UI and not like a blurb of text".
+8. 2026-12-06: "Most of the UI holes make no harm to implement them and keep them disabled in the settings."
+   New options are off at first unless he asked for them on.
+9. 2026-12-24: "opening a folder shouldn't freeze the whole app".
+   Nothing slow runs on the window's thread.
+10. 2026-12-25, after a driver update: "it should have some autorecovery".
+11. 2026-12-26: "it makes sense to keep a cache with commonly queried folder branches, but not everything, the rest could perfectly be stored in the database and queired when needed".
+    Services stay small in memory and do not rewrite what has not changed.
+12. 2026-12-24, of the download path: "adding extra checks that I haven't requested and at best slowdown the procedure to a crawl and at worst just crash the pipeline".
+    No added request, guard or probe there.
+13. 2026-12-23, of file hosts: "Can we wire them as extensions to avoid having to compile the app for each new one?"
+14. 2026-12-29: "there shouldn't be any way to add the same torrent multiple times, unless a subset it selected in each time. And even with that, it makes more sense to have a single torrent and expand it like a tree for the selected ones".
+15. 2026-12-04: "The golden rule is to not loose any service availability, unless you can provide a reason not to allow the currently allowed programs, everything else should remain with the same behavior as now".
+16. 2026-11-19: "Try not to leave litter around".
+    Installs, updates and downloads remove what they no longer need.
+17. 2026-12-14: "lets, focus on the value: features and robustness".
+
+Spec 1.256 adds the list of standing requests above and SESS-1 to SESS-8 in [DOWNLOADS-LIST.md](DOWNLOADS-LIST.md): the saved downloads list and reading it. SESS-7 and SESS-8 come first, on their own.
 
 Spec 1.255 adds MEGA-R1 and MEGA-R4 to MEGA-R9 in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md): a Mega account, folders of any length as they are now, and four settings.
 
@@ -23,34 +56,6 @@ Ambient lights: AMB-01 to AMB-09 (1.239) in [AMBIENT.md](AMBIENT.md), AMB-10 to 
 ### The rest of Lenovo Legion Toolkit (S238)
 
 Spec 1.229 adds HOST-01 to HOST-07 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): file hosts as extensions of the downloads service, their updates, waits and CAPTCHAs.
-
-Spec 1.237 adds NET-80 to NET-99 in [NETWORK-PARITY.md](NETWORK-PARITY.md): network alerts, recording settings, filters and ranges, data plan, Protect modes and profiles, VirusTotal for start-up programs. Everything is off at first.
-
-Spec 1.236 adds ARCS-01 to ARCS-08 in [ARCHIVE-SEARCH.md](ARCHIVE-SEARCH.md): searching inside zip, 7z and rar archives, with IDX-22 to IDX-25 of the index service.
-
-Spec 1.235 adds PROG-01 to PROG-11 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): downloads for other programs and the list of allowed ones.
-
-Spec 1.233 adds HOST-08 to HOST-11 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): the sites of the shared file host scripts, and typed digits under HOST-05; and IS14 of the index service (index-service/SPEC.md): folders with growing files stay current.
-
-Spec 1.232 adds NET-78 in [NETWORK-MONITOR.md](NETWORK-MONITOR.md): the live network rate is the traffic of now.
-
-Spec 1.231 adds GAME-01 to GAME-08 in [GAMES.md](GAMES.md): game files in the preview, inside archives, and with their own icon in lists and tiles.
-
-Spec 1.230 adds TUNE-01 to TUNE-06 in [TUNING.md](TUNING.md): Windows power plans, plans by power mode, processor values and graphics overclocking in Performance. TUNE-07 (AMD processors) is a later stage.
-
-Spec 1.228 adds KEY-01 to KEY-04, OSD-01 to OSD-04, GPU-01 to GPU-05, MODE-01 to MODE-04, MOVE-01 to MOVE-05 and TK-01 in [TOOLKIT.md](TOOLKIT.md): special keys, macros, notices, the on-screen display, the graphics card, presets, refresh rate and brightness, Lenovo's own programs, import, backup and command line.
-
-### Pathweft on other PCs (S241)
-
-Spec 1.227 adds PC-01 to PC-29 in [OTHER-PCS.md](OTHER-PCS.md): what Pathweft does on PCs that differ from the one it was written on.
-
-### Settings in groups and the full downloader (S239)
-
-Spec 1.226 adds SETTINGS-01 to SETTINGS-04 in [SETTINGS.md](SETTINGS.md) (pages in groups, search, one place per setting; replaces the Services page of SERVICES-01 and SERVICES-05) and DL-18 to DL-29 in [DOWNLOADS.md](DOWNLOADS.md) (every engine option, proxy, sign-ins, details, file choice, queue, schedule, folders by type, unpacking).
-
-### Keyboard and device lighting (S236)
-
-Spec 1.225 adds LN-12 and LN-14 to LN-17 in [LENOVO.md](LENOVO.md): the per-key effects editor, screen colours, four-zone presets, lights with Windows' Dynamic Lighting on any PC, and their automation steps.
 
 ### LibreOffice 26.8 behind the Office previews (S235)
 
