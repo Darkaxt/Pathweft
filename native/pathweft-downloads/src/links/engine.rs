@@ -305,13 +305,10 @@ impl Links {
         hooks: Option<Arc<dyn DirectHooks>>,
     ) -> Result<(Direct, RealWeb, String), NotGiven> {
         let web = self.web();
-        if let Some(why) = self.held_by_limit(source) {
+        let account = match source { Source::Host { host, .. } => self.signed_in(host), _ => None };
+        if let Some(why) = self.held_by_limit(source, account.as_ref()) {
             return Err(why);
         }
-        let account = match source {
-            Source::Host { host, .. } => self.signed_in(host),
-            _ => None,
-        };
         let paid_checked = self.large_file_gate_before(source, size, account.as_ref()).await?;
         match source {
             Source::Host { host, page, key } => {

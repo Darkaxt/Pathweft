@@ -5,25 +5,42 @@ use crate::mega::account::{SignInError, Standing};
 use crate::mega::signed::{Account, Kept, Revision, Saved};
 use crate::resolver::hosts::mega::Api;
 use crate::resolver::web::RealWeb;
-use crate::settings::Settings;
+use crate::settings::{Settings, SiteSignIn};
 use crate::testing::OVERRIDES;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 const MEGA: &str = "mega.nz";
 
+#[derive(Deserialize)]
+struct SavedSites {
+    #[serde(default)]
+    sites: Vec<SiteSignIn>,
+}
+
+/// Reads only the saved `sites` array from settings.json without normalizing or validating unrelated engine options (#725).
+fn load_sites(path: &Path) -> Result<Vec<SiteSignIn>, ()> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(()),
+    };
+    serde_json::from_str::<SavedSites>(&raw).map(|s| s.sites).map_err(|_| ())
+}
+
 /// Reads the saved Mega `(user, revision)` from settings.json on disk when present.
 /// An unreadable or damaged settings.json is `Saved::Unreadable`, never a removal (I1, I2).
 fn read_saved_mega(dir: &Path, settings: &RwLock<Settings>) -> Saved {
     let path = dir.join("settings.json");
     if path.exists() {
-        return match Settings::load(&path) {
-            Ok((s, _)) => match s.sites.into_iter().find(|s| s.host.trim().eq_ignore_ascii_case(MEGA)) {
+        return match load_sites(&path) {
+            Ok(sites) => match sites.into_iter().find(|s| s.host.trim().eq_ignore_ascii_case(MEGA)) {
                 Some(entry) => Saved::Present(entry.user, entry.revision),
                 None => Saved::Absent,
             },
-            Err(_) => Saved::Unreadable,
+            Err(()) => Saved::Unreadable,
         };
     }
     match settings.read().ok().and_then(|s| s.sites.iter().find(|e| e.host.trim().eq_ignore_ascii_case(MEGA)).cloned()) {
@@ -102,10 +119,10 @@ impl Links {
     /// The sign-ins as they are saved now. A changed settings file is taken every 2 s only, and a check right after Save, or a file added
     /// then, must not ask with the former user or with none.
     fn read_sign_ins(&self) {
-        if let Ok((saved, _)) = Settings::load(&self.dir.join("settings.json"))
+        if let Ok(sites) = load_sites(&self.dir.join("settings.json"))
             && let Ok(mut now) = self.settings.write()
         {
-            now.sites = saved.sites;
+            now.sites = sites;
         }
     }
 
@@ -127,8 +144,20 @@ impl Links {
         (site == MEGA).then_some(()).ok_or("This site has no account that can be checked")?;
         self.read_sign_ins();
         let signed = self.signed_in("mega").ok_or("There is no sign-in for Mega")?;
-        let answer = signed.account.check_for(&Api(&self.account_web()), &signed.identity, &signed.user, code).await;
+        self.check_account_with(&signed, code, &Api(&self.account_web())).await
+    }
+
+    pub(super) async fn check_account_with(&self, signed: &SignedIn<'_>, code: Option<&str>, http: &dyn crate::mega::api::Http) -> Result<Value, String> {
+        let answer = signed.account.check_for(http, &signed.identity, &signed.user, code).await;
+        if let Err(SignInError::Mega(crate::mega::MegaError::Limit { seconds })) = &answer {
+            self.account_limit_met(&signed.user, *seconds);
+        }
         Ok(told(answer, &signed.revision))
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_mega_kept(&mut self, kept: Box<dyn Kept>) {
+        self.accounts.mega = Account::new(kept);
     }
 
     pub async fn forget_account(&self, site: &str) -> Result<(), String> {
@@ -170,5 +199,26 @@ mod tests {
         assert_eq!(told(Err(SignInError::Code { refused: false }), "rev2")["code"], true);
         assert_eq!(told(Err(SignInError::Code { refused: false }), "rev2")["revision"], json!("rev2"));
         assert_eq!(told(Err(SignInError::Wrong), "")["code"], false);
+    }
+
+    #[test]
+    fn read_saved_mega_reads_only_sites_and_treats_corrupt_as_unreadable() {
+        let dir = std::env::temp_dir().join(format!("pw-sites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mem = RwLock::new(Settings {
+            sites: vec![SiteSignIn { host: MEGA.into(), user: "mem@example.com".into(), revision: "r0".into() }],
+            ..Default::default()
+        });
+        // Unrelated invalid engine field does not break sign-in identity reads (#725), while Settings::load still rejects it.
+        std::fs::write(&path, r#"{"engine":"not-an-object","sites":[{"host":"mega.nz","user":"disk@example.com","revision":"r1"}]}"#).unwrap();
+        assert_eq!(read_saved_mega(&dir, &mem), Saved::Present("disk@example.com".into(), "r1".into()));
+        assert!(Settings::load(&path).is_err());
+        // Corrupt settings.json is Unreadable, never Absent, and falls back to memory.
+        std::fs::write(&path, b"{corrupt").unwrap();
+        assert_eq!(read_saved_mega(&dir, &mem), Saved::Unreadable);
+        assert_eq!(saved_mega_or_memory(&dir, &mem), Some(("mem@example.com".into(), "r0".into())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
