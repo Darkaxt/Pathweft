@@ -749,7 +749,8 @@ impl Links {
         const ALL_KEYS: &[&str] = &[
             "gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed",
             "uploadSpeed", "dir", "errorCode", "errorMessage", "infoHash", "seeder", "bittorrent",
-            "stopping", "writtenFile", "pathweftSize", "pathweftMark", "pathweftChoose", "pathweftFiles",
+            "stopping", "writtenFile", "belongsTo", "pathweftSize", "pathweftMark", "pathweftChoose",
+            "pathweftFiles",
         ];
         let mut all = self.rpc.tell_active_keys(ALL_KEYS).await?;
         all.extend(self.rpc.tell_waiting_all_keys(ALL_KEYS).await?);

@@ -24,6 +24,9 @@ impl CoreRpcBackend {
             .group_by_hex(&gid)
             .ok_or_else(|| Self::execution(format!("No URI data is available for GID#{gid}")))?;
         let group = group.recover();
+        // Match aria2_original's GetUrisRpcMethod: it delegates to
+        // createUriEntry() for the first FileEntry only, rather than
+        // flattening every file in a multi-file download.
         let entries = group
             .get_download_context()
             .and_then(|context| context.get_file_entries().first().map(build_uri_entries))

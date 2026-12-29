@@ -513,7 +513,8 @@ impl Links {
             let view = only.map(|id| self.programs.told(id, &lives));
             return Ok((lives, view));
         }
-        let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
+        let mut rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
+        self.hydrate_marked_files(&mut rows, Some(&asked)).await?;
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let turn = self.turn();
         let (lives, view, changed) = {

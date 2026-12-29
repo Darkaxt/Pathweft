@@ -230,7 +230,8 @@ internal sealed class DownloadUnpack
             foreach (var it in list.Items.Where(i => i.Status is "active" or "waiting" or "paused"))
             {
                 if (string.Equals(it.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase)) continue;
-                var files = it.SelectedFileCount > it.Files.Length ? (await client.SelectedFilesAsync(it, cancel) ?? it.Files) : it.Files;
+                var files = it.SelectedFileCount > it.Files.Length ? await client.SelectedFilesAsync(it, cancel) : it.Files;
+                if (files == null) return;
                 foreach (string f in files.Where(IsUnpackableArchive))
                     unfinishedSets.Add(ClassifyPart(f).SetKey);
             }
@@ -241,8 +242,9 @@ internal sealed class DownloadUnpack
             foreach (var it in list.Items.Where(i => i.Status == "complete"))
             {
                 var files = !state.Gids.Contains(it.Gid) && it.SelectedFileCount > it.Files.Length
-                    ? (await client.SelectedFilesAsync(it, cancel) ?? it.Files)
+                    ? await client.SelectedFilesAsync(it, cancel)
                     : it.Files;
+                if (files == null) return;
                 foreach (string f in files.Where(IsUnpackableArchive))
                     completedList.Add((it, f));
             }

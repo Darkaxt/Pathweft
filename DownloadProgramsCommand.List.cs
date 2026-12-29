@@ -334,7 +334,7 @@ internal sealed partial class DownloadProgramsCommand
                     bool delete = ask.Delete && !shared.Contains(i.Gid);
                     if (ask.Delete && !delete)
                     {
-                        var keptFiles = await client.SelectedFilesAsync(i) ?? i.Files;
+                        var keptFiles = await client.SelectedFilesAsync(i, fresh: true) ?? i.Files;
                         foreach (string path in keptFiles.Select(DownloadsClient.FullOrNull).OfType<string>().SelectMany(f => new[] { f, f + ".aria2" }).Where(System.IO.File.Exists)) kept.Add(new JsonObject { ["path"] = path, ["reason"] = UsedToo });
                     }
                     var gone = await client.RemoveAndDeleteAsync(i.Gid, delete);

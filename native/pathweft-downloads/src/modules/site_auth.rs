@@ -338,6 +338,22 @@ mod tests {
     }
 
     #[test]
+    fn extract_uri_reads_pathweft_files_summary() {
+        let row = json!({
+            "gid": "1",
+            "pathweftFiles": {
+                "count": 1,
+                "selectedCount": 1,
+                "first": { "index": "1", "path": "D:/Out/a.bin", "length": "10", "completedLength": "0", "uris": [{ "uri": "https://site.test/file.zip", "status": "used" }] }
+            }
+        });
+        assert_eq!(
+            SiteAuthModule::extract_uri(&row).as_deref(),
+            Some("https://site.test/file.zip")
+        );
+    }
+
+    #[test]
     fn detects_scheme_specific_auth_failures_only() {
         assert!(is_auth_failure("https", "HTTP error: 401"));
         assert!(is_auth_failure("http", "Recoverable error: HTTP authentication failed: Authentication failed: HTTP 401"));

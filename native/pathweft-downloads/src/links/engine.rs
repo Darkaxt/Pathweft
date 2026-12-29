@@ -534,10 +534,7 @@ impl Links {
         if self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
             return;
         }
-        const FOLLOW_KEYS: &[&str] = &[
-            "gid", "status", "errorCode", "errorMessage", "totalLength", "completedLength",
-            "writtenFile", "infoHash", "pathweftFiles",
-        ];
+        const FOLLOW_KEYS: &[&str] = &["gid", "status", "errorCode", "errorMessage", "totalLength", "completedLength", "writtenFile", "infoHash", "pathweftFiles"];
         let Ok(stopped) = self.rpc.tell_stopped_all_keys(FOLLOW_KEYS).await else { return };
         let mut open = false;
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.

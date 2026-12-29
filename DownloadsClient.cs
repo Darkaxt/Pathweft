@@ -564,13 +564,14 @@ internal sealed partial class DownloadsClient
 
     /// Returns all selected file paths for a download, fetching `aria2.getFiles` only when the list summary was cut (>256 selected).
     /// Returns null if the full file list could not be read.
-    internal async Task<string[]> SelectedFilesAsync(DownloadItem item, CancellationToken cancel = default)
+    internal async Task<string[]> SelectedFilesAsync(DownloadItem item, CancellationToken cancel = default, bool fresh = false)
     {
         if (item == null) return [];
         if (item.SelectedFileCount <= item.Files.Length) return item.Files;
         var key = (item.Gid, item.SelectedFileCount);
-        lock (selectedFilesCache)
-            if (selectedFilesCache.TryGetValue(key, out var cached)) return cached;
+        if (!fresh)
+            lock (selectedFilesCache)
+                if (selectedFilesCache.TryGetValue(key, out var cached)) return cached;
         var r = await CallReadAsync("aria2.getFiles", [item.Gid], cancel, allowRestart: false);
         if (r is not { ValueKind: JsonValueKind.Array } arr) return null;
         var paths = new List<string>();

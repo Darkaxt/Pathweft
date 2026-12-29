@@ -591,6 +591,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extract_http_uri_reads_pathweft_files_summary() {
+        let row = json!({
+            "gid": "1",
+            "pathweftFiles": {
+                "count": 1,
+                "selectedCount": 1,
+                "first": { "index": "1", "path": "D:/Out/a.bin", "length": "10", "completedLength": "0", "uris": [{ "uri": "https://example.test/a.bin", "status": "used" }] }
+            }
+        });
+        assert_eq!(
+            ByparrModule::extract_http_uri(&row).as_deref(),
+            Some("https://example.test/a.bin")
+        );
+    }
+
+    #[test]
     fn detects_retryable_http_statuses_only() {
         assert_eq!(detect_retryable_http_status("HTTP error: 403"), Some(403));
         assert_eq!(detect_retryable_http_status("HTTP error: 429"), Some(429));

@@ -70,24 +70,17 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             chosen: f["selected"] == "true",
         }).collect();
     }
-    if let Some(selected) = d["pathweftFiles"]["selected"].as_array() {
-        return selected.iter().map(|f| Inside {
-            index: number(&f["index"]) as usize,
-            path: f["path"].as_str().unwrap_or("").replace('/', "\\"),
-            size: number(&f["length"]),
-            done: 0,
-            chosen: true,
-        }).collect();
-    }
-    let first = &d["pathweftFiles"]["first"];
-    if first.is_object() {
-        return vec![Inside {
-            index: number(&first["index"]) as usize,
-            path: first["path"].as_str().unwrap_or("").replace('/', "\\"),
-            size: number(&first["length"]),
-            done: number(&first["completedLength"]),
-            chosen: true,
-        }];
+    if d["pathweftFiles"]["count"].as_u64() == Some(1) {
+        let first = &d["pathweftFiles"]["first"];
+        if first.is_object() {
+            return vec![Inside {
+                index: number(&first["index"]) as usize,
+                path: first["path"].as_str().unwrap_or("").replace('/', "\\"),
+                size: number(&first["length"]),
+                done: number(&first["completedLength"]),
+                chosen: true,
+            }];
+        }
     }
     Vec::new()
 }

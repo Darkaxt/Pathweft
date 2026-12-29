@@ -122,6 +122,26 @@ fn can_wait(d: &Value) -> bool {
     d.get("infoHash").is_none() && crate::rpc_client::is_single_file(d) && !from.is_empty() && !from.iter().any(|a| signed_in(a))
 }
 
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn addresses_and_can_wait_work_from_pathweft_files_summary() {
+        let row = json!({
+            "gid": "1",
+            "pathweftFiles": {
+                "count": 1,
+                "selectedCount": 1,
+                "first": { "index": "1", "path": "D:/Out/a.bin", "length": "10", "completedLength": "0", "uris": [{ "uri": "https://a.test/f.bin", "status": "used" }] }
+            }
+        });
+        assert_eq!(addresses(&row), vec!["https://a.test/f.bin"]);
+        assert!(can_wait(&row));
+    }
+}
+
 fn direct(url: &str, referer: Option<String>) -> Source {
     Source::Direct { url: url.into(), referer, cookie: None }
 }

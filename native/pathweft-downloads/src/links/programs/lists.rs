@@ -184,13 +184,37 @@ impl Links {
         }
     }
 
+    /// Fetches `aria2.getFiles` for marked multi-file downloads whose row only has a summary.
+    pub(super) async fn hydrate_marked_files(
+        &self,
+        rows: &mut [Value],
+        only_gids: Option<&HashSet<String>>,
+    ) -> Result<(), String> {
+        for d in rows.iter_mut() {
+            if !d["pathweftMark"].is_string()
+                || d["files"].is_array()
+                || d["pathweftFiles"]["count"].as_u64().unwrap_or(0) <= 1
+            {
+                continue;
+            }
+            let Some(gid) = d["gid"].as_str() else { continue };
+            if only_gids.is_some_and(|set| !set.contains(gid)) {
+                continue;
+            }
+            let files = self.rpc.call("aria2.getFiles", vec![json!(gid)]).await?;
+            d["files"] = files;
+        }
+        Ok(())
+    }
+
     /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
     pub(super) async fn let_in(&self, id: &str, part: usize, last: bool) {
         // What the engine holds only in its memory would be gone after a cut, while the submission says that it is there.
         if self.rpc.save_session().await.is_err() {
             return;
         }
-        let Ok(all) = self.everything().await else { return };
+        let Ok(mut all) = self.everything().await else { return };
+        if self.hydrate_marked_files(&mut all, None).await.is_err() { return; }
         let mark = mark(id, part);
         let rows = {
             let s = self.store();
@@ -440,5 +464,27 @@ mod tests {
         // Without that setting 1 would be the German file.
         assert_eq!(check(&HashMap::new(), true, &[1]), Err("not_added"));
         assert_eq!((check(&english, false, &[1]), check(&english, false, &[2]), check(&english, true, &[7])), (Ok(()), Err("needs_upload"), Err("not_in_list")));
+    }
+
+    #[test]
+    fn marked_skips_belongs_to_helper_and_inside_reads_hydrated_three_file_torrent() {
+        let helper = json!({ "gid": "1", "pathweftMark": "m", "belongsTo": "2" });
+        let payload = json!({
+            "gid": "2",
+            "pathweftMark": "m",
+            "files": [
+                { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "100", "selected": "true" },
+                { "index": "2", "path": "D:/Out/T/b.bin", "length": "200", "completedLength": "0", "selected": "false" },
+                { "index": "3", "path": "D:/Out/T/c.bin", "length": "300", "completedLength": "150", "selected": "true" }
+            ]
+        });
+        let rows = marked(&[helper, payload.clone()], "m", |_| false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["gid"], "2");
+        let inside = super::super::full::inside(&payload);
+        assert_eq!(inside.len(), 3);
+        assert_eq!((inside[0].index, inside[0].size, inside[0].done, inside[0].chosen), (1, 100, 100, true));
+        assert_eq!((inside[1].index, inside[1].size, inside[1].done, inside[1].chosen), (2, 200, 0, false));
+        assert_eq!((inside[2].index, inside[2].size, inside[2].done, inside[2].chosen), (3, 300, 150, true));
     }
 }

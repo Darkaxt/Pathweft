@@ -101,7 +101,7 @@ internal sealed partial class DownloadsClient
         {
             if (other.Gid == item.Gid) continue;
             if (string.Equals(other.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase)) continue;
-            var otherFiles = await SelectedFilesAsync(other, cancel);
+            var otherFiles = await SelectedFilesAsync(other, cancel, fresh: true);
             if (otherFiles == null) return null;
             foreach (string f in otherFiles)
             {
