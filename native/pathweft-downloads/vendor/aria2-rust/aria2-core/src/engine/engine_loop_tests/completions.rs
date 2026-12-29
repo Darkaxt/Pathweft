@@ -568,6 +568,7 @@ async fn genuine_task_failure_still_marks_error() {
     );
 }
 
+#[cfg(feature = "bittorrent")]
 #[tokio::test]
 async fn magnet_metadata_after_timeout_waits_for_choice() {
     let ctx = test_ctx(false);
