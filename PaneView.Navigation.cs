@@ -542,7 +542,7 @@ public partial class PaneView : UserControl
             switch(e.Key)
             {
                 case Key.Escape: StopLiveFilter(); FocusList(); break;
-                case Key.Enter or Key.Down: FocusList(); break;
+                case Key.Enter or Key.Down: FlushLiveFilter(); FocusList(); break;
                 default: return;
             }
             e.Handled=true;return;

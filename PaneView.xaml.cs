@@ -1453,43 +1453,7 @@ public partial class PaneView : UserControl
     int listingReads; // folder reads of this pane still running (CORE-43)
     readonly Dictionary<string,long> changedSizes=new(StringComparer.OrdinalIgnoreCase); // changed path ("" unknown) -> tick of the change
     DispatcherTimer settleTimer;FileSystemWatcher settleOwner;
-    void SizeInvalidated(string path)
-    {
-        long at=Environment.TickCount64;
-        Dispatcher.BeginInvoke(() =>
-        {
-            if(watcher==null||searchQuery!=null||path!=null&&!SizeCache.Within(path,Dir)&&!SizeCache.Within(Dir,path))return;
-#if DEBUG
-            if(SpaceAnalyzing)SpaceScan.IndexObserved?.Invoke(Dir,"Invalidated: "+path);
-#endif
-            var owner=watcher;
-            if(!SpaceAnalyzing)
-            {
-                changedSizes[path??""]=at;
-                // CORE-43 (supersedes CORE-28's one-second pace): a change made outside Pathweft re-reads the
-                // folder at most once per LiveRefresh, with every change since taken together, and never while
-                // an earlier read of this pane is still running. F5 and Pathweft's own operations read at once.
-                if(settleTimer==null)
-                {
-                    settleTimer=new(DispatcherPriority.Background,Dispatcher){Interval=LiveRefresh};
-                    settleTimer.Tick+=(_,_)=>
-                    {
-                        if(Volatile.Read(ref listingReads)>0)return; // ticks again: the change is read after the running read
-                        settleTimer.Stop();
-                        if(watcher!=null&&watcher==settleOwner&&searchQuery==null)Refresh();
-                    };
-                }
-                if(!settleTimer.IsEnabled){settleOwner=owner;settleTimer.Start();}
-                return;
-            }
-            if(folderRefresh is {Status:DispatcherOperationStatus.Pending})return;
-            folderRefresh=Dispatcher.BeginInvoke(() =>
-            {
-                folderRefresh=null;
-                if(watcher==owner&&searchQuery==null)Refresh();
-            },DispatcherPriority.Background);
-        });
-    }
+    // SizeInvalidated is in PaneView.Speed.cs (L3)
 
     // One footer/summary pass for a burst of changes. Each folder size used to rerun every full-folder
     // aggregate (O(N) per arrival, O(N^2) per listing: WinSxS stalled the UI for 19 s); selection runs
@@ -1500,6 +1464,7 @@ public partial class PaneView : UserControl
     {
         if(sizeArrival)
         {
+            InvalidateFooterCache();
             OrderSoon();
             if(statsTimer==null){statsTimer=new(DispatcherPriority.Normal,Dispatcher){Interval=TimeSpan.FromMilliseconds(100)};statsTimer.Tick+=(_,_)=>{statsTimer.Stop();StatsSoon();};}
             if(!statsTimer.IsEnabled)statsTimer.Start();
@@ -1531,16 +1496,7 @@ public partial class PaneView : UserControl
             if(items.Any(e=>!e.IsUp&&FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource)))Footer.Text+=" · indexed sizes";
             return;
         }
-        int folders=0,files=0,left=0,cached=0;long total=0;bool indexed=false;
-        foreach(var e in items)
-        {
-            if(e.IsUp)continue;
-            if(e.IsDir)folders++;else files++;
-            long size=e.DisplaySize;
-            if(size==-1)left++;else if(e.IsDir&&size>=0)cached++;
-            total+=e.CountedSize;
-            indexed|=FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource);
-        }
+        var (folders, files, left, cached, total, indexed) = GetFooterTotals();
         Footer.Text = listMode != null
                 ? $"{items.Count:N0} {(FlatView ? "files" : "items")}{(searching ? "  ·  listing…" : FlatView && items.Count >= MaxResults ? $"  ·  stopped at {MaxResults:N0}" : "")}  ·  Esc goes back"
             : searchQuery != null
@@ -1563,6 +1519,7 @@ public partial class PaneView : UserControl
 
     public void SetSelection(Func<Entry, bool> keep)
     {
+        FlushLiveFilter();
         bool wasBulk=bulkSelect;bulkSelect = true;
         try
         {
@@ -1663,6 +1620,7 @@ public partial class PaneView : UserControl
     readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase); // files whose drive has not answered yet: a second double-click waits with the first
     public async void OpenSelected()
     {
+        FlushLiveFilter();
         if (List.SelectedItem is not Entry e || opening.Contains(e.Path)) return;
         string shown = Dir;
         e.Message="";
@@ -1751,13 +1709,14 @@ public partial class PaneView : UserControl
     // A folder read from the cache is shown before this runs, and a fresh read that changes nothing only patches it.
     public void FocusList()
     {
+        FlushLiveFilter();
         List.Focus();
         Dispatcher.BeginInvoke(() => { if (Keyboard.FocusedElement == List) FocusSelectedRow(); }, DispatcherPriority.Loaded);
     }
     void Filter_Changed(object s, TextChangedEventArgs e)
     {
         FilterHint.Visibility = FilterBox.Visibility==Visibility.Visible&&FilterBox.Text.Length==0 ? Visibility.Visible : Visibility.Collapsed;
-        if(liveFiltering){liveFilterText=FilterBox.Text;ApplyFilter();UpdateFooter();return;}
+        if(liveFiltering){liveFilterText=FilterBox.Text;ScheduleLiveFilter();return;}
         PathBox_Changed(s,e);
     }
     // BROWSE-10: the address field's temporary live filter. It narrows the rows already listed
@@ -1778,6 +1737,7 @@ public partial class PaneView : UserControl
     public void StopLiveFilter()
     {
         if(!liveFiltering)return;
+        liveFilterTimer?.Stop();
         liveFilterText="";FilterBox.Text="";liveFiltering=false;FilterChip.Visibility=Visibility.Collapsed;
         ApplyFilter();UpdateFooter();EndEditPath();
         // the selection that stayed visible stays selected, and in sight
