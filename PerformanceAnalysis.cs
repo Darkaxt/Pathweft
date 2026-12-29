@@ -274,49 +274,7 @@ internal sealed partial class PerformancePanel
         if(!processes&&sortProperty!=null&&!Historical&&selected>=Drive)view.SortDescriptions.Add(new("Pinned",ListSortDirection.Descending));
         if(!processes&&sortProperty!=null)view.SortDescriptions.Add(new(sortProperty,sortDirection));
     }
-    // Pinned first, then the chosen column (default: CPU or RAM use, descending), then name,
-    // PID and start time, the same order the view's sort descriptions gave.
-    int CompareProcessRows(PerformanceProcessRow a,PerformanceProcessRow b,System.Reflection.PropertyInfo key)
-    {
-        int c=b.Pinned.CompareTo(a.Pinned);if(c!=0)return c;
-        if(key!=null)
-        {
-            object x=key.GetValue(a),y=key.GetValue(b);
-            c=x is string s&&y is string t?string.Compare(s,t,StringComparison.CurrentCulture):System.Collections.Comparer.Default.Compare(x,y);
-            if(sortProperty==null||sortDirection==ListSortDirection.Descending)c=-c;
-            if(c!=0)return c;
-        }
-        c=string.Compare(a.Process,b.Process,StringComparison.CurrentCulture);if(c!=0)return c;
-        c=a.Pid.CompareTo(b.Pid);return c!=0?c:a.Started.CompareTo(b.Started);
-    }
-    // Moves only the rows outside the longest run already in order, each directly after its
-    // ordered predecessor: one changed row is one Move, and unchanged rows stay in place.
-    void OrderProcessItems()
-    {
-        int n=processItems.Count;if(n<2)return;
-        var key=typeof(PerformanceProcessRow).GetProperty(sortProperty??(selected==Ram?"Memory":"SortUsage"));
-        var target=processItems.OrderBy(x=>x,Comparer<PerformanceProcessRow>.Create((a,b)=>CompareProcessRows(a,b,key))).ToArray();
-        var rank=new Dictionary<PerformanceProcessRow,int>(n);for(int i=0;i<n;i++)rank[target[i]]=i;
-        var ranks=processItems.Select(x=>rank[x]).ToArray();
-        // Longest increasing subsequence of the current ranks (patience sorting).
-        var tails=new List<int>();var previous=new int[n];
-        for(int i=0;i<n;i++)
-        {
-            int lo=0,hi=tails.Count;
-            while(lo<hi){int mid=(lo+hi)/2;if(ranks[tails[mid]]<ranks[i])lo=mid+1;else hi=mid;}
-            previous[i]=lo>0?tails[lo-1]:-1;
-            if(lo==tails.Count)tails.Add(i);else tails[lo]=i;
-        }
-        if(tails.Count==n)return;
-        var keep=new HashSet<int>();for(int i=tails[^1];i>=0;i=previous[i])keep.Add(ranks[i]);
-        for(int t=0;t<n;t++)
-        {
-            if(keep.Contains(t))continue;
-            int from=processItems.IndexOf(target[t]),to=0;
-            if(t>0){int p=processItems.IndexOf(target[t-1]);to=from<p?p:p+1;}
-            if(from!=to)processItems.Move(from,to);
-        }
-    }
+    // Process row sorting (ProcessKeyComparer, CompareProcessRows, OrderProcessItems) lives in PerformanceProcessSort.cs.
     // MONITOR-38: the drive page has Graph and Events; the folder page is live only.
     void MarkViews()
     {

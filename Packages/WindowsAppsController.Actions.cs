@@ -15,59 +15,111 @@ namespace FileExplorer;
 // WindowsAppsController.cs, audit issue 143).
 internal sealed partial class WindowsAppsController
 {
-    internal void RebuildActionBar()
-    {
-        host.RefreshActions();
-        ActionBar.Children.Clear();
-        if (host.Category != "Windows apps") return;
-        var checkedRows = CheckedRows();
-        var focused = FocusedRow() ?? (checkedRows.Length == 1 ? checkedRows[0] : null);
-        var caps = focused?.Entry != null ? PackageEngine.GetAdapter(focused.Entry.Manager).Capabilities : new PackageCapabilities();
+    bool actionButtonsBuilt;
+    Button btnPrimary, btnSelected, btnAdmin, btnInteractive, btnSkipHash, btnOptions;
+    Button btnIgnore, btnSkipVersion, btnPause, btnManageIgnored, btnFork, btnMyForks, btnOpenLocation;
 
-        Button Btn(string label, Action click, bool enabled = true)
+    void EnsureActionButtons()
+    {
+        if (actionButtonsBuilt) return;
+        actionButtonsBuilt = true;
+        Button Make(Action click)
         {
-            var b = new Button { Content = label, MinHeight = 32, Margin = new(0, 0, 8, 6), IsEnabled = enabled };
+            var b = new Button { MinHeight = 32, Margin = new(0, 0, 8, 6), Visibility = Visibility.Collapsed };
             b.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-            AutomationProperties.SetName(b, label);
             b.Click += (_, _) => click();
             ActionBar.Children.Add(b);
             return b;
         }
+        MaintenanceRow CurrentFocused() { var c = CheckedRows(); return FocusedRow() ?? (c.Length == 1 ? c[0] : null); }
+
+        btnPrimary = Make(() =>
+        {
+            var f = CurrentFocused();
+            if (ActiveTab == WindowsAppsTab.Discover) RunOperation([f], PackageOperationKind.Install, new());
+            else if (ActiveTab == WindowsAppsTab.Updates) RunOperation([f], PackageOperationKind.Update, new());
+            else if (f?.Entry != null && UpdateEntries.FirstOrDefault(u => u.Key == f.Entry.Key) is { } upd)
+                RunOperation([f with { NewVersion = upd.NewVersion, Entry = upd }], PackageOperationKind.Update, new());
+        });
+        btnSelected = Make(() => RunOperation(CheckedRows(), ActiveTab == WindowsAppsTab.Discover ? PackageOperationKind.Install : PackageOperationKind.Update, new()));
+        btnAdmin = Make(() => RunOperation([CurrentFocused()], ActiveTab == WindowsAppsTab.Discover ? PackageOperationKind.Install : PackageOperationKind.Update, new(RunAsAdministrator: true)));
+        btnInteractive = Make(() => RunOperation([CurrentFocused()], ActiveTab == WindowsAppsTab.Discover ? PackageOperationKind.Install : PackageOperationKind.Update, new(Interactive: true)));
+        btnSkipHash = Make(() => RunOperation([CurrentFocused()], ActiveTab == WindowsAppsTab.Discover ? PackageOperationKind.Install : PackageOperationKind.Update, new(SkipHashCheck: true)));
+        btnOptions = Make(() => _ = OpenOptionsAsync(CurrentFocused(), ActiveTab == WindowsAppsTab.Discover ? PackageOperationKind.Install : PackageOperationKind.Update));
+        btnIgnore = Make(() => AddIgnore(CurrentFocused(), IgnoreKind.Permanent));
+        btnSkipVersion = Make(() => AddIgnore(CurrentFocused(), IgnoreKind.SkipVersion));
+        btnPause = Make(() => ShowPauseMenu(CurrentFocused()));
+        btnManageIgnored = Make(OpenIgnoredDialog);
+        btnFork = Make(() => ToggleFork(CurrentFocused()));
+        btnMyForks = Make(() => OpenForksDialog(null));
+        btnOpenLocation = Make(() =>
+        {
+            var loc = CurrentFocused()?.Entry?.InstallLocation;
+            if (!string.IsNullOrWhiteSpace(loc) && Directory.Exists(loc))
+                Process.Start(new ProcessStartInfo("explorer.exe", loc) { UseShellExecute = true });
+        });
+    }
+
+    internal void RebuildActionBar()
+    {
+        host.RefreshActions();
+        EnsureActionButtons();
+        static void Set(Button b, bool visible, string label = null, bool enabled = true)
+        {
+            b.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (!visible) return;
+            if (label != null && !Equals(b.Content, label)) { b.Content = label; AutomationProperties.SetName(b, label); }
+            b.IsEnabled = enabled;
+        }
+        if (host.Category != "Windows apps")
+        {
+            foreach (Button b in ActionBar.Children) b.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var checkedRows = CheckedRows();
+        var focused = FocusedRow() ?? (checkedRows.Length == 1 ? checkedRows[0] : null);
+        bool hasEntry = focused?.Entry != null;
+        var caps = hasEntry ? PackageEngine.GetAdapter(focused.Entry.Manager).Capabilities : new PackageCapabilities();
 
         if (ActiveTab == WindowsAppsTab.Discover)
         {
-            Btn("Install", () => RunOperation([focused], PackageOperationKind.Install, new()), focused?.Entry != null);
-            Btn($"Install selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Install, new()), checkedRows.Length > 0);
-            if (caps.SupportsAdmin) Btn("Install as administrator", () => RunOperation([focused], PackageOperationKind.Install, new(RunAsAdministrator: true)), focused?.Entry != null);
-            if (caps.SupportsInteractive) Btn("Install interactive", () => RunOperation([focused], PackageOperationKind.Install, new(Interactive: true)), focused?.Entry != null);
-            if (caps.SupportsSkipHash) Btn("Install skipping hash", () => RunOperation([focused], PackageOperationKind.Install, new(SkipHashCheck: true)), focused?.Entry != null);
-            Btn("Install options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Install), focused?.Entry != null);
+            Set(btnPrimary, true, "Install", hasEntry);
+            Set(btnSelected, true, $"Install selected ({checkedRows.Length})", checkedRows.Length > 0);
+            Set(btnAdmin, caps.SupportsAdmin, "Install as administrator", hasEntry);
+            Set(btnInteractive, caps.SupportsInteractive, "Install interactive", hasEntry);
+            Set(btnSkipHash, caps.SupportsSkipHash, "Install skipping hash", hasEntry);
+            Set(btnOptions, true, "Install options…", hasEntry);
+            Set(btnIgnore, false); Set(btnSkipVersion, false); Set(btnPause, false);
+            Set(btnManageIgnored, false); Set(btnFork, false); Set(btnMyForks, false); Set(btnOpenLocation, false);
         }
         else if (ActiveTab == WindowsAppsTab.Updates)
         {
-            Btn("Update", () => RunOperation([focused], PackageOperationKind.Update, new()), focused?.Entry != null);
-            Btn($"Update selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Update, new()), checkedRows.Length > 0);
-            if (caps.SupportsAdmin) Btn("Update as administrator", () => RunOperation([focused], PackageOperationKind.Update, new(RunAsAdministrator: true)), focused?.Entry != null);
-            if (caps.SupportsInteractive) Btn("Update interactive", () => RunOperation([focused], PackageOperationKind.Update, new(Interactive: true)), focused?.Entry != null);
-            if (caps.SupportsSkipHash) Btn("Update skipping hash", () => RunOperation([focused], PackageOperationKind.Update, new(SkipHashCheck: true)), focused?.Entry != null);
-            Btn("Update options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Update), focused?.Entry != null);
-            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
-            Btn("Skip this version", () => AddIgnore(focused, IgnoreKind.SkipVersion), focused?.Entry != null && !string.IsNullOrWhiteSpace(focused.NewVersion));
-            Btn("Pause updates…", () => ShowPauseMenu(focused), focused?.Entry != null);
-            Btn("Manage ignored updates…", () => OpenIgnoredDialog());
-            Btn("Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
-            Btn("My forks…", () => OpenForksDialog(null));
+            Set(btnPrimary, true, "Update", hasEntry);
+            Set(btnSelected, true, $"Update selected ({checkedRows.Length})", checkedRows.Length > 0);
+            Set(btnAdmin, caps.SupportsAdmin, "Update as administrator", hasEntry);
+            Set(btnInteractive, caps.SupportsInteractive, "Update interactive", hasEntry);
+            Set(btnSkipHash, caps.SupportsSkipHash, "Update skipping hash", hasEntry);
+            Set(btnOptions, true, "Update options…", hasEntry);
+            Set(btnIgnore, true, "Ignore updates", hasEntry);
+            Set(btnSkipVersion, true, "Skip this version", hasEntry && !string.IsNullOrWhiteSpace(focused.NewVersion));
+            Set(btnPause, true, "Pause updates…", hasEntry);
+            Set(btnManageIgnored, true, "Manage ignored updates…");
+            Set(btnFork, true, "Mark as my fork", hasEntry);
+            Set(btnMyForks, true, "My forks…");
+            Set(btnOpenLocation, false);
         }
         else // Installed — S47b Uninstall… / Find leftovers… stay in host's action row to avoid duplicating Uninstall….
         {
-            var updateMatch = focused?.Entry != null ? UpdateEntries.FirstOrDefault(u => u.Key == focused.Entry.Key) : null;
-            if (updateMatch != null) Btn("Update", () => RunOperation([focused with { NewVersion = updateMatch.NewVersion, Entry = updateMatch }], PackageOperationKind.Update, new()));
-            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
-            Btn(focused?.IsFork == true ? "Unmark fork" : "Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
-            Btn("My forks…", () => OpenForksDialog(null));
+            var updateMatch = hasEntry ? UpdateEntries.FirstOrDefault(u => u.Key == focused.Entry.Key) : null;
+            Set(btnPrimary, updateMatch != null, "Update");
+            Set(btnSelected, false); Set(btnAdmin, false); Set(btnInteractive, false); Set(btnSkipHash, false); Set(btnOptions, false);
+            Set(btnIgnore, true, "Ignore updates", hasEntry);
+            Set(btnSkipVersion, false); Set(btnPause, false); Set(btnManageIgnored, false);
+            Set(btnFork, true, focused?.IsFork == true ? "Unmark fork" : "Mark as my fork", hasEntry);
+            Set(btnMyForks, true, "My forks…");
             // Audit M10: no disk check on every selection; the folder is checked when the button is used.
-            if (!string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Path.IsPathFullyQualified(focused.Entry.InstallLocation))
-                Btn("Open install location", () => { if (Directory.Exists(focused.Entry.InstallLocation)) Process.Start(new ProcessStartInfo("explorer.exe", focused.Entry.InstallLocation) { UseShellExecute = true }); });
+            bool hasLoc = !string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Path.IsPathFullyQualified(focused.Entry.InstallLocation);
+            Set(btnOpenLocation, hasLoc, "Open install location");
         }
     }
 
@@ -188,7 +240,7 @@ internal sealed partial class WindowsAppsController
         {
             string text = char.ToUpperInvariant(problem[0]) + problem[1..] + ". Nothing was changed; updates wait until it can be read.";
             if (IgnoreRefusedForVerification != null) IgnoreRefusedForVerification(text);
-            else MessageBox.Show(Window.GetWindow(host), text, "Ignore updates", MessageBoxButton.OK, MessageBoxImage.Warning);
+            else PromptDialog.Choose(Window.GetWindow(host), "Ignore updates", text, "OK");
             return;
         }
         ApplyPolicyFiltersNow();

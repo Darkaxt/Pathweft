@@ -426,7 +426,7 @@ internal sealed class IgnoredUpdatesWindow : Window
             var saved = PackagePolicyStore.UpdateIgnores(stored => stored.RemoveAll(i => i == sel) > 0, out string removeProblem, profileDir);
             if (saved == null)
             {
-                MessageBox.Show(this, char.ToUpperInvariant(removeProblem[0]) + removeProblem[1..] + ". Nothing was changed.", "Ignored updates", MessageBoxButton.OK, MessageBoxImage.Warning);
+                PromptDialog.Choose(this, "Ignored updates", char.ToUpperInvariant(removeProblem[0]) + removeProblem[1..] + ". Nothing was changed.", "OK");
                 return;
             }
             entries.Clear();

@@ -38,7 +38,7 @@ internal sealed class CleanupProgressWindow : Window
         var counts=new Grid();counts.Children.Add(completed);counts.Children.Add(total);body.Children.Add(counts);body.Children.Add(bar);
         var footer=new DockPanel{LastChildFill=true};DockPanel.SetDock(cancel,Dock.Right);footer.Children.Add(cancel);footer.Children.Add(result);body.Children.Add(footer);
         details.SetResourceReference(Control.BackgroundProperty,"Palette.0AFFFFFF");details.SetResourceReference(Control.ForegroundProperty,"Muted");body.Children.Add(details);
-        cancel.Style=(Style)owner.FindResource("JobAction");cancel.Content="Cancel";
+        cancel.SetResourceReference(StyleProperty,"DialogSecondary");cancel.Content="Cancel";
         cancel.Click+=(_,_)=>{if(finished)Close();else Cancel();};
         Closing+=OnClosing;AuxiliaryWindows.Prepare(this,surface);
 #if DEBUG

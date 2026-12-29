@@ -103,7 +103,7 @@ internal sealed partial class PackageOperationWorker
 
     // userWritableRootsForVerification: tests pass fixture folders here; null means the real user-profile folders.
     internal static async Task<PackageOperationResult> ExecuteAsync(string requestJson, string profileDir, CancellationToken cancel,
-        IEnumerable<string> userWritableRootsForVerification = null)
+        IEnumerable<string> userWritableRootsForVerification = null, Action<string> onOutput = null)
     {
         var req = ParseAndValidate(requestJson, out var adapter, out var operation, out var options);
 
@@ -136,7 +136,7 @@ internal sealed partial class PackageOperationWorker
             throw new FileNotFoundException(adapter.DisplayName + " is not available on this computer.");
 
         var procReq = adapter.BuildOperationRequest(status, req.PackageId, operation, options, req.InstalledVersion ?? "");
-        var response = await runner.RunAsync(procReq, cancel).ConfigureAwait(false);
+        var response = await runner.RunAsync(procReq, cancel, onOutput).ConfigureAwait(false);
         return adapter.ClassifyOperationResult(operation, response);
     }
 

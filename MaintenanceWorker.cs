@@ -64,11 +64,11 @@ internal sealed class MaintenanceClient : IAsyncDisposable
         }
         catch(Exception)when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
     }
-    internal async Task Stream(MaintenanceRequest request,Action<MaintenanceReply> publish,CancellationToken cancel)
+    internal async Task Stream(MaintenanceRequest request,Action<MaintenanceReply> publish,CancellationToken cancel,bool prompt=true)
     {
         try
         {
-            var reply=await Start(request,true,cancel).ConfigureAwait(false);
+            var reply=await Start(request,true,cancel,prompt).ConfigureAwait(false);
             using var cancellation=cancel.Register(()=>pipe?.Dispose());
             while(true)
             {
@@ -217,6 +217,21 @@ internal static class MaintenanceWorker
                 }),lost.Token);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new MaintenanceReply(true,$"{result.Deleted:N0} removed · {MainWindow.Fmt(result.Bytes)} · {result.Skipped:N0} skipped",Outcome:result)));
             }
+            else if(request.Action=="package-operation")
+            {
+                // #45: stream live manager output lines over the existing pipe while the elevated package operation runs.
+                string profileDir=string.IsNullOrWhiteSpace(request.Journal)?Settings.Dir:request.Journal;
+                var disconnected=Read();_=disconnected.ContinueWith(_=>lost.Cancel(),TaskScheduler.Default);
+                var gate=new object();
+                var result=await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,lost.Token,onOutput:line=>
+                {
+                    if(string.IsNullOrEmpty(line))return;
+                    // Swallow pipe write errors here; Read() already cancels lost when the owner disconnects.
+                    try{lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,line,More:true)));}
+                    catch(Exception error)when(error is IOException or ObjectDisposedException){}
+                }).ConfigureAwait(false);
+                lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,JsonSerializer.Serialize(result))));
+            }
             else if(request.Action=="windows-update")
             {
                 // #48 WU-03..WU-05: install, download, hide, unhide, uninstall or Microsoft Update registration, streaming
@@ -298,13 +313,6 @@ internal static class MaintenanceWorker
         {
             if(!request.Id.StartsWith("app:reg:",StringComparison.Ordinal)&&!request.Id.StartsWith("app:choco:",StringComparison.Ordinal))throw new ArgumentException("Only desktop programs and Chocolatey packages uninstall through the administrator session");
             return JsonSerializer.Serialize(await MaintenanceApps.Uninstall(request.Id,request.Cache=="quiet",cancel));
-        }
-        // MAINT-57: Typed package-manager operation inside the approved administrator session.
-        // Validates every field, resolves the manager itself and re-applies the fork/ignore gate.
-        if(request.Action=="package-operation")
-        {
-            string profileDir=string.IsNullOrWhiteSpace(request.Journal)?Settings.Dir:request.Journal;
-            return JsonSerializer.Serialize(await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,cancel));
         }
         // WU-07: a Windows Update policy row, journaled like a Windows tweak; Restore is the ordinary "restore".
         if(request.Action=="wu-policy"){RequireOwnedPaths(request);return WindowsUpdatePolicies.Apply(request.Id,request.Journal);}

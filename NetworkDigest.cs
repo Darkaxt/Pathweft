@@ -98,7 +98,7 @@ internal sealed partial class PerformancePanel
     readonly DispatcherTimer networkDigestTimer=new(){Interval=TimeSpan.FromSeconds(30)};
     NetworkDigestState networkDigestState;
     NetworkDigestItem[] networkDigest=[];
-    Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking;
+    Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking,protectDigestDirty;
     // NET-20, NET-42, NET-68: the new-app digest behind the notices, the Protect rows' review marks and the
     // Protect widget's new-apps badge. It has no panel of its own: the Log tab and the Protect card are dropped.
 #if DEBUG
@@ -152,7 +152,9 @@ internal sealed partial class PerformancePanel
     {
         if(networkDigestState==null)return;
         // NET-42: the Protect rows show the review marks and the mute state; NET-68: the widget's badge the new apps.
-        ShowProtect();RefreshProtectCard();
+        if(selected==Network&&networkTab==1){protectDigestDirty=false;ShowProtect();}
+        else protectDigestDirty=true;
+        RefreshProtectCard();
     }
 
     void SetNetworkMute(string target,bool mute)

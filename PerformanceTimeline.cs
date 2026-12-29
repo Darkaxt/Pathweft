@@ -263,7 +263,8 @@ internal sealed class PerformanceTimeline : FrameworkElement
             previous=point.Time;
         }
         Color accent=(Accent as SolidColorBrush)?.Color??Colors.DodgerBlue;
-        Color warm=ceiling==100?Color.FromRgb(230,155,45):accent,hot=ceiling==100?Color.FromRgb(225,78,69):accent;
+        Color warm=ceiling==100?(Caution as SolidColorBrush)?.Color??Color.FromRgb(230,155,45):accent;
+        Color hot=ceiling==100?(TryFindResource("RiskHigh") as SolidColorBrush)?.Color??Color.FromRgb(225,78,69):accent;
         LinearGradientBrush Heat(byte alpha)=>new(new GradientStopCollection{
             new(Color.FromArgb(alpha,hot.R,hot.G,hot.B),0),new(Color.FromArgb(alpha,warm.R,warm.G,warm.B),.3),
             new(Color.FromArgb(alpha,accent.R,accent.G,accent.B),.5),new(Color.FromArgb(alpha,accent.R,accent.G,accent.B),1)},new(0,rect.Top),new(0,rect.Bottom)){MappingMode=BrushMappingMode.Absolute};
