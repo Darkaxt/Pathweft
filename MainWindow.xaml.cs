@@ -50,6 +50,7 @@ public partial class MainWindow : Window
             KeepSplit();
             foreach (var p in new[] { Left, Right })
             {
+                if (p == Right && !rightPaneLoaded) continue; // L12: keep saved right-pane tabs when never shown
                 Settings.Tabs[p.Name] = p.OpenTabs.ToList();
                 Settings.ActiveTab[p.Name] = p.ActiveTab;
                 Settings.Pins[p.Name] = p.PinnedTabs;
@@ -163,9 +164,10 @@ public partial class MainWindow : Window
 
         active = Left;
         // last session's tabs, then the folder asked for on the command line as a new tab
-        foreach (var (p, fallback) in new[] { (Left, user), (Right, Path.GetPathRoot(Environment.SystemDirectory)) })
-            if (!Settings.Tabs.TryGetValue(p.Name, out var paths) || !p.Restore(paths, Settings.ActiveTab.TryGetValue(p.Name, out var a) ? a : 0, Settings.Pins.GetValueOrDefault(p.Name)))
-                p.Navigate(fallback);
+        if (!Settings.Tabs.TryGetValue(Left.Name, out var leftPaths) || !Left.Restore(leftPaths, Settings.ActiveTab.TryGetValue(Left.Name, out var la) ? la : 0, Settings.Pins.GetValueOrDefault(Left.Name)))
+            Left.Navigate(user);
+        rightPaneFallback = Path.GetPathRoot(Environment.SystemDirectory);
+        if (!Settings.SinglePane) EnsureRightPaneLoaded();
         SetActive(Left); // first: a folder already open in the right pane makes that one active
         ApplyCloseEmptyPane();
         var arg = Program.PathArg(Environment.GetCommandLineArgs().Skip(1));
@@ -356,6 +358,7 @@ public partial class MainWindow : Window
     {
         var cols = PaneGrid.ColumnDefinitions;
         bool one = Settings.SinglePane;
+        if (!one) EnsureRightPaneLoaded();
         Right.Visibility = PaneSplitter.Visibility = one ? Visibility.Collapsed : Visibility.Visible;
         cols[1].Width = new GridLength(one ? 0 : 10);
         cols[2].MinWidth = one ? 0 : 250;
@@ -452,8 +455,7 @@ public partial class MainWindow : Window
         var quotas=mounts.Values.Distinct().ToDictionary(id=>id,CloudVolumes.GoogleQuota);
         var googleRoots=new HashSet<string>(mounts.Keys,StringComparer.OrdinalIgnoreCase);
         rows=rows.Select(row=>mounts.TryGetValue(row.Name,out var id)?WithGoogleQuota(row,quotas[id]):CloudVolumes.Provider(row.Name,row.RemotePath,googleRoots) is {Length:>0} provider?row with{RawFormat=row.Format,Format="Cloud",Connection=provider}:row).ToList();
-        var links=DriveConnections.Read(rows.Where(d=>!d.Network&&d.Total>0&&d.Format!="Cloud").Select(d=>d.Name));
-        return rows.Select(row=>links.TryGetValue(row.Name,out var link)?row with{Connection=link.Text}:row).ToList();
+        return AttachDriveConnections(rows);
     }
 
     List<DriveRow> shownDrives = new();
@@ -467,47 +469,8 @@ public partial class MainWindow : Window
         if(closingPreviews)return;
         var rows = t.Result.Where(d=>d.Available).ToList();
         Left.RefreshThisPC(t.Result);Right.RefreshThisPC(t.Result);
-        if (rows.SequenceEqual(shownDrives)) return; // nothing moved: leave the buttons alone
-        bool plugged = !rows.Select(d => (d.Name, d.VolumeLabel)).SequenceEqual(shownDrives.Select(d => (d.Name, d.VolumeLabel)));
-        shownDrives = rows;
-        Drives.Children.Clear();
-        foreach (var d in rows) Drives.Children.Add(DriveButton(d));
-        if (plugged) ShowDriveNodes(); // only when drives came or went: rebuilding closes opened branches
-        UpdateStats();
+        ApplyDriveRows(rows);
     }, TaskScheduler.FromCurrentSynchronizationContext());
-    }
-
-    // OneCommander-style drive row: "C:  Label        used / total GB" with a usage bar under it.
-    Button DriveButton(DriveRow d)
-    {
-        double used = d.Used, frac = DrivePresentation.UsedPercent(d.Total,d.Free)/100;
-        var label = d.RemotePath.Length>0?d.Label+" ("+d.RemotePath+")":d.Label;
-        var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.RowDefinitions.Add(new RowDefinition());
-        g.RowDefinitions.Add(new RowDefinition());
-        var icon = ShellIcon(d.Name, d.Network ? "\uE968" : "\uEDA2", 16, new(0, 0, 8, 0));
-        var name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
-        name.Inlines.Add(new System.Windows.Documents.Run(d.Name.TrimEnd((char)92) + "  ") { FontWeight = FontWeights.SemiBold });
-        name.Inlines.Add(new System.Windows.Documents.Run(label) { Foreground = (Brush)FindResource("Muted") });
-        var size = new TextBlock { Margin = new(6, 0, 0, 0), Typography = { NumeralAlignment = FontNumeralAlignment.Tabular } };
-        size.Text=d.Total<=0?"Quota unavailable":d.CloudQuota?$"{used/1073741824:N0} / {d.Total/1073741824.0:N0} GiB":$"{used/1e9:N0} / {d.Total/1e9:N0} GB";
-        var bar = new Grid { Height = 2, Margin = new(0, 4, 0, 1),Visibility=d.Total>0?Visibility.Visible:Visibility.Collapsed };
-        bar.Children.Add(new Border { Background = Hex("#1AFFFFFF") });
-        var fill = new Border { Background = DrivePresentation.Fill(d.Total,d.Free), HorizontalAlignment = HorizontalAlignment.Left };
-        bar.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * frac;
-        bar.Children.Add(fill);
-        Grid.SetColumn(name, 1); Grid.SetColumn(size, 2);
-        Grid.SetRow(bar, 1); Grid.SetColumn(bar, 1); Grid.SetColumnSpan(bar, 2);
-        g.Children.Add(icon); g.Children.Add(name); g.Children.Add(size); g.Children.Add(bar);
-        var b = new Button { Content = g, Style = (Style)FindResource("Side"), HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new(0, 1, 0, 1), ToolTip = $"{d.Name}  {d.Format}  ·  {DrivePresentation.Capacity(d.Total,d.Free,d.CloudQuota)}"+(d.Connection.Length>0?" · "+d.Connection:"")+(DrivePresentation.SpaceSource(d.Connection,d.CloudQuota,d.MountTotal,d.MountFree) is { } source?"\n"+source:"") };
-        b.Click += (_, _) => { active.Navigate(d.Name); active.FocusList(); };
-        b.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { active.OpenInBackgroundTab(d.Name); e.Handled = true; } };
-        // Windows' own menu for the drive (Properties, Eject, Format, BitLocker…), hosted as the folders' Windows menu is
-        b.MouseRightButtonUp += (_, e) => { e.Handled = true; ShellMenu.Show(this, d.Name, new[] { d.Name }, rename: false); RefreshDrives(); };
-        return b;
     }
 
     [DllImport("mpr.dll", CharSet = CharSet.Unicode)] static extern int WNetGetConnection(string local, System.Text.StringBuilder remote, ref int len);
@@ -1635,6 +1598,7 @@ public partial class MainWindow : Window
 
     void SwapPanes()
     {
+        EnsureRightPaneLoaded();
         string l = Left.Dir, r = Right.Dir;
         Left.Navigate(r); Right.Navigate(l);
     }
