@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::session_serializer::{self, SessionEntry};
 use crate::request::request_group::{DownloadResult, RequestGroup};
-use crate::util::rwlock_ext::RwLockRecover;
+use crate::request::request_group_man::RequestGroupMan;
 
 /// Active session manager responsible for session loading and explicit saving.
 pub struct ActiveSessionManager {
@@ -93,31 +93,30 @@ impl ActiveSessionManager {
         groups: &[Arc<std::sync::RwLock<RequestGroup>>],
         results: &[DownloadResult],
     ) -> Result<usize, String> {
-        let mut group_count = 0usize;
-        for group_lock in groups {
-            let group = group_lock.recover();
-            if session_serializer::group_to_entry_parts(&group).is_some() {
-                group_count += 1;
-            }
-        }
+        self.report(
+            session_serializer::save_parts(&self.session_path, || {
+                let mut parts = session_serializer::group_parts(groups);
+                parts.extend(session_serializer::result_parts(results));
+                parts
+            })
+            .await,
+        )
+    }
 
-        let result_count = results
-            .iter()
-            .filter(|result| session_serializer::should_save_download_result(result))
-            .filter_map(session_serializer::download_result_to_entry_parts)
-            .count();
+    /// Save all that `man` holds when it is this save's turn.
+    pub async fn save_session_of(&self, man: &RequestGroupMan) -> Result<usize, String> {
+        self.report(session_serializer::save_manager(&self.session_path, man).await)
+    }
 
-        // Save to file using atomic write strategy
-        match session_serializer::save_to_file_with_results(&self.session_path, groups, results)
-            .await
-        {
-            Ok(_) => {
+    fn report(&self, saved: crate::error::Result<usize>) -> Result<usize, String> {
+        match saved {
+            Ok(count) => {
                 tracing::info!(
                     "Session file saved successfully: {}, entries: {}",
                     self.session_path.display(),
-                    group_count + result_count
+                    count
                 );
-                Ok(group_count + result_count)
+                Ok(count)
             }
             Err(e) => {
                 let err_msg = format!("Failed to save session file: {}", e);

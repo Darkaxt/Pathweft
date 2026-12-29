@@ -128,7 +128,7 @@ fn stopped_metadata_snapshot_matches_session_save_policy() {
         result.fill_from_group(&group);
 
         assert_eq!(
-            result.bt_metadata_data().is_some(),
+            result.bt_metadata_to_save().is_some(),
             expected_save,
             "metadata retention for {code:?} with option {option:?}"
         );

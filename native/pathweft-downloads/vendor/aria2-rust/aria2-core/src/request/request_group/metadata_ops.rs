@@ -55,17 +55,39 @@ impl RequestGroup {
         data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
     ) {
         *self.bt_metadata_data.recover_mut() = Some(data.into());
-        *self.unresolved_bt_metadata_ref.recover_mut() = None;
+        *self.saved_bt_metadata.recover_mut() = None;
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn set_unresolved_bt_metadata_ref(&self, sha256: String) {
-        *self.unresolved_bt_metadata_ref.recover_mut() = Some(sha256);
+    pub fn set_saved_bt_metadata(
+        &self,
+        saved: crate::session::bt_metadata_store::SavedBtMetadata,
+    ) {
+        *self.saved_bt_metadata.recover_mut() = Some(saved);
     }
 
+    /// Session and reference of a description whose file could not be read at the start.
     #[cfg(feature = "bittorrent")]
-    pub fn unresolved_bt_metadata_ref(&self) -> Option<String> {
-        self.unresolved_bt_metadata_ref.recover().clone()
+    pub fn unread_bt_metadata(&self) -> Option<(std::path::PathBuf, String)> {
+        use crate::session::bt_metadata_store::SavedBtMetadata;
+        match self.saved_bt_metadata.recover().as_ref()? {
+            SavedBtMetadata::NotRead {
+                sha256,
+                session_path,
+            } => Some((session_path.clone(), sha256.clone())),
+            SavedBtMetadata::Here(_) => None,
+        }
+    }
+
+    /// What a save keeps of its description.
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn bt_metadata_to_save(
+        &self,
+    ) -> Option<crate::session::bt_metadata_store::SavedBtMetadata> {
+        use crate::session::bt_metadata_store::SavedBtMetadata;
+        self.bt_metadata_entry()
+            .map(SavedBtMetadata::Here)
+            .or_else(|| self.saved_bt_metadata.recover().clone())
     }
 
     #[cfg(feature = "bittorrent")]

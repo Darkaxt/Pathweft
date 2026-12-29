@@ -50,9 +50,7 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
     Some(entry)
 }
 
-pub(crate) fn group_to_entry_parts(
-    group: &RequestGroup,
-) -> Option<(SessionEntry, Option<BtMetadata>)> {
+fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
     // aria2 does not persist generated child groups. They are recreated by
     // the parent metadata handler after restart, so persisting them would
     // duplicate work and break the parent-child lifecycle.
@@ -139,13 +137,7 @@ pub(crate) fn group_to_entry_parts(
             }
 
             #[cfg(feature = "bittorrent")]
-            let bt_meta = group.bt_metadata_entry();
-            #[cfg(feature = "bittorrent")]
-            if bt_meta.is_none()
-                && let Some(unresolved_ref) = group.unresolved_bt_metadata_ref()
-            {
-                options.insert(BT_METADATA_REF_KEY.to_string(), unresolved_ref);
-            }
+            let bt_meta = metadata_or_reference(&mut options, group.bt_metadata_to_save());
             #[cfg(not(feature = "bittorrent"))]
             let bt_meta: Option<BtMetadata> = None;
             // Pathweft DL-26: stopped only to start again with new options, it goes on after a restart too.
@@ -243,9 +235,7 @@ pub fn download_result_to_entry(result: &DownloadResult) -> Option<SessionEntry>
     Some(entry)
 }
 
-pub(crate) fn download_result_to_entry_parts(
-    result: &DownloadResult,
-) -> Option<(SessionEntry, Option<BtMetadata>)> {
+fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart> {
     if result.belongs_to.is_some() {
         return None;
     }
@@ -268,7 +258,8 @@ pub(crate) fn download_result_to_entry_parts(
         return None;
     }
 
-    let options = result
+    #[cfg_attr(not(feature = "bittorrent"), allow(unused_mut))]
+    let mut options = result
         .option_snapshot()
         .map(|snapshot| {
             let values = snapshot
@@ -286,7 +277,7 @@ pub(crate) fn download_result_to_entry_parts(
         .unwrap_or_default();
 
     #[cfg(feature = "bittorrent")]
-    let bt_meta = result.bt_metadata_entry().cloned();
+    let bt_meta = metadata_or_reference(&mut options, result.bt_metadata_to_save().cloned());
     #[cfg(not(feature = "bittorrent"))]
     let bt_meta: Option<BtMetadata> = None;
 
@@ -314,6 +305,22 @@ pub(crate) fn download_result_to_entry_parts(
         info_hash_hex: (!result.info_hash.is_empty()).then(|| result.info_hash.clone()),
         resume_offset: (result.completed_length > 0).then_some(result.completed_length),
     }, bt_meta))
+}
+
+/// The description to write; of a file that could not be read the entry keeps the reference.
+#[cfg(feature = "bittorrent")]
+fn metadata_or_reference(
+    options: &mut HashMap<String, String>,
+    saved: Option<crate::session::bt_metadata_store::SavedBtMetadata>,
+) -> Option<BtMetadata> {
+    use crate::session::bt_metadata_store::SavedBtMetadata;
+    match saved? {
+        SavedBtMetadata::Here(meta) => Some(meta),
+        SavedBtMetadata::NotRead { sha256, .. } => {
+            options.insert(BT_METADATA_REF_KEY.to_string(), sha256);
+            None
+        }
+    }
 }
 
 fn result_option_bool(result: &DownloadResult, key: &str, default: bool) -> bool {
@@ -423,39 +430,41 @@ pub fn serialize_groups_with_results(
     Ok(output)
 }
 
-/// Serializes groups and eligible stopped results, writing BitTorrent metadata
+/// An entry and the description that belongs to it.
+pub(crate) type SessionPart = (SessionEntry, Option<BtMetadata>);
+
+/// The entries of a save, without their descriptions copied.
+pub(crate) fn group_parts(groups: &[Arc<std::sync::RwLock<RequestGroup>>]) -> Vec<SessionPart> {
+    groups
+        .iter()
+        .filter_map(|group| group_to_entry_parts(&group.recover()))
+        .collect()
+}
+
+/// The entries of the stopped results that a save keeps.
+pub(crate) fn result_parts(results: &[DownloadResult]) -> Vec<SessionPart> {
+    results
+        .iter()
+        .filter(|result| should_save_download_result(result))
+        .filter_map(download_result_to_entry_parts)
+        .collect()
+}
+
+/// Serializes the entries of a save, writing BitTorrent metadata
 /// blobs to `<session>-torrents/<sha256>` sidecar files outside any group lock.
 ///
 /// If a sidecar file cannot be written, that entry falls back to the inline
 /// `aria2-rust-bt-metadata-data` option so nothing is lost.
-pub(crate) fn serialize_groups_with_results_to_sidecar(
+pub(crate) fn serialize_parts_to_sidecar(
     session_path: &Path,
-    groups: &[Arc<std::sync::RwLock<RequestGroup>>],
-    results: &[DownloadResult],
-) -> Result<(String, HashSet<String>)> {
-    let mut items = Vec::with_capacity(groups.len() + results.len());
-
-    for group_lock in groups {
-        let group = group_lock.recover();
-        if let Some(pair) = group_to_entry_parts(&group) {
-            items.push(pair);
-        }
-    }
-
-    for result in results {
-        if should_save_download_result(result)
-            && let Some(pair) = download_result_to_entry_parts(result)
-        {
-            items.push(pair);
-        }
-    }
-
+    parts: Vec<SessionPart>,
+) -> (String, HashSet<String>) {
     let torrents_dir = torrents_dir_for_session(session_path);
     let mut write_cache: HashMap<String, bool> = HashMap::new();
     let mut referenced: HashSet<String> = HashSet::new();
     let mut output = String::new();
 
-    for (mut entry, bt_meta) in items {
+    for (mut entry, bt_meta) in parts {
         if let Some(meta) = bt_meta {
             let sha = meta.sha256().to_string();
             let written = *write_cache
@@ -479,5 +488,5 @@ pub(crate) fn serialize_groups_with_results_to_sidecar(
         output.push('\n');
     }
 
-    Ok((output, referenced))
+    (output, referenced)
 }

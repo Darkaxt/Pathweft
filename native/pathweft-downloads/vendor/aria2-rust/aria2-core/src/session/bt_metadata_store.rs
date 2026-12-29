@@ -125,28 +125,78 @@ pub fn torrents_dir_for_session(session_path: &Path) -> PathBuf {
     }
 }
 
+/// What a save keeps of a download's description when the download itself has not taken it in.
+#[derive(Clone, Debug)]
+pub enum SavedBtMetadata {
+    /// The description, held for the next save.
+    Here(BtMetadata),
+    /// Its file could not be read at the start (held, damaged, drive not there yet). The reference stays in the session, so that the
+    /// file is not removed, and the download tries it once more when it begins.
+    NotRead {
+        sha256: String,
+        session_path: PathBuf,
+    },
+}
+
 /// Outcome of loading a sidecar torrent metadata file by SHA-256 reference.
 #[derive(Debug)]
 pub enum LoadMetadataOutcome {
     /// Loaded and verified against its SHA-256 digest.
     Loaded(BtMetadata),
-    /// The file was read, its SHA-256 did not match, and the damaged file was removed.
-    Corrupt,
-    /// The file could not be read (locked, missing, or drive unavailable); keep the ref.
+    /// The file is missing, held or damaged; keep the ref.
     Unavailable,
     /// The reference string itself is not a valid 64-char lowercase hex SHA-256.
     InvalidRef,
 }
 
+/// Length and time of change of a file.
+type FileStamp = (u64, Option<std::time::SystemTime>);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()))
+}
+
+/// The description files whose content this process has written or read as right, as they were then.
+fn verified_files() -> std::sync::MutexGuard<'static, HashMap<PathBuf, FileStamp>> {
+    static FILES: OnceLock<Mutex<HashMap<PathBuf, FileStamp>>> = OnceLock::new();
+    FILES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn remember_verified(path: &Path, stamp: Option<FileStamp>) {
+    if let Some(stamp) = stamp {
+        verified_files().insert(path.to_path_buf(), stamp);
+    }
+}
+
+/// Whether the file holds `meta`. It is read once in a process and again only after it changed; every further save only looks at it.
+fn holds_metadata(target: &Path, meta: &BtMetadata) -> bool {
+    let Some(stamp) = file_stamp(target) else {
+        return false;
+    };
+    if stamp.0 != meta.as_slice().len() as u64 {
+        return false;
+    }
+    if verified_files().get(target) == Some(&stamp) {
+        return true;
+    }
+    let right = std::fs::read(target).is_ok_and(|bytes| bytes == meta.as_slice());
+    if right {
+        remember_verified(target, Some(stamp));
+    }
+    right
+}
+
 /// Ensure the sidecar metadata file for `meta` exists in `torrents_dir`.
 ///
 /// Writes atomically (temp file, `sync_all`, rename) when the target file does
-/// not exist or has a different length than `meta`.
+/// not exist or does not hold `meta`.
 pub fn write_metadata_file(torrents_dir: &Path, meta: &BtMetadata) -> std::io::Result<()> {
     let target = torrents_dir.join(meta.sha256());
-    if let Ok(md) = std::fs::metadata(&target)
-        && md.len() == meta.as_slice().len() as u64
-    {
+    if holds_metadata(&target, meta) {
         return Ok(());
     }
     std::fs::create_dir_all(torrents_dir)?;
@@ -162,25 +212,20 @@ pub fn write_metadata_file(torrents_dir: &Path, meta: &BtMetadata) -> std::io::R
         file.write_all(meta.as_slice())?;
         file.sync_all()?;
         Ok(())
-    })();
+    })()
+    .and_then(|()| std::fs::rename(&tmp_path, &target));
     if let Err(err) = write_res {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(err);
     }
-    if let Err(err) = std::fs::rename(&tmp_path, &target) {
-        let _ = std::fs::remove_file(&tmp_path);
-        if let Ok(md) = std::fs::metadata(&target)
-            && md.len() == meta.as_slice().len() as u64
-        {
-            return Ok(());
-        }
-        return Err(err);
-    }
+    remember_verified(&target, file_stamp(&target));
     Ok(())
 }
 
 /// Load and verify a sidecar torrent metadata file referenced by `sha256`.
 ///
+/// A damaged file stays where it is: the next save of a download that has the
+/// description writes it anew, and one that nothing refers to is removed then.
 /// Warnings intentionally omit file paths and names.
 pub fn load_metadata_from_ref_detailed(session_path: &Path, sha256: &str) -> LoadMetadataOutcome {
     if !is_valid_sha256_hex(sha256) {
@@ -188,6 +233,7 @@ pub fn load_metadata_from_ref_detailed(session_path: &Path, sha256: &str) -> Loa
         return LoadMetadataOutcome::InvalidRef;
     }
     let path = torrents_dir_for_session(session_path).join(sha256);
+    let stamp = file_stamp(&path);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -199,12 +245,10 @@ pub fn load_metadata_from_ref_detailed(session_path: &Path, sha256: &str) -> Loa
     };
     let meta = BtMetadata::from_bytes(bytes);
     if meta.sha256() != sha256 {
-        let _ = std::fs::remove_file(&path);
-        tracing::warn!(
-            "Torrent metadata file failed integrity check; removed damaged file"
-        );
-        return LoadMetadataOutcome::Corrupt;
+        tracing::warn!("Torrent metadata file is damaged; entry will continue without it");
+        return LoadMetadataOutcome::Unavailable;
     }
+    remember_verified(&path, stamp);
     LoadMetadataOutcome::Loaded(meta)
 }
 
@@ -260,354 +304,11 @@ pub fn prune_unreferenced_metadata_files(session_path: &Path, referenced: &HashS
         };
         if (is_valid_sha256_hex(name) && !referenced.contains(name)) || is_our_temp_file(name) {
             let _ = std::fs::remove_file(entry.path());
+            verified_files().remove(&entry.path());
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::request::request_group::{
-        DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, GroupId, RequestGroup,
-    };
-    use crate::session::session_serializer::{load_from_file, save_to_file_with_results};
-    use std::sync::RwLock;
-    use std::time::Instant;
-    use tempfile::TempDir;
-
-    fn make_bt_group(gid: u64, meta: Vec<u8>) -> Arc<RwLock<RequestGroup>> {
-        let group = RequestGroup::new(
-            GroupId::new(gid),
-            vec![format!("magnet:?xt=urn:btih:{gid:040x}")],
-            DownloadOptions::default(),
-        );
-        #[cfg(feature = "bittorrent")]
-        group.set_bt_metadata_data(meta);
-        #[cfg(not(feature = "bittorrent"))]
-        let _ = meta;
-        Arc::new(RwLock::new(group))
-    }
-
-    #[tokio::test]
-    async fn thirty_six_downloads_one_12mb_torrent_single_sidecar_and_small_session() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        let payload = vec![0xABu8; 12 * 1024 * 1024];
-
-        let groups: Vec<_> = (1..=36u64)
-            .map(|i| make_bt_group(i, payload.clone()))
-            .collect();
-
-        // All 36 groups share the exact same Arc<[u8]> allocation in memory.
-        #[cfg(feature = "bittorrent")]
-        {
-            let first_ptr = groups[0]
-                .read()
-                .unwrap()
-                .bt_metadata_data()
-                .unwrap()
-                .as_ptr();
-            for g in &groups[1..] {
-                assert_eq!(
-                    g.read().unwrap().bt_metadata_data().unwrap().as_ptr(),
-                    first_ptr
-                );
-            }
-        }
-
-        let t0 = Instant::now();
-        save_to_file_with_results(&session_path, &groups, &[])
-            .await
-            .unwrap();
-        let first_save = t0.elapsed();
-
-        let session_size = std::fs::metadata(&session_path).unwrap().len();
-        assert!(
-            session_size < 1024 * 1024,
-            "session.txt must be under 1 MB, got {session_size}"
-        );
-
-        let torrents_dir = torrents_dir_for_session(&session_path);
-        let sidecar_files: Vec<_> = std::fs::read_dir(&torrents_dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .collect();
-        assert_eq!(sidecar_files.len(), 1);
-        let sidecar_path = sidecar_files[0].path();
-        let sidecar_size = std::fs::metadata(&sidecar_path).unwrap().len();
-        assert_eq!(sidecar_size, payload.len() as u64);
-        let mtime1 = std::fs::metadata(&sidecar_path).unwrap().modified().unwrap();
-
-        // Second save must not rewrite the sidecar file.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let t1 = Instant::now();
-        save_to_file_with_results(&session_path, &groups, &[])
-            .await
-            .unwrap();
-        let second_save = t1.elapsed();
-        let mtime2 = std::fs::metadata(&sidecar_path).unwrap().modified().unwrap();
-        assert_eq!(mtime1, mtime2, "second save must not rewrite sidecar");
-
-        eprintln!(
-            "issue-732-bench: session_size={session_size}B sidecar_size={sidecar_size}B first_save={first_save:?} second_save={second_save:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn roundtrip_ref_missing_damaged_two_same_infohash_prune_and_stopped() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-
-        let meta_a = b"d8:announce15:http://a.test/14:infod4:name1:a12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
-        let meta_b = b"d8:announce15:http://b.test/24:infod4:name1:a12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
-
-        let g1 = make_bt_group(1, meta_a.clone());
-        let g2 = make_bt_group(2, meta_b.clone());
-
-        // Stopped result with force-save=true and metadata.
-        let mut stopped = DownloadResult::new(
-            GroupId::new(3),
-            DownloadStatus::Complete,
-            DownloadResultCode::Finished,
-        );
-        stopped.set_option_snapshot(Some(std::collections::HashMap::from([(
-            "force-save".to_string(),
-            serde_json::Value::String("true".to_string()),
-        )])));
-        let g3 = make_bt_group(3, meta_a.clone());
-        stopped.fill_from_group(&g3.read().unwrap());
-        stopped.files.push(crate::request::request_group::FileEntry {
-            index: 1,
-            path: "a".to_string(),
-            length: 1,
-            completed_length: 1,
-            selected: true,
-            uris: vec![crate::request::request_group::UriStatus {
-                uri: "magnet:?xt=urn:btih:0000000000000000000000000000000000000003".to_string(),
-                status: "used".to_string(),
-            }],
-        });
-
-        save_to_file_with_results(&session_path, &[g1.clone(), g2.clone()], &[stopped])
-            .await
-            .unwrap();
-
-        let entries = load_from_file(&session_path).await.unwrap();
-        assert_eq!(entries.len(), 3);
-        let ref1 = entries[0].options.get(BT_METADATA_REF_KEY).unwrap().clone();
-        let ref2 = entries[1].options.get(BT_METADATA_REF_KEY).unwrap().clone();
-        let ref3 = entries[2].options.get(BT_METADATA_REF_KEY).unwrap().clone();
-        assert_ne!(ref1, ref2, "different trackers must have distinct SHA-256 refs");
-        assert_eq!(ref1, ref3, "stopped result shares ref with active group");
-
-        // Load valid ref.
-        let loaded_a = load_metadata_from_ref(&session_path, &ref1).unwrap();
-        assert_eq!(loaded_a.as_slice(), meta_a.as_slice());
-
-        // Damaged file returns None.
-        let torrents_dir = torrents_dir_for_session(&session_path);
-        std::fs::write(torrents_dir.join(&ref2), b"corrupted").unwrap();
-        assert!(load_metadata_from_ref(&session_path, &ref2).is_none());
-
-        // Missing file returns None.
-        std::fs::remove_file(torrents_dir.join(&ref2)).unwrap();
-        assert!(load_metadata_from_ref(&session_path, &ref2).is_none());
-
-        // Non-matching filename in torrents_dir must not be pruned.
-        let foreign = torrents_dir.join("notes.txt");
-        std::fs::write(&foreign, b"keep").unwrap();
-
-        // Save only g1 -> ref2 (if recreated) is pruned, foreign stays.
-        std::fs::write(torrents_dir.join(&ref2), &meta_b).unwrap();
-        save_to_file_with_results(&session_path, &[g1], &[])
-            .await
-            .unwrap();
-        assert!(torrents_dir.join(&ref1).exists());
-        assert!(!torrents_dir.join(&ref2).exists());
-        assert!(foreign.exists());
-    }
-
-    #[tokio::test]
-    async fn sidecar_write_failure_falls_back_to_inline_metadata() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        // Block sidecar directory creation by placing a regular file at its path.
-        let torrents_dir = torrents_dir_for_session(&session_path);
-        std::fs::write(&torrents_dir, b"not a dir").unwrap();
-
-        let meta = b"fallback-torrent-bytes".to_vec();
-        let g1 = make_bt_group(10, meta);
-        save_to_file_with_results(&session_path, &[g1], &[])
-            .await
-            .unwrap();
-
-        let entries = load_from_file(&session_path).await.unwrap();
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].options.get(BT_METADATA_REF_KEY).is_none());
-        assert!(entries[0].options.get(BT_METADATA_DATA_KEY).is_some());
-    }
-
-    #[tokio::test]
-    async fn locked_sidecar_keeps_unresolved_ref_across_save_and_recovers() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        let meta = b"locked-torrent-metadata-bytes".to_vec();
-        let g1 = make_bt_group(20, meta.clone());
-        save_to_file_with_results(&session_path, &[g1], &[])
-            .await
-            .unwrap();
-
-        let entries = load_from_file(&session_path).await.unwrap();
-        let sha = entries[0].options.get(BT_METADATA_REF_KEY).unwrap().clone();
-        let sidecar = torrents_dir_for_session(&session_path).join(&sha);
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            let _lock = std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(0)
-                .open(&sidecar)
-                .unwrap();
-
-            assert!(matches!(
-                load_metadata_from_ref_detailed(&session_path, &sha),
-                LoadMetadataOutcome::Unavailable
-            ));
-
-            // Simulate restored group keeping its unresolved ref and saving while locked.
-            let restored = RequestGroup::new(
-                GroupId::new(20),
-                vec!["bt://0000000000000000000000000000000000000020".to_string()],
-                DownloadOptions::default(),
-            );
-            #[cfg(feature = "bittorrent")]
-            restored.set_unresolved_bt_metadata_ref(sha.clone());
-            let restored = Arc::new(RwLock::new(restored));
-
-            save_to_file_with_results(&session_path, &[restored], &[])
-                .await
-                .unwrap();
-            let after_save = load_from_file(&session_path).await.unwrap();
-            assert_eq!(
-                after_save[0].options.get(BT_METADATA_REF_KEY).map(String::as_str),
-                Some(sha.as_str())
-            );
-            assert!(sidecar.exists(), "locked sidecar must not be pruned");
-        }
-
-        // After lock is released, loading succeeds again.
-        let recovered = load_metadata_from_ref(&session_path, &sha).unwrap();
-        assert_eq!(recovered.as_slice(), meta.as_slice());
-    }
-
-    #[tokio::test]
-    async fn concurrent_saves_are_serialized_and_preserve_sidecars() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        let g1 = make_bt_group(30, b"concurrent-meta-a".to_vec());
-        let g2 = make_bt_group(31, b"concurrent-meta-b".to_vec());
-
-        let (r1, r2) = tokio::join!(
-            save_to_file_with_results(&session_path, &[g1.clone()], &[]),
-            save_to_file_with_results(&session_path, &[g1.clone(), g2.clone()], &[]),
-        );
-        r1.unwrap();
-        r2.unwrap();
-
-        let entries = load_from_file(&session_path).await.unwrap();
-        for entry in &entries {
-            let sha = entry.options.get(BT_METADATA_REF_KEY).unwrap();
-            assert!(
-                load_metadata_from_ref(&session_path, sha).is_some(),
-                "every ref in final session must exist on disk"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn damaged_sidecar_is_removed_on_load_and_repaired_on_save_and_leftover_tmp_pruned() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        let meta = b"good-torrent-metadata-bytes".to_vec();
-        let g1 = make_bt_group(40, meta.clone());
-        save_to_file_with_results(&session_path, &[g1.clone()], &[])
-            .await
-            .unwrap();
-
-        let entries = load_from_file(&session_path).await.unwrap();
-        let sha = entries[0].options.get(BT_METADATA_REF_KEY).unwrap().clone();
-        let torrents_dir = torrents_dir_for_session(&session_path);
-        let sidecar = torrents_dir.join(&sha);
-
-        // Corrupt with wrong content; load must remove the damaged file.
-        std::fs::write(&sidecar, b"bad").unwrap();
-        assert!(matches!(
-            load_metadata_from_ref_detailed(&session_path, &sha),
-            LoadMetadataOutcome::Corrupt
-        ));
-        assert!(!sidecar.exists(), "corrupt sidecar must be removed on load");
-
-        // Also plant a leftover crash temp file and a wrong-length file.
-        let leftover = torrents_dir.join(format!(".{sha}.99999.deadbeef.tmp"));
-        std::fs::write(&leftover, b"partial").unwrap();
-        std::fs::write(&sidecar, b"short").unwrap();
-
-        save_to_file_with_results(&session_path, &[g1], &[])
-            .await
-            .unwrap();
-        assert!(!leftover.exists(), "leftover tmp file must be pruned");
-        let repaired = load_metadata_from_ref(&session_path, &sha).unwrap();
-        assert_eq!(repaired.as_slice(), meta.as_slice());
-    }
-
-    #[tokio::test]
-    async fn select_file_survives_session_save_and_reload_for_group_and_stopped_result() {
-        let dir = TempDir::new().unwrap();
-        let session_path = dir.path().join("session.txt");
-        let meta = b"three-file-torrent-bytes".to_vec();
-
-        let opts = DownloadOptions {
-            select_file: Some("2".to_string()),
-            ..Default::default()
-        };
-        let group = RequestGroup::new(
-            GroupId::new(50),
-            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000050".to_string()],
-            opts,
-        );
-        #[cfg(feature = "bittorrent")]
-        group.set_bt_metadata_data(meta.clone());
-        let group = Arc::new(RwLock::new(group));
-
-        let mut stopped = DownloadResult::new(
-            GroupId::new(51),
-            DownloadStatus::Complete,
-            DownloadResultCode::Finished,
-        );
-        stopped.set_option_snapshot(Some(std::collections::HashMap::from([
-            ("force-save".to_string(), serde_json::Value::String("true".to_string())),
-            ("select-file".to_string(), serde_json::Value::String("3".to_string())),
-        ])));
-        stopped.fill_from_group(&group.read().unwrap());
-        stopped.files.push(crate::request::request_group::FileEntry {
-            index: 1,
-            path: "f3".to_string(),
-            length: 1,
-            completed_length: 1,
-            selected: true,
-            uris: vec![crate::request::request_group::UriStatus {
-                uri: "magnet:?xt=urn:btih:0000000000000000000000000000000000000051".to_string(),
-                status: "used".to_string(),
-            }],
-        });
-
-        save_to_file_with_results(&session_path, &[group], &[stopped])
-            .await
-            .unwrap();
-        let entries = load_from_file(&session_path).await.unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].options.get("select-file").map(String::as_str), Some("2"));
-        assert_eq!(entries[1].options.get("select-file").map(String::as_str), Some("3"));
-    }
-}
+#[path = "bt_metadata_store_tests.rs"]
+mod tests;

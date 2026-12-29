@@ -13,7 +13,7 @@ use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
 #[cfg(feature = "bittorrent")]
 use aria2_core::session::bt_metadata_store::{
-    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, LoadMetadataOutcome,
+    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, LoadMetadataOutcome, SavedBtMetadata,
     load_metadata_from_ref_detailed,
 };
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
@@ -37,32 +37,24 @@ fn decode_bt_session_metadata(encoded: &str) -> std::result::Result<Vec<u8>, Str
 }
 
 #[cfg(feature = "bittorrent")]
-enum ResolvedSessionBtMetadata {
-    Loaded(BtMetadata),
-    UnresolvedRef(String),
-    None,
-}
-
-#[cfg(feature = "bittorrent")]
 fn resolve_bt_session_metadata(
     session_path: &Path,
     options: &std::collections::HashMap<String, String>,
     gid: u64,
-) -> ResolvedSessionBtMetadata {
+) -> Option<SavedBtMetadata> {
     if let Some(sha) = options.get(BT_METADATA_REF_KEY) {
         return match load_metadata_from_ref_detailed(session_path, sha) {
-            LoadMetadataOutcome::Loaded(meta) => ResolvedSessionBtMetadata::Loaded(meta),
-            LoadMetadataOutcome::Unavailable => {
-                ResolvedSessionBtMetadata::UnresolvedRef(sha.clone())
-            }
-            LoadMetadataOutcome::Corrupt | LoadMetadataOutcome::InvalidRef => {
-                ResolvedSessionBtMetadata::None
-            }
+            LoadMetadataOutcome::Loaded(meta) => Some(SavedBtMetadata::Here(meta)),
+            LoadMetadataOutcome::Unavailable => Some(SavedBtMetadata::NotRead {
+                sha256: sha.clone(),
+                session_path: session_path.to_path_buf(),
+            }),
+            LoadMetadataOutcome::InvalidRef => None,
         };
     }
     if let Some(encoded) = options.get(BT_METADATA_DATA_KEY) {
         match decode_bt_session_metadata(encoded) {
-            Ok(data) => return ResolvedSessionBtMetadata::Loaded(BtMetadata::from_bytes(data)),
+            Ok(data) => return Some(SavedBtMetadata::Here(BtMetadata::from_bytes(data))),
             Err(error) => warn!(
                 gid = %gid,
                 error = %error,
@@ -70,7 +62,7 @@ fn resolve_bt_session_metadata(
             ),
         }
     }
-    ResolvedSessionBtMetadata::None
+    None
 }
 
 impl App {
@@ -120,6 +112,7 @@ impl App {
                 return Ok(0);
             }
         };
+        drop(bytes);
 
         if entries.is_empty() {
             info!("Session file is empty or has no recoverable entries");
@@ -127,6 +120,7 @@ impl App {
         }
 
         let mut restored_count = 0;
+        let entry_count = entries.len();
 
         // Pathweft DL-20, DL-22: a restored download takes the proxy of this run. Its entry holds the one of its last run, without
         // the password, and the proxy may have been switched on or off since.
@@ -137,7 +131,9 @@ impl App {
             proxy.push((name, value.map(|value| value.to_string()).filter(|value| !value.is_empty())));
         }
 
-        for entry in &entries {
+        // One after the other they go again: in an old session each holds its description as text.
+        for entry in entries {
+            let entry = &entry;
             // Skip completed entries
             if entry.status == "complete" {
                 debug!("Skipping completed entry: GID={:x}", entry.gid);
@@ -224,7 +220,7 @@ impl App {
                         if (entry.paused || entry.status == "paused")
                             && !entry.options.contains_key("aria2-rust-file-mappings")
                             && let Some(group) = man.find_group(gid)
-                            && let ResolvedSessionBtMetadata::Loaded(meta) = &resolved_bt_meta
+                            && let Some(SavedBtMetadata::Here(meta)) = &resolved_bt_meta
                         {
                             let options = group.recover().options().clone();
                             if let Err(error) =
@@ -261,13 +257,11 @@ impl App {
                             }
                             #[cfg(feature = "bittorrent")]
                             match resolved_bt_meta {
-                                ResolvedSessionBtMetadata::Loaded(meta) => {
+                                Some(SavedBtMetadata::Here(meta)) => {
                                     group.set_bt_metadata_data(meta);
                                 }
-                                ResolvedSessionBtMetadata::UnresolvedRef(sha) => {
-                                    group.set_unresolved_bt_metadata_ref(sha);
-                                }
-                                ResolvedSessionBtMetadata::None => {}
+                                Some(unread) => group.set_saved_bt_metadata(unread),
+                                None => {}
                             }
                             group.update_progress(entry.completed_length);
                             group.set_total_length(entry.total_length);
@@ -287,7 +281,7 @@ impl App {
 
         info!(
             "Session restore complete: {} entries total, {} tasks restored",
-            entries.len(),
+            entry_count,
             restored_count
         );
         Ok(restored_count)
@@ -342,11 +336,8 @@ impl App {
             decode_session_uris(entry.options.get("aria2-rust-fallback-uris")).unwrap_or_default();
         let file_mappings = decode_session_mappings(entry.options.get("aria2-rust-file-mappings"))
             .unwrap_or_default();
-        let metadata_data =
-            match resolve_bt_session_metadata(session_path, &entry.options, entry.gid) {
-                ResolvedSessionBtMetadata::Loaded(meta) => Some(meta.as_slice().to_vec()),
-                _ => None,
-            };
+        let saved_metadata =
+            resolve_bt_session_metadata(session_path, &entry.options, entry.gid);
         let memory_source = entry
             .options
             .get("aria2-rust-metadata-memory")
@@ -373,8 +364,10 @@ impl App {
             .set_option_snapshot(option_snapshot.clone());
         if memory_source {
             metadata.recover().mark_in_memory_download();
-            if let Some(data) = metadata_data {
-                metadata.recover().set_in_memory_data(data);
+            if let Some(SavedBtMetadata::Here(meta)) = &saved_metadata {
+                metadata
+                    .recover()
+                    .set_in_memory_data(meta.as_slice().to_vec());
             }
         }
         metadata.recover().set_belongs_to_gid(payload_gid);
@@ -387,6 +380,10 @@ impl App {
         payload.recover_mut().set_option_snapshot(option_snapshot);
         payload.recover().set_output_name(output_name);
         payload.recover().set_metadata_info(metadata_info.clone());
+        // The payload is what a save writes, and it takes the description in only when the metadata download has ended.
+        if let Some(saved) = saved_metadata {
+            payload.recover().set_saved_bt_metadata(saved);
+        }
         if let Some(bitfield) = entry.bitfield.clone() {
             payload.recover().set_bt_bitfield(Some(bitfield));
         }
@@ -466,16 +463,7 @@ impl App {
         let session_path = PathBuf::from(&save_path);
         let mgr = ActiveSessionManager::new(session_path);
 
-        // Snapshot group handles before the asynchronous file write. The
-        // manager lock must not be held while session serialization performs
-        // filesystem I/O, otherwise RPC mutations can be blocked at shutdown.
-        let groups = self.request_man.list_groups();
-        let stopped_results = self.request_man.get_stopped_results(0, usize::MAX);
-
-        match mgr
-            .save_session_with_results(&groups, &stopped_results)
-            .await
-        {
+        match mgr.save_session_of(&self.request_man).await {
             Ok(n) => {
                 info!("Successfully saved {} entries to {}", n, save_path);
                 Ok(Some(n))

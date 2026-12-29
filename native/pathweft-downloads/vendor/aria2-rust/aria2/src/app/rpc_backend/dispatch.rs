@@ -6,11 +6,11 @@ use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::session::save_session_command::SaveSessionCommand;
 use aria2_rpc::{
     BackendError, BackendEvent, BackendMetadata, BackendReadSnapshot, BackendRequest,
-    BackendResponse, BackendResult, RpcBackend,
+    BackendResponse, BackendResult, RpcBackend, StatusFileMode,
 };
 use async_trait::async_trait;
 
-use super::query::paginate;
+use super::query::{page_of, snapshot_statuses};
 use super::{CoreRpcBackend, RPC_SHUTDOWN_GRACE};
 
 #[async_trait]
@@ -245,8 +245,9 @@ impl RpcBackend for CoreRpcBackend {
 
     async fn capture_read_snapshot(
         &self,
+        files: StatusFileMode,
     ) -> Result<Option<Arc<BackendReadSnapshot>>, BackendError> {
-        Ok(Some(Arc::new(self.capture_snapshot())))
+        Ok(Some(Arc::new(self.capture_snapshot(files))))
     }
 
     async fn execute_with_snapshot(
@@ -254,32 +255,16 @@ impl RpcBackend for CoreRpcBackend {
         request: BackendRequest,
         snapshot: Option<Arc<BackendReadSnapshot>>,
     ) -> Result<BackendResult, BackendError> {
-        let wants_summary = match &request {
-            BackendRequest::TellActive { keys }
-            | BackendRequest::TellWaiting { keys, .. }
-            | BackendRequest::TellStopped { keys, .. }
-            | BackendRequest::TellStatus { keys, .. } => {
-                keys.iter().any(|k| k == "pathweftFiles")
-            }
-            _ => false,
-        };
-        if wants_summary {
-            return self.execute(request).await;
-        }
         match (&request, snapshot) {
-            (BackendRequest::TellActive { .. }, Some(snapshot)) => Ok(BackendResult::response(
-                BackendResponse::Statuses(snapshot.active.clone()),
-            )),
-            (BackendRequest::TellWaiting { offset, num, .. }, Some(snapshot)) => {
-                Ok(BackendResult::response(BackendResponse::Statuses(
-                    paginate(snapshot.waiting.clone(), *offset, *num),
-                )))
+            (BackendRequest::TellActive { keys }, Some(snapshot)) => {
+                Ok(snapshot_statuses(&snapshot.active, keys))
             }
-            (BackendRequest::TellStopped { offset, num, .. }, Some(snapshot)) => {
-                Ok(BackendResult::response(BackendResponse::Statuses(
-                    paginate(snapshot.stopped.clone(), *offset, *num),
-                )))
-            }
+            (BackendRequest::TellWaiting { offset, num, keys }, Some(snapshot)) => Ok(
+                snapshot_statuses(page_of(&snapshot.waiting, *offset, *num), keys),
+            ),
+            (BackendRequest::TellStopped { offset, num, keys }, Some(snapshot)) => Ok(
+                snapshot_statuses(page_of(&snapshot.stopped, *offset, *num), keys),
+            ),
             (BackendRequest::GetGlobalStat, Some(snapshot)) => Ok(BackendResult::response(
                 BackendResponse::GlobalStat(snapshot.global_stat.clone()),
             )),

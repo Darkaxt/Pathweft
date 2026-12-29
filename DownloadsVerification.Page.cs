@@ -351,6 +351,30 @@ internal static partial class DownloadsVerification
             await panel.RefreshDownloadsAsync();
             check(waitingMsg && noStopped && panel.DownloadsRowsForVerification.Count == 1,
                 "#736: first unanswered tellActive with running service shows 'has not answered yet' without Stopped banner, then rows appear on next answer");
+
+            // 5. #747: the card on a page of its own. A missing totals answer says "Stopped" only without the process.
+            bool totalsSilent = true;
+            client.RpcReadOverrideForVerification = (method, args) =>
+            {
+                if (method == "aria2.getGlobalStat")
+                    return Task.FromResult<JsonElement?>(totalsSilent ? null : JsonDocument.Parse("""{"downloadSpeed":"0","uploadSpeed":"0","numActive":"0","numWaiting":"0","numStopped":"0"}""").RootElement.Clone());
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
+            };
+            var card = new PerformancePanel { DownloadsClientInstance = client };
+            async Task<string> CardAsync(bool silent, bool running)
+            {
+                totalsSilent = silent;
+                client.ServiceProcessRunningForVerification = running;
+                await card.RefreshDownloadsCardForVerificationAsync();
+                return card.DownloadsCardShownForVerification;
+            }
+            string before = await CardAsync(silent: true, running: true);
+            string good = await CardAsync(silent: false, running: true);
+            string kept = await CardAsync(silent: true, running: true);
+            string stopped = await CardAsync(silent: true, running: false);
+            string back = await CardAsync(silent: true, running: true);
+            check(before == "Loading... / Waiting for downloads service" && good == "0 / No downloads" && kept == good && stopped == "Stopped / Service not running" && back == before,
+                "#747: the downloads card waits or keeps its totals while the service runs, and says Stopped only without it: " + string.Join(" | ", before, good, kept, stopped, back));
         }
         finally
         {

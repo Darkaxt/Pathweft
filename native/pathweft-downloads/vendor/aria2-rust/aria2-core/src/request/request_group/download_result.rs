@@ -140,7 +140,7 @@ pub struct DownloadResult {
     /// written after this result has been detached from its RequestGroup.
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
-    bt_metadata_data: Option<crate::session::bt_metadata_store::BtMetadata>,
+    bt_metadata_data: Option<crate::session::bt_metadata_store::SavedBtMetadata>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -205,15 +205,11 @@ impl DownloadResult {
         self.option_snapshot.as_ref()
     }
 
+    /// The description it was stopped with, for the session.
     #[cfg(feature = "bittorrent")]
-    pub(crate) fn bt_metadata_data(&self) -> Option<std::sync::Arc<[u8]>> {
-        self.bt_metadata_data.as_ref().map(|meta| meta.bytes())
-    }
-
-    #[cfg(feature = "bittorrent")]
-    pub(crate) fn bt_metadata_entry(
+    pub(crate) fn bt_metadata_to_save(
         &self,
-    ) -> Option<&crate::session::bt_metadata_store::BtMetadata> {
+    ) -> Option<&crate::session::bt_metadata_store::SavedBtMetadata> {
         self.bt_metadata_data.as_ref()
     }
 
@@ -360,7 +356,7 @@ impl DownloadResult {
                 _ => true,
             };
             if resumable_result {
-                self.bt_metadata_data = group.bt_metadata_entry();
+                self.bt_metadata_data = group.bt_metadata_to_save();
             }
         }
 

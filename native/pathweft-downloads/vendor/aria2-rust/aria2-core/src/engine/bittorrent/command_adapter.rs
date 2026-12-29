@@ -7,6 +7,7 @@ use crate::engine::protocol_adapter::{
     ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices,
 };
 use crate::error::{Aria2Error, FatalError, Result};
+use crate::session::bt_metadata_store::load_metadata_from_ref;
 use crate::util::rwlock_ext::RwLockRecover;
 
 #[derive(Clone)]
@@ -33,9 +34,12 @@ impl BtCommandAdapter {
 impl ProtocolCommandAdapter for BtCommandAdapter {
     fn supports(&self, request: &ProtocolCommandRequest) -> bool {
         let uri = request.first_uri.to_ascii_lowercase();
-        uri.starts_with("bt://")
-            || uri.starts_with("magnet:")
-            || request.group.recover().bt_metadata_data().is_some()
+        if uri.starts_with("bt://") || uri.starts_with("magnet:") {
+            return true;
+        }
+        // One whose description could not be read is a torrent all the same; its web addresses are not files of their own.
+        let group = request.group.recover();
+        group.bt_metadata_data().is_some() || group.unread_bt_metadata().is_some()
     }
 
     async fn create(
@@ -44,8 +48,22 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
         services: &ProtocolServices,
     ) -> Result<Box<dyn Command>> {
         let uri_lower = request.first_uri.to_ascii_lowercase();
-        let bt_metadata = request.group.recover().bt_metadata_data();
-        if uri_lower.starts_with("bt://") || bt_metadata.is_some() {
+        let mut bt_metadata = request.group.recover().bt_metadata_data();
+        let unread = request.group.recover().unread_bt_metadata();
+        if bt_metadata.is_none()
+            && let Some((session_path, sha256)) = unread.clone()
+        {
+            // What held the file at the start may be over.
+            let read = tokio::task::spawn_blocking(move || {
+                load_metadata_from_ref(&session_path, &sha256)
+            });
+            if let Some(metadata) = read.await.ok().flatten() {
+                bt_metadata = Some(metadata.bytes());
+                request.group.recover().set_bt_metadata_data(metadata);
+            }
+        }
+        let is_torrent = uri_lower.starts_with("bt://") || bt_metadata.is_some();
+        if is_torrent || (unread.is_some() && !uri_lower.starts_with("magnet:")) {
             let torrent_bytes = match bt_metadata {
                 Some(metadata) => Some(metadata),
                 None => {
@@ -61,7 +79,7 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                 }
             }
             .ok_or_else(|| {
-                let msg = if request.group.recover().unresolved_bt_metadata_ref().is_some() {
+                let msg = if unread.is_some() {
                     "Torrent description file is missing; re-add the .torrent file to resume"
                 } else {
                     "Resolved BitTorrent payload has no metadata source"
@@ -103,5 +121,77 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
         }
         command.set_public_tracker_catalog(Arc::clone(&self.services.public_tracker_catalog));
         Ok(Box::new(command))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+    use crate::session::bt_metadata_store::{
+        BtMetadata, SavedBtMetadata, torrents_dir_for_session, write_metadata_file,
+    };
+
+    #[tokio::test]
+    async fn a_description_that_was_held_at_the_start_is_read_when_the_download_begins() {
+        let adapter = BtCommandAdapter::new(BtCommandServices {
+            public_tracker_catalog: Arc::new(
+                aria2_protocol::bittorrent::tracker::public_list::PublicTrackerList::new(),
+            ),
+            bt_registry: Arc::new(std::sync::RwLock::new(
+                crate::engine::bittorrent::registry::BtRegistry::new(),
+            )),
+            bt_listener: Arc::new(
+                crate::engine::bittorrent::peer::listener::BtPeerListenerManager::new(),
+            ),
+            lpd_manager: Arc::new(crate::engine::bittorrent::discovery::lpd::LpdManager::new()),
+            open_file_budget: crate::filesystem::open_file_budget::OpenFileBudget::new(20),
+        });
+        let services = ProtocolServices {
+            dns_cache: Arc::new(tokio::sync::Mutex::new(
+                crate::dns::dns_cache::DnsCache::new(),
+            )),
+            outbound_network_policy: Arc::new(crate::network::OutboundNetworkPolicy::direct()),
+            global_limiter: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let meta = BtMetadata::from_slice(b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi0e4:name9:empty.bin12:piece lengthi16384e6:pieces0:ee");
+        let options = Arc::new(DownloadOptions {
+            dir: Some(dir.path().to_string_lossy().into_owned()),
+            ..DownloadOptions::default()
+        });
+        let request = |uri: &str| {
+            let group = RequestGroup::new(GroupId::new(90), vec![uri.to_string()], (*options).clone());
+            group.set_saved_bt_metadata(SavedBtMetadata::NotRead {
+                sha256: meta.sha256().to_string(),
+                session_path: session_path.clone(),
+            });
+            ProtocolCommandRequest {
+                group: Arc::new(std::sync::RwLock::new(group)),
+                first_uri: uri.to_string(),
+                options: Arc::clone(&options),
+            }
+        };
+
+        // Still not there: a torrent with a web address says so, and a magnet link fetches the description.
+        let web = request("http://seed.test/empty.bin");
+        assert!(adapter.supports(&web));
+        let error = adapter.create(web, &services).await.err().unwrap();
+        assert!(error.to_string().contains("description file is missing"));
+        let magnet = request("magnet:?xt=urn:btih:abc123def45678901234567890abcdef12345678");
+        let group = Arc::clone(&magnet.group);
+        assert!(adapter.create(magnet, &services).await.is_ok());
+        assert!(group.recover().unread_bt_metadata().is_some());
+
+        write_metadata_file(&torrents_dir_for_session(&session_path), &meta).unwrap();
+        let torrent = request("bt://000000000000005a");
+        let group = Arc::clone(&torrent.group);
+        assert!(adapter.create(torrent, &services).await.is_ok());
+        assert_eq!(
+            group.recover().bt_metadata_data().as_deref(),
+            Some(meta.as_slice())
+        );
+        assert!(group.recover().unread_bt_metadata().is_none());
     }
 }

@@ -3,6 +3,7 @@
 //! Provides async functions for loading and saving session files
 //! using atomic write patterns for data integrity.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -18,13 +19,21 @@ use crate::request::request_group::RequestGroup;
 
 use super::SessionEntry;
 use super::deserialization::deserialize;
-use super::serialize::serialize_groups_with_results_to_sidecar;
+use super::serialize::{SessionPart, group_parts, result_parts, serialize_parts_to_sidecar};
 use crate::request::request_group::DownloadResult;
+use crate::request::request_group_man::RequestGroupMan;
 use crate::session::bt_metadata_store::prune_unreferenced_metadata_files;
 
-fn session_save_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+pub(super) fn session_save_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // By its folder: the file itself is not there before the first save, and the second save would get a lock of its own.
+    let folder = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let key = std::fs::canonicalize(folder)
+        .unwrap_or_else(|_| folder.to_path_buf())
+        .join(path.file_name().unwrap_or_default());
     let mut map = LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -140,30 +149,76 @@ pub async fn save_to_file_with_results(
     groups: &[Arc<std::sync::RwLock<RequestGroup>>],
     results: &[DownloadResult],
 ) -> Result<()> {
+    save_parts(path, || {
+        let mut parts = group_parts(groups);
+        parts.extend(result_parts(results));
+        parts
+    })
+    .await
+    .map(|_| ())
+}
+
+/// Saves all that `man` holds and returns how many entries that are.
+pub(crate) async fn save_manager(path: &Path, man: &RequestGroupMan) -> Result<usize> {
+    save_parts(path, || {
+        let mut parts = group_parts(&man.list_groups());
+        parts.extend(man.with_stopped_results(result_parts));
+        parts
+    })
+    .await
+}
+
+/// Saves what `list` gives, once it is this save's turn: a list from before the wait could replace a newer one, and the descriptions
+/// that only the newer one refers to would be removed.
+pub(crate) async fn save_parts(
+    path: &Path,
+    list: impl FnOnce() -> Vec<SessionPart> + Send,
+) -> Result<usize> {
     let lock = session_save_lock(path);
     let _guard = lock.lock().await;
-    let (text, referenced) = serialize_groups_with_results_to_sidecar(path, groups, results)?;
-    let content = encode_session_content(path, &text)?;
-    let tmp_path = path.with_extension("sess.tmp");
+    let parts = list();
+    let count = parts.len();
+    let (text, referenced) = serialize_parts_to_sidecar(path, parts);
+    replace_session_file(path, &encode_session_content(path, &text)?).await?;
+    prune_unreferenced_metadata_files(path, &referenced);
+    Ok(count)
+}
 
-    tokio::fs::write(&tmp_path, &content).await.map_err(|e| {
+/// Puts `content` in the place of the session. It is on the disk before the old session goes, as the descriptions that only the old
+/// one needs are removed right after; when it cannot be written (full disk), the old session stays and no half file is left.
+async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let tmp_path = path.with_extension("sess.tmp");
+    let written = async {
+        let mut file = tokio::fs::File::create(&tmp_path).await?;
+        file.write_all(content).await?;
+        // An error of the last write is only told by the flush.
+        file.flush().await?;
+        file.sync_all().await
+    }
+    .await
+    .map_err(|e| {
         Aria2Error::Io(format!(
             "Failed to write session temp file {}: {}",
             tmp_path.display(),
             e
         ))
-    })?;
-
-    tokio::fs::rename(&tmp_path, path).await.map_err(|e| {
-        Aria2Error::Io(format!(
-            "Failed to rename session file {}: {}",
-            path.display(),
-            e
-        ))
-    })?;
-
-    prune_unreferenced_metadata_files(path, &referenced);
-    Ok(())
+    });
+    let replaced = match written {
+        Ok(()) => tokio::fs::rename(&tmp_path, path).await.map_err(|e| {
+            Aria2Error::Io(format!(
+                "Failed to rename session file {}: {}",
+                path.display(),
+                e
+            ))
+        }),
+        Err(error) => Err(error),
+    };
+    if replaced.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+    }
+    replaced
 }
 
 /// Saves pre-serialized SessionEntry list directly to file (bypasses RequestGroup conversion)
@@ -214,34 +269,16 @@ pub async fn save_to_file_with_entries(path: &Path, entries: &[SessionEntry]) ->
         text.push_str(&entry.serialize());
         text.push('\n');
     }
-    let content = encode_session_content(path, &text)?;
-
-    let tmp_path = path.with_extension("sess.tmp");
-
-    tokio::fs::write(&tmp_path, &content).await.map_err(|e| {
-        Aria2Error::Io(format!(
-            "Failed to write session temp file {}: {}",
-            tmp_path.display(),
-            e
-        ))
-    })?;
-
-    tokio::fs::rename(&tmp_path, path).await.map_err(|e| {
-        Aria2Error::Io(format!(
-            "Failed to rename session file {}: {}",
-            path.display(),
-            e
-        ))
-    })
+    replace_session_file(path, &encode_session_content(path, &text)?).await
 }
 
 fn is_gzip_path(path: &Path) -> bool {
     path.extension() == Some(OsStr::new("gz"))
 }
 
-fn decode_session_content(path: &Path, bytes: &[u8]) -> Result<String> {
+fn decode_session_content<'a>(path: &Path, bytes: &'a [u8]) -> Result<Cow<'a, str>> {
     if !is_gzip_path(path) {
-        return String::from_utf8(bytes.to_vec()).map_err(|e| {
+        return std::str::from_utf8(bytes).map(Cow::Borrowed).map_err(|e| {
             Aria2Error::Io(format!(
                 "Failed to decode session file {}: {}",
                 path.display(),
@@ -259,7 +296,7 @@ fn decode_session_content(path: &Path, bytes: &[u8]) -> Result<String> {
             e
         ))
     })?;
-    Ok(content)
+    Ok(Cow::Owned(content))
 }
 
 fn encode_session_content(path: &Path, text: &str) -> Result<Vec<u8>> {
