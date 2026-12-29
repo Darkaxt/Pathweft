@@ -139,11 +139,11 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
     // While waiting for file choice, `selected` is omitted, `first` is present, and `count` is 2.
     #[cfg(feature = "bittorrent")]
     {
-        let g_choose = RequestGroup::new(
+        let mut g_choose = RequestGroup::new(
             GroupId::new(2001),
             vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002001".to_string()],
             DownloadOptions {
-                pause_metadata: Some(true),
+                pause_metadata: true,
                 ..Default::default()
             },
         );

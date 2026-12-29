@@ -502,14 +502,17 @@ mod tests {
         let seen_sum = super::super::from_engine(&held_summary);
         let named_files = super::super::routes::named(&held_full);
         assert_eq!(named_files.len(), 3);
-        for lf in &named_files {
-            let item = super::super::Item {
-                file: lf.index,
-                name: lf.path.clone(),
-                path: String::new(),
-                size: lf.size,
-                ..Default::default()
-            };
+        let open_state = serde_json::to_value(super::super::State::Open).unwrap();
+        for (index, name, size) in &named_files {
+            let item: super::super::Item = serde_json::from_value(json!({
+                "url": "magnet:?xt=urn:btih:0000000000000000000000000000000000000003",
+                "name": name,
+                "size": size,
+                "file": index,
+                "state": open_state,
+                "part": 0
+            }))
+            .unwrap();
             let (of, df) = item.seen_as(&seen_full);
             let (os, ds) = item.seen_as(&seen_sum);
             assert_eq!(os.path, of.path);
