@@ -416,8 +416,7 @@ mod bittorrent_one_torrent_tests {
 
     #[test]
     fn removing_rows_does_not_parse_torrent_descriptions() {
-        use crate::request::request_group_man::info_hash_index::BT_METADATA_PARSE_COUNT;
-        use std::sync::atomic::Ordering;
+        use crate::request::request_group_man::info_hash_index::bt_metadata_parse_count;
 
         let man = RequestGroupMan::new();
         let mut gids = Vec::new();
@@ -436,17 +435,116 @@ mod bittorrent_one_torrent_tests {
             gids.push(gid);
         }
 
-        // Removing every row (each scanning remaining groups in unregister_info_hashes_unlocked)
-        // must read cached keys only and perform zero description parses.
-        let before = BT_METADATA_PARSE_COUNT.load(Ordering::Relaxed);
+        // Removing every row synchronously on this thread (each scanning remaining groups in
+        // unregister_info_hashes_unlocked) must read cached keys only and perform zero parses.
+        let before = bt_metadata_parse_count();
         for gid in gids {
             man.remove_group(gid).unwrap();
         }
-        let after = BT_METADATA_PARSE_COUNT.load(Ordering::Relaxed);
+        let after = bt_metadata_parse_count();
         assert_eq!(
             after - before,
             0,
             "removing rows must not re-parse any torrent description"
+        );
+    }
+
+    #[test]
+    fn v2_only_and_hybrid_torrents_keep_consistent_info_hash_and_real_keys_across_set_bt_metadata()
+    {
+        use sha2::{Digest, Sha256};
+
+        let piece_len = 16384usize;
+        let payload = vec![0x42u8; piece_len];
+        let pieces_root: [u8; 32] = Sha256::digest(&payload).into();
+        let mut file_tree = Vec::new();
+        file_tree.extend_from_slice(b"d5:a.bind0:d6:lengthi16384e11:pieces root32:");
+        file_tree.extend_from_slice(&pieces_root);
+        file_tree.extend_from_slice(b"eee");
+
+        // 1. v2-only torrent (meta version = 2, no v1 `pieces` field).
+        let mut v2_info = Vec::new();
+        v2_info.extend_from_slice(b"d9:file tree");
+        v2_info.extend_from_slice(&file_tree);
+        v2_info.extend_from_slice(b"12:meta versioni2e4:name6:v2only12:piece lengthi16384ee");
+        let mut v2_torrent = Vec::new();
+        v2_torrent.extend_from_slice(b"d4:info");
+        v2_torrent.extend_from_slice(&v2_info);
+        v2_torrent.push(b'e');
+
+        let v2_meta =
+            aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&v2_torrent).unwrap();
+        let v2_hash = v2_meta.info_hash_v2.expect("v2 torrent must have v2 hash");
+        let v2_expected_status = v2_meta.info_hash.as_hex().to_ascii_lowercase();
+
+        let g_v2 = RequestGroup::new(
+            GroupId::new(100),
+            vec!["bt://v2".into()],
+            DownloadOptions::default(),
+        );
+        g_v2.set_bt_metadata_data(v2_torrent);
+        assert_eq!(
+            g_v2.get_bt_info_hash_hex().as_deref(),
+            Some(v2_expected_status.as_str())
+        );
+        assert_eq!(g_v2.bt_info_hash_keys(), vec![InfoHashKey::V2(v2_hash)]);
+
+        // Running download calls set_bt_metadata with meta.info_hash.as_hex():
+        // status infoHash must stay identical and no false V1 key may be added.
+        g_v2.set_bt_metadata(1, piece_len as u32, v2_meta.info_hash.as_hex());
+        assert_eq!(
+            g_v2.get_bt_info_hash_hex().as_deref(),
+            Some(v2_expected_status.as_str())
+        );
+        assert_eq!(g_v2.bt_info_hash_keys(), vec![InfoHashKey::V2(v2_hash)]);
+
+        // 2. Hybrid torrent (meta version = 2 AND v1 `pieces` + `files`).
+        let mut hybrid_info = Vec::new();
+        hybrid_info.extend_from_slice(b"d9:file tree");
+        hybrid_info.extend_from_slice(&file_tree);
+        hybrid_info.extend_from_slice(b"5:filesld6:lengthi16384e4:pathl5:a.binee");
+        hybrid_info.extend_from_slice(
+            b"12:meta versioni2e4:name6:hybrid12:piece lengthi16384e6:pieces20:",
+        );
+        hybrid_info.extend_from_slice(&[0x11u8; 20]);
+        hybrid_info.push(b'e');
+        let mut hybrid_torrent = Vec::new();
+        hybrid_torrent.extend_from_slice(b"d4:info");
+        hybrid_torrent.extend_from_slice(&hybrid_info);
+        hybrid_torrent.push(b'e');
+
+        let hyb_meta =
+            aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&hybrid_torrent)
+                .unwrap();
+        let hyb_v1 = hyb_meta.info_hash.bytes;
+        let hyb_v2 = hyb_meta
+            .info_hash_v2
+            .expect("hybrid torrent must have v2 hash");
+        let hyb_expected_status = hyb_meta.info_hash.as_hex().to_ascii_lowercase();
+
+        let g_hyb = RequestGroup::new(
+            GroupId::new(101),
+            vec!["bt://hybrid".into()],
+            DownloadOptions::default(),
+        );
+        g_hyb.set_bt_metadata_data(hybrid_torrent);
+        assert_eq!(
+            g_hyb.get_bt_info_hash_hex().as_deref(),
+            Some(hyb_expected_status.as_str())
+        );
+        assert_eq!(
+            g_hyb.bt_info_hash_keys(),
+            vec![InfoHashKey::V1(hyb_v1), InfoHashKey::V2(hyb_v2)]
+        );
+
+        g_hyb.set_bt_metadata(1, piece_len as u32, hyb_meta.info_hash.as_hex());
+        assert_eq!(
+            g_hyb.get_bt_info_hash_hex().as_deref(),
+            Some(hyb_expected_status.as_str())
+        );
+        assert_eq!(
+            g_hyb.bt_info_hash_keys(),
+            vec![InfoHashKey::V1(hyb_v1), InfoHashKey::V2(hyb_v2)]
         );
     }
 

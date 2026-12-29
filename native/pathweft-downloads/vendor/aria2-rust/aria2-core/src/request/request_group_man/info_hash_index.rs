@@ -36,18 +36,30 @@ impl InfoHashKey {
 }
 
 #[cfg(test)]
-pub(crate) static BT_METADATA_PARSE_COUNT: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static BT_METADATA_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
-/// Parse v1/v2 info-hash keys from raw bencoded `.torrent` bytes (counted in test builds).
+#[cfg(test)]
+pub(crate) fn bt_metadata_parse_count() -> usize {
+    BT_METADATA_PARSE_COUNT.with(|c| c.get())
+}
+
+/// Parse canonical v1/v2 info-hash keys and the legacy `TorrentMeta::info_hash` hex
+/// from raw bencoded `.torrent` bytes (counted per thread in test builds).
 #[cfg(feature = "bittorrent")]
-pub(crate) fn parse_info_hashes_from_metadata_bytes(bytes: &[u8]) -> Vec<InfoHashKey> {
+pub(crate) fn parse_info_hashes_from_metadata_bytes(
+    bytes: &[u8],
+) -> Option<(Vec<InfoHashKey>, String)> {
     #[cfg(test)]
-    BT_METADATA_PARSE_COUNT.fetch_add(1, Ordering::Relaxed);
-    match aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(bytes) {
-        Ok(meta) => info_hashes_from_meta(&meta),
-        Err(_) => Vec::new(),
-    }
+    BT_METADATA_PARSE_COUNT.with(|c| c.set(c.get() + 1));
+    aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(bytes)
+        .ok()
+        .map(|meta| {
+            let keys = info_hashes_from_meta(&meta);
+            let status_hex = meta.info_hash.as_hex().to_ascii_lowercase();
+            (keys, status_hex)
+        })
 }
 
 /// Metadata carried by an incoming torrent or magnet that may join an existing download.

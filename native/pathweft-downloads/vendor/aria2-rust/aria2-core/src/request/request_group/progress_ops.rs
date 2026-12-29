@@ -291,12 +291,18 @@ impl super::RequestGroup {
     pub fn set_bt_metadata(&self, num_pieces: u32, piece_length: u32, info_hash_hex: String) {
         self.bt_num_pieces.store(num_pieces, Ordering::Relaxed);
         self.bt_piece_length.store(piece_length, Ordering::Relaxed);
-        if let Some(key) =
-            crate::request::request_group_man::info_hash_index::info_hash_from_hex(&info_hash_hex)
+        // Only derive a key from the hex string when no canonical keys are cached yet;
+        // for v2-only torrents `meta.info_hash.as_hex()` is a 40-char SHA-1 that must
+        // not add a false V1 key beside the real V2 key.
+        if self.bt_info_hash_keys.recover().is_empty()
+            && let Some(key) =
+                crate::request::request_group_man::info_hash_index::info_hash_from_hex(
+                    &info_hash_hex,
+                )
         {
             self.merge_bt_info_hash_keys(&[key]);
         }
-        *self.bt_info_hash_hex.recover_mut() = Some(info_hash_hex);
+        *self.bt_info_hash_hex.recover_mut() = Some(info_hash_hex.to_ascii_lowercase());
     }
 
     /// Get number of pieces (lock-free atomic read).
@@ -337,18 +343,15 @@ impl super::RequestGroup {
             }
         }
         let mut keys = Vec::new();
-        if let Some(hex) = self.get_bt_info_hash_hex().or_else(|| self.info_hash_hex())
-            && let Some(key) =
-                crate::request::request_group_man::info_hash_index::info_hash_from_hex(&hex)
-        {
-            keys.push(key);
-        }
+        let mut status_hex_from_meta: Option<String> = None;
         #[cfg(feature = "bittorrent")]
         {
-            if keys.is_empty()
-                && let Some(bytes) = self.bt_metadata_data()
+            if let Some(bytes) = self.bt_metadata_data()
+                && let Some((parsed_keys, status_hex)) =
+                    crate::request::request_group_man::info_hash_index::parse_info_hashes_from_metadata_bytes(&bytes)
             {
-                keys = crate::request::request_group_man::info_hash_index::parse_info_hashes_from_metadata_bytes(&bytes);
+                keys = parsed_keys;
+                status_hex_from_meta = Some(status_hex);
             }
             if keys.is_empty() {
                 for uri in self.uris() {
@@ -366,11 +369,18 @@ impl super::RequestGroup {
                 }
             }
         }
+        if keys.is_empty()
+            && let Some(hex) = self.get_bt_info_hash_hex().or_else(|| self.info_hash_hex())
+            && let Some(key) =
+                crate::request::request_group_man::info_hash_index::info_hash_from_hex(&hex)
+        {
+            keys.push(key);
+        }
         if !keys.is_empty() {
             self.merge_bt_info_hash_keys(&keys);
             let mut hex_slot = self.bt_info_hash_hex.recover_mut();
             if hex_slot.is_none() {
-                *hex_slot = Some(keys[0].to_hex());
+                *hex_slot = status_hex_from_meta.or_else(|| Some(keys[0].to_hex()));
             }
         }
         keys
