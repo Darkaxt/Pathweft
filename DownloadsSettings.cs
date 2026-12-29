@@ -265,12 +265,6 @@ internal static class DownloadSignIns
             .Select(s => new DownloadsSiteSignIn { Host = s.Host, User = s.User })
             .ToList();
 
-    static string ReadSecretOrNull(string target)
-    {
-        try { return RemoteCredentials.Read(target); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-    }
-
     static void RestoreSecret(string target, string prevUser, string prevSecret)
     {
         try
@@ -300,7 +294,7 @@ internal static class DownloadSignIns
         client.WithSettingsLock(() =>
         {
             prevSite = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
-            prevSecret = ReadSecretOrNull(target);
+            prevSecret = RemoteCredentials.Read(target);
             DownloadsSecrets.Save(target, trimmedUser, password ?? "");
             try
             {
@@ -324,7 +318,7 @@ internal static class DownloadSignIns
             {
                 var current = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
                 if (current == null || !string.Equals(current.Revision, revision, StringComparison.Ordinal)) return false;
-                string curSecret = ReadSecretOrNull(target);
+                string curSecret = RemoteCredentials.Read(target);
                 if (prevSite != null && prevSecret != null)
                 {
                     string backRev = Guid.NewGuid().ToString("N");
@@ -389,13 +383,6 @@ internal static class DownloadSignIns
         }
     }
 
-    internal static async Task<(SiteAccount Checked, Action Rollback)> SaveAndCheckAsync(string host, string user, string password, DownloadsClient client = null, CancellationToken cancel = default)
-    {
-        var (rev, rollback) = SaveWithRollback(host, user, password, client);
-        var checkedAccount = await CheckAfterSaveAsync(host, rev, client, cancel);
-        return (checkedAccount, rollback);
-    }
-
     internal static string TroubleOf(SiteAccount account) =>
         account is { Ok: false, Message: { Length: > 0 } msg } ? msg : null;
 
@@ -408,7 +395,7 @@ internal static class DownloadSignIns
         client.WithSettingsLock(() =>
         {
             var prevSite = client.ReadSettings().Sites.FirstOrDefault(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
-            string prevSecret = ReadSecretOrNull(target);
+            string prevSecret = RemoteCredentials.Read(target);
             DownloadsSecrets.Remove(target);
             try
             {

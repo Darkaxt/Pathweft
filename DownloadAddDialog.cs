@@ -504,6 +504,7 @@ internal sealed class DownloadAddDialog : Window
     {
         if (adding || !HasInput && rows.Length == 0) return;
         adding = true;
+        Action signBack = null;
         Count();
         try
         {
@@ -538,7 +539,9 @@ internal sealed class DownloadAddDialog : Window
                 {
                     if (hosts.Length == 1)
                     {
-                        var (checkedAccount, _) = await DownloadSignIns.SaveAndCheckAsync(hosts[0], signUser, signPass, client);
+                        var (rev, back) = DownloadSignIns.SaveWithRollback(hosts[0], signUser, signPass, client);
+                        signBack = back;
+                        var checkedAccount = await DownloadSignIns.CheckAfterSaveAsync(hosts[0], rev, client);
                         signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
                     }
                 }
@@ -553,6 +556,11 @@ internal sealed class DownloadAddDialog : Window
         }
         finally
         {
+            if (Request == null && signBack != null)
+            {
+                try { signBack(); }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { }
+            }
             adding = false;
             if (Request == null && done && rows.Any(r => r.Take)) addButton.IsEnabled = true;
             addButton.Content = "Add";

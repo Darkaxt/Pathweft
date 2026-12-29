@@ -136,7 +136,7 @@ internal sealed partial class DownloadProgramsCommand
                 why = Why(ask, allowed, look.Folders, look.TorBox.Length > 0, asks);
                 if (why == null)
                 {
-                    var added = await AddAsync(order, default);
+                    var added = await AddAsync(order, stop);
                     // Contract 5: a rule for folders has changed since; it is looked at again.
                     if (added.Refused == "folder_changed" && again < 3) continue;
                     return Told(Taken(added));
@@ -149,12 +149,13 @@ internal sealed partial class DownloadProgramsCommand
 
                 async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
-                    // The download needs it from its first request on; an add that was refused leaves what was saved before unless superseded.
-                    (SiteAccount checkedAccount, Action back) = site == null ? (null, null) : await SaveSignInAsync(site, ask.SignIn.Value, cancel);
-                    string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
+                    // The download needs it from its first request on; an add that was refused or cancelled leaves what was saved before unless superseded.
+                    (string rev, Action back) = site == null ? (null, null) : SaveSignIn(site, ask.SignIn.Value);
                     bool keep = false;
                     try
                     {
+                        var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, cancel);
+                        string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
                         var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, ask.Keep, cancel);
                         keep = added.Refused == null;
                         if (keep && string.IsNullOrEmpty(added.AccountTrouble) && !string.IsNullOrEmpty(signTrouble))
@@ -174,10 +175,10 @@ internal sealed partial class DownloadProgramsCommand
         }
     }
 
-    /// Saves a sign-in and checks Mega once; the rollback puts back what was there before only if this revision is still saved.
-    async Task<(SiteAccount Checked, Action Rollback)> SaveSignInAsync(string site, (string User, string Password) sign, CancellationToken cancel)
+    /// Saves a sign-in; the rollback puts back what was there before only if this revision is still saved.
+    (string Revision, Action Rollback) SaveSignIn(string site, (string User, string Password) sign)
     {
-        try { return await DownloadSignIns.SaveAndCheckAsync(site, sign.User, sign.Password, client, cancel); }
+        try { return DownloadSignIns.SaveWithRollback(site, sign.User, sign.Password, client); }
         catch (System.ComponentModel.Win32Exception ex) { throw new IOException("Credential Manager refused the sign-in: " + ex.Message); }
     }
 

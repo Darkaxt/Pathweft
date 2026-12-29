@@ -466,6 +466,42 @@ internal static partial class DownloadsVerification
             await DownloadSignIns.Ending;
             check(paused.Fine && siteChecks == 1 && pausedTrouble.Contains("authenticator", StringComparison.Ordinal) && pausedTrouble.Contains("Settings, Downloads", StringComparison.Ordinal),
                 $"#718 paused submit with explicit Mega sign-in checks once and returns code trouble: checks={siteChecks}, trouble={pausedTrouble}");
+
+            // Submit with sign_in cancelled while siteCheck is held rolls back to the former sign-in.
+            DownloadSignIns.Save("mega.nz", "former@mail.example", "former-pw", client);
+            await DownloadSignIns.Ending;
+            using var cts = new CancellationTokenSource();
+            var checkHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prevOverride = client.ResolverOverrideForVerification;
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                if (method == "pathweft.siteCheck")
+                {
+                    checkHeld.TrySetResult();
+                    var held = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    cts.Token.Register(() => held.TrySetCanceled(cts.Token));
+                    return held.Task;
+                }
+                return prevOverride(method, args);
+            };
+            var cancelReq = new JsonObject
+            {
+                ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "mega-test", ["key"] = me.Key },
+                ["key"] = "cancel-during-check", ["folder"] = codeSubDir, ["start"] = "paused",
+                ["links"] = new JsonArray("https://mega.nz/file/demo"),
+                ["options"] = new JsonObject { ["sign_in"] = new JsonObject { ["user"] = "cancelled@mail.example", ["password"] = "cancelled-pw" } },
+            };
+            var running = new DownloadProgramsCommand(client, default, stop: cts.Token).AnswerAsync(Encoding.UTF8.GetBytes(cancelReq.ToJsonString()));
+            await checkHeld.Task;
+            cts.Cancel();
+            bool cancelled = false;
+            try { await running; }
+            catch (OperationCanceledException) { cancelled = true; }
+            await DownloadSignIns.Ending;
+            string afterCancelUser = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User;
+            string afterCancelPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
+            check(cancelled && afterCancelUser == "former@mail.example" && afterCancelPw == "former-pw",
+                $"#709 submit cancelled during held siteCheck rolls back to former sign-in: cancelled={cancelled}, user={afterCancelUser}");
         }
         finally { client.ResolverOverrideForVerification = usual; }
 

@@ -16,6 +16,7 @@ internal static partial class DownloadsVerification
         readonly DownloadProgramsCommand command;
         readonly AllowedPrograms list;
         readonly string key;
+        internal string Key => key;
         internal readonly string Id;
         internal int Reviews;
         internal DownloadChangeWindow Shown;
