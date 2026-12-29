@@ -345,8 +345,8 @@ mod tests {
         assert_eq!(promoted.len(), 1);
         assert_eq!(promoted[0].recover().gid(), GroupId::new(31));
         assert_eq!(
-            payload.recover().bt_metadata_data(),
-            Some(minimal_torrent())
+            payload.recover().bt_metadata_data().as_deref(),
+            Some(minimal_torrent().as_slice())
         );
         assert!(payload.recover().get_download_context().is_some());
     }

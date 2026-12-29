@@ -53,6 +53,8 @@ pub mod update_check;
 // (`rpc::CoreEventBridge`) without spinning up a real RPC server.
 pub mod rpc;
 mod session;
+#[cfg(all(test, feature = "bittorrent"))]
+mod session_tests;
 mod startup;
 #[cfg(test)]
 mod tests;

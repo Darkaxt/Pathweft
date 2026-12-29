@@ -241,6 +241,27 @@ unparseable block without gid
     }
 
     #[test]
+    fn filters_entry_with_bt_metadata_ref() {
+        let sample = "\
+magnet:?xt=urn:btih:0000000000000000000000000000000000000001
+ GID=0000010000000011
+ aria2-rust-bt-metadata-ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ STATUS=waiting
+
+magnet:?xt=urn:btih:0000000000000000000000000000000000000002
+ GID=0000010000000012
+ aria2-rust-bt-metadata-ref=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ STATUS=waiting
+";
+        let replaced = BTreeSet::from(["0000010000000011".to_string()]);
+        let out = filter_session_text(sample, &replaced, &BTreeMap::new()).expect("should drop one");
+        assert!(!out.contains("0000010000000011"));
+        assert!(!out.contains("aaaa"));
+        assert!(out.contains("0000010000000012"));
+        assert!(out.contains("aria2-rust-bt-metadata-ref=bbbb"));
+    }
+
+    #[test]
     fn a_saved_list_that_cannot_be_read_holds_up_the_start_also_with_nothing_to_take_out() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));

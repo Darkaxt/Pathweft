@@ -286,6 +286,41 @@ pub enum BackendRequest {
     },
 }
 
+/// Which file lists of a download a status answer has. A torrent can have thousands of files, so nothing else is built.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StatusFileMode {
+    /// `files`: every file.
+    pub include_files: bool,
+    /// `pathweftFiles`: the short form.
+    pub include_summary: bool,
+}
+
+impl StatusFileMode {
+    /// What the `keys` of one request ask for; without keys it is the complete answer of aria2.
+    pub fn from_keys<S: AsRef<str>>(keys: &[S]) -> Self {
+        let has = |name: &str| keys.iter().any(|key| key.as_ref() == name);
+        Self {
+            include_files: keys.is_empty() || has("files"),
+            include_summary: has("pathweftFiles"),
+        }
+    }
+
+    pub fn full() -> Self {
+        Self {
+            include_files: true,
+            include_summary: false,
+        }
+    }
+
+    /// What this and `other` need together.
+    pub fn with(self, other: Self) -> Self {
+        Self {
+            include_files: self.include_files || other.include_files,
+            include_summary: self.include_summary || other.include_summary,
+        }
+    }
+}
+
 /// A consistent read view used by a polling batch.
 #[derive(Debug, Clone)]
 pub struct BackendReadSnapshot {
@@ -404,9 +439,11 @@ pub trait RpcBackend: Send + Sync {
     async fn execute(&self, request: BackendRequest) -> Result<BackendResult, BackendError>;
 
     /// Capture one read view for a concurrent polling batch. Backends that do
-    /// not need a snapshot can keep the default implementation.
+    /// not need a snapshot can keep the default implementation. `files` is
+    /// what the lists of the batch ask for together.
     async fn capture_read_snapshot(
         &self,
+        _files: StatusFileMode,
     ) -> Result<Option<Arc<BackendReadSnapshot>>, BackendError> {
         Ok(None)
     }

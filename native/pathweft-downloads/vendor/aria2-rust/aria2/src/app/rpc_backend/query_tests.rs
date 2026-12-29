@@ -38,7 +38,6 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
     use aria2_core::download::download_context::DownloadContext;
     use aria2_core::download::file_entry::FileEntry;
     use aria2_core::request::request_group::{DownloadOptions, GroupId, RequestGroup};
-    use std::sync::Arc;
     use std::time::Instant;
 
     const NUM_GROUPS: usize = 36;
@@ -173,4 +172,147 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
         "issue-732-list-bench: summary_json={}B elapsed={elapsed:?}",
         json.len()
     );
+}
+
+/// Not to be copied: a page takes the items where they are.
+#[derive(Debug, PartialEq)]
+struct Item(usize);
+
+#[test]
+fn a_page_is_taken_in_place_and_a_negative_offset_pages_backwards() {
+    let items: Vec<Item> = (0..5).map(Item).collect();
+    for (offset, num, expected) in [
+        (0, 2, vec![0, 1]),
+        (3, 10, vec![3, 4]),
+        (1, usize::MAX, vec![1, 2, 3, 4]),
+        (5, 1, vec![]),
+        (0, 0, vec![]),
+        (-1, 2, vec![4, 3]),
+        (-2, 2, vec![3, 2]),
+        (-1, 10, vec![4, 3, 2, 1, 0]),
+        (-5, 3, vec![0]),
+        (-6, 1, vec![]),
+    ] {
+        let page: Vec<usize> = page_of(&items, offset, num)
+            .into_iter()
+            .map(|item| item.0)
+            .collect();
+        assert_eq!(page, expected, "offset {offset}, num {num}");
+    }
+    assert!(page_of::<Item>(&[], -1, 1).is_empty());
+}
+
+fn backend_with_downloads(count: u64) -> CoreRpcBackend {
+    let group_man =
+        Arc::new(aria2_core::request::request_group_man::RequestGroupMan::new());
+    for gid in 1..=count {
+        group_man
+            .add_group_with_gid(
+                aria2_core::request::request_group::GroupId::new(gid),
+                vec![format!("https://example.test/{gid}.bin")],
+                Default::default(),
+            )
+            .expect("added");
+    }
+    let (sender, _) = aria2_core::engine::engine_command::channel();
+    CoreRpcBackend::new(
+        group_man,
+        sender,
+        Arc::new(tokio::sync::RwLock::new(
+            aria2_core::config::ConfigManager::new(),
+        )),
+        None,
+        "test",
+    )
+}
+
+fn statuses(result: Result<BackendResult, BackendError>) -> Vec<StatusInfo> {
+    match result.expect("an answer").response {
+        BackendResponse::Statuses(statuses) => statuses,
+        other => panic!("no list: {other:?}"),
+    }
+}
+
+fn stop(backend: &CoreRpcBackend, gid: u64) {
+    backend
+        .group_man
+        .remove_group(aria2_core::request::request_group::GroupId::new(gid))
+        .expect("removed");
+}
+
+#[test]
+fn stopped_downloads_are_paged_in_both_directions() {
+    let backend = backend_with_downloads(4);
+    for gid in 1..=4 {
+        stop(&backend, gid);
+    }
+    let keys = vec!["gid".to_string()];
+    for (offset, num, expected) in [(1, 2, [2, 3]), (-1, 2, [4, 3])] {
+        let page = statuses(backend.tell_stopped(offset, num, keys.clone()));
+        let gids: Vec<_> = page.iter().map(|status| status.gid.clone()).collect();
+        assert_eq!(gids, expected.map(|gid: u64| format!("{gid:016x}")));
+        assert!(page.iter().all(|status| status.files.is_none()));
+    }
+    assert!(statuses(backend.tell_stopped(0, 1, Vec::new()))[0].files.is_some());
+}
+
+#[tokio::test]
+async fn a_batch_answers_its_short_lists_from_the_snapshot() {
+    use aria2_rpc::{BackendRequest, RpcBackend};
+
+    let backend = backend_with_downloads(3);
+    stop(&backend, 3);
+    let short = vec!["gid".to_string(), "pathweftFiles".to_string()];
+    let waiting = |keys: &[String]| BackendRequest::TellWaiting {
+        offset: 0,
+        num: 10,
+        keys: keys.to_vec(),
+    };
+    let stopped = |keys: &[String]| BackendRequest::TellStopped {
+        offset: -1,
+        num: 10,
+        keys: keys.to_vec(),
+    };
+
+    let snapshot = backend
+        .capture_read_snapshot(StatusFileMode::from_keys(&short))
+        .await
+        .unwrap()
+        .expect("a snapshot");
+    assert!(
+        snapshot
+            .waiting
+            .iter()
+            .chain(&snapshot.stopped)
+            .all(|status| status.files.is_none() && status.pathweft_files.is_some()),
+        "no request asked for every file"
+    );
+    let totals = snapshot.global_stat.clone();
+    assert_eq!((totals.num_waiting, totals.num_stopped), (2, 1));
+
+    // What changes after the capture is not in this batch: its lists fit its totals.
+    stop(&backend, 2);
+    for (request, expected) in [(waiting(&short), 2), (stopped(&short), 1)] {
+        let list = statuses(
+            backend
+                .execute_with_snapshot(request, Some(Arc::clone(&snapshot)))
+                .await,
+        );
+        assert_eq!(list.len(), expected);
+        assert!(list.iter().all(|status| status.pathweft_files.is_some()));
+    }
+
+    // Beside a complete list each answer keeps its own form.
+    let both = StatusFileMode::from_keys(&short).with(StatusFileMode::full());
+    let snapshot = backend.capture_read_snapshot(both).await.unwrap();
+    for (keys, full) in [(&short[..], false), (&[][..], true)] {
+        let list = statuses(
+            backend
+                .execute_with_snapshot(waiting(keys), snapshot.clone())
+                .await,
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].files.is_some(), full);
+        assert_eq!(list[0].pathweft_files.is_some(), !full);
+    }
 }

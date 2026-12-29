@@ -173,7 +173,7 @@ internal sealed partial class PerformancePanel
         controldMap.CountryClicked+=(code,_)=>
         {
             var row=controldCountryRows.FirstOrDefault(r=>r.Key==code);if(row==null)return;
-            controldCountries.SelectedItem=row;controldCountries.ScrollIntoView(row);
+            controldCountries.SelectedItems.Clear();controldCountries.SelectedItem=row;controldCountries.ScrollIntoView(row);
         };
         controldCountries.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(controldCountries,"Countries of Control D's answers");
         controldCountries.ItemContainerStyle=ControlDItemStyle("Tip");controldCountries.Margin=new Thickness(8,0,0,0);

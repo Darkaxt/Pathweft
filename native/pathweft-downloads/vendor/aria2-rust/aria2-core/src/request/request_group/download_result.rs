@@ -140,7 +140,11 @@ pub struct DownloadResult {
     /// written after this result has been detached from its RequestGroup.
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
-    bt_metadata_data: Option<std::sync::Arc<Vec<u8>>>,
+    bt_metadata_data: Option<crate::session::bt_metadata_store::SavedBtMetadata>,
+    /// The torrent's own addresses, for the session too: those of `files` are only its web seeds, and it may have none.
+    #[cfg(feature = "bittorrent")]
+    #[serde(skip)]
+    torrent_uris: Vec<String>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -186,6 +190,8 @@ impl DownloadResult {
             bt_metadata: None,
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: None,
+            #[cfg(feature = "bittorrent")]
+            torrent_uris: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -205,9 +211,17 @@ impl DownloadResult {
         self.option_snapshot.as_ref()
     }
 
+    /// The description it was stopped with, for the session.
     #[cfg(feature = "bittorrent")]
-    pub(crate) fn bt_metadata_data(&self) -> Option<&[u8]> {
-        self.bt_metadata_data.as_deref().map(Vec::as_slice)
+    pub(crate) fn bt_metadata_to_save(
+        &self,
+    ) -> Option<&crate::session::bt_metadata_store::SavedBtMetadata> {
+        self.bt_metadata_data.as_ref()
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn torrent_uris(&self) -> &[String] {
+        &self.torrent_uris
     }
 
     /// Create a successful result (convenience for tests).
@@ -235,6 +249,8 @@ impl DownloadResult {
             bt_metadata: None,
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: None,
+            #[cfg(feature = "bittorrent")]
+            torrent_uris: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -353,7 +369,10 @@ impl DownloadResult {
                 _ => true,
             };
             if resumable_result {
-                self.bt_metadata_data = group.bt_metadata_data().map(std::sync::Arc::new);
+                self.bt_metadata_data = group.bt_metadata_to_save();
+                if self.bt_metadata_data.is_some() {
+                    self.torrent_uris = group.uris().iter().map(|uri| uri.to_string()).collect();
+                }
             }
         }
 
