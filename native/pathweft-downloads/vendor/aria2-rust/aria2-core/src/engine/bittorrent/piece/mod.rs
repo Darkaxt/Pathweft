@@ -8,6 +8,7 @@
 //! interface is the root-level re-exports from this crate.
 
 pub mod downloader;
+pub mod file_selection_seam;
 pub mod manager;
 pub mod peer_tracker;
 pub mod picker;

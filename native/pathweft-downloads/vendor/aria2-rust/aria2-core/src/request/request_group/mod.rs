@@ -3,6 +3,7 @@ mod bt_peer_snapshot;
 mod connection_state;
 mod dependency;
 pub mod download_result;
+pub mod file_selection;
 mod group;
 mod group_id;
 mod halt_reason;

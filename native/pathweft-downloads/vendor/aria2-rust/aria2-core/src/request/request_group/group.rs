@@ -127,6 +127,10 @@ pub struct RequestGroup {
     pub(crate) uri_generation: Arc<AtomicU64>,
     /// Dedicated wake-up for schedulers waiting for source URI changes.
     pub(crate) uri_notify: Arc<Notify>,
+    /// Changes when a torrent's file selection, pause, or priority changes live.
+    pub(crate) bt_selection_generation: Arc<AtomicU64>,
+    /// Dedicated wake-up for BT sessions waiting for live selection changes.
+    pub(crate) bt_selection_notify: Arc<Notify>,
 
     /// Download context — central metadata (file entries, piece hashes, attributes).
     /// In C++ aria2, `RequestGroup` owns `shared_ptr<DownloadContext> dctx_`.
@@ -310,6 +314,8 @@ impl RequestGroup {
             server_uses: Arc::default(),
             uri_generation: Arc::new(AtomicU64::new(0)),
             uri_notify: Arc::new(Notify::new()),
+            bt_selection_generation: Arc::new(AtomicU64::new(0)),
+            bt_selection_notify: Arc::new(Notify::new()),
             download_context: std::sync::RwLock::new(None),
             bt_num_pieces: AtomicU32::new(0),
             bt_piece_length: AtomicU32::new(0),

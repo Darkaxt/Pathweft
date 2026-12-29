@@ -506,6 +506,8 @@ pub(super) fn apply_runtime_option_value(
         | "metalink-base-uri"
         | "metalink-preferred-protocol"
         | "select-file"
+        | "pathweft-file-pause"
+        | "pathweft-file-priority"
         | "index-out"
         | "listen-port"
         | "http-user"
@@ -536,7 +538,29 @@ pub(super) fn apply_runtime_option_value(
                 "metalink-location" => opts.metalink_location = Some(value),
                 "metalink-base-uri" => opts.metalink_base_uri = Some(value),
                 "metalink-preferred-protocol" => opts.metalink_preferred_protocol = Some(value),
-                "select-file" => opts.select_file = Some(value),
+                "select-file" => {
+                    opts.select_file = if value.trim().is_empty() {
+                        None
+                    } else {
+                        Some(value)
+                    };
+                }
+                "pathweft-file-pause" => {
+                    crate::request::request_group::file_selection::parse_index_list(&value)?;
+                    opts.pathweft_file_pause = if value.trim().is_empty() {
+                        None
+                    } else {
+                        Some(value)
+                    };
+                }
+                "pathweft-file-priority" => {
+                    crate::request::request_group::file_selection::parse_file_priorities(&value)?;
+                    opts.pathweft_file_priority = if value.trim().is_empty() {
+                        None
+                    } else {
+                        Some(value)
+                    };
+                }
                 "index-out" => opts.index_out = Some(value),
                 "listen-port" => opts.listen_port = Some(value),
                 "http-user" => opts.http_user = Some(value),

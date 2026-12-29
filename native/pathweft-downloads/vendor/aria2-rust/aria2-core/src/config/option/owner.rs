@@ -65,6 +65,8 @@ impl OptionRegistry {
             | "pathweft-no-torrents"
             | "pathweft-output"
             | "pathweft-size"
+            | "pathweft-file-pause"
+            | "pathweft-file-priority"
             | "no-want-digest-header"
             | "http-user"
             | "http-passwd"

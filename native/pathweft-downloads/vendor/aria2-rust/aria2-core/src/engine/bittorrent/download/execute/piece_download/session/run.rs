@@ -32,6 +32,8 @@ impl PieceDownloadSession<'_> {
         let mut web_seed_work_queue = WorkScheduler::new();
         let mut web_seed_scan_cursor = 0u32;
         let mut observed_uri_generation = self.command.group.recover().uri_generation();
+        let mut observed_selection_generation =
+            self.command.group.recover().bt_selection_generation();
         let web_seed_concurrency =
             self.command
                 .group
@@ -88,6 +90,13 @@ impl PieceDownloadSession<'_> {
                 observed_uri_generation = current_uri_generation;
                 web_seed_scan_cursor = 0;
                 web_seed_work_queue.discard_pending();
+            }
+            let current_selection_generation =
+                self.command.group.recover().bt_selection_generation();
+            if current_selection_generation != observed_selection_generation {
+                observed_selection_generation = current_selection_generation;
+                self.apply_live_selection_update(&mut piece_work_queue, &mut web_seed_work_queue)
+                    .await?;
             }
             let mut joined_web_seed_task = false;
             while let Some(joined) = web_seed_tasks.try_join_next() {

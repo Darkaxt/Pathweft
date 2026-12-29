@@ -66,6 +66,7 @@ impl BackendMetadata {
                 "aria2.getDhtStatus",
                 "aria2.saveDhtState",
                 "aria2.evictDhtNodes",
+                "pathweft.addTorrent",
             ]
             .map(str::to_string),
         );
@@ -133,6 +134,7 @@ fn base_method_names() -> Vec<String> {
         "aria2.saveSession",
         "aria2.updateBrowserContext",
         "aria2.clearBrowserContext",
+        "pathweft.addUri",
         "system.multicall",
         "system.listMethods",
         "system.listNotifications",
@@ -173,7 +175,18 @@ pub enum BackendRequest {
         options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     },
+    PathweftAddUri {
+        uris: Vec<String>,
+        options: HashMap<String, serde_json::Value>,
+        position: Option<usize>,
+    },
     AddTorrent {
+        data: Vec<u8>,
+        additional_uris: Vec<String>,
+        options: HashMap<String, serde_json::Value>,
+        position: Option<usize>,
+    },
+    PathweftAddTorrent {
         data: Vec<u8>,
         additional_uris: Vec<String>,
         options: HashMap<String, serde_json::Value>,
@@ -359,6 +372,17 @@ impl BackendResult {
     }
 }
 
+/// Result of `pathweft.addUri` and `pathweft.addTorrent` (TORR-01, TORR-02).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PathweftAddResult {
+    pub gid: String,
+    pub joined: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<Vec<usize>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Vec<usize>>,
+}
+
 /// Typed result variants that the RPC wire layer knows how to serialize.
 // Keep the common status response inline; boxing it would add an allocation to
 // every tellStatus call solely to reduce enum size.
@@ -368,6 +392,7 @@ pub enum BackendResponse {
     Ok,
     Text(String),
     Gid(String),
+    PathweftAdd(PathweftAddResult),
     Gids(Vec<String>),
     Status(StatusInfo),
     Statuses(Vec<StatusInfo>),
@@ -391,6 +416,7 @@ impl BackendResponse {
             Self::Ok => Ok(serde_json::json!("OK")),
             Self::Text(text) => Ok(serde_json::Value::String(text)),
             Self::Gid(gid) => Ok(serde_json::json!(gid)),
+            Self::PathweftAdd(res) => serde_json::to_value(res),
             Self::Gids(gids) => serde_json::to_value(gids),
             Self::Status(status) => serde_json::to_value(status),
             Self::Statuses(statuses) => serde_json::to_value(statuses),

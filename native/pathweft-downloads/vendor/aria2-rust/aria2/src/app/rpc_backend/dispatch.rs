@@ -37,14 +37,28 @@ impl RpcBackend for CoreRpcBackend {
                 uris,
                 options,
                 position,
-            } => self.add_uri(uris, options, position).await,
+            } => self.add_uri(uris, options, position, false).await,
+            BackendRequest::PathweftAddUri {
+                uris,
+                options,
+                position,
+            } => self.add_uri(uris, options, position, true).await,
             BackendRequest::AddTorrent {
                 data,
                 additional_uris,
                 options,
                 position,
             } => {
-                self.add_torrent(data, additional_uris, options, position)
+                self.add_torrent(data, additional_uris, options, position, false)
+                    .await
+            }
+            BackendRequest::PathweftAddTorrent {
+                data,
+                additional_uris,
+                options,
+                position,
+            } => {
+                self.add_torrent(data, additional_uris, options, position, true)
                     .await
             }
             BackendRequest::AddMetalink {

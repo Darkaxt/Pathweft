@@ -342,6 +342,10 @@ pub struct PathweftSelectedFile {
         deserialize_with = "wire::deserialize_string_or_number"
     )]
     pub completed_length: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].
@@ -577,6 +581,10 @@ pub struct FileInfo {
         deserialize_with = "wire::deserialize_bool_from_string_or_bool"
     )]
     pub selected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
     pub uris: Vec<UriEntry>,
 }
 
@@ -588,6 +596,8 @@ impl Default for FileInfo {
             length: 0,
             completed_length: 0,
             selected: true,
+            paused: None,
+            priority: None,
             uris: vec![],
         }
     }

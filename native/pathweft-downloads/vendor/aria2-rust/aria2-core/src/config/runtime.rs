@@ -318,6 +318,8 @@ pub const INITIAL_REQUEST_OPTIONS: &[&str] = &[
     "pathweft-no-torrents",
     "pathweft-output",
     "pathweft-size",
+    "pathweft-file-pause",
+    "pathweft-file-priority",
     "pause",
     "pause-metadata",
     "piece-length",

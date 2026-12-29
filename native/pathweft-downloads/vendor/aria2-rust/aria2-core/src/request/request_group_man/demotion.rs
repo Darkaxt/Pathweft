@@ -281,6 +281,9 @@ impl super::RequestGroupMan {
             // ── Insert child groups into reserved queue ─────────────────
             // C++: `insertReservedGroup(0, nextGroups)` inserts at front
             // so child groups are promoted before other waiting downloads.
+            // Pathweft TORR-01: if a child torrent's info hash is already held
+            // by another live download, join into it instead of creating a duplicate.
+            let child_groups = self.join_or_keep_child_torrents(child_groups);
             if !child_groups.is_empty() {
                 let child_count = child_groups.len();
                 self.insert_reserved_at_front(child_groups);
@@ -476,8 +479,16 @@ impl super::RequestGroupMan {
                 {
                     match bt_dep.resolve_after_prerequisite(&prerequisite_status) {
                         crate::request::request_group::BtDependencyResolution::Resolved => {
-                            resolved_metadata
-                                .push(MetadataResolvedEvent::new(completed_gid, vec![payload_gid]));
+                            if !self.try_join_resolved_metalink_torrent(payload_gid) {
+                                let hashes = super::info_hash_index::info_hashes_from_group(
+                                    &group.recover(),
+                                );
+                                self.register_group_info_hashes(payload_gid, &hashes);
+                                resolved_metadata.push(MetadataResolvedEvent::new(
+                                    completed_gid,
+                                    vec![payload_gid],
+                                ));
+                            }
                             debug!(
                                 gid = payload_gid.value(),
                                 depends_on = completed_gid.value(),

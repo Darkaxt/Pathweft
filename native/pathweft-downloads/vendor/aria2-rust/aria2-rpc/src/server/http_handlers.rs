@@ -359,7 +359,10 @@ fn xml_rpc_params_to_json(
 ) -> Result<Vec<serde_json::Value>, crate::xml_rpc::XmlRpcError> {
     use base64::Engine;
 
-    let binary_payload_method = matches!(method, "aria2.addTorrent" | "aria2.addMetalink");
+    let binary_payload_method = matches!(
+        method,
+        "aria2.addTorrent" | "pathweft.addTorrent" | "aria2.addMetalink"
+    );
     params
         .iter()
         .enumerate()

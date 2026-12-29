@@ -219,15 +219,28 @@ impl<'a> PieceDownloadSession<'a> {
         // aria2_original uses RarestPieceSelector as the base BitTorrent
         // selector. `bt-prioritize-piece` is an additive wrapper around it,
         // not a replacement for the torrent-wide selection strategy.
-        let allowed_pieces = {
+        let (allowed_pieces, initial_priorities, initial_wanted_files, selection_seam_ctx) = {
             let group = command.group.recover();
-            group.get_download_context().and_then(|context| {
-                crate::engine::bittorrent::piece::selector::allowed_piece_indices(
-                    &context,
+            let state = super::live_selection::ActiveSelectionState::from_group(&group);
+            let ctx = group.get_download_context();
+            let allowed = ctx.as_ref().and_then(|context| {
+                crate::engine::bittorrent::piece::selector::allowed_piece_indices_with_pause(
+                    context,
                     piece_length as u64,
                     num_pieces,
+                    &state.paused_files,
                 )
-            })
+            });
+            let prios = ctx.as_ref().map(|context| {
+                crate::engine::bittorrent::piece::selector::piece_priorities_from_files(
+                    context,
+                    piece_length as u64,
+                    num_pieces,
+                    &state.paused_files,
+                    &state.file_priorities,
+                )
+            });
+            (allowed, prios, state.wanted_files, ctx)
         };
         if let Some(allowed_pieces) = allowed_pieces {
             info!(
@@ -236,6 +249,11 @@ impl<'a> PieceDownloadSession<'a> {
                 num_pieces
             );
             piece_picker.set_allowed_pieces(&allowed_pieces);
+        }
+        if let Some(prios) = initial_priorities {
+            for (idx, prio) in prios.into_iter().enumerate() {
+                piece_picker.set_priority(idx as u32, prio);
+            }
         }
 
         if !command.check_integrity
@@ -502,6 +520,12 @@ impl<'a> PieceDownloadSession<'a> {
             peer_last_data_time,
             stop_timeout,
             in_flight_pieces,
+            selection_seam: Box::new(
+                crate::engine::bittorrent::piece::file_selection_seam::DefaultFileLayoutSelectionSeam::new(
+                    selection_seam_ctx,
+                ),
+            ),
+            last_wanted_files: initial_wanted_files,
         })
     }
 }

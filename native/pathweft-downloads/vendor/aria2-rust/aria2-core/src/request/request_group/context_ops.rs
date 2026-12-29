@@ -57,6 +57,63 @@ impl super::RequestGroup {
         self.notify_activity_changed();
     }
 
+    pub(crate) fn bt_selection_generation(&self) -> u64 {
+        self.bt_selection_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bt_selection_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.bt_selection_generation)
+    }
+
+    pub(crate) fn bt_selection_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_selection_notify)
+    }
+
+    pub fn notify_bt_selection_changed(&self) {
+        self.bt_selection_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.bt_selection_notify.notify_waiters();
+        self.notify_activity_changed();
+    }
+
+    /// Append non-duplicate URIs (trackers / web seeds) to this group and notify schedulers.
+    pub fn append_uris_dedup(&mut self, extra: &[String]) {
+        let mut changed = false;
+        for uri in extra {
+            if !uri.is_empty() && !self.uris.iter().any(|existing| existing.as_ref() == uri) {
+                self.uris.push(uri.clone().into_boxed_str());
+                changed = true;
+            }
+        }
+        if changed {
+            self.notify_uri_changed();
+        }
+    }
+
+    /// Apply `select-file` directly to the live `DownloadContext` without cloning it.
+    pub fn apply_select_file_to_context(&self, select_file: Option<&str>) -> Result<(), String> {
+        let Some(context) = self.get_download_context() else {
+            return Ok(());
+        };
+        let entries = context.get_file_entries();
+        let trimmed = select_file.map(str::trim).filter(|s| !s.is_empty());
+        match trimmed {
+            None => {
+                for entry in entries {
+                    entry.set_requested_live(true);
+                }
+            }
+            Some(spec) => {
+                let selected = super::file_selection::parse_index_list(spec)?;
+                for (idx, entry) in entries.iter().enumerate() {
+                    entry.set_requested_live(selected.contains(&(idx + 1)));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Measure URI duplication across the group's fallback list and its
     /// download-context URI lifecycle lists. This is diagnostic only and
     /// does not change URI ownership or ordering.

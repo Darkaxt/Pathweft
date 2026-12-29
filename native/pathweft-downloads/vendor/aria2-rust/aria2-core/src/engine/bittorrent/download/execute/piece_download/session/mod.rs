@@ -19,6 +19,7 @@ use crate::engine::bittorrent::download::execute::peer_session::TorrentSession;
 mod availability;
 mod initialization;
 mod lifecycle;
+mod live_selection;
 pub(in crate::engine::bittorrent::download::execute) mod peer_dials;
 mod peer_events;
 mod piece;
@@ -62,6 +63,11 @@ pub(super) struct PieceDownloadSession<'a> {
     pub(super) stop_timeout: BtStopTimeoutState,
     pub(super) in_flight_pieces:
         HashMap<u32, crate::filesystem::control_file::ControlFileInFlightPiece>,
+    /// Seam to Part 2's per-file layout (make_file_wanted / make_file_unwanted).
+    pub(super) selection_seam:
+        Box<dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam>,
+    /// Snapshot of which 0-based files were wanted on the last selection pass.
+    pub(super) last_wanted_files: Vec<bool>,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal

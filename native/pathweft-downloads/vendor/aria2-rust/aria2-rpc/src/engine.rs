@@ -156,7 +156,33 @@ impl RpcEngine {
         let id = req.id.clone().unwrap_or(serde_json::Value::Null);
         let request = match req.method.as_str() {
             "aria2.addUri" => handlers::task::parse_add_uri(&mut req),
+            "pathweft.addUri" => handlers::task::parse_add_uri(&mut req).map(|r| match r {
+                BackendRequest::AddUri {
+                    uris,
+                    options,
+                    position,
+                } => BackendRequest::PathweftAddUri {
+                    uris,
+                    options,
+                    position,
+                },
+                other => other,
+            }),
             "aria2.addTorrent" => handlers::task::parse_add_torrent(&mut req),
+            "pathweft.addTorrent" => handlers::task::parse_add_torrent(&mut req).map(|r| match r {
+                BackendRequest::AddTorrent {
+                    data,
+                    additional_uris,
+                    options,
+                    position,
+                } => BackendRequest::PathweftAddTorrent {
+                    data,
+                    additional_uris,
+                    options,
+                    position,
+                },
+                other => other,
+            }),
             "aria2.addMetalink" => handlers::task::parse_add_metalink(&mut req),
             "aria2.remove" => handlers::task::parse_remove(&mut req),
             "aria2.pause" => handlers::task::parse_pause(&mut req),

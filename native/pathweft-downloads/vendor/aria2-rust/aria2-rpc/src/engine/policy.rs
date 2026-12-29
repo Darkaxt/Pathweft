@@ -31,7 +31,9 @@ pub(crate) fn rpc_method_is_mutating(method: &str) -> bool {
     matches!(
         method,
         "aria2.addUri"
+            | "pathweft.addUri"
             | "aria2.addTorrent"
+            | "pathweft.addTorrent"
             | "aria2.addMetalink"
             | "aria2.remove"
             | "aria2.pause"

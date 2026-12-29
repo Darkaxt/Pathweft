@@ -446,7 +446,15 @@ impl RequestGroupMan {
             classified.pending.extend(classified.immediate.drain());
         }
 
+        let selection_touched = classified.immediate.contains_key("select-file")
+            || classified.immediate.contains_key("pathweft-file-pause")
+            || classified.immediate.contains_key("pathweft-file-priority");
         group.apply_runtime_options(classified.immediate)?;
+        if selection_touched {
+            let select_file = group.options().select_file.clone();
+            group.apply_select_file_to_context(select_file.as_deref())?;
+            group.notify_bt_selection_changed();
+        }
         let should_restart = running && !classified.pending.is_empty();
         group.set_pending_options(classified.pending);
         if should_restart {

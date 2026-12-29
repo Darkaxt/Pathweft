@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
+use aria2_core::request::request_group_man::IncomingTorrentJoin;
 #[cfg(feature = "metalink")]
 use aria2_core::util::rwlock_ext::RwLockRecover;
-use aria2_rpc::{BackendError, BackendEvent, BackendResponse, BackendResult, PositionMode};
+use aria2_rpc::{
+    BackendError, BackendEvent, BackendResponse, BackendResult, PathweftAddResult, PositionMode,
+};
 
 use super::CoreRpcBackend;
 
@@ -97,16 +100,91 @@ impl CoreRpcBackend {
         uris: Vec<String>,
         mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
+        detailed: bool,
     ) -> Result<BackendResult, BackendError> {
         let chosen = self.chosen_gid(options.remove("gid"))?;
         let (download_options, snapshot) = self.merged_task_options(options).await?;
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
+
+        #[cfg(feature = "bittorrent")]
+        if let Some(magnet_uri) = uris
+            .iter()
+            .find(|u| u.trim().to_ascii_lowercase().starts_with("magnet:?"))
+            && let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(magnet_uri)
+        {
+            let incoming = IncomingTorrentJoin {
+                info_hashes:
+                    aria2_core::request::request_group_man::info_hash_index::info_hashes_from_magnet(
+                        &magnet,
+                    ),
+                trackers: magnet.trackers,
+                web_seeds: magnet.ws,
+                is_private: false,
+                select_file: download_options.select_file.clone(),
+                torrent_data: None,
+            };
+            let outcome = self
+                .group_man
+                .add_or_join_torrent_with_gid(gid, uris, download_options, incoming)
+                .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
+            let gid_hex = outcome.gid.to_hex_string();
+            if outcome.joined {
+                let response = if detailed {
+                    BackendResponse::PathweftAdd(PathweftAddResult {
+                        gid: gid_hex,
+                        joined: true,
+                        added: outcome.added,
+                        present: outcome.present,
+                    })
+                } else {
+                    BackendResponse::Gid(gid_hex)
+                };
+                return Ok(BackendResult::response(response));
+            }
+            let group = self
+                .group_man
+                .find_group(outcome.gid)
+                .ok_or_else(|| BackendError::Internal("Group not found after insert".into()))?;
+            group
+                .write()
+                .map_err(|_| BackendError::Internal("Failed to lock request group".into()))?
+                .set_option_snapshot(snapshot);
+            self.send(EngineCommand::AddDownload { group })?;
+            if let Some(position) = position {
+                self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
+            }
+            let response = if detailed {
+                BackendResponse::PathweftAdd(PathweftAddResult {
+                    gid: gid_hex.clone(),
+                    joined: false,
+                    added: None,
+                    present: None,
+                })
+            } else {
+                BackendResponse::Gid(gid_hex.clone())
+            };
+            return Ok(BackendResult::with_events(
+                response,
+                vec![BackendEvent::DownloadStart(gid_hex)],
+            ));
+        }
+
         let gid_hex = self.add_group(gid, uris, download_options, snapshot, None, &[])?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
         }
+        let response = if detailed {
+            BackendResponse::PathweftAdd(PathweftAddResult {
+                gid: gid_hex.clone(),
+                joined: false,
+                added: None,
+                present: None,
+            })
+        } else {
+            BackendResponse::Gid(gid_hex.clone())
+        };
         Ok(BackendResult::with_events(
-            BackendResponse::Gid(gid_hex.clone()),
+            response,
             vec![BackendEvent::DownloadStart(gid_hex)],
         ))
     }
@@ -128,10 +206,11 @@ impl CoreRpcBackend {
         additional_uris: Vec<String>,
         options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
+        detailed: bool,
     ) -> Result<BackendResult, BackendError> {
         #[cfg(not(feature = "bittorrent"))]
         {
-            let _ = (data, additional_uris, options, position);
+            let _ = (data, additional_uris, options, position, detailed);
             return Err(BackendError::Unsupported(
                 "BitTorrent is not enabled".into(),
             ));
@@ -140,23 +219,115 @@ impl CoreRpcBackend {
         #[cfg(feature = "bittorrent")]
         {
             Self::validate_torrent_data(&data)?;
+            let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
+                .map_err(|error| Self::execution(format!("Invalid torrent data: {error}")))?;
             let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
             Self::without_choice(&mut download_options, &mut snapshot);
             let gid = self.group_man.next_available_gid();
             let uris = vec![format!("bt://{}", gid.to_hex_string())];
-            let gid_hex = self.add_group(
-                gid,
-                uris,
-                download_options,
-                snapshot,
-                Some(data),
-                &additional_uris,
-            )?;
+            let (trackers, mut web_seeds) =
+                aria2_core::request::request_group_man::info_hash_index::trackers_and_web_seeds_from_meta(
+                    &meta,
+                );
+            for uri in &additional_uris {
+                if !uri.is_empty() && !web_seeds.contains(uri) {
+                    web_seeds.push(uri.clone());
+                }
+            }
+            let incoming = IncomingTorrentJoin {
+                info_hashes:
+                    aria2_core::request::request_group_man::info_hash_index::info_hashes_from_meta(
+                        &meta,
+                    ),
+                trackers,
+                web_seeds,
+                is_private: meta.info.private,
+                select_file: download_options.select_file.clone(),
+                torrent_data: Some(data.clone()),
+            };
+            let outcome = self
+                .group_man
+                .add_or_join_torrent_with_gid(gid, uris, download_options, incoming)
+                .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
+            let gid_hex = outcome.gid.to_hex_string();
+            if outcome.joined {
+                let response = if detailed {
+                    BackendResponse::PathweftAdd(PathweftAddResult {
+                        gid: gid_hex,
+                        joined: true,
+                        added: outcome.added,
+                        present: outcome.present,
+                    })
+                } else {
+                    BackendResponse::Gid(gid_hex)
+                };
+                return Ok(BackendResult::response(response));
+            }
+            let group = self
+                .group_man
+                .find_group(outcome.gid)
+                .ok_or_else(|| BackendError::Internal("Group not found after insert".into()))?;
+            let opts = group
+                .read()
+                .map_err(|_| BackendError::Internal("Failed to lock request group".into()))?
+                .options()
+                .clone();
+            if let Err(error) =
+                aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
+                    Arc::clone(&group),
+                    &data,
+                    &opts,
+                    opts.dir.as_deref(),
+                    &additional_uris,
+                )
+            {
+                let _ = self.group_man.remove_group_by_id(outcome.gid);
+                let message = error.to_string();
+                return Err(
+                    if matches!(&error, aria2_core::error::Aria2Error::BittorrentParse(_)) {
+                        Self::execution(message)
+                    } else {
+                        Self::invalid(message)
+                    },
+                );
+            }
+            let added_files = if detailed {
+                group.read().ok().and_then(|g| {
+                    g.get_download_context().map(|ctx| {
+                        ctx.get_file_entries()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, f)| f.is_requested())
+                            .map(|(i, _)| i + 1)
+                            .collect::<Vec<_>>()
+                    })
+                })
+            } else {
+                None
+            };
+            {
+                let mut g = group
+                    .write()
+                    .map_err(|_| BackendError::Internal("Failed to lock request group".into()))?;
+                g.set_option_snapshot(snapshot);
+                g.set_bt_metadata_data(data);
+            }
+            self.send(EngineCommand::AddDownload { group })?;
             if let Some(position) = position {
                 self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
             }
+            let response = if detailed {
+                BackendResponse::PathweftAdd(PathweftAddResult {
+                    gid: gid_hex.clone(),
+                    joined: false,
+                    added: added_files,
+                    present: Some(Vec::new()),
+                })
+            } else {
+                BackendResponse::Gid(gid_hex.clone())
+            };
             Ok(BackendResult::with_events(
-                BackendResponse::Gid(gid_hex.clone()),
+                response,
                 vec![BackendEvent::DownloadStart(gid_hex)],
             ))
         }

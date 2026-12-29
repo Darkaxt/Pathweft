@@ -100,8 +100,33 @@ pub fn allowed_piece_indices(
     piece_length: u64,
     num_pieces: u32,
 ) -> Option<Vec<u32>> {
+    allowed_piece_indices_with_pause(
+        context,
+        piece_length,
+        num_pieces,
+        &std::collections::BTreeSet::new(),
+    )
+}
+
+/// Calculate the pieces intersecting requested and non-paused files (TORR-06).
+///
+/// A paused file is still chosen, but none of its own pieces are asked for;
+/// a piece shared with a running neighbour remains in the returned set.
+pub fn allowed_piece_indices_with_pause(
+    context: &crate::download::DownloadContext,
+    piece_length: u64,
+    num_pieces: u32,
+    paused_files: &std::collections::BTreeSet<usize>,
+) -> Option<Vec<u32>> {
     let entries = context.get_file_entries();
-    if entries.len() <= 1 || entries.iter().all(|entry| entry.is_requested()) {
+    if entries.is_empty() {
+        return None;
+    }
+    let all_active = entries
+        .iter()
+        .enumerate()
+        .all(|(idx, entry)| entry.is_requested() && !paused_files.contains(&(idx + 1)));
+    if all_active {
         return None;
     }
 
@@ -110,8 +135,8 @@ pub fn allowed_piece_indices(
         return Some(Vec::new());
     }
 
-    for entry in entries.iter().filter(|entry| entry.is_requested()) {
-        if entry.length() == 0 {
+    for (idx, entry) in entries.iter().enumerate() {
+        if !entry.is_requested() || paused_files.contains(&(idx + 1)) || entry.length() == 0 {
             continue;
         }
         let start = usize::try_from(entry.offset() / piece_length).unwrap_or(allowed.len());
@@ -135,6 +160,49 @@ pub fn allowed_piece_indices(
             .filter_map(|(index, allowed)| allowed.then_some(index as u32))
             .collect(),
     )
+}
+
+/// Compute per-piece priorities (0=low, 1=normal, 2=high) from per-file priorities.
+pub fn piece_priorities_from_files(
+    context: &crate::download::DownloadContext,
+    piece_length: u64,
+    num_pieces: u32,
+    paused_files: &std::collections::BTreeSet<usize>,
+    file_priorities: &std::collections::BTreeMap<
+        usize,
+        crate::request::request_group::file_selection::FilePriority,
+    >,
+) -> Vec<u8> {
+    let mut priorities = vec![0u8; num_pieces as usize];
+    if piece_length == 0 || priorities.is_empty() {
+        return priorities;
+    }
+    for (idx, entry) in context.get_file_entries().iter().enumerate() {
+        let one_based = idx + 1;
+        if !entry.is_requested() || paused_files.contains(&one_based) || entry.length() == 0 {
+            continue;
+        }
+        let prio = file_priorities
+            .get(&one_based)
+            .copied()
+            .unwrap_or_default()
+            .as_picker_priority();
+        let start = usize::try_from(entry.offset() / piece_length).unwrap_or(priorities.len());
+        let end_offset = entry.offset().saturating_add(entry.length());
+        let end = end_offset
+            .saturating_sub(1)
+            .checked_div(piece_length)
+            .and_then(|index| usize::try_from(index).ok())
+            .unwrap_or(priorities.len().saturating_sub(1));
+        let start = start.min(priorities.len());
+        let end = end.min(priorities.len().saturating_sub(1));
+        if start <= end {
+            for slot in &mut priorities[start..=end] {
+                *slot = (*slot).max(prio);
+            }
+        }
+    }
+    priorities
 }
 
 /// Piece selector configuration
