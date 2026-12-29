@@ -40,6 +40,7 @@ public partial class MainWindow
 {
     Workspace CaptureWorkspace(string name)
     {
+        EnsureRightPaneLoaded();
         WorkspacePane Pane(PaneView p) => new() { Tabs = p.OpenTabs.ToList(), Active = p.ActiveTab, Pinned = p.PinnedTabs };
         return new Workspace
         {
@@ -62,6 +63,7 @@ public partial class MainWindow
     /// Replace: the unpinned tabs close and the workspace's open (pinned tabs stay). Add: its tabs join the open ones.
     internal void OpenWorkspace(Workspace workspace, bool replace)
     {
+        EnsureRightPaneLoaded();
         int missing = 0;
         foreach (var (pane, saved) in new[] { (Left, workspace.Left), (Right, workspace.Right) })
         {

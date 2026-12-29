@@ -56,7 +56,7 @@ public partial class PaneView : UserControl
         DirectoryInfo di;
         try
         {
-            di = new DirectoryInfo(BrowsedPath.Ask(() => RecoverMissingFolder(dir), dir)); // CORE-50: a drive that does not answer now is repaired after the read
+            di = new DirectoryInfo(dir); // missing folders are repaired off the UI thread after ReadFolderAsync
             // Availability/access failures are reported by the background read.
             // Commit tab/header identity first, even for an unavailable drive.
         }
@@ -542,7 +542,7 @@ public partial class PaneView : UserControl
             switch(e.Key)
             {
                 case Key.Escape: StopLiveFilter(); FocusList(); break;
-                case Key.Enter or Key.Down: FocusList(); break;
+                case Key.Enter or Key.Down: FlushLiveFilter(); FocusList(); break;
                 default: return;
             }
             e.Handled=true;return;

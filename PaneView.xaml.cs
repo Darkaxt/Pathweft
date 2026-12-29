@@ -520,7 +520,11 @@ public partial class PaneView : UserControl
         // 50 → 100 → 50 (Rico, 1.0.61). Nothing is brought into view while a rectangle is drawn.
         // (Caught under the list's ScrollViewer, which acts on it first: ArmMarquee hooks its content presenter.)
         // A row's tooltip only over the row's columns: the empty strip past them in Details is the folder's (Rico, 1.0.61)
-        List.AddHandler(ToolTipOpeningEvent, new ToolTipEventHandler((_, e) => { if (FindRow(e.OriginalSource as DependencyObject) != null && RowAt(e.OriginalSource as DependencyObject) == null) e.Handled = true; }));
+        // L8: build Entry.Tip lazily on hover instead of binding it on every realized row.
+        List.AddHandler(ToolTipOpeningEvent, new ToolTipEventHandler((_, e) =>
+        {
+            if (PopulateRowToolTip(e.OriginalSource as DependencyObject)) e.Handled = true;
+        }));
         // During a rectangle the list holds the mouse, so the wheel lands on the list itself and never reaches its scroller.
         List.MouseWheel += (_, e) =>
         {
@@ -1067,6 +1071,7 @@ public partial class PaneView : UserControl
             // independent of Modified; replace its size in the same UI transaction as the totals.
             if(e.IsDir&&e.Size!=f.Size){e.Size=f.Size;resize|=f.Size==-1;}
         }
+        InvalidateFooterCache();
         // Recorded changes need a pass even when no row's cached size changed: a row whose walk
         // the change interrupted still shows its last total and waits for this one (CORE-28).
         if (resize || changedSizes.Count > 0) StartSizing();
@@ -1344,25 +1349,44 @@ public partial class PaneView : UserControl
                 if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest,counts);}
                 catch(OperationCanceledException)when(!cts.Token.IsCancellationRequested){}
                 catch(Exception ex)when(ex is InvalidOperationException or System.ComponentModel.Win32Exception){} // unavailable metadata: actual scoped traversal below
-                await Task.Run(()=>Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
+                await Task.Run(()=>
                 {
-                    using var publication=new SizeCache.Measurement(e.Path);
-                    string source=Path.TrimEndingDirectorySeparator(sources[e]);
-                    long total;bool fromIndex=indexed.TryGetValue(source,out total);
-                    (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
-                    try{if(!fromIndex){var directory=new DirectoryInfo(source);total=SizeCache.Get(source,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(source,cts.Token);}}}
-                    catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
-                    // Await dispatch so the invalidation registration survives until
-                    // publication; eviction from the bounded hot cache is irrelevant.
-                    Dispatcher.InvokeAsync(()=>
+                    var ui=new UiBatch(Dispatcher);
+                    object uiLock=new();
+                    try
                     {
-                        if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
-                        e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
-                        e.Size=total;if(fromIndex&&newest.TryGetValue(source,out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
-                        if(fromIndex&&content&&counts.TryGetValue(source,out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
-                        else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
-                    }).Task.GetAwaiter().GetResult();
-                }),cts.Token);
+                        Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
+                        {
+                            var publication=new SizeCache.Measurement(e.Path);
+                            bool handedOff=false;
+                            try
+                            {
+                                string source=Path.TrimEndingDirectorySeparator(sources[e]);
+                                long total;bool fromIndex=indexed.TryGetValue(source,out total);
+                                (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
+                                try{if(!fromIndex){var directory=new DirectoryInfo(source);total=SizeCache.Get(source,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(source,cts.Token);}}}
+                                catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
+                                lock(uiLock)
+                                {
+                                    ui.Add(()=>
+                                    {
+                                        using(publication)
+                                        {
+                                            if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
+                                            e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
+                                            e.Size=total;if(fromIndex&&newest.TryGetValue(source,out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
+                                            if(fromIndex&&content&&counts.TryGetValue(source,out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
+                                            else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
+                                        }
+                                    });
+                                    handedOff=true;
+                                }
+                            }
+                            finally{if(!handedOff)publication.Dispose();}
+                        });
+                    }
+                    finally{lock(uiLock)ui.Flush();}
+                },cts.Token);
             }
             catch(OperationCanceledException)when(cts.IsCancellationRequested){}
         }
@@ -1453,43 +1477,7 @@ public partial class PaneView : UserControl
     int listingReads; // folder reads of this pane still running (CORE-43)
     readonly Dictionary<string,long> changedSizes=new(StringComparer.OrdinalIgnoreCase); // changed path ("" unknown) -> tick of the change
     DispatcherTimer settleTimer;FileSystemWatcher settleOwner;
-    void SizeInvalidated(string path)
-    {
-        long at=Environment.TickCount64;
-        Dispatcher.BeginInvoke(() =>
-        {
-            if(watcher==null||searchQuery!=null||path!=null&&!SizeCache.Within(path,Dir)&&!SizeCache.Within(Dir,path))return;
-#if DEBUG
-            if(SpaceAnalyzing)SpaceScan.IndexObserved?.Invoke(Dir,"Invalidated: "+path);
-#endif
-            var owner=watcher;
-            if(!SpaceAnalyzing)
-            {
-                changedSizes[path??""]=at;
-                // CORE-43 (supersedes CORE-28's one-second pace): a change made outside Pathweft re-reads the
-                // folder at most once per LiveRefresh, with every change since taken together, and never while
-                // an earlier read of this pane is still running. F5 and Pathweft's own operations read at once.
-                if(settleTimer==null)
-                {
-                    settleTimer=new(DispatcherPriority.Background,Dispatcher){Interval=LiveRefresh};
-                    settleTimer.Tick+=(_,_)=>
-                    {
-                        if(Volatile.Read(ref listingReads)>0)return; // ticks again: the change is read after the running read
-                        settleTimer.Stop();
-                        if(watcher!=null&&watcher==settleOwner&&searchQuery==null)Refresh();
-                    };
-                }
-                if(!settleTimer.IsEnabled){settleOwner=owner;settleTimer.Start();}
-                return;
-            }
-            if(folderRefresh is {Status:DispatcherOperationStatus.Pending})return;
-            folderRefresh=Dispatcher.BeginInvoke(() =>
-            {
-                folderRefresh=null;
-                if(watcher==owner&&searchQuery==null)Refresh();
-            },DispatcherPriority.Background);
-        });
-    }
+    // SizeInvalidated is in PaneView.Speed.cs (L3)
 
     // One footer/summary pass for a burst of changes. Each folder size used to rerun every full-folder
     // aggregate (O(N) per arrival, O(N^2) per listing: WinSxS stalled the UI for 19 s); selection runs
@@ -1500,6 +1488,7 @@ public partial class PaneView : UserControl
     {
         if(sizeArrival)
         {
+            InvalidateFooterCache();
             OrderSoon();
             if(statsTimer==null){statsTimer=new(DispatcherPriority.Normal,Dispatcher){Interval=TimeSpan.FromMilliseconds(100)};statsTimer.Tick+=(_,_)=>{statsTimer.Stop();StatsSoon();};}
             if(!statsTimer.IsEnabled)statsTimer.Start();
@@ -1531,16 +1520,7 @@ public partial class PaneView : UserControl
             if(items.Any(e=>!e.IsUp&&FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource)))Footer.Text+=" · indexed sizes";
             return;
         }
-        int folders=0,files=0,left=0,cached=0;long total=0;bool indexed=false;
-        foreach(var e in items)
-        {
-            if(e.IsUp)continue;
-            if(e.IsDir)folders++;else files++;
-            long size=e.DisplaySize;
-            if(size==-1)left++;else if(e.IsDir&&size>=0)cached++;
-            total+=e.CountedSize;
-            indexed|=FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource);
-        }
+        var (folders, files, left, cached, total, indexed) = GetFooterTotals();
         Footer.Text = listMode != null
                 ? $"{items.Count:N0} {(FlatView ? "files" : "items")}{(searching ? "  ·  listing…" : FlatView && items.Count >= MaxResults ? $"  ·  stopped at {MaxResults:N0}" : "")}  ·  Esc goes back"
             : searchQuery != null
@@ -1563,6 +1543,7 @@ public partial class PaneView : UserControl
 
     public void SetSelection(Func<Entry, bool> keep)
     {
+        FlushLiveFilter();
         bool wasBulk=bulkSelect;bulkSelect = true;
         try
         {
@@ -1663,6 +1644,7 @@ public partial class PaneView : UserControl
     readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase); // files whose drive has not answered yet: a second double-click waits with the first
     public async void OpenSelected()
     {
+        FlushLiveFilter();
         if (List.SelectedItem is not Entry e || opening.Contains(e.Path)) return;
         string shown = Dir;
         e.Message="";
@@ -1751,13 +1733,14 @@ public partial class PaneView : UserControl
     // A folder read from the cache is shown before this runs, and a fresh read that changes nothing only patches it.
     public void FocusList()
     {
+        FlushLiveFilter();
         List.Focus();
         Dispatcher.BeginInvoke(() => { if (Keyboard.FocusedElement == List) FocusSelectedRow(); }, DispatcherPriority.Loaded);
     }
     void Filter_Changed(object s, TextChangedEventArgs e)
     {
         FilterHint.Visibility = FilterBox.Visibility==Visibility.Visible&&FilterBox.Text.Length==0 ? Visibility.Visible : Visibility.Collapsed;
-        if(liveFiltering){liveFilterText=FilterBox.Text;ApplyFilter();UpdateFooter();return;}
+        if(liveFiltering){liveFilterText=FilterBox.Text;ScheduleLiveFilter();return;}
         PathBox_Changed(s,e);
     }
     // BROWSE-10: the address field's temporary live filter. It narrows the rows already listed
@@ -1778,6 +1761,7 @@ public partial class PaneView : UserControl
     public void StopLiveFilter()
     {
         if(!liveFiltering)return;
+        liveFilterTimer?.Stop();
         liveFilterText="";FilterBox.Text="";liveFiltering=false;FilterChip.Visibility=Visibility.Collapsed;
         ApplyFilter();UpdateFooter();EndEditPath();
         // the selection that stayed visible stays selected, and in sight

@@ -72,26 +72,36 @@ public class TileVirtualizer : VirtualizingPanel, IScrollInfo
             {
                 var child = (UIElement)generator.GenerateNext(out bool isNew);
                 if (child == null) break;
-                if (isNew)
+                bool inChildren = childIndex < InternalChildren.Count && ReferenceEquals(InternalChildren[childIndex], child);
+                if (isNew || !inChildren)
                 {
-                    if (childIndex >= InternalChildren.Count) AddInternalChild(child);
-                    else InsertInternalChild(childIndex, child);
+                    if (!inChildren)
+                    {
+                        if (childIndex >= InternalChildren.Count) AddInternalChild(child);
+                        else InsertInternalChild(childIndex, child);
+                    }
                     generator.PrepareItemContainer(child);
                 }
             }
         Drop(first, last);
     }
 
-    /// Throws away the containers that fell outside the visible range.
+    /// Recycles containers that fell outside the visible range.
     void Drop(int keepFrom, int keepTo)
     {
         var generator = ItemContainerGenerator;
+        var recycling = generator as IRecyclingItemContainerGenerator;
         for (int i = InternalChildren.Count - 1; i >= 0; i--)
         {
             var position = new GeneratorPosition(i, 0);
             int item = generator.IndexFromGeneratorPosition(position);
             if (item >= keepFrom && item <= keepTo) continue;
-            generator.Remove(position, 1);
+            if (recycling != null)
+            {
+                if (InternalChildren[i] is ListViewItem lvi) lvi.ClearValue(ToolTipProperty);
+                recycling.Recycle(position, 1);
+            }
+            else generator.Remove(position, 1);
             RemoveInternalChildRange(i, 1);
         }
     }

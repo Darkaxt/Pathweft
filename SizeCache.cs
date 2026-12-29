@@ -103,6 +103,7 @@ public static class SizeCache
                 if(cleared.Count>4096){cleared.Clear();cleared.Add(key);}
                 if(subtree)foreach(var entry in recent.Where(e=>Within(e.Key,key)).ToArray())RemoveHot(entry.Key);
                 for(string p=key;p!=null;p=Path.GetDirectoryName(p))RemoveHot(Key(p));
+                FlushWritesLocked();
                 if(database!=null)try
                 {
                     using var transaction=database.BeginTransaction();using var command=database.CreateCommand();command.Transaction=transaction;
@@ -124,24 +125,48 @@ public static class SizeCache
         }
         Invalidated?.Invoke(path);
     }
+    static readonly Dictionary<string,(long Bytes,long Stamp)> pendingWrites=new(StringComparer.OrdinalIgnoreCase);
+    static Timer writeFlushTimer;
+    const int WriteBatchSize=64;
+
+    static void FlushWritesLocked()
+    {
+        if(pendingWrites.Count==0)return;
+        if(database!=null)try
+        {
+            using var transaction=database.BeginTransaction();
+            using var command=database.CreateCommand();
+            command.Transaction=transaction;
+            command.CommandText="INSERT OR REPLACE INTO sizes(path,bytes,stamp) VALUES($path,$bytes,$stamp)";
+            var pPath=command.Parameters.Add("$path",SqliteType.Text);
+            var pBytes=command.Parameters.Add("$bytes",SqliteType.Integer);
+            var pStamp=command.Parameters.Add("$stamp",SqliteType.Integer);
+            foreach(var (k,(b,s)) in pendingWrites){pPath.Value=k;pBytes.Value=b;pStamp.Value=s;command.ExecuteNonQuery();}
+            transaction.Commit();
+        }
+        catch(Exception ex)when(Usable(ex)){Degrade("store",ex);}
+        pendingWrites.Clear();
+    }
+
+    static void FlushWrites(){lock(state)FlushWritesLocked();}
+
     static void RemoveHot(string key){if(hot.Remove(key,out var node))recent.Remove(node);}
     static void Put(string key,DateTime stamp,long bytes)
     {
         cleared.Clear();
-        if(database!=null)try
-        {
-            using var command=database.CreateCommand();command.CommandText="INSERT OR REPLACE INTO sizes(path,bytes,stamp) VALUES($path,$bytes,$stamp)";
-            command.Parameters.AddWithValue("$path",key);command.Parameters.AddWithValue("$bytes",bytes);command.Parameters.AddWithValue("$stamp",stamp.Ticks);
-            command.ExecuteNonQuery();
-        }
-        catch(Exception ex)when(Usable(ex)){Degrade("store",ex);}
         Remember(new(key,bytes,stamp.Ticks));
+        if(database==null)return;
+        pendingWrites[key]=(bytes,stamp.Ticks);
+        if(pendingWrites.Count>=WriteBatchSize){FlushWritesLocked();return;}
+        writeFlushTimer??=new Timer(_=>FlushWrites());
+        writeFlushTimer.Change(150,Timeout.Infinite);
     }
     public static void Set(string path,DateTime lastWriteUtc,long size){Ready();lock(state)Put(Key(path),lastWriteUtc,size);}
     public static void Clear()
     {
         Ready();lock(state)
         {
+            pendingWrites.Clear();
             if(database!=null)try{using var command=database.CreateCommand();command.CommandText="DELETE FROM sizes";command.ExecuteNonQuery();}
             catch(Exception ex)when(Usable(ex)){Degrade("clear",ex);}
             hot.Clear();recent.Clear();foreach(var scan in measuring)scan.Invalid=true;
@@ -160,7 +185,7 @@ public static class SizeCache
             // old validity without starting an endless denied-folder rescan.
             lock(state)
             {
-                Invalid=true;string key=Key(Path);RemoveHot(key);
+                Invalid=true;string key=Key(Path);RemoveHot(key);pendingWrites.Remove(key);
                 if(database!=null)try{using var command=database.CreateCommand();command.CommandText="DELETE FROM sizes WHERE path=$path";command.Parameters.AddWithValue("$path",key);command.ExecuteNonQuery();}
                 catch(Exception ex)when(Usable(ex)){Degrade("discard",ex);}
             }

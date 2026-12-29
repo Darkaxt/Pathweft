@@ -77,9 +77,64 @@ public partial class MainWindow
                 shownDrives=new(){row};UpdateStats();
                 check(ReferenceEquals(fill.Background,expected)&&ReferenceEquals(DriveFill.Background,expected),"Sidebar and summary disk bars share capacity colors without a duplicate address strip: "+theme+"/"+free);
             }
+            var firstRow=new DriveRow("D:\\","Test","NTFS",1000_000_000_000,201_000_000_000,false,"Test",DriveType.Fixed);
+            var secondRow=new DriveRow("D:\\","Test","NTFS",1000_000_000_000,100_000_000_000,false,"Test",DriveType.Fixed);
+            ApplyDriveRows(new(){firstRow});
+            var firstButton=Drives.Children.OfType<Button>().Single();
+            ApplyDriveRows(new(){secondRow});
+            var updatedButton=Drives.Children.OfType<Button>().Single();
+            var updatedText=((Grid)updatedButton.Content).Children.OfType<TextBlock>().Last().Text;
+            var updatedFill=((Grid)updatedButton.Content).Children.OfType<Grid>().Single(grid=>grid.Height==2).Children.OfType<Border>().Last().Background;
+            check(ReferenceEquals(firstButton,updatedButton)&&updatedText.StartsWith("900",StringComparison.Ordinal)&&ReferenceEquals(updatedFill,DrivePresentation.Fill(secondRow.Total,secondRow.Free)),"Drive free-space refresh updates the existing sidebar button in place: "+theme);
             Settings.TextScale=1;ApplyAppearance();
             await S1Verification.Snapshot(this,root,"space-starting-"+theme);
         }
+        // L9: drive connection cache hits on internal drives when only free space changes, and reloads after clear.
+        ClearDriveConnectionCache();
+        DriveConnectionReadsForVerification = 0;
+        DriveConnectionsReaderForVerification = names => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var r1 = new DriveRow("C:\\", "System", "NTFS", 500_000_000_000, 200_000_000_000, false, "System", DriveType.Fixed);
+            var r2 = new DriveRow("C:\\", "System", "NTFS", 500_000_000_000, 199_000_000_000, false, "System", DriveType.Fixed);
+            var out1 = AttachDriveConnections(new() { r1 });
+            var out2 = AttachDriveConnections(new() { r2 });
+            check(DriveConnectionReadsForVerification == 1 && out1[0].Connection == "" && out2[0].Connection == "", "Drive connection cache skips re-probing internal drives when only free space changes");
+            ClearDriveConnectionCache();
+            AttachDriveConnections(new() { r2 });
+            check(DriveConnectionReadsForVerification == 2, "Clearing drive connection cache forces a fresh probe");
+        }
+        finally
+        {
+            DriveConnectionsReaderForVerification = null;
+            ClearDriveConnectionCache();
+        }
+        // L8: lazy row tooltip populates on open, suppresses tip-less rows, and updates on recycled icon-view tiles.
+        var tipDir = Path.Combine(root, "tip-check");
+        Directory.CreateDirectory(tipDir);
+        for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(tipDir, $"item-{i:D2}.txt"), "x");
+        await S1Verification.Navigate(Left, tipDir); await Settle();
+        var upItem = Left.Items.FirstOrDefault(e => e.IsUp);
+        var fileItem = Left.Items.FirstOrDefault(e => !e.IsUp);
+        if (fileItem != null && Left.List.ItemContainerGenerator.ContainerFromItem(fileItem) is ListViewItem fileRow)
+        {
+            bool handled = Left.OpenToolTipForVerification(fileRow);
+            check(!handled && Equals(fileRow.ToolTip, fileItem.Tip), "Lazy tooltip populates Entry.Tip on ToolTipOpening");
+        }
+        if (upItem != null && Left.List.ItemContainerGenerator.ContainerFromItem(upItem) is ListViewItem upRow)
+        {
+            bool handled = Left.OpenToolTipForVerification(upRow);
+            check(handled, "Lazy tooltip suppresses rows without a tip");
+        }
+        Left.SetView(PaneView.ViewMode.IconsL); await Settle();
+        var lastItem = Left.Items.Last();
+        Left.List.ScrollIntoView(lastItem); await Settle();
+        if (Left.List.ItemContainerGenerator.ContainerFromItem(lastItem) is ListViewItem lastTile)
+        {
+            bool handled = Left.OpenToolTipForVerification(lastTile);
+            check(!handled && Equals(lastTile.ToolTip, lastItem.Tip), "Recycled icon tile shows the new item's tooltip after scrolling");
+        }
+        Left.SetView(PaneView.ViewMode.Details); await Settle();
         check(((SolidColorBrush)DrivePresentation.Fill(79.9)).Color==Color.FromRgb(0,120,212)&&((SolidColorBrush)new Entry{DriveTotal=1000,DriveFree=201}.DriveColor).Color==Color.FromRgb(0,120,212),"Healthy blue and the This PC binding remain independent of the custom accent");
     }
 }
