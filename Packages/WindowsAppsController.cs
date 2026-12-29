@@ -147,18 +147,24 @@ internal sealed partial class WindowsAppsController
         toggleFilterBtn.Click += (_, _) => FilterPaneOpen = !FilterPaneOpen;
         tabRow.Children.Add(toggleFilterBtn);
 
+        var searchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        searchDebounce.Tick += (_, _) => { searchDebounce.Stop(); if (ActiveTab != WindowsAppsTab.Discover) ApplyViewFilter(); };
         SearchBox.SetResourceReference(FrameworkElement.StyleProperty, "PerformanceFilter");
         AutomationProperties.SetName(SearchBox, "Search packages");
         SearchBox.TextChanged += (_, _) =>
         {
             if (ActiveTab != WindowsAppsTab.Discover && searchAsTypeBox.IsChecked == true)
-                ApplyViewFilter();
+            {
+                if (string.IsNullOrEmpty(SearchBox.Text)) { searchDebounce.Stop(); ApplyViewFilter(); }
+                else { searchDebounce.Stop(); searchDebounce.Start(); }
+            }
         };
         SearchBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
+                searchDebounce.Stop();
                 if (ActiveTab == WindowsAppsTab.Discover) _ = RunDiscoverSearchAsync();
                 else ApplyViewFilter();
             }
@@ -168,6 +174,7 @@ internal sealed partial class WindowsAppsController
         searchGoBtn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
         searchGoBtn.Click += (_, _) =>
         {
+            searchDebounce.Stop();
             if (ActiveTab == WindowsAppsTab.Discover) _ = RunDiscoverSearchAsync();
             else ApplyViewFilter();
         };
@@ -793,19 +800,21 @@ internal sealed partial class WindowsAppsController
     // MAINT-79: package-manager apps that are not in the Windows apps list (npm, pip, Cargo...) uninstall through their manager in the queue.
     internal void UninstallPackages(MaintenanceRow[] rows) => RunOperation(rows, PackageOperationKind.Uninstall, new());
 
-    internal async Task<string> LoadDetailsTextAsync(MaintenanceRow row)
+    internal async Task<string> LoadDetailsTextAsync(MaintenanceRow row, CancellationToken cancel = default)
     {
         if (row?.Entry == null) return row?.Details ?? "";
         var entry = row.Entry;
         string desktopExtra = entry.DesktopApp != null ? entry.DesktopApp.Row().Details : "";
         if (!detailsCache.TryGetValue(entry.Key, out var details))
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(loadCts.Token, cancel);
             var status = Statuses.FirstOrDefault(s => s.Id == entry.Manager);
             if (status?.State == PackageManagerState.Ready)
             {
-                try { details = await PackageEngine.GetAdapter(entry.Manager).GetDetailsAsync(PackageRunner.Current, status, entry, loadCts.Token); }
+                try { details = await PackageEngine.GetAdapter(entry.Manager).GetDetailsAsync(PackageRunner.Current, status, entry, linked.Token); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { }
             }
+            cancel.ThrowIfCancellationRequested();
             details ??= new PackageDetails(entry.Id, entry.Manager, entry.Source, entry.Name, entry.Description, Publisher: entry.Publisher, InstalledVersion: entry.Version, AvailableVersion: entry.NewVersion);
             detailsCache[entry.Key] = details;
         }

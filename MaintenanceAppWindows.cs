@@ -85,7 +85,8 @@ internal sealed class UninstallConfirmWindow : Window
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
         var accept=new Button{Content=apps.Count==1?"Uninstall":"Uninstall all",MinHeight=34,MinWidth=110,Margin=new(0,0,8,0)};
         var cancel=new Button{Content="Cancel",MinHeight=34,MinWidth=92,IsCancel=true,IsDefault=true};
-        accept.Style=cancel.Style=(Style)owner.FindResource("JobAction");
+        accept.SetResourceReference(StyleProperty,"DialogPrimary");
+        cancel.SetResourceReference(StyleProperty,"DialogSecondary");
         accept.Click+=(_,_)=>DialogResult=true;buttons.Children.Add(accept);buttons.Children.Add(cancel);body.Children.Add(buttons);
         AuxiliaryWindows.Prepare(this,surface);
         Loaded+=(_,_)=>cancel.Focus();
@@ -131,7 +132,7 @@ internal sealed class UninstallResultsWindow : Window
         }
         var scroll=new ScrollViewer{Content=list,MaxHeight=340,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};AutomationProperties.SetName(scroll,"Uninstall results");body.Children.Add(scroll);
         var close=new Button{Content="Close",MinHeight=34,MinWidth=92,IsCancel=true,IsDefault=true,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
-        close.Style=(Style)owner.FindResource("JobAction");close.Click+=(_,_)=>Close();body.Children.Add(close);
+        close.SetResourceReference(StyleProperty,"DialogSecondary");close.Click+=(_,_)=>Close();body.Children.Add(close);
         AuxiliaryWindows.Prepare(this,surface);
         Loaded+=(_,_)=>close.Focus();
     }
@@ -212,7 +213,7 @@ internal sealed class LeftoversWindow : Window
         status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");body.Children.Add(status);body.Children.Add(outcome);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,16,0,0)};
         var close=new Button{Content="Close",MinHeight=34,MinWidth=92,IsCancel=true};
-        remove.Style=restore.Style=close.Style=(Style)owner.FindResource("JobAction");remove.Visibility=items.Length>0?Visibility.Visible:Visibility.Collapsed;
+        remove.SetResourceReference(StyleProperty,"DialogPrimary");restore.SetResourceReference(StyleProperty,"DialogSecondary");close.SetResourceReference(StyleProperty,"DialogSecondary");remove.Visibility=items.Length>0?Visibility.Visible:Visibility.Collapsed;
         remove.Click+=async(_,_)=>await Guard(RemoveSelected);restore.Click+=async(_,_)=>await Guard(RestoreBackups);close.Click+=(_,_)=>Close();
         buttons.Children.Add(remove);buttons.Children.Add(restore);buttons.Children.Add(close);body.Children.Add(buttons);
         AuxiliaryWindows.Prepare(this,surface);

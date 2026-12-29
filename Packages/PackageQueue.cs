@@ -524,17 +524,19 @@ internal sealed class PackageQueue
             else if (elevated)
             {
                 string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
+                bool streamed = false;
 #if DEBUG
                 // Under the package fixture the administrator session is simulated in-process with the elevated worker's own code.
                 if (!string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory))
                 {
                     Interlocked.Increment(ref ElevatedRunsForVerification);
-                    result = await PackageOperationWorker.ExecuteAsync(payload, profileDir ?? Settings.Dir, cancel).ConfigureAwait(false);
+                    result = await PackageOperationWorker.ExecuteAsync(payload, profileDir ?? Settings.Dir, cancel, onOutput: line => { streamed = true; item.AppendOutput(line); }).ConfigureAwait(false);
                 }
                 else
 #endif
-                result = await RunElevated(payload, profileDir, item.Unattended, cancel).ConfigureAwait(false);
-                foreach (string line in (result.Output ?? "").Split('\n')) item.AppendOutput(line.TrimEnd('\r'));
+                (result, streamed) = await RunElevated(payload, profileDir, item.Unattended, line => item.AppendOutput(line), cancel).ConfigureAwait(false);
+                if (!streamed)
+                    foreach (string line in (result.Output ?? "").Split('\n')) item.AppendOutput(line.TrimEnd('\r'));
             }
             else
             {
@@ -597,19 +599,38 @@ internal sealed class PackageQueue
     // MAINT-109: an unattended operation never shows a permission prompt; without a session it waits for the next automatic check.
     internal static Func<CancellationToken, Task<bool>> SilentAdminForVerification;
     const string NoAdminSession = "Needs administrator access and no administrator session is running; the next automatic check tries again.";
-    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, bool unattended, CancellationToken cancel)
+    static async Task<(PackageOperationResult Result, bool Streamed)> RunElevated(string payload, string profileDir, bool unattended, Action<string> onOutput, CancellationToken cancel)
     {
         await using var client = new MaintenanceClient();
-        MaintenanceReply reply;
-        try { reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel, prompt: !unattended).ConfigureAwait(false); }
-        catch (IOException) when (unattended) { return new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession); }
-        if (!reply.Ok)
+        MaintenanceReply finalReply = null;
+        bool streamed = false;
+        try
         {
-            bool adminCancelled = reply.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
-            return new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, reply.Message);
+            await client.Stream(new("package-operation", payload, profileDir ?? Settings.Dir, null), reply =>
+            {
+                if (reply.More)
+                {
+                    streamed = true;
+                    onOutput?.Invoke(reply.Message);
+                }
+                else finalReply = reply;
+            }, cancel, prompt: !unattended).ConfigureAwait(false);
         }
-        return JsonSerializer.Deserialize<PackageOperationResult>(reply.Message)
+        catch (IOException) when (unattended) { return (new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession), streamed); }
+        catch (IOException ex)
+        {
+            bool adminCancelled = ex.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
+            return (new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, ex.Message), streamed);
+        }
+        if (finalReply == null || !finalReply.Ok)
+        {
+            string msg = finalReply?.Message ?? "Maintenance worker exited before returning its result";
+            bool adminCancelled = msg.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
+            return (new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, msg), streamed);
+        }
+        var parsed = JsonSerializer.Deserialize<PackageOperationResult>(finalReply.Message)
             ?? new(PackageOperationOutcome.Failed, -1, "Invalid package operation response.");
+        return (parsed, streamed);
     }
 
     void Finish(PackageQueueItem item, PackageOperationResult result)

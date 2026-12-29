@@ -64,11 +64,11 @@ internal sealed class MaintenanceClient : IAsyncDisposable
         }
         catch(Exception)when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
     }
-    internal async Task Stream(MaintenanceRequest request,Action<MaintenanceReply> publish,CancellationToken cancel)
+    internal async Task Stream(MaintenanceRequest request,Action<MaintenanceReply> publish,CancellationToken cancel,bool prompt=true)
     {
         try
         {
-            var reply=await Start(request,true,cancel).ConfigureAwait(false);
+            var reply=await Start(request,true,cancel,prompt).ConfigureAwait(false);
             using var cancellation=cancel.Register(()=>pipe?.Dispose());
             while(true)
             {
@@ -216,6 +216,19 @@ internal static class MaintenanceWorker
                     writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,progress.Phase,More:true,Progress:progress)));
                 }),lost.Token);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new MaintenanceReply(true,$"{result.Deleted:N0} removed · {MainWindow.Fmt(result.Bytes)} · {result.Skipped:N0} skipped",Outcome:result)));
+            }
+            else if(request.Action=="package-operation")
+            {
+                // #45: stream live manager output lines over the existing pipe while the elevated package operation runs.
+                string profileDir=string.IsNullOrWhiteSpace(request.Journal)?Settings.Dir:request.Journal;
+                var disconnected=Read();_=disconnected.ContinueWith(_=>lost.Cancel(),TaskScheduler.Default);
+                var gate=new object();
+                var result=await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,lost.Token,onOutput:line=>
+                {
+                    if(string.IsNullOrEmpty(line))return;
+                    lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,line,More:true)));
+                }).ConfigureAwait(false);
+                lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,JsonSerializer.Serialize(result))));
             }
             else if(request.Action=="windows-update")
             {
