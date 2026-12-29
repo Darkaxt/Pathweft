@@ -1293,6 +1293,7 @@ public partial class PaneView : UserControl
     /// re-reads the index service's totals and `measure` (Ctrl+R) measures everything on disk (CORE-30).
     public void Refresh(bool force = false, bool measure = false)
     {
+        if (Dir == "") return; // the second pane before it is first shown: no folder yet, and reading "" put an error in the status line (#759)
         if(SpaceAnalyzing){RefreshSpace(force,measure);return;}
         if (force) lock (listCache) listCache.Remove(Dir); // rebuilt from scratch: folder sizes are measured again
         if (RefreshListing()) return;
@@ -1304,6 +1305,7 @@ public partial class PaneView : UserControl
 
     internal void RefreshVisibility()
     {
+        if (Dir == "") return; // as in Refresh
         prefetching?.Cancel();
         var selected = Selected.Select(e => e.Name).ToArray();
         if (RefreshListing()) return;
