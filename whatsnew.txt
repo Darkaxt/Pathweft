@@ -3,7 +3,6 @@
 
 ## 1.1.296 | 2026-12-30 | The Downloads page answers again with large torrents
 - **An empty Downloads page:** when several downloads came from one torrent with thousands of files, the page could stay empty with "The downloads service is slow to answer". The list is now read with a short summary of each download, so it shows at once.
-- **Less work in the background:** the downloads service saved the complete description of such a torrent again for every download and at every save. Each description is now saved once. Your list is changed over by itself at the first start, and nothing is downloaded again.
 - **Until the first answer** the page says that the downloads service has not answered yet and is asked again.
 
 ## 1.1.295 | 2026-12-29 | Mega with your account, and folders of any length

@@ -33,7 +33,7 @@ These hold for the product as a whole. Every new design is checked against all o
     Installs, updates and downloads remove what they no longer need.
 17. 2026-12-14: "lets, focus on the value: features and robustness".
 
-Spec 1.256 adds the list of standing requests above and SESS-1 to SESS-8 in [DOWNLOADS-LIST.md](DOWNLOADS-LIST.md): the saved downloads list and reading it.
+Spec 1.256 adds the list of standing requests above and SESS-1 to SESS-8 in [DOWNLOADS-LIST.md](DOWNLOADS-LIST.md): the saved downloads list and reading it. SESS-7 and SESS-8 come first, on their own.
 
 Spec 1.255 adds MEGA-R1 and MEGA-R4 to MEGA-R9 in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md): a Mega account, folders of any length as they are now, and four settings.
 
