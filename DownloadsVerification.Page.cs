@@ -269,6 +269,9 @@ internal static partial class DownloadsVerification
             string onlyPath = Path.Combine(scratch, "only.bin");
             File.WriteAllText(sharedPath, "keep-me");
             File.WriteAllText(onlyPath, "delete-me");
+            // Both are unfinished, so the engine's control file is beside each: only the other download's list keeps the shared pair.
+            File.WriteAllText(sharedPath + ".aria2", "control");
+            File.WriteAllText(onlyPath + ".aria2", "control");
             bool sawNoKeysRetry = false;
             bool removedGid3 = false;
             client.RpcReadOverrideForVerification = (method, args) =>
@@ -316,13 +319,15 @@ internal static partial class DownloadsVerification
             check(sawNoKeysRetry && fallbackList is { Complete: true, Items.Count: 1 } && fallbackList.Items[0].Files.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
                 "#734: earlier service without pathweftFiles is retried without keys and keeps files");
 
+            sawNoKeysRetry = false;
             var delRes = await client.RemoveAndDeleteAsync("0000000000000003", deleteFiles: true);
-            check(delRes.Removed && File.Exists(sharedPath) && !File.Exists(onlyPath),
-                "#734: RemoveAndDeleteAsync with earlier-service list keeps shared file and deletes unshared file");
+            check(sawNoKeysRetry && removedGid3 && delRes.Removed && File.Exists(sharedPath) && File.Exists(sharedPath + ".aria2") && !File.Exists(onlyPath) && !File.Exists(onlyPath + ".aria2"),
+                "#734: RemoveAndDeleteAsync with earlier-service list keeps shared file and deletes unshared file: " + delRes.Error);
 
             // 4. First tellActive unanswered while service process is running shows "has not answered yet" and no Stopped banner; next good answer shows rows.
             bool firstSilent = true;
             client.ServiceProcessRunningForVerification = true;
+            client.Enabled = true; // the page reads nothing while Downloads is off
             client.RpcReadOverrideForVerification = (method, args) =>
             {
                 if (method == "aria2.tellActive")

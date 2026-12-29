@@ -482,7 +482,7 @@ mod tests {
         // Held magnet / submitted torrent waiting for choice (summary has `first` only, no `selected`):
         // Items created with empty `path` (via `named`) get the exact same path, name, size and done as with full `files`.
         let held_full = json!({
-            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m",
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m", "totalLength": "600",
             "bittorrent": { "info": { "name": "Pack" } },
             "files": [
                 { "index": "1", "path": "D:/Out/Pack/a.bin", "length": "100", "completedLength": "0", "selected": "true" },
@@ -491,7 +491,7 @@ mod tests {
             ]
         });
         let held_summary = json!({
-            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m",
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m", "totalLength": "600",
             "bittorrent": { "info": { "name": "Pack" } },
             "pathweftFiles": {
                 "count": 3, "selectedCount": 3,
@@ -516,6 +516,9 @@ mod tests {
             let (of, df) = item.seen_as(&seen_full);
             let (os, ds) = item.seen_as(&seen_sum);
             assert_eq!(os.path, of.path);
+            if *index == 2 {
+                assert_eq!(os.path, r"D:\Out\Pack\sub\b.bin");
+            }
             assert_eq!(os.name, of.name);
             assert_eq!(os.done, of.done);
             assert_eq!(ds, df);

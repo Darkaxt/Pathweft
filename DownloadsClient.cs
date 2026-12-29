@@ -291,6 +291,9 @@ internal sealed partial class DownloadsClient
     {
         var (res, transportFailed) = await TryReadOnceAsync(method, extraParams, cancel);
         if (res != null || !transportFailed) return res;
+#if DEBUG
+        if (RpcReadOverrideForVerification != null) return null; // scripted silence never starts the real service
+#endif
         if (allowRestart && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {
             recoveryAttempts++;
