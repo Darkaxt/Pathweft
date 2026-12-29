@@ -31,10 +31,10 @@ impl Http for Api<'_> {
     }
 }
 
-fn refusal(e: MegaError, with_account: bool) -> Refusal {
+fn refusal(e: MegaError, user: Option<String>) -> Refusal {
     match e {
         MegaError::Gone => Refusal::Gone,
-        MegaError::Limit { seconds } => Refusal::Limit(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string(), with_account),
+        MegaError::Limit { seconds } => Refusal::Limit(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string(), user),
         MegaError::Again { seconds } => Refusal::Retry(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string()),
         MegaError::WrongKey | MegaError::SignedOut | MegaError::Other(_) => Refusal::Other(e.to_string()),
     }
@@ -122,7 +122,7 @@ impl Host for Mega {
         match answer {
             Ok(listing) => listing,
             Err(e @ MegaError::WrongKey) => Err(needs_key(&e.to_string())),
-            Err(e) => Err(refusal(e, false)),
+            Err(e) => Err(refusal(e, None)),
         }
     }
 
@@ -139,12 +139,12 @@ impl Host for Mega {
             },
             MegaLink::Refused(why) => return Err(Refusal::Other(why.to_string())),
         };
-        let (address, with_account) = match account {
+        let (address, used_user) = match account {
             Some(own) => own.account.address_used(&Api(web), &own.user, &link).await,
-            None => api::address(&Api(web), &link, None).await.map(|a| (a, false)).map_err(|e| (e, false)),
+            None => api::address(&Api(web), &link, None).await.map(|a| (a, None)).map_err(|e| (e, None)),
         }
-        .map_err(|(e, used)| refusal(e, used))?;
+        .map_err(|(e, user)| refusal(e, user))?;
         // Up to ten connections, as the reference opens them.
-        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), with_account, ..Default::default() })
+        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), with_account: used_user.is_some(), ..Default::default() })
     }
 }

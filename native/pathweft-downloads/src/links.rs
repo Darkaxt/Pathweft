@@ -423,7 +423,8 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts: Default::default(), finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let accounts = accounts::Accounts::new(downloads_dir, Arc::clone(&settings));
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }

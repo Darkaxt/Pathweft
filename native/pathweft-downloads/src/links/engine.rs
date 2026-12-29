@@ -300,6 +300,7 @@ impl Links {
     async fn direct(
         &self,
         source: &Source,
+        size: u64,
         password: Option<&str>,
         hooks: Option<Arc<dyn DirectHooks>>,
     ) -> Result<(Direct, RealWeb, String), NotGiven> {
@@ -307,18 +308,18 @@ impl Links {
         if let Some(why) = self.held_by_limit(source) {
             return Err(why);
         }
+        let paid_rev = self.large_file_gate_before(source, size).await?;
         match source {
             Source::Host { host, page, key } => {
                 let account = self.signed_in(host);
-                let request_user = account.as_ref().filter(|s| s.account.trouble().is_none()).map(|s| s.user.clone()).unwrap_or_default();
                 let web = if account.is_some() { self.account_web() } else { web.public() }; // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_keyed(&web, &url, key.as_ref(), account.as_ref(), password, hooks).await.map_err(|e| match e {
-                    Refusal::Limit(secs, msg, with_account) => {
-                        self.limit_met(source, if with_account { &request_user } else { "" }, u64::from(secs));
+                    Refusal::Limit(secs, msg, user) => {
+                        self.limit_met(source, user.as_deref().unwrap_or(""), u64::from(secs));
                         NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false }
                     }
                     Refusal::Retry(secs, msg) => {
@@ -326,8 +327,9 @@ impl Links {
                     }
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
+                self.large_file_gate_after(source, size, &direct, account.as_ref(), paid_rev).await?;
                 web.refuse_private(&direct.url).await.map_err(|e| NotGiven { out_of_reach: no_answer(&e), message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
-                let used = if direct.with_account { request_user } else { String::new() };
+                let used = if direct.with_account { account.map(|s| s.user).unwrap_or_default() } else { String::new() };
                 Ok((direct, web, used))
             }
             Source::Direct { url, referer, cookie } => {
@@ -392,13 +394,7 @@ impl Links {
             turned,
         });
         // Pause and Remove end it wherever it is, also a script that waits for nothing.
-        let asked = async {
-            if let Some(why) = self.held_by_limit(source) { return Err(why); }
-            match self.too_large(&job).await {
-                Some(why) => Err(why),
-                None => self.direct(source, job.password.as_deref(), Some(hooks)).await,
-            }
-        };
+        let asked = self.direct(source, job.size, job.password.as_deref(), Some(hooks));
         let answer = tokio::select! {
             biased;
             _ = cancelled(&mut cancel_rx) => None,
@@ -612,7 +608,7 @@ impl Links {
             edit(&|now| (now.refreshed, now.had, now.renewing) = (h.refreshed, h.had, false));
             return true;
         }
-        let failed = match self.direct(&h.source, h.password.as_deref(), None).await.and_then(|a| same_file(a, &h.source, (h.size, h.size_precision))) {
+        let failed = match self.direct(&h.source, h.size, h.password.as_deref(), None).await.and_then(|a| same_file(a, &h.source, (h.size, h.size_precision))) {
             Ok((direct, web, used_account)) => {
                 edit(&|h| h.account_user = used_account.clone());
                 let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
