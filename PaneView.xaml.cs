@@ -381,6 +381,19 @@ public class FileList : ListView
     public static readonly DependencyProperty RowFadeProperty = DependencyProperty.Register(nameof(RowFade), typeof(double), typeof(FileList), new PropertyMetadata(1.0));
     public double RowFade { get => (double)GetValue(RowFadeProperty); set => SetValue(RowFadeProperty, value); }
 
+    /// A plain click on one of several selected rows. Setting SelectedItem does nothing when the row is already the
+    /// first of them, so all stayed selected (#746). The next Shift+click and arrow key start from this row.
+    internal void SelectOnly(object row)
+    {
+        SetSelectedItems(new[] { row });
+        if (ItemContainerGenerator.ContainerFromItem(row) is not ListViewItem shown) return;
+        AnchorItem = row;
+        shown.Focus();
+    }
+#if DEBUG
+    internal object AnchorForVerification => AnchorItem;
+#endif
+
     // Esc arrives as the character 27 too, and type-to-find compares names the culture's way, which
     // ignores control characters: every name "started with" it, so Esc jumped to the first row.
     protected override void OnTextInput(TextCompositionEventArgs e)
@@ -417,7 +430,7 @@ public class FileList : ListView
             var row = rows[(start + i) % rows.Count];
             string name = row is Entry entry ? entry.Name : row?.ToString();
             if (name == null || !name.StartsWith(key, StringComparison.CurrentCultureIgnoreCase)) continue;
-            SelectedItem = row;
+            SetSelectedItems(new[] { row }); // not SelectedItem: see SelectOnly
             ScrollIntoView(row);
             Dispatcher.BeginInvoke(() => { if (ItemContainerGenerator.ContainerFromItem(row) is UIElement r) r.Focus(); }, DispatcherPriority.Loaded);
             return row;
@@ -2193,7 +2206,15 @@ public partial class PaneView : UserControl
     public Entry RowAt(DependencyObject source)
     {
         var row = FindRow(source);
-        return row != null && Mode == ViewMode.Details && Mouse.GetPosition(List).X + ScrollX > ((GridView)List.View).Columns.Sum(c => c.ActualWidth) + 8 ? null : row;
+        return row != null && Mode == ViewMode.Details && PointerInList().X + ScrollX > ((GridView)List.View).Columns.Sum(c => c.ActualWidth) + 8 ? null : row;
+    }
+
+    Point PointerInList()
+    {
+#if DEBUG
+        if (PointerForVerification is { } at) return at;
+#endif
+        return Mouse.GetPosition(List);
     }
 
     /// How far the Details columns are scrolled sideways: pointer positions are in the list's own frame.
@@ -2214,7 +2235,7 @@ public partial class PaneView : UserControl
         CommitRename();
         var row = RowAt(e.OriginalSource as DependencyObject);
         dragArmed = row is { IsUp: false } && e.ClickCount == 1; // the second press of a double-click opens
-        dragStart = e.GetPosition(List);
+        dragStart = PointerInList();
         dragStartScreen = List.PointToScreen(dragStart);
         keepSelection = null; deselectOnUp = null;
         // A press on empty space (not a row, scrollbar or column header) may become a selection rectangle.
@@ -2275,7 +2296,7 @@ public partial class PaneView : UserControl
 
     void Drag_Up(object s, MouseButtonEventArgs e)
     {
-        if (keepSelection != null) { List.SelectedItem = keepSelection; keepSelection = null; } // it was a plain click after all
+        if (keepSelection != null) { List.SelectOnly(keepSelection); keepSelection = null; } // it was a plain click after all
         if (deselectOnUp != null) { List.SelectedItems.Remove(deselectOnUp); deselectOnUp = null; }
         if (renameCandidate != null) renameTimer.Start();
         dragArmed = false;
@@ -2285,7 +2306,7 @@ public partial class PaneView : UserControl
             {
                 bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
                 if (marqueeRow != null && ctrl) { if (List.SelectedItems.Contains(marqueeRow)) List.SelectedItems.Remove(marqueeRow); else List.SelectedItems.Add(marqueeRow); }
-                else if (marqueeRow != null) List.SelectedItem = marqueeRow;
+                else if (marqueeRow != null) List.SelectOnly(marqueeRow);
                 else if (!ctrl) SetSelection(_ => false); // empty space clears the selection, as in Explorer
             }
             marqueeArmed = false;
