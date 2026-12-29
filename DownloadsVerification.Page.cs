@@ -354,10 +354,12 @@ internal static partial class DownloadsVerification
 
             // 5. #747: the card on a page of its own. A missing totals answer says "Stopped" only without the process.
             bool totalsSilent = true;
+            int waitingCount = 0; // with one waiting the list is asked for, and it does not come
             client.RpcReadOverrideForVerification = (method, args) =>
             {
                 if (method == "aria2.getGlobalStat")
-                    return Task.FromResult<JsonElement?>(totalsSilent ? null : JsonDocument.Parse("""{"downloadSpeed":"0","uploadSpeed":"0","numActive":"0","numWaiting":"0","numStopped":"0"}""").RootElement.Clone());
+                    return Task.FromResult<JsonElement?>(totalsSilent ? null : JsonSerializer.SerializeToElement(new { downloadSpeed = "0", uploadSpeed = "0", numActive = "0", numWaiting = waitingCount.ToString(), numStopped = "0" }));
+                if (method == "aria2.tellActive") return Task.FromResult<JsonElement?>(null);
                 return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
             };
             var card = new PerformancePanel { DownloadsClientInstance = client };
@@ -373,8 +375,11 @@ internal static partial class DownloadsVerification
             string kept = await CardAsync(silent: true, running: true);
             string stopped = await CardAsync(silent: true, running: false);
             string back = await CardAsync(silent: true, running: true);
-            check(before == "Loading... / Waiting for downloads service" && good == "0 / No downloads" && kept == good && stopped == "Stopped / Service not running" && back == before,
-                "#747: the downloads card waits or keeps its totals while the service runs, and says Stopped only without it: " + string.Join(" | ", before, good, kept, stopped, back));
+            await CardAsync(silent: true, running: false);
+            waitingCount = 1;
+            string noList = await CardAsync(silent: false, running: true);
+            check(before == "Loading... / Waiting for downloads service" && good == "0 / No downloads" && kept == good && stopped == "Stopped / Service not running" && back == before && noList == "1 / Waiting for downloads service",
+                "#747: the downloads card waits or keeps its totals while the service runs, and says Stopped only without it: " + string.Join(" | ", before, good, kept, stopped, back, noList));
         }
         finally
         {

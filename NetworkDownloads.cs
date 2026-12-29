@@ -371,6 +371,7 @@ internal sealed partial class PerformancePanel
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
         downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
         downloadsCardRead = true;
+        if (downloadsCardText.Text == CardStopped) downloadsCardText.Text = CardWaiting; // it runs again; the line comes with the list
         var list = total == 0 ? null : await DownloadsClientInstance.ListAllPagedAsync();
         if (total > 0 && list is not { Complete: true }) return; // #747: no list is not "Idle"; the line stays as last read
         var items = list?.Items ?? [];
