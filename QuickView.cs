@@ -132,7 +132,7 @@ public partial class MainWindow
             WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, Content = quickBody,
             Foreground = Foreground, FontFamily = FontFamily, FontSize = 12, ShowInTaskbar = false
         };
-        quick.SetResourceReference(Control.BackgroundProperty, "Palette.F2161B24");
+        quick.SetResourceReference(Control.BackgroundProperty, "Palette.161B24");
         AuxiliaryWindows.Prepare(quick,quickBody,scaleContent:false);
 #if DEBUG
         HiddenTrialPresentation.Prepare(quick);

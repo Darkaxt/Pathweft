@@ -10,6 +10,7 @@ internal static class PaletteColors
         "#10FFFFFF",
         "#12FFFFFF",
         "#14FFFFFF",
+        "#161B24",
         "#16FFFFFF",
         "#18FFFFFF",
         "#1AFFFFFF",

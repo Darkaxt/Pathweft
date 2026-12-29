@@ -171,7 +171,7 @@ public partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, ShowActivated = false,
             Foreground = Foreground, FontFamily = FontFamily, FontSize = FontSize
         };
-        window.SetResourceReference(Control.BackgroundProperty, "Palette.F2161B24");
+        window.SetResourceReference(Control.BackgroundProperty, "Palette.161B24");
         AuxiliaryWindows.Prepare(window, card, scaleContent: false);
 #if DEBUG
         HiddenTrialPresentation.Prepare(window);
@@ -249,6 +249,6 @@ public partial class MainWindow
         card.PreviewWindowButton.Content = card.Mode == PreviewMode.Windowed ? "\uE73F" : "\uE8A7";
         // docked it is part of the pane's surface; over the list or in a window it needs a solid one
         if (card.Window == null && card.Mode == PreviewMode.Sidebar && Settings.SinglePane) card.SetResourceReference(Border.BackgroundProperty, "Palette.0DFFFFFF");
-        else card.SetResourceReference(Border.BackgroundProperty, "Palette.F2161B24");
+        else card.SetResourceReference(Border.BackgroundProperty, "Palette.161B24");
     }
 }

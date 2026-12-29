@@ -92,6 +92,11 @@ public partial class MainWindow
             check(swatches.Length == settings.Swatches.Children.Count && swatches.Length > 0
                 && swatches.All(b => !string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(b))),
                 "S11: accent colour swatches are keyboard-focusable Buttons with AutomationProperties.Name");
+            var firstSwatch = swatches[0];
+            firstSwatch.Focus(); await Settle(settings);
+            var focusRing = firstSwatch.Template?.FindName("FocusRing", firstSwatch) as Border;
+            check(focusRing != null && (!firstSwatch.IsKeyboardFocused || !ReferenceEquals(focusRing.BorderBrush, System.Windows.Media.Brushes.Transparent)),
+                "S11: focused accent swatch shows its outer FocusRing border");
 
             // SETTINGS-03: one place per setting.
             check(settings.StartMenuBox.IsDescendantOf(settings.StartMenuCard)

@@ -310,14 +310,23 @@ public partial class SettingsWindow : Window
     void BuildSwatches()
     {
         var template = new ControlTemplate(typeof(System.Windows.Controls.Button));
+        var grid = new FrameworkElementFactory(typeof(System.Windows.Controls.Grid));
         var ring = new FrameworkElementFactory(typeof(System.Windows.Controls.Border));
         ring.SetValue(System.Windows.Controls.Border.CornerRadiusProperty, new CornerRadius(11));
         ring.SetValue(System.Windows.Controls.Border.BackgroundProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BackgroundProperty));
         ring.SetValue(System.Windows.Controls.Border.BorderBrushProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BorderBrushProperty));
         ring.SetValue(System.Windows.Controls.Border.BorderThicknessProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BorderThicknessProperty));
-        template.VisualTree = ring;
+        var focusRing = new FrameworkElementFactory(typeof(System.Windows.Controls.Border)) { Name = "FocusRing" };
+        focusRing.SetValue(System.Windows.Controls.Border.CornerRadiusProperty, new CornerRadius(12));
+        focusRing.SetValue(FrameworkElement.MarginProperty, new Thickness(-2));
+        focusRing.SetValue(System.Windows.Controls.Border.BorderThicknessProperty, new Thickness(1.5));
+        focusRing.SetValue(System.Windows.Controls.Border.BorderBrushProperty, System.Windows.Media.Brushes.Transparent);
+        focusRing.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        grid.AppendChild(ring);
+        grid.AppendChild(focusRing);
+        template.VisualTree = grid;
         var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-        focus.Setters.Add(new Setter(System.Windows.Controls.Control.BorderBrushProperty, new DynamicResourceExtension("Accent")));
+        focus.Setters.Add(new Setter(System.Windows.Controls.Border.BorderBrushProperty, new DynamicResourceExtension("Palette.E8EEF6"), "FocusRing"));
         template.Triggers.Add(focus);
         foreach (var (hex, name) in Palette)
         {
@@ -325,7 +334,7 @@ public partial class SettingsWindow : Window
             var dot = new System.Windows.Controls.Button
             {
                 Width = 22, Height = 22, Margin = new(0, 0, 6, 0), Cursor = System.Windows.Input.Cursors.Hand,
-                Background = MainWindow.Hex(hex), BorderThickness = new(2), ToolTip = hex, Template = template,
+                Background = MainWindow.Hex(hex), BorderThickness = new(2), ToolTip = hex, Template = template, FocusVisualStyle = null,
             };
             System.Windows.Automation.AutomationProperties.SetName(dot, $"Accent colour {name} ({hex})");
             dot.Click += (_, _) => SetAccent(colour);
