@@ -55,7 +55,7 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                         .metadata_info()
                         .and_then(|info| info.metadata_path().map(std::path::PathBuf::from));
                     match metadata_path {
-                        Some(path) => tokio::fs::read(path).await.ok(),
+                        Some(path) => tokio::fs::read(path).await.ok().map(Arc::from),
                         None => None,
                     }
                 }

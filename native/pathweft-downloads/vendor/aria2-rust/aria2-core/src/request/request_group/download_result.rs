@@ -140,7 +140,7 @@ pub struct DownloadResult {
     /// written after this result has been detached from its RequestGroup.
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
-    bt_metadata_data: Option<std::sync::Arc<Vec<u8>>>,
+    bt_metadata_data: Option<crate::session::bt_metadata_store::BtMetadata>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -206,8 +206,15 @@ impl DownloadResult {
     }
 
     #[cfg(feature = "bittorrent")]
-    pub(crate) fn bt_metadata_data(&self) -> Option<&[u8]> {
-        self.bt_metadata_data.as_deref().map(Vec::as_slice)
+    pub(crate) fn bt_metadata_data(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.bt_metadata_data.as_ref().map(|meta| meta.bytes())
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn bt_metadata_entry(
+        &self,
+    ) -> Option<&crate::session::bt_metadata_store::BtMetadata> {
+        self.bt_metadata_data.as_ref()
     }
 
     /// Create a successful result (convenience for tests).
@@ -353,7 +360,7 @@ impl DownloadResult {
                 _ => true,
             };
             if resumable_result {
-                self.bt_metadata_data = group.bt_metadata_data().map(std::sync::Arc::new);
+                self.bt_metadata_data = group.bt_metadata_entry();
             }
         }
 

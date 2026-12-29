@@ -50,12 +50,23 @@ impl RequestGroup {
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn set_bt_metadata_data(&self, data: Vec<u8>) {
-        *self.bt_metadata_data.recover_mut() = Some(data);
+    pub fn set_bt_metadata_data(
+        &self,
+        data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
+    ) {
+        *self.bt_metadata_data.recover_mut() = Some(data.into());
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn bt_metadata_data(&self) -> Option<Vec<u8>> {
+    pub fn bt_metadata_data(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.bt_metadata_data
+            .recover()
+            .as_ref()
+            .map(|meta| meta.bytes())
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub fn bt_metadata_entry(&self) -> Option<crate::session::bt_metadata_store::BtMetadata> {
         self.bt_metadata_data.recover().clone()
     }
 

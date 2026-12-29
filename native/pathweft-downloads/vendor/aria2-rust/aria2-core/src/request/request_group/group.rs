@@ -238,9 +238,9 @@ pub struct RequestGroup {
     /// data-only and does not itself imply a generated child.
     pub metadata_info: std::sync::RwLock<Option<super::metadata_info::MetadataInfo>>,
 
-    /// In-memory torrent metadata supplied by a CLI/RPC caller.
+    /// In-memory torrent metadata supplied by a CLI/RPC caller (shared via Arc).
     #[cfg(feature = "bittorrent")]
-    pub bt_metadata_data: std::sync::RwLock<Option<Vec<u8>>>,
+    pub bt_metadata_data: std::sync::RwLock<Option<crate::session::bt_metadata_store::BtMetadata>>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///

@@ -17,8 +17,9 @@ use crate::request::request_group::RequestGroup;
 
 use super::SessionEntry;
 use super::deserialization::deserialize;
-use super::serialize::serialize_groups_with_results;
+use super::serialize::serialize_groups_with_results_to_sidecar;
 use crate::request::request_group::DownloadResult;
+use crate::session::bt_metadata_store::prune_unreferenced_metadata_files;
 
 /// Loads and deserializes session entries from a file
 ///
@@ -125,7 +126,8 @@ pub async fn save_to_file_with_results(
     groups: &[Arc<std::sync::RwLock<RequestGroup>>],
     results: &[DownloadResult],
 ) -> Result<()> {
-    let content = encode_session_content(path, &serialize_groups_with_results(groups, results)?)?;
+    let (text, referenced) = serialize_groups_with_results_to_sidecar(path, groups, results)?;
+    let content = encode_session_content(path, &text)?;
     let tmp_path = path.with_extension("sess.tmp");
 
     tokio::fs::write(&tmp_path, &content).await.map_err(|e| {
@@ -142,7 +144,10 @@ pub async fn save_to_file_with_results(
             path.display(),
             e
         ))
-    })
+    })?;
+
+    prune_unreferenced_metadata_files(path, &referenced);
+    Ok(())
 }
 
 /// Saves pre-serialized SessionEntry list directly to file (bypasses RequestGroup conversion)

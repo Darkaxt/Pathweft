@@ -170,7 +170,7 @@ impl ResumeDataExt for ResumeData {
         if let Some(data) = group.bt_metadata_data() {
             options_map.insert(
                 "aria2-rust-bt-metadata-data".to_string(),
-                base64::engine::general_purpose::STANDARD.encode(data),
+                base64::engine::general_purpose::STANDARD.encode(&*data),
             );
         }
 

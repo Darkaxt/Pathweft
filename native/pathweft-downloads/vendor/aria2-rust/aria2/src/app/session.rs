@@ -11,11 +11,15 @@ use aria2_core::config::project_initial_options;
 use aria2_core::request::request_group::{BtDependency, BtFileMapping, MetadataInfo, RequestGroup};
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
+#[cfg(feature = "bittorrent")]
+use aria2_core::session::bt_metadata_store::{
+    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, load_metadata_from_ref,
+};
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use aria2_core::session::session_entry::SessionEntry;
 use aria2_core::session::session_serializer::load_from_bytes;
 use aria2_core::util::rwlock_ext::RwLockRecover;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use std::sync::{Arc, RwLock};
 use tracing::{debug, info, warn};
@@ -29,6 +33,28 @@ fn decode_bt_session_metadata(encoded: &str) -> std::result::Result<Vec<u8>, Str
         .map_err(|error| format!("invalid base64 torrent metadata: {error}"))?;
     serde_json::from_slice(&json)
         .map_err(|error| format!("invalid encoded torrent metadata: {error}"))
+}
+
+#[cfg(feature = "bittorrent")]
+fn resolve_bt_session_metadata(
+    session_path: &Path,
+    options: &std::collections::HashMap<String, String>,
+    gid: u64,
+) -> Option<BtMetadata> {
+    if let Some(sha) = options.get(BT_METADATA_REF_KEY) {
+        return load_metadata_from_ref(session_path, sha);
+    }
+    if let Some(encoded) = options.get(BT_METADATA_DATA_KEY) {
+        match decode_bt_session_metadata(encoded) {
+            Ok(data) => return Some(BtMetadata::from_bytes(data)),
+            Err(error) => warn!(
+                gid = %gid,
+                error = %error,
+                "Ignoring invalid BitTorrent metadata in session entry"
+            ),
+        }
+    }
+    None
 }
 
 impl App {
@@ -133,6 +159,7 @@ impl App {
             if let Some(payload_gid) = standard_graph_payload_gid(entry) {
                 match self
                     .restore_standard_metalink_graph(
+                        &session_path,
                         entry,
                         payload_gid,
                         opts.clone(),
@@ -175,19 +202,19 @@ impl App {
 
                         // Pathweft DL-24: a torrent that is paused lists its files after a restart too.
                         #[cfg(feature = "bittorrent")]
+                        let resolved_bt_meta =
+                            resolve_bt_session_metadata(&session_path, &entry.options, gid.value());
+                        #[cfg(feature = "bittorrent")]
                         if (entry.paused || entry.status == "paused")
                             && !entry.options.contains_key("aria2-rust-file-mappings")
                             && let Some(group) = man.find_group(gid)
-                            && let Some(data) = entry
-                                .options
-                                .get("aria2-rust-bt-metadata-data")
-                                .and_then(|encoded| decode_bt_session_metadata(encoded).ok())
+                            && let Some(meta) = resolved_bt_meta.as_ref()
                         {
                             let options = group.recover().options().clone();
                             if let Err(error) =
                                 aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
                                     group,
-                                    &data,
+                                    meta.as_slice(),
                                     &options,
                                     options.dir.as_deref(),
                                     &[],
@@ -217,16 +244,8 @@ impl App {
                                 );
                             }
                             #[cfg(feature = "bittorrent")]
-                            if let Some(encoded) = entry.options.get("aria2-rust-bt-metadata-data")
-                            {
-                                match decode_bt_session_metadata(encoded) {
-                                    Ok(data) => group.set_bt_metadata_data(data),
-                                    Err(error) => warn!(
-                                        gid = %gid.value(),
-                                        error = %error,
-                                        "Ignoring invalid BitTorrent metadata in session entry"
-                                    ),
-                                }
+                            if let Some(meta) = resolved_bt_meta {
+                                group.set_bt_metadata_data(meta);
                             }
                             group.update_progress(entry.completed_length);
                             group.set_total_length(entry.total_length);
@@ -255,6 +274,7 @@ impl App {
     #[cfg(all(feature = "metalink", feature = "bittorrent"))]
     async fn restore_standard_metalink_graph(
         &self,
+        session_path: &Path,
         entry: &SessionEntry,
         payload_gid: GroupId,
         payload_options: DownloadOptions,
@@ -300,20 +320,9 @@ impl App {
             decode_session_uris(entry.options.get("aria2-rust-fallback-uris")).unwrap_or_default();
         let file_mappings = decode_session_mappings(entry.options.get("aria2-rust-file-mappings"))
             .unwrap_or_default();
-        let metadata_data = entry
-            .options
-            .get("aria2-rust-bt-metadata-data")
-            .and_then(|encoded| match decode_bt_session_metadata(encoded) {
-                Ok(data) => Some(data),
-                Err(error) => {
-                    warn!(
-                        gid = %entry.gid,
-                        error = %error,
-                        "Ignoring invalid BitTorrent metadata in Metalink session entry"
-                    );
-                    None
-                }
-            });
+        let metadata_data =
+            resolve_bt_session_metadata(session_path, &entry.options, entry.gid)
+                .map(|meta| meta.as_slice().to_vec());
         let memory_source = entry
             .options
             .get("aria2-rust-metadata-memory")

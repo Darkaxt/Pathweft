@@ -93,19 +93,18 @@ impl ActiveSessionManager {
         groups: &[Arc<std::sync::RwLock<RequestGroup>>],
         results: &[DownloadResult],
     ) -> Result<usize, String> {
-        // Serialize all groups into a SessionEntry list
-        let mut entries = Vec::new();
+        let mut group_count = 0usize;
         for group_lock in groups {
             let group = group_lock.recover();
-            if let Some(entry) = session_serializer::group_to_entry(&group) {
-                entries.push(entry);
+            if session_serializer::group_to_entry_parts(&group).is_some() {
+                group_count += 1;
             }
         }
 
         let result_count = results
             .iter()
             .filter(|result| session_serializer::should_save_download_result(result))
-            .filter_map(session_serializer::download_result_to_entry)
+            .filter_map(session_serializer::download_result_to_entry_parts)
             .count();
 
         // Save to file using atomic write strategy
@@ -116,9 +115,9 @@ impl ActiveSessionManager {
                 tracing::info!(
                     "Session file saved successfully: {}, entries: {}",
                     self.session_path.display(),
-                    entries.len() + result_count
+                    group_count + result_count
                 );
-                Ok(entries.len() + result_count)
+                Ok(group_count + result_count)
             }
             Err(e) => {
                 let err_msg = format!("Failed to save session file: {}", e);
