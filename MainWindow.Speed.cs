@@ -21,22 +21,34 @@ public partial class MainWindow
     }
 
     // L9: cache drive connection metadata per drive-set signature and update DriveButtons in place when only free space changes.
-    string driveConnectionKey = "";
-    Dictionary<string, string> driveConnectionCache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly object driveConnectionLock = new();
+    static string driveConnectionKey = "";
+    static Dictionary<string, string> driveConnectionCache = new(StringComparer.OrdinalIgnoreCase);
 
-    List<DriveRow> AttachDriveConnections(List<DriveRow> rows)
+    static List<DriveRow> AttachDriveConnections(List<DriveRow> rows)
     {
         var eligible = rows.Where(d => !d.Network && d.Total > 0 && d.Format != "Cloud").ToArray();
         string key = string.Join("|", eligible.Select(d => $"{d.Name}:{d.VolumeLabel}:{d.Total}"));
-        if (key != driveConnectionKey || eligible.Any(d => !driveConnectionCache.ContainsKey(d.Name)))
+        Dictionary<string, string> snapshot;
+        bool miss;
+        lock (driveConnectionLock)
+        {
+            snapshot = driveConnectionCache;
+            miss = key != driveConnectionKey || eligible.Any(d => !snapshot.ContainsKey(d.Name));
+        }
+        if (miss)
         {
             var links = DriveConnections.Read(eligible.Select(d => d.Name));
-            driveConnectionCache = links
+            snapshot = links
                 .Where(kv => !string.IsNullOrEmpty(kv.Value.Text))
                 .ToDictionary(kv => kv.Key, kv => kv.Value.Text, StringComparer.OrdinalIgnoreCase);
-            driveConnectionKey = key;
+            lock (driveConnectionLock)
+            {
+                driveConnectionCache = snapshot;
+                driveConnectionKey = key;
+            }
         }
-        return rows.Select(row => driveConnectionCache.TryGetValue(row.Name, out var text) ? row with { Connection = text } : row).ToList();
+        return rows.Select(row => snapshot.TryGetValue(row.Name, out var text) ? row with { Connection = text } : row).ToList();
     }
 
     sealed class DriveButtonState
@@ -94,6 +106,8 @@ public partial class MainWindow
         if (state.Bar.ActualWidth > 0) state.Fill.Width = state.Bar.ActualWidth * state.Frac;
         state.Button.ToolTip = DriveToolTip(d);
     }
+
+    Button DriveButton(DriveRow d) => CreateDriveButton(d).Button;
 
     DriveButtonState CreateDriveButton(DriveRow d)
     {

@@ -132,4 +132,11 @@ public partial class PaneView
         ApplyFilter();
         UpdateFooter();
     }
+
+    static System.Windows.Controls.ListViewItem FindRowContainer(DependencyObject d)
+    {
+        while (d != null && d is not System.Windows.Controls.ListViewItem)
+            d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as System.Windows.Controls.ListViewItem;
+    }
 }

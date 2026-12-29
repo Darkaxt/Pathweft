@@ -77,6 +77,15 @@ public partial class MainWindow
                 shownDrives=new(){row};UpdateStats();
                 check(ReferenceEquals(fill.Background,expected)&&ReferenceEquals(DriveFill.Background,expected),"Sidebar and summary disk bars share capacity colors without a duplicate address strip: "+theme+"/"+free);
             }
+            var firstRow=new DriveRow("D:\\","Test","NTFS",1000_000_000_000,201_000_000_000,false,"Test",DriveType.Fixed);
+            var secondRow=new DriveRow("D:\\","Test","NTFS",1000_000_000_000,100_000_000_000,false,"Test",DriveType.Fixed);
+            ApplyDriveRows(new(){firstRow});
+            var firstButton=Drives.Children.OfType<Button>().Single();
+            ApplyDriveRows(new(){secondRow});
+            var updatedButton=Drives.Children.OfType<Button>().Single();
+            var updatedText=((Grid)updatedButton.Content).Children.OfType<TextBlock>().Last().Text;
+            var updatedFill=((Grid)updatedButton.Content).Children.OfType<Grid>().Single(grid=>grid.Height==2).Children.OfType<Border>().Last().Background;
+            check(ReferenceEquals(firstButton,updatedButton)&&updatedText.StartsWith("900",StringComparison.Ordinal)&&ReferenceEquals(updatedFill,DrivePresentation.Fill(secondRow.Total,secondRow.Free)),"Drive free-space refresh updates the existing sidebar button in place: "+theme);
             Settings.TextScale=1;ApplyAppearance();
             await S1Verification.Snapshot(this,root,"space-starting-"+theme);
         }

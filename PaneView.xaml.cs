@@ -523,11 +523,12 @@ public partial class PaneView : UserControl
         // L8: build Entry.Tip lazily on hover instead of binding it on every realized row.
         List.AddHandler(ToolTipOpeningEvent, new ToolTipEventHandler((_, e) =>
         {
-            var row = FindRow(e.OriginalSource as DependencyObject);
-            if (row == null) return;
-            var entry = RowAt(e.OriginalSource as DependencyObject);
+            var source = e.OriginalSource as DependencyObject;
+            var item = FindRowContainer(source);
+            if (item == null) return;
+            var entry = RowAt(source);
             if (entry == null) { e.Handled = true; return; }
-            if (entry.Tip is { Length: > 0 } tip) row.ToolTip = tip;
+            if (entry.Tip is { Length: > 0 } tip) item.ToolTip = tip;
             else e.Handled = true;
         }));
         // During a rectangle the list holds the mouse, so the wheel lands on the list itself and never reaches its scroller.
