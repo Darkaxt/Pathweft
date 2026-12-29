@@ -2302,30 +2302,30 @@ rewrite user associations, or hardcode resolved player executable paths.
 
 ## Revision notes moved here with 1.256
 
-Spec 1.237 adds NET-80 to NET-99 in [NETWORK-PARITY.md](NETWORK-PARITY.md): network alerts, recording settings, filters and ranges, data plan, Protect modes and profiles, VirusTotal for start-up programs. Everything is off at first.
+Spec 1.237 adds NET-80 to NET-99 in [NETWORK-PARITY.md](../NETWORK-PARITY.md): network alerts, recording settings, filters and ranges, data plan, Protect modes and profiles, VirusTotal for start-up programs. Everything is off at first.
 
-Spec 1.236 adds ARCS-01 to ARCS-08 in [ARCHIVE-SEARCH.md](ARCHIVE-SEARCH.md): searching inside zip, 7z and rar archives, with IDX-22 to IDX-25 of the index service.
+Spec 1.236 adds ARCS-01 to ARCS-08 in [ARCHIVE-SEARCH.md](../ARCHIVE-SEARCH.md): searching inside zip, 7z and rar archives, with IDX-22 to IDX-25 of the index service.
 
-Spec 1.235 adds PROG-01 to PROG-11 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): downloads for other programs and the list of allowed ones.
+Spec 1.235 adds PROG-01 to PROG-11 in [DOWNLOADS-PROGRAMS.md](../DOWNLOADS-PROGRAMS.md): downloads for other programs and the list of allowed ones.
 
-Spec 1.233 adds HOST-08 to HOST-11 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): the sites of the shared file host scripts, and typed digits under HOST-05; and IS14 of the index service (index-service/SPEC.md): folders with growing files stay current.
+Spec 1.233 adds HOST-08 to HOST-11 in [DOWNLOADS-HOSTS.md](../DOWNLOADS-HOSTS.md): the sites of the shared file host scripts, and typed digits under HOST-05; and IS14 of the index service (index-service/SPEC.md): folders with growing files stay current.
 
-Spec 1.232 adds NET-78 in [NETWORK-MONITOR.md](NETWORK-MONITOR.md): the live network rate is the traffic of now.
+Spec 1.232 adds NET-78 in [NETWORK-MONITOR.md](../NETWORK-MONITOR.md): the live network rate is the traffic of now.
 
-Spec 1.231 adds GAME-01 to GAME-08 in [GAMES.md](GAMES.md): game files in the preview, inside archives, and with their own icon in lists and tiles.
+Spec 1.231 adds GAME-01 to GAME-08 in [GAMES.md](../GAMES.md): game files in the preview, inside archives, and with their own icon in lists and tiles.
 
-Spec 1.230 adds TUNE-01 to TUNE-06 in [TUNING.md](TUNING.md): Windows power plans, plans by power mode, processor values and graphics overclocking in Performance. TUNE-07 (AMD processors) is a later stage.
+Spec 1.230 adds TUNE-01 to TUNE-06 in [TUNING.md](../TUNING.md): Windows power plans, plans by power mode, processor values and graphics overclocking in Performance. TUNE-07 (AMD processors) is a later stage.
 
-Spec 1.228 adds KEY-01 to KEY-04, OSD-01 to OSD-04, GPU-01 to GPU-05, MODE-01 to MODE-04, MOVE-01 to MOVE-05 and TK-01 in [TOOLKIT.md](TOOLKIT.md): special keys, macros, notices, the on-screen display, the graphics card, presets, refresh rate and brightness, Lenovo's own programs, import, backup and command line.
+Spec 1.228 adds KEY-01 to KEY-04, OSD-01 to OSD-04, GPU-01 to GPU-05, MODE-01 to MODE-04, MOVE-01 to MOVE-05 and TK-01 in [TOOLKIT.md](../TOOLKIT.md): special keys, macros, notices, the on-screen display, the graphics card, presets, refresh rate and brightness, Lenovo's own programs, import, backup and command line.
 
 ### Pathweft on other PCs (S241)
 
-Spec 1.227 adds PC-01 to PC-29 in [OTHER-PCS.md](OTHER-PCS.md): what Pathweft does on PCs that differ from the one it was written on.
+Spec 1.227 adds PC-01 to PC-29 in [OTHER-PCS.md](../OTHER-PCS.md): what Pathweft does on PCs that differ from the one it was written on.
 
 ### Settings in groups and the full downloader (S239)
 
-Spec 1.226 adds SETTINGS-01 to SETTINGS-04 in [SETTINGS.md](SETTINGS.md) (pages in groups, search, one place per setting; replaces the Services page of SERVICES-01 and SERVICES-05) and DL-18 to DL-29 in [DOWNLOADS.md](DOWNLOADS.md) (every engine option, proxy, sign-ins, details, file choice, queue, schedule, folders by type, unpacking).
+Spec 1.226 adds SETTINGS-01 to SETTINGS-04 in [SETTINGS.md](../SETTINGS.md) (pages in groups, search, one place per setting; replaces the Services page of SERVICES-01 and SERVICES-05) and DL-18 to DL-29 in [DOWNLOADS.md](../DOWNLOADS.md) (every engine option, proxy, sign-ins, details, file choice, queue, schedule, folders by type, unpacking).
 
 ### Keyboard and device lighting (S236)
 
-Spec 1.225 adds LN-12 and LN-14 to LN-17 in [LENOVO.md](LENOVO.md): the per-key effects editor, screen colours, four-zone presets, lights with Windows' Dynamic Lighting on any PC, and their automation steps.
+Spec 1.225 adds LN-12 and LN-14 to LN-17 in [LENOVO.md](../LENOVO.md): the per-key effects editor, screen colours, four-zone presets, lights with Windows' Dynamic Lighting on any PC, and their automation steps.
