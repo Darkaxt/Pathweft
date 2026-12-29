@@ -509,7 +509,7 @@ mod tests {
     async fn check_account_limit_holds_account_files_across_reload_and_not_other_accounts() {
         use super::super::replacement::tests::{mock_rpc, test_links};
         use crate::mega::api::Http;
-        use crate::mega::signed::Kept;
+        use crate::mega::signed::{Account, Kept};
         use async_trait::async_trait;
         use serde_json::{Value, json};
         use std::sync::Arc;
@@ -528,11 +528,11 @@ mod tests {
             }
         }
 
-        let (mut links, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" })).await);
-        links.set_mega_kept(Box::new(MemKept));
+        let (links, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" })).await);
         links.settings.write().unwrap().sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "a@example.com".into(), revision: "rev-a".into() });
 
-        let signed = links.signed_in(MEGA).unwrap();
+        let acc = Account::new(Box::new(MemKept));
+        let signed = SignedIn { account: &acc, user: "a@example.com".into(), revision: "rev-a".into(), identity: acc.revision_for("a@example.com", "rev-a") };
         let out = links.check_account_with(&signed, None, &LimitCheckHttp).await.unwrap();
         assert_eq!(out["ok"], false);
 
@@ -542,7 +542,7 @@ mod tests {
         assert!(why.retry.is_some_and(|s| s > 3500), "{:?} {}", why.retry, why.message);
 
         // Reload store from disk: account-only limit survives restart.
-        let mut reloaded = Links::new(
+        let reloaded = Links::new(
             mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" })).await,
             Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap())),
             Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())),
@@ -551,7 +551,6 @@ mod tests {
             Default::default(),
         )
         .unwrap();
-        reloaded.set_mega_kept(Box::new(MemKept));
         reloaded.settings.write().unwrap().sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "a@example.com".into(), revision: "rev-a".into() });
         assert!(reloaded.held_by_limit(&src, reloaded.signed_in(MEGA).as_ref()).is_some());
 

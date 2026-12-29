@@ -155,11 +155,6 @@ impl Links {
         Ok(told(answer, &signed.revision))
     }
 
-    #[cfg(test)]
-    pub(super) fn set_mega_kept(&mut self, kept: Box<dyn Kept>) {
-        self.accounts.mega = Account::new(kept);
-    }
-
     pub async fn forget_account(&self, site: &str) -> Result<(), String> {
         (site == MEGA).then_some(()).ok_or("This site has no account that can be checked")?;
         self.read_sign_ins();
