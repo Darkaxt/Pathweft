@@ -136,7 +136,7 @@ internal sealed partial class DownloadProgramsCommand
                 why = Why(ask, allowed, look.Folders, look.TorBox.Length > 0, asks);
                 if (why == null)
                 {
-                    var added = await AddAsync(order, stop);
+                    var added = await AddAsync(order, default);
                     // Contract 5: a rule for folders has changed since; it is looked at again.
                     if (added.Refused == "folder_changed" && again < 3) continue;
                     return Told(Taken(added));
@@ -154,7 +154,9 @@ internal sealed partial class DownloadProgramsCommand
                     bool keep = false;
                     try
                     {
-                        var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, cancel);
+                        using var checkCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel, stop);
+                        var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, checkCancel.Token);
+                        checkCancel.Token.ThrowIfCancellationRequested();
                         string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
                         var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, ask.Keep, cancel);
                         keep = added.Refused == null;

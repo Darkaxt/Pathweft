@@ -92,6 +92,7 @@ internal sealed class DownloadAddDialog : Window
     readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(600) };
     DownloadLinkRow[] rows = [];
     CancellationTokenSource looking;
+    readonly CancellationTokenSource closed = new();
     string listId;
     bool done, adding, showing, modal;
     internal DownloadAddRequest Request { get; private set; }
@@ -184,6 +185,7 @@ internal sealed class DownloadAddDialog : Window
         settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
         Closed += (_, _) =>
         {
+            closed.Cancel();
             settle.Stop();
             looking?.Cancel();
             if (Request == null && listId != null) _ = client.LeaveListAsync(listId);
@@ -502,14 +504,16 @@ internal sealed class DownloadAddDialog : Window
     /// Add waits for the check to finish; Cancel or a new text stops both.
     async Task AddAsync()
     {
-        if (adding || !HasInput && rows.Length == 0) return;
+        if (adding || closed.IsCancellationRequested || !HasInput && rows.Length == 0) return;
         adding = true;
         Action signBack = null;
         Count();
         try
         {
             if (!done && looking == null) await LookAsync();
-            while (!done && looking != null) await Task.Delay(100);
+            if (closed.IsCancellationRequested) return;
+            while (!done && looking != null && !closed.IsCancellationRequested) await Task.Delay(100);
+            if (closed.IsCancellationRequested) return;
             var takenRows = rows.Where(r => r.Take).ToArray();
             if (!done || takenRows.Length == 0 || listId == null) return;
 
@@ -541,14 +545,17 @@ internal sealed class DownloadAddDialog : Window
                     {
                         var (rev, back) = DownloadSignIns.SaveWithRollback(hosts[0], signUser, signPass, client);
                         signBack = back;
-                        var checkedAccount = await DownloadSignIns.CheckAfterSaveAsync(hosts[0], rev, client);
+                        var checkedAccount = await DownloadSignIns.CheckAfterSaveAsync(hosts[0], rev, client, closed.Token);
+                        if (closed.IsCancellationRequested) return;
                         signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
                     }
                 }
+                catch (OperationCanceledException) when (closed.IsCancellationRequested) { return; }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { summary.Text = ex.Message; found.Visibility = Visibility.Visible; return; }
             }
 
+            if (closed.IsCancellationRequested) return;
             string start = (optStartCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "now";
             Request = new(listId, links, folder, subfolders.Visibility == Visibility.Visible && subfolders.IsChecked == true,
                 torBox.Visibility == Visibility.Visible && torBox.IsChecked == true, opts, selectedFiles, start, signTrouble);
@@ -562,8 +569,11 @@ internal sealed class DownloadAddDialog : Window
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { }
             }
             adding = false;
-            if (Request == null && done && rows.Any(r => r.Take)) addButton.IsEnabled = true;
-            addButton.Content = "Add";
+            if (!closed.IsCancellationRequested)
+            {
+                if (Request == null && done && rows.Any(r => r.Take)) addButton.IsEnabled = true;
+                addButton.Content = "Add";
+            }
         }
     }
 
@@ -637,6 +647,9 @@ internal sealed class DownloadAddDialog : Window
     internal CheckBox SubfoldersForVerification => subfolders;
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
+    internal TextBox SignInUserForVerification => optSignInUserBox;
+    internal PasswordBox SignInPassForVerification => optSignInPassBox;
+    internal Task AddForVerification() => AddAsync();
     internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
     internal TextBox SearchForVerification => search;
     internal ListView ListForVerification => list;

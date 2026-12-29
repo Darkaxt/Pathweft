@@ -298,6 +298,45 @@ internal static partial class DownloadsVerification
         await Picture(other, Path.Combine(pictures, "downloads-mega-gone.png"));
         check(shown && other.RowsForVerification.All(r => !r.Take && r.CanTake) && other.SummaryForVerification.Contains("no longer", StringComparison.Ordinal), $"MEGA-R6 the box lists what is there instead with nothing chosen and says why: {other.SummaryForVerification}");
         other.Close();
+
+        // Closing the Add box during a held siteCheck rolls back to the former sign-in, leaves Request null, and throws nothing.
+        DownloadSignIns.Save("mega.nz", "box-former@mail.example", "box-former-pw", client);
+        await DownloadSignIns.Ending;
+        var closeBox = DownloadAddDialog.MakeForVerification(client, outDir);
+        closeBox.Show();
+        closeBox.LinksForVerification.Text = MegaFolder(1);
+        bool oneReady = await WaitUntilAsync(() => Task.FromResult(closeBox.DoneForVerification && closeBox.RowsForVerification.Length == 1), TimeSpan.FromSeconds(20));
+        closeBox.SignInUserForVerification.Text = "box-new@mail.example";
+        closeBox.SignInPassForVerification.Password = "box-new-pw";
+        var usual = client.ResolverOverrideForVerification;
+        var held = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            if (method == "pathweft.siteCheck") { checkEntered.TrySetResult(); return held.Task; }
+            return Task.FromResult(JsonDocument.Parse("""{"cancelled":true,"waits":false}""").RootElement.Clone());
+        };
+        Exception closeErr = null;
+        try
+        {
+            Task addTask = closeBox.AddForVerification();
+            await checkEntered.Task;
+            closeBox.Close();
+            held.TrySetResult(JsonDocument.Parse("""{"ok":true,"kind":"Free"}""").RootElement.Clone());
+            try { await addTask; }
+            catch (Exception ex) { closeErr = ex; }
+            await DownloadSignIns.Ending;
+        }
+        finally
+        {
+            client.ResolverOverrideForVerification = usual;
+        }
+        string boxUser = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User;
+        string boxPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
+        check(oneReady && closeErr == null && closeBox.Request == null && boxUser == "box-former@mail.example" && boxPw == "box-former-pw",
+            $"#709 closing Add box during held siteCheck rolls back sign-in with no Request or error: ready={oneReady}, err={closeErr?.Message}, req={closeBox.Request != null}, user={boxUser}");
+        DownloadSignIns.Remove("mega.nz", client);
+        await DownloadSignIns.Ending;
     }
 
     /// The part "Mega" of Settings, Downloads, with a service that is not there.
