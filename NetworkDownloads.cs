@@ -462,11 +462,11 @@ internal sealed partial class PerformancePanel
     static string FmtSpeed(long bytesPerSec) => MainWindow.Fmt(bytesPerSec) + "/s";
 
     internal static string AccountAttentionText(string trouble) =>
-        $"Your sign-in needs attention: {trouble.TrimEnd('.')}. Files go on without it. Settings, Downloads has the account under Mega.";
+        $"Your Mega sign-in needs attention: {trouble.TrimEnd('.')}. Files go on without it. Settings, Downloads has the account under Mega.";
 
-    void ShowAddResultMessage(DownloadAddResult result)
+    void ShowAddResultMessage(DownloadAddResult result, bool named = true)
     {
-        string err = result.Errors.Count > 0 ? result.Detail(named: true) : null;
+        string err = result.Errors.Count > 0 ? result.Detail(named) : null;
         string acct = !string.IsNullOrEmpty(result.AccountTrouble) ? AccountAttentionText(result.AccountTrouble) : null;
         string msg = err != null && acct != null ? err + " " + acct : err ?? acct;
         if (msg != null) ShowDownloadsMessage(msg);
@@ -489,7 +489,7 @@ internal sealed partial class PerformancePanel
         var dlg = new OpenFileDialog { Title = "Add torrent or metalink", Filter = "Torrent & Metalink (*.torrent;*.metalink;*.meta4)|*.torrent;*.metalink;*.meta4|All files (*.*)|*.*" };
         if (dlg.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrEmpty(dlg.FileName)) return;
         var result = await DownloadAdds.AddFileAsync(DownloadsClientInstance, dlg.FileName, null);
-        if (result.Errors.Count > 0) ShowDownloadsMessage(result.Detail(named: false));
+        ShowAddResultMessage(result, named: false);
         await RefreshDownloadsAsync();
     }
 
