@@ -112,7 +112,21 @@ impl Item {
         }
         match self.own(has) {
             Some(f) => (Own { name: String::new(), path: f.path.clone(), size: f.size, done: f.done }, f.size > 0 && f.done >= f.size),
-            None => (Own { path: self.path.clone(), done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false),
+            None => {
+                let path = if !self.path.is_empty() {
+                    self.path.clone()
+                } else if has.file_count > 1 && !has.dir.is_empty() && !has.torrent_name.is_empty() && !self.name.is_empty() {
+                    format!(
+                        "{}\\{}\\{}",
+                        has.dir.trim_end_matches('\\'),
+                        has.torrent_name.trim_matches('\\'),
+                        self.name.replace('/', "\\").trim_start_matches('\\')
+                    )
+                } else {
+                    String::new()
+                };
+                (Own { path, done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false)
+            }
         }
     }
 }

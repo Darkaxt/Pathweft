@@ -373,6 +373,9 @@ struct Seen {
     live: Live,
     name: String,
     path: String,
+    dir: String,
+    torrent_name: String,
+    file_count: usize,
     size: u64,
     done: u64,
     error: String,
@@ -384,6 +387,12 @@ struct Seen {
 fn from_engine(d: &Value) -> Seen {
     let number = |name: &str| d[name].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
     let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("").replace('/', "\\");
+    let dir = d["dir"].as_str().unwrap_or("").replace('/', "\\");
+    let torrent_name = d["bittorrent"]["info"]["name"].as_str().unwrap_or("").replace('/', "\\");
+    let file_count = d["pathweftFiles"]["count"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or_else(|| d["files"].as_array().map_or(0, Vec::len));
     let state = match d["status"].as_str().unwrap_or("") {
         "active" => "downloading",
         "paused" => "paused",
@@ -394,7 +403,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
+    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
 }
 
 impl Programs {

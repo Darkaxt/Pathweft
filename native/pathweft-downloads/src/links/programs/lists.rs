@@ -479,26 +479,46 @@ mod tests {
         assert_eq!((from_summary[1].index, from_summary[1].size, from_summary[1].done, from_summary[1].chosen),
                    (from_full[2].index, from_full[2].size, from_full[2].done, from_full[2].chosen));
 
-        // Held magnet waiting for file choice (summary has `first` only, no `selected`):
-        // Item::seen_as preserves each file's path and size identically to full `files`.
+        // Held magnet / submitted torrent waiting for choice (summary has `first` only, no `selected`):
+        // Items created with empty `path` (via `named`) get the exact same path, name, size and done as with full `files`.
+        let held_full = json!({
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m",
+            "bittorrent": { "info": { "name": "Pack" } },
+            "files": [
+                { "index": "1", "path": "D:/Out/Pack/a.bin", "length": "100", "completedLength": "0", "selected": "true" },
+                { "index": "2", "path": "D:/Out/Pack/sub/b.bin", "length": "200", "completedLength": "0", "selected": "true" },
+                { "index": "3", "path": "D:/Out/Pack/c.bin", "length": "300", "completedLength": "0", "selected": "true" }
+            ]
+        });
         let held_summary = json!({
-            "gid": "3", "status": "paused", "pathweftMark": "m",
+            "gid": "3", "status": "paused", "dir": "D:/Out", "pathweftMark": "m",
+            "bittorrent": { "info": { "name": "Pack" } },
             "pathweftFiles": {
                 "count": 3, "selectedCount": 3,
-                "first": { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "0", "uris": [] }
+                "first": { "index": "1", "path": "D:/Out/Pack/a.bin", "length": "100", "completedLength": "0", "uris": [] }
             }
         });
-        let held_seen = super::super::from_engine(&held_summary);
-        let item2 = super::super::Item {
-            file: 2,
-            name: "b.bin".into(),
-            path: "D:\\Out\\T\\b.bin".into(),
-            size: 200,
-            ..Default::default()
-        };
-        let (own2, done2) = item2.seen_as(&held_seen);
-        assert_eq!(own2.path, "D:\\Out\\T\\b.bin");
-        assert_eq!(own2.done, 0);
-        assert!(!done2);
+        let seen_full = super::super::from_engine(&held_full);
+        let seen_sum = super::super::from_engine(&held_summary);
+        let named_files = super::super::routes::named(&held_full);
+        assert_eq!(named_files.len(), 3);
+        for lf in &named_files {
+            let item = super::super::Item {
+                file: lf.index,
+                name: lf.path.clone(),
+                path: String::new(),
+                size: lf.size,
+                ..Default::default()
+            };
+            let (of, df) = item.seen_as(&seen_full);
+            let (os, ds) = item.seen_as(&seen_sum);
+            assert_eq!(os.path, of.path);
+            assert_eq!(os.name, of.name);
+            assert_eq!(os.done, of.done);
+            assert_eq!(ds, df);
+            let eff_size_f = if of.size > 0 { of.size } else { item.size };
+            let eff_size_s = if os.size > 0 { os.size } else { item.size };
+            assert_eq!(eff_size_s, eff_size_f);
+        }
     }
 }
