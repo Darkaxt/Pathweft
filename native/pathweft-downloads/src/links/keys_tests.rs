@@ -848,7 +848,20 @@ async fn a_removed_and_readded_damaged_download_gets_its_own_retry() {
     // Add the same link anew: it must get its own first retry (2 more fetches -> 4 total).
     let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
     s.add(&session, 1).await;
-    until("re-added download gets its own retry", async || (site.given.load(SeqCst) >= 4).then_some(())).await;
+    for _ in 0..500 {
+        if site.given.load(SeqCst) >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        site.given.load(SeqCst) >= 4,
+        "re-added download did not retry: given={} jobs={} downloads={:?} stopped={:?}",
+        site.given.load(SeqCst),
+        s.links.store().jobs.len(),
+        s.links.store().downloads.iter().map(|(g, h)| (g.clone(), h.settled(), h.note.clone())).collect::<Vec<_>>(),
+        s.rpc.tell_stopped_all().await
+    );
     s.end().await;
 }
 
