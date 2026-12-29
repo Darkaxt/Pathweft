@@ -451,10 +451,13 @@ impl RequestGroupMan {
 
         let selection_touched = classified.immediate.contains_key("select-file")
             || classified.immediate.contains_key("pathweft-file-pause")
-            || classified.immediate.contains_key("pathweft-file-priority");
+            || classified.immediate.contains_key("pathweft-file-priority")
+            || classified.immediate.contains_key("pathweft-file-places");
         group.apply_runtime_options(classified.immediate)?;
         if selection_touched {
             let select_file = group.options().select_file.clone();
+            let file_places = group.options().pathweft_file_places.clone();
+            group.apply_file_places_to_context(file_places.as_deref())?;
             group.apply_select_file_to_context(select_file.as_deref())?;
             group.notify_bt_selection_changed();
         }

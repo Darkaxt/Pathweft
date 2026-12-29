@@ -172,6 +172,25 @@ impl super::RequestGroup {
         Ok(())
     }
 
+    /// Apply `pathweft-file-places` directly to the live `DownloadContext`
+    /// without cloning it, and clear any previous per-file write errors.
+    pub fn apply_file_places_to_context(&self, places: Option<&str>) -> Result<(), String> {
+        let Some(places) = places.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let parsed = crate::config::parse_file_places(places)?;
+        if let Some(context) = self.get_download_context() {
+            let entries = context.get_file_entries();
+            for (one_based, abs_path) in parsed {
+                if let Some(entry) = entries.get(one_based - 1) {
+                    entry.set_path_live(abs_path);
+                }
+            }
+        }
+        self.clear_bt_file_errors();
+        Ok(())
+    }
+
     /// Measure URI duplication across the group's fallback list and its
     /// download-context URI lifecycle lists. This is diagnostic only and
     /// does not change URI ownership or ordering.

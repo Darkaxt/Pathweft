@@ -178,7 +178,8 @@ pub(super) fn build_file_infos_with_bitfield(
             .iter()
             .enumerate()
             .map(|(index, file)| {
-                let path = resolve_entry_path(group, resolved_ref, index, file.path());
+                let effective = file.effective_path();
+                let path = resolve_entry_path(group, resolved_ref, index, &effective);
                 let mut info = FileInfo::new(path, file.length())
                     .with_index(index + 1)
                     .with_completed(completed_length_for_file(
@@ -307,9 +308,10 @@ pub(super) fn build_files_summary_with_bitfield(
                 }
                 if include_selected {
                     let one_based = index + 1;
+                    let effective = file.effective_path();
                     selected_buf.push(PathweftSelectedFile {
                         index: one_based,
-                        path: resolve_entry_path(group, resolved_ref, index, file.path()),
+                        path: resolve_entry_path(group, resolved_ref, index, &effective),
                         length: file.length(),
                         completed_length: completed_length_for_file(
                             completion.as_ref(),
@@ -326,17 +328,20 @@ pub(super) fn build_files_summary_with_bitfield(
                 }
             }
         }
-        let first = first_selected.map(|(index, file)| PathweftFirstFile {
-            index: index + 1,
-            path: resolve_entry_path(group, resolved_ref, index, file.path()),
-            length: file.length(),
-            completed_length: completed_length_for_file(
-                completion.as_ref(),
-                completed,
-                file.offset(),
-                file.length(),
-            ),
-            uris: build_uri_entries(file),
+        let first = first_selected.map(|(index, file)| {
+            let effective = file.effective_path();
+            PathweftFirstFile {
+                index: index + 1,
+                path: resolve_entry_path(group, resolved_ref, index, &effective),
+                length: file.length(),
+                completed_length: completed_length_for_file(
+                    completion.as_ref(),
+                    completed,
+                    file.offset(),
+                    file.length(),
+                ),
+                uris: build_uri_entries(file),
+            }
         });
         let selected = (include_selected && !selected_buf.is_empty()).then_some(selected_buf);
         return PathweftFilesSummary {
@@ -414,7 +419,10 @@ fn group_file_pause_and_priority(
     group: &RequestGroup,
 ) -> (
     std::collections::BTreeSet<usize>,
-    std::collections::BTreeMap<usize, aria2_core::request::request_group::file_selection::FilePriority>,
+    std::collections::BTreeMap<
+        usize,
+        aria2_core::request::request_group::file_selection::FilePriority,
+    >,
 ) {
     let paused = group
         .options()

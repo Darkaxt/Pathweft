@@ -75,7 +75,10 @@ impl super::super::RequestGroup {
                 && is_bt
                 && matches!(
                     key.as_str(),
-                    "select-file" | "pathweft-file-pause" | "pathweft-file-priority"
+                    "select-file"
+                        | "pathweft-file-pause"
+                        | "pathweft-file-priority"
+                        | "pathweft-file-places"
                 )
             {
                 if Self::validate_option_update(&key, &value)? {

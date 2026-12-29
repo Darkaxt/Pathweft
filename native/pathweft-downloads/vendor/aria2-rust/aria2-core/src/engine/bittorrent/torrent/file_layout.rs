@@ -30,11 +30,19 @@ pub struct FileInfo {
     pub selected: bool,
 }
 
+#[derive(Debug, Clone)]
+struct LiveFileState {
+    path: Vec<String>,
+    absolute_path: PathBuf,
+    selected: bool,
+}
+
 #[derive(Clone)]
 pub struct MultiFileLayout {
     #[allow(dead_code)] // Base directory for multi-file torrent layouts
     base_dir: PathBuf,
     files: Vec<FileInfo>,
+    live_files: Arc<RwLock<Vec<LiveFileState>>>,
     file_starts: Vec<u64>,
     piece_length: u32,
     total_pieces: u32,
@@ -104,9 +112,15 @@ impl MultiFileLayout {
                 name, length, total_pieces
             );
 
+            let live_files = vec![LiveFileState {
+                path: file_info.path.clone(),
+                absolute_path: file_info.absolute_path.clone(),
+                selected: true,
+            }];
             Ok(Self {
                 base_dir: base_dir.to_path_buf(),
                 files: vec![file_info],
+                live_files: Arc::new(RwLock::new(live_files)),
                 file_starts: vec![0],
                 piece_length,
                 total_pieces,
@@ -196,9 +210,18 @@ impl MultiFileLayout {
                 total_pieces
             );
 
+            let live_files = file_infos
+                .iter()
+                .map(|f| LiveFileState {
+                    path: f.path.clone(),
+                    absolute_path: f.absolute_path.clone(),
+                    selected: f.selected,
+                })
+                .collect();
             Ok(Self {
                 base_dir: base_dir.to_path_buf(),
                 files: file_infos,
+                live_files: Arc::new(RwLock::new(live_files)),
                 file_starts,
                 piece_length,
                 total_pieces,
@@ -243,9 +266,18 @@ impl MultiFileLayout {
                 computed_total_size += entry.length;
                 debug!(file_index = i, start_byte, end_byte, "v2 aligned file");
             }
+            let live_files = file_infos
+                .iter()
+                .map(|f| LiveFileState {
+                    path: f.path.clone(),
+                    absolute_path: f.absolute_path.clone(),
+                    selected: f.selected,
+                })
+                .collect();
             Ok(Self {
                 base_dir: base_dir.to_path_buf(),
                 files: file_infos,
+                live_files: Arc::new(RwLock::new(live_files)),
                 file_starts,
                 piece_length,
                 total_pieces: running_offset.div_ceil(pl) as u32,
@@ -262,7 +294,12 @@ impl MultiFileLayout {
 
     pub fn create_directories(&self) -> Result<(), String> {
         let only_selected = self.part_file.is_some();
-        for (i, file) in self.files.iter().enumerate() {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for (i, file) in live.iter().enumerate() {
             if only_selected && !file.selected {
                 continue;
             }
@@ -281,7 +318,12 @@ impl MultiFileLayout {
 
     pub(crate) async fn create_directories_durable(&self) -> Result<(), String> {
         let only_selected = self.part_file.is_some();
-        for (i, file) in self.files.iter().enumerate() {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for (i, file) in live.iter().enumerate() {
             if only_selected && !file.selected {
                 continue;
             }
@@ -331,10 +373,37 @@ impl MultiFileLayout {
         None
     }
 
-    pub fn file_absolute_path(&self, file_index: usize) -> Option<&Path> {
-        self.files
+    pub fn file_absolute_path(&self, file_index: usize) -> Option<PathBuf> {
+        self.live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(file_index)
-            .map(|f| f.absolute_path.as_path())
+            .map(|f| f.absolute_path.clone())
+    }
+
+    /// Override the output path for one torrent file (shared across all clones).
+    pub fn set_file_absolute_path_live(
+        &self,
+        file_index: usize,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let mut live = self
+            .live_files
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = live
+            .get_mut(file_index)
+            .ok_or_else(|| format!("invalid file index {file_index}"))?;
+        entry.absolute_path = path.clone();
+        let relative = path.strip_prefix(&self.base_dir).unwrap_or(&path);
+        entry.path = relative
+            .components()
+            .filter_map(|component| match component {
+                std::path::Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        Ok(())
     }
 
     /// Override the output path for one torrent file.
@@ -347,6 +416,7 @@ impl MultiFileLayout {
         file_index: usize,
         path: PathBuf,
     ) -> Result<(), String> {
+        self.set_file_absolute_path_live(file_index, path.clone())?;
         let file = self
             .files
             .get_mut(file_index)
@@ -488,26 +558,54 @@ impl MultiFileLayout {
     }
 
     pub fn is_file_selected(&self, file_index: usize) -> bool {
-        self.files.get(file_index).is_some_and(|f| f.selected)
+        self.live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(file_index)
+            .is_some_and(|f| f.selected)
     }
 
-    pub fn set_file_selected(&mut self, file_index: usize, selected: bool) -> Result<(), String> {
-        let file = self
-            .files
+    pub fn set_file_selected_live(&self, file_index: usize, selected: bool) -> Result<(), String> {
+        let mut live = self
+            .live_files
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = live
             .get_mut(file_index)
             .ok_or_else(|| format!("invalid file index {file_index}"))?;
         file.selected = selected;
         Ok(())
     }
 
+    pub fn set_file_selected(&mut self, file_index: usize, selected: bool) -> Result<(), String> {
+        self.set_file_selected_live(file_index, selected)?;
+        if let Some(file) = self.files.get_mut(file_index) {
+            file.selected = selected;
+        }
+        Ok(())
+    }
+
     pub fn set_selected_files(&mut self, selected: &[bool]) {
+        {
+            let mut live = self
+                .live_files
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (file, &is_sel) in live.iter_mut().zip(selected.iter()) {
+                file.selected = is_sel;
+            }
+        }
         for (file, &is_sel) in self.files.iter_mut().zip(selected.iter()) {
             file.selected = is_sel;
         }
     }
 
     pub fn all_files_selected(&self) -> bool {
-        self.files.iter().all(|f| f.selected)
+        self.live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .all(|f| f.selected)
     }
 
     pub fn file_errors_handle(&self) -> Arc<RwLock<HashMap<usize, String>>> {
@@ -548,23 +646,29 @@ impl MultiFileLayout {
     }
 
     pub fn any_selected_file_healthy(&self) -> bool {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let errors = self
             .file_errors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.files
-            .iter()
+        live.iter()
             .enumerate()
             .any(|(idx, f)| f.selected && !errors.contains_key(&idx))
     }
 
     pub fn first_selected_file_error(&self) -> Option<String> {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let errors = self
             .file_errors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.files
-            .iter()
+        live.iter()
             .enumerate()
             .find_map(|(idx, f)| f.selected.then(|| errors.get(&idx).cloned()).flatten())
     }
@@ -578,24 +682,32 @@ impl MultiFileLayout {
     }
 
     pub fn piece_has_healthy_selected_file(&self, piece_idx: u32) -> bool {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let errors = self
             .file_errors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.files_overlapping_piece(piece_idx)
             .into_iter()
-            .any(|idx| self.files[idx].selected && !errors.contains_key(&idx))
+            .any(|idx| live[idx].selected && !errors.contains_key(&idx))
     }
 
     /// Pieces needed by at least one selected file that currently has no error.
     pub fn healthy_selected_pieces(&self) -> Vec<u32> {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let errors = self
             .file_errors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut needed = vec![false; self.total_pieces as usize];
         for (idx, file) in self.files.iter().enumerate() {
-            if !file.selected || errors.contains_key(&idx) || file.length == 0 {
+            if !live[idx].selected || errors.contains_key(&idx) || file.length == 0 {
                 continue;
             }
             for p in file.start_piece..=file.end_piece {
@@ -614,13 +726,17 @@ impl MultiFileLayout {
     /// Returns whether any file overlapping `piece_idx` still relies on the
     /// part file (either unselected or currently errored).
     pub fn piece_needs_part_file(&self, piece_idx: u32) -> bool {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let errors = self
             .file_errors
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.files_overlapping_piece(piece_idx)
             .into_iter()
-            .any(|idx| !self.files[idx].selected || errors.contains_key(&idx))
+            .any(|idx| !live[idx].selected || errors.contains_key(&idx))
     }
 
     /// Returns whether all non-padding bytes of `piece_idx` are currently
@@ -632,6 +748,10 @@ impl MultiFileLayout {
         let piece_end = (piece_start + pl).min(self.piece_space_size);
         for file_idx in self.files_overlapping_piece(piece_idx) {
             let file = &self.files[file_idx];
+            let selected = self.is_file_selected(file_idx);
+            let Some(abs_path) = self.file_absolute_path(file_idx) else {
+                return false;
+            };
             let file_start = self.file_starts[file_idx];
             let file_end = file_start + file.length;
             let overlap_start = file_start.max(piece_start);
@@ -644,7 +764,7 @@ impl MultiFileLayout {
             let file_offset = overlap_start - file_start;
             let need_end = file_offset + u64::from(len);
 
-            let in_part = if (!file.selected || !self.is_file_healthy(file_idx))
+            let in_part = if (!selected || !self.is_file_healthy(file_idx))
                 && let Some(pf) = self.part_file.as_ref()
             {
                 pf.has_piece_range(piece_idx, offset_in_piece, len).await
@@ -654,7 +774,7 @@ impl MultiFileLayout {
             if in_part {
                 continue;
             }
-            let on_disk = std::fs::metadata(&file.absolute_path)
+            let on_disk = std::fs::metadata(&abs_path)
                 .map(|m| m.len() >= need_end)
                 .unwrap_or(false);
             if !on_disk {
@@ -688,30 +808,34 @@ impl MultiFileLayout {
     }
 
     pub fn piece_has_unselected_file(&self, piece_idx: u32) -> bool {
+        let live = self
+            .live_files
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.files_overlapping_piece(piece_idx)
             .into_iter()
-            .any(|idx| !self.files[idx].selected)
+            .any(|idx| !live[idx].selected)
     }
 
     /// Make file `file_index` wanted at `path`: copy any bytes already stored
     /// in the part file to `path`, sync the destination file, and only then
-    /// free part-file slots that no remaining unselected file needs.
+    /// free part-file slots that no remaining unselected or errored file needs.
     pub async fn select_file_at(
-        &mut self,
+        &self,
         file_index: usize,
         path: PathBuf,
         budget: Option<&Arc<OpenFileBudget>>,
     ) -> Result<bool, String> {
-        self.set_file_absolute_path(file_index, path)?;
-        self.set_file_selected(file_index, true)?;
+        self.set_file_absolute_path_live(file_index, path)?;
+        self.set_file_selected_live(file_index, true)?;
         self.clear_file_error(file_index);
         self.copy_file_from_part_file(file_index, budget).await
     }
 
     /// Make file `file_index` unwanted: later pieces of it go to the part file,
     /// while bytes already written to its path stay where they are.
-    pub fn deselect_file(&mut self, file_index: usize) -> Result<(), String> {
-        self.set_file_selected(file_index, false)
+    pub fn deselect_file(&self, file_index: usize) -> Result<(), String> {
+        self.set_file_selected_live(file_index, false)
     }
 
     /// Copy any bytes of currently selected files that reside in the part file
@@ -730,7 +854,7 @@ impl MultiFileLayout {
         let mut any_copied = false;
         let mut failed_files = Vec::new();
         for idx in 0..self.files.len() {
-            if !self.files[idx].selected {
+            if !self.is_file_selected(idx) {
                 continue;
             }
             match self.copy_file_from_part_file(idx, budget).await {
@@ -802,7 +926,10 @@ impl MultiFileLayout {
             };
 
             if dest_file.is_none() {
-                if let Some(parent) = file.absolute_path.parent()
+                let abs_path = self
+                    .file_absolute_path(file_index)
+                    .ok_or_else(|| format!("invalid file index {file_index}"))?;
+                if let Some(parent) = abs_path.parent()
                     && !parent.as_os_str().is_empty()
                 {
                     tokio::fs::create_dir_all(parent)
@@ -813,7 +940,7 @@ impl MultiFileLayout {
                     .create(true)
                     .read(true)
                     .write(true)
-                    .open(&file.absolute_path)
+                    .open(&abs_path)
                     .await
                     .map_err(|e| format!("open destination failed: {e}"))?;
                 dest_file = Some(f);

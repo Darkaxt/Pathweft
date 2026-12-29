@@ -151,7 +151,7 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
             let gid_hex = self.session.command.group.recover().gid().to_hex_string();
             for file_index in layout.files_overlapping_piece(self.piece_index) {
                 if let Some(info) = layout.get_file_info(file_index)
-                    && info.selected
+                    && layout.is_file_selected(file_index)
                     && !self.session.emitted_complete_files.contains(&file_index)
                     && layout.file_completed_bytes(file_index, &bf) == info.length
                 {

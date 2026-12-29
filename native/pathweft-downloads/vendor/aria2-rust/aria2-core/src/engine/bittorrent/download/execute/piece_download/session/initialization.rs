@@ -502,6 +502,34 @@ impl<'a> PieceDownloadSession<'a> {
             })
             .unwrap_or_default();
 
+        let selection_seam: Box<
+            dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam,
+        > = Box::new(
+            crate::engine::bittorrent::piece::file_selection_seam::MultiFileLayoutSelectionSeam::new(
+                command.multi_file_layout.clone(),
+                selection_seam_ctx,
+                command.open_file_budget.clone(),
+            ),
+        );
+        let emitted_complete_files = {
+            let mut initially_complete = std::collections::HashSet::new();
+            if let Some(ref layout) = command.multi_file_layout {
+                let bf = completed_bitfield
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for idx in 0..layout.num_files() {
+                    if let Some(info) = layout.get_file_info(idx)
+                        && layout.is_file_selected(idx)
+                        && (info.length == 0
+                            || layout.file_completed_bytes(idx, &bf) == info.length)
+                    {
+                        initially_complete.insert(idx);
+                    }
+                }
+            }
+            initially_complete
+        };
+
         let mut session = Self {
             command,
             swarm,
@@ -531,31 +559,10 @@ impl<'a> PieceDownloadSession<'a> {
             peer_last_data_time,
             stop_timeout,
             in_flight_pieces,
-            selection_seam: Box::new(
-                crate::engine::bittorrent::piece::file_selection_seam::DefaultFileLayoutSelectionSeam::new(
-                    selection_seam_ctx,
-                ),
-            ),
+            selection_seam,
             last_chosen_files: initial_chosen_files,
             has_custom_file_priorities,
-            emitted_complete_files: {
-                let mut initially_complete = std::collections::HashSet::new();
-                if let Some(ref layout) = command.multi_file_layout {
-                    let bf = completed_bitfield
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    for idx in 0..layout.num_files() {
-                        if let Some(info) = layout.get_file_info(idx)
-                            && info.selected
-                            && (info.length == 0
-                                || layout.file_completed_bytes(idx, &bf) == info.length)
-                        {
-                            initially_complete.insert(idx);
-                        }
-                    }
-                }
-                initially_complete
-            },
+            emitted_complete_files,
         };
         if session
             .command

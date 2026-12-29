@@ -353,6 +353,25 @@ impl PiecePicker {
         self.refresh_endgame_candidates();
     }
 
+    /// Clear a piece's completion bit and reopen it for picking (e.g. when
+    /// bytes expected on disk or in the part file are missing).
+    pub fn mark_incomplete(&mut self, index: u32) {
+        let i = index as usize;
+        if i >= self.num_pieces as usize {
+            return;
+        }
+        if self.completed.test(i) {
+            self.completed.clear(i);
+            if self.allowed.test(i) {
+                self.completed_allowed_count = self.completed_allowed_count.saturating_sub(1);
+            }
+        }
+        self.in_progress.clear(i);
+        self.reserved.clear(i);
+        self.reopen(i);
+        self.refresh_endgame_candidates();
+    }
+
     /// Mark a piece as being downloaded (or release it back to the pool).
     ///
     /// Releasing a piece (`in_progress = false`) rewinds the sequential

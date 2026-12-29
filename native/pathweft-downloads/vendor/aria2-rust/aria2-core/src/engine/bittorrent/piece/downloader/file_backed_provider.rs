@@ -151,7 +151,7 @@ pub(crate) async fn read_piece_range_from_files(
                 from_part
             } else {
                 let file_path = layout.file_absolute_path(file_index)?;
-                FileBackedPieceProvider::read_file_range(file_path, file_offset, bytes_to_read)
+                FileBackedPieceProvider::read_file_range(&file_path, file_offset, bytes_to_read)
                     .await?
             };
             result.extend_from_slice(&bytes);
