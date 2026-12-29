@@ -66,7 +66,7 @@ public partial class MainWindow
         Directory.CreateDirectory(tipDir);
         for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(tipDir, $"item-{i:D2}.txt"), "x");
         await S1Verification.Navigate(Left, tipDir);
-        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var upItem = Left.Items.FirstOrDefault(e => e.IsUp);
         var fileItem = Left.Items.FirstOrDefault(e => !e.IsUp);
         var fileRow = fileItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(fileItem) as ListViewItem : null;
@@ -74,14 +74,14 @@ public partial class MainWindow
         var upRow = upItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(upItem) as ListViewItem : null;
         check(upRow != null && Left.OpenToolTipForVerification(upRow), "Lazy tooltip suppresses rows without a tip");
         Left.SetView(PaneView.ViewMode.IconsL);
-        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var lastItem = Left.Items.Last();
         Left.List.ScrollIntoView(lastItem);
-        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var lastTile = Left.List.ItemContainerGenerator.ContainerFromItem(lastItem) as ListViewItem;
         check(lastTile != null && !Left.OpenToolTipForVerification(lastTile) && Equals(lastTile.ToolTip, lastItem.Tip), "Recycled icon tile shows the new item's tooltip after scrolling");
         Left.SetView(PaneView.ViewMode.Details);
-        await Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
     async Task VerifyCapacityColors23(string root,Action<bool,string> check)
     {
