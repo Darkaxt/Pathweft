@@ -403,7 +403,7 @@ mod tests {
 
         // Switch off: no check, no extra request, anonymous big file allowed.
         links.settings.write().unwrap().mega.large_need_paid = false;
-        assert!(!links.large_file_gate_before_with(&source, LARGE + 1, None, &CountHttp(&calls)).await.unwrap());
+        assert!(matches!(links.large_file_gate_before_with(&source, LARGE + 1, None, &CountHttp(&calls)).await, Ok(false)));
         assert!(links.large_file_gate_after_with(&source, 0, &anon_big, None, false, &CountHttp(&calls)).await.is_ok());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&dir);

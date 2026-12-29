@@ -526,7 +526,7 @@ impl Account {
         let mut clear_kept = false;
         if let Some(text) = self.kept.session() {
             match parse_record(&text) {
-                Some((mark, sess, _)) if current.as_ref().is_some_and(|c| c.mark == mark) => {}
+                Some((mark, _, _)) if current.as_ref().is_some_and(|c| c.mark == mark) => {}
                 Some((_, sess, _)) => {
                     if let Some(s) = sess
                         && !to_end.contains(&s)
