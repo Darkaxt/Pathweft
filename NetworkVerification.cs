@@ -277,6 +277,10 @@ public partial class MainWindow
         CaptureNetwork("3-traffic-columns");
         var ports=performance.NetworkPortsForVerification;
         check(ports.Length==3&&ports[0].Name=="Hypertext Transfer Protocol over SSL/TLS (HTTPS)"&&ports.Any(p=>p.Name=="Domain Name System (DNS)")&&ports.Any(p=>p.Name=="Other")&&performance.NetworkColumnsForVerification.Children.Count==3,"NET-18, NET-41 columns: hosts, traffic types with GlassWire's long names, countries: "+string.Join(", ",ports.Select(p=>p.Name)));
+        double beforeScroll=performance.NetworkColumnScrollForVerification(0,1);
+        performance.RefreshNetworkColumnsForVerification();await Settle();
+        double afterScroll=performance.NetworkColumnScrollForVerification(0);
+        check(Math.Abs(afterScroll-beforeScroll)<0.01,$"M6 refreshing network columns keeps the list scroll offset ({beforeScroll:0.##} -> {afterScroll:0.##})");
         check(performance.NetworkNavigatorForVerification.IsVisible&&!performance.NetworkSummaryShownForVerification,"NET-36 Columns keeps the navigator and sets the graph and gauge row aside");
         // NET-40, NET-41: countries from the shipped table, the apps panel as the left column, WAN & LAN, export, an app's columns.
         check(performance.NetworkFilterPanelShownForVerification&&performance.NetworkAppsCloseShownForVerification&&!performance.NetworkFilterButtonShownForVerification&&performance.NetworkExportShownForVerification,"NET-41, NET-45 in Columns the apps panel is the left column with its close button; Export is beside the range");

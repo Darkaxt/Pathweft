@@ -617,7 +617,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         if(PromptDialog.Choose(Window.GetWindow(this),
                 apply?$"Apply the recommended value for {chosen.Length:N0} setting{(chosen.Length==1?"":"s")}?":$"Restore the original value for {chosen.Length:N0} setting{(chosen.Length==1?"":"s")}?",
                 apply?$"{names}\n\nSome hardening turns off features older programs or devices still use. Pathweft saves each original value; Restore puts it back.":names,
-                apply?"Apply":"Restore","Cancel")!=0)return;
+                "Cancel",apply?"Apply":"Restore")!=1)return;
         int done=0;var failures=new List<string>();bool refused=false;
         foreach(var row in chosen)
         {
@@ -688,7 +688,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
 #if DEBUG
             if(!proceed&&ContinueWithoutRestorePointForVerification!=null)proceed=ContinueWithoutRestorePointForVerification(point.Message);else
 #endif
-            if(!proceed)proceed=PromptDialog.Choose(Window.GetWindow(this),"The restore point was not created",point.Message+"\n\nUninstall anyway?","Uninstall anyway","Cancel")==0;
+            if(!proceed)proceed=PromptDialog.Choose(Window.GetWindow(this),"The restore point was not created",point.Message+"\n\nUninstall anyway?","Cancel","Uninstall anyway")==1;
             if(!proceed){status.Text="Uninstall not started. "+point.Message;return;}
         }
         var results=new List<(InstalledApp App,MaintenanceApps.Outcome Outcome)>();int removed=0,failed=0;
@@ -773,7 +773,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         if(id.StartsWith("tweak:"))elevated=Maintenance.TweakEdits(id).Any(e=>e.Hive=="HKEY_LOCAL_MACHINE")||Maintenance.Tweak(id).TaskPaths.Length>0||Maintenance.Tweak(id).Components.Length>0;
         // Risky rules need an explicit choice; No is the default (MAINT-26).
         if(action=="apply"&&row.Risk is "Caution" or "High"&&PromptDialog.Choose(Window.GetWindow(this),
-            $"Apply \"{row.Name}\"?",$"{MaintenanceGuidance.RiskText(row.Risk)}\n\nRestore returns the exact saved original settings.","Apply","Cancel")!=0)return;
+            $"Apply \"{row.Name}\"?",$"{MaintenanceGuidance.RiskText(row.Risk)}\n\nRestore returns the exact saved original settings.","Cancel","Apply")!=1)return;
         await using var client=new MaintenanceClient();status.Text="Waiting for Windows…";
         var result=await client.Start(new(action,id,Maintenance.Journal,null),elevated,reading.Token);string message=result.Message;
         await Load();status.Text=message;
@@ -1220,15 +1220,30 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         Field("Checks",FieldBox(target,true));
         Field("Notes",FieldBox(access,true));
     }
-    readonly Dictionary<string,string> packageDetails=new();readonly HashSet<string> loadingDetails=[];CancellationTokenSource detailCts;
+    readonly Dictionary<string,string> packageDetails=new();string detailKey;CancellationTokenSource detailCts;
+#if DEBUG
+    internal Func<MaintenanceRow,CancellationToken,Task<string>> LoadPackageDetailsLoaderForVerification;
+    internal Task LoadPackageDetailsForVerification(MaintenanceRow row)=>LoadPackageDetails(row);
+    internal string PackageDetailsCachedForVerification(MaintenanceRow row)=>packageDetails.GetValueOrDefault(PackageKey(row));
+#endif
     static string PackageKey(MaintenanceRow row)=>row.Id+"|"+row.Version+"|"+row.NewVersion;
     async Task LoadPackageDetails(MaintenanceRow row)
     {
-        string key=PackageKey(row);if(!loadingDetails.Add(key))return;
-        detailCts?.Cancel();detailCts?.Dispose();var cts=detailCts=new();
-        try{packageDetails[key]=await packages.LoadDetailsTextAsync(row,cts.Token);}
+        string key=PackageKey(row);
+        if(detailKey==key&&detailCts!=null&&!detailCts.IsCancellationRequested)return;
+        detailCts?.Cancel();
+        var cts=new CancellationTokenSource();detailKey=key;detailCts=cts;
+        try
+        {
+#if DEBUG
+            var loader=LoadPackageDetailsLoaderForVerification;
+            packageDetails[key]=loader!=null?await loader(row,cts.Token):await packages.LoadDetailsTextAsync(row,cts.Token);
+#else
+            packageDetails[key]=await packages.LoadDetailsTextAsync(row,cts.Token);
+#endif
+        }
         catch(OperationCanceledException){return;}
-        finally{loadingDetails.Remove(key);}
+        finally{if(ReferenceEquals(detailCts,cts)){detailCts=null;detailKey=null;}cts.Dispose();}
         if(!disposed&&Category=="Windows apps"&&table.SelectedItem is MaintenanceRow selected&&PackageKey(selected)==key)Explain();
     }
     async Task Sign(InstalledApp app)
@@ -1325,5 +1340,5 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     }
     // Audit issue 141: the shared queue outlives this window, so its handlers are removed here.
     Action onQueueChanged;
-    public async ValueTask DisposeAsync(){disposed=true;packages.Queue.Changed-=onQueueChanged;packages.Detach();updateView.Retire();await Hide();reading.Dispose();}
+    public async ValueTask DisposeAsync(){disposed=true;detailCts?.Cancel();detailCts?.Dispose();detailCts=null;detailKey=null;packages.Queue.Changed-=onQueueChanged;packages.Detach();updateView.Retire();await Hide();reading.Dispose();}
 }

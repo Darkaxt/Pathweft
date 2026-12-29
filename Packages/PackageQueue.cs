@@ -616,11 +616,9 @@ internal sealed class PackageQueue
                 else finalReply = reply;
             }, cancel, prompt: !unattended).ConfigureAwait(false);
         }
-        catch (IOException) when (unattended) { return (new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession), streamed); }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            bool adminCancelled = ex.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
-            return (new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, ex.Message), streamed);
+            return (ClassifyElevatedError(ex, client.Connected, unattended), streamed);
         }
         if (finalReply == null || !finalReply.Ok)
         {
@@ -632,6 +630,18 @@ internal sealed class PackageQueue
             ?? new(PackageOperationOutcome.Failed, -1, "Invalid package operation response.");
         return (parsed, streamed);
     }
+
+    static PackageOperationResult ClassifyElevatedError(Exception ex, bool connected, bool unattended)
+    {
+        if (unattended && !connected && ex is IOException)
+            return new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession);
+        bool adminCancelled = ex.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
+        return new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, ex.Message);
+    }
+#if DEBUG
+    internal static PackageOperationResult ClassifyElevatedErrorForVerification(Exception ex, bool connected, bool unattended) =>
+        ClassifyElevatedError(ex, connected, unattended);
+#endif
 
     void Finish(PackageQueueItem item, PackageOperationResult result)
     {

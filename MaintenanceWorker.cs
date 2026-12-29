@@ -226,7 +226,9 @@ internal static class MaintenanceWorker
                 var result=await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,lost.Token,onOutput:line=>
                 {
                     if(string.IsNullOrEmpty(line))return;
-                    lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,line,More:true)));
+                    // Swallow pipe write errors here; Read() already cancels lost when the owner disconnects.
+                    try{lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,line,More:true)));}
+                    catch(Exception error)when(error is IOException or ObjectDisposedException){}
                 }).ConfigureAwait(false);
                 lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,JsonSerializer.Serialize(result))));
             }
@@ -311,13 +313,6 @@ internal static class MaintenanceWorker
         {
             if(!request.Id.StartsWith("app:reg:",StringComparison.Ordinal)&&!request.Id.StartsWith("app:choco:",StringComparison.Ordinal))throw new ArgumentException("Only desktop programs and Chocolatey packages uninstall through the administrator session");
             return JsonSerializer.Serialize(await MaintenanceApps.Uninstall(request.Id,request.Cache=="quiet",cancel));
-        }
-        // MAINT-57: Typed package-manager operation inside the approved administrator session.
-        // Validates every field, resolves the manager itself and re-applies the fork/ignore gate.
-        if(request.Action=="package-operation")
-        {
-            string profileDir=string.IsNullOrWhiteSpace(request.Journal)?Settings.Dir:request.Journal;
-            return JsonSerializer.Serialize(await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,cancel));
         }
         // WU-07: a Windows Update policy row, journaled like a Windows tweak; Restore is the ordinary "restore".
         if(request.Action=="wu-policy"){RequireOwnedPaths(request);return WindowsUpdatePolicies.Apply(request.Id,request.Journal);}

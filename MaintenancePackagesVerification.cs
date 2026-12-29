@@ -1190,6 +1190,40 @@ public partial class MainWindow
                     && updateTargets[1].Root.EndsWith(@"DeliveryOptimization\Cache", StringComparison.OrdinalIgnoreCase) && !CleanupReview.Protected("user-temp"),
                 "MAINT-96 Cleanup lists Windows Update downloads and the Delivery Optimization cache, read and cleaned through the administrator session");
 
+            // M3: selecting A, then B, then A quickly cancels the first A and still loads A's details.
+            {
+                var rowA = new MaintenanceRow("m3-a", "App A", "WinGet", "Installed", "", Version: "1.0");
+                var rowB = new MaintenanceRow("m3-b", "App B", "WinGet", "Installed", "", Version: "1.0");
+                int callsA = 0;
+                maintenance.LoadPackageDetailsLoaderForVerification = async (r, ct) =>
+                {
+                    if (r.Id == "m3-a") callsA++;
+                    await Task.Delay(80, ct);
+                    return "details-" + r.Id;
+                };
+                try
+                {
+                    var t1 = maintenance.LoadPackageDetailsForVerification(rowA);
+                    var t2 = maintenance.LoadPackageDetailsForVerification(rowB);
+                    var t3 = maintenance.LoadPackageDetailsForVerification(rowA);
+                    await Task.WhenAll(t1, t2, t3);
+                    check(callsA == 2 && maintenance.PackageDetailsCachedForVerification(rowA) == "details-m3-a",
+                        $"M3 rapid A-B-A selection cancels the first load and still loads A's details (callsA={callsA}, cached={maintenance.PackageDetailsCachedForVerification(rowA)})");
+                }
+                finally { maintenance.LoadPackageDetailsLoaderForVerification = null; }
+            }
+
+            // #45: unattended elevated errors only defer as NeedsAdmin when no session connected; worker failures stay Failed.
+            {
+                var noSession = PackageQueue.ClassifyElevatedErrorForVerification(new IOException("no session"), connected: false, unattended: true);
+                var workerFail = PackageQueue.ClassifyElevatedErrorForVerification(new IOException("worker boom"), connected: true, unattended: true);
+                var accessDenied = PackageQueue.ClassifyElevatedErrorForVerification(new UnauthorizedAccessException("access denied"), connected: true, unattended: true);
+                check(noSession.Outcome == PackageOperationOutcome.NeedsAdmin
+                    && workerFail.Outcome == PackageOperationOutcome.Failed && workerFail.Message == "worker boom"
+                    && accessDenied.Outcome == PackageOperationOutcome.Failed && accessDenied.Message == "access denied",
+                    $"#45 elevated error classification: noSession={noSession.Outcome}, workerFail={workerFail.Outcome}:{workerFail.Message}, accessDenied={accessDenied.Outcome}:{accessDenied.Message}");
+            }
+
             // MAINT-89: the other five cards show a bar and a legend that fits, with a short subtitle and the full wording in the tooltip
             MaintenanceRow Fixture(string id, string state, string group = "", string mode = "", long? bytes = null) => new(id, id, "This computer", state, "", Bytes: bytes, Group: group, StartupMode: mode);
             maintenance.SummaryForVerification("Startup", [Fixture("a", "Enabled"), Fixture("b", "Enabled"), Fixture("c", "Enabled"), Fixture("d", "Disabled"), Fixture("e", "Cleaned"), Fixture("f", "Needs review")]);

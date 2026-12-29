@@ -9,7 +9,7 @@ public partial class MainWindow
     PerformancePanel performance;
     MaintenancePanel maintenance;
     bool maintenanceVisible;
-    bool maintenanceClosing,maintenanceClosed,performanceClosed;
+    bool maintenanceClosing,maintenanceClosed;
     bool changingPaneMode;
     Task paneModeWork=Task.CompletedTask;
     Task maintenanceRetiring=Task.CompletedTask;
@@ -45,15 +45,13 @@ public partial class MainWindow
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
         Activated+=(_,_)=>performance.OwnerFocusChanged();Deactivated+=(_,_)=>performance.OwnerFocusChanged();
+        Closed+=(_,_)=>{performance.DisposeAsync().AsTask().GetAwaiter().GetResult();};
         Closing+=async(_,e)=>
         {
             if(tray!=null&&!quitting){if(maintenanceVisible)await CloseMaintenance();return;}
-            bool disposeMaintenance=maintenance!=null&&!maintenanceClosed;
-            bool disposePerformance=performance!=null&&!performanceClosed;
-            if(!disposeMaintenance&&!disposePerformance)return;
+            if(maintenance==null||maintenanceClosed)return;
             e.Cancel=true;if(maintenanceClosing)return;maintenanceClosing=true;
-            if(disposeMaintenance){await maintenance.DisposeAsync();maintenanceClosed=true;}
-            if(disposePerformance){await performance.DisposeAsync();performanceClosed=true;}
+            await maintenance.DisposeAsync();maintenanceClosed=true;
             // A synchronously completed disposal is still inside WPF Closing.
             // Dispatch the second close after that cancelled event unwinds.
             _=Dispatcher.BeginInvoke(new Action(Close));
