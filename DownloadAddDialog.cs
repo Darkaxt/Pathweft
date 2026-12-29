@@ -183,16 +183,8 @@ internal sealed class DownloadAddDialog : Window
         Content = root;
         AuxiliaryWindows.Prepare(this, root);
         settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
-        // Motion.FadeOut cancels the first Closing for 110 ms before Closed fires, so cancel in-flight work on Closing too.
-        Closing += (_, _) =>
-        {
-            if (Request == null)
-            {
-                closed.Cancel();
-                settle.Stop();
-                looking?.Cancel();
-            }
-        };
+        // Motion.FadeOut cancels the first Closing for 110 ms before Closed fires, so mark cancel on Closing too.
+        Closing += (_, _) => { if (Request == null) closed.Cancel(); };
         Closed += (_, _) =>
         {
             closed.Cancel();

@@ -335,6 +335,22 @@ internal static partial class DownloadsVerification
         string boxPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
         check(oneReady && closeErr == null && closeBox.Request == null && boxUser == "box-former@mail.example" && boxPw == "box-former-pw",
             $"#709 closing Add box during held siteCheck rolls back sign-in with no Request or error: ready={oneReady}, err={closeErr?.Message}, req={closeBox.Request != null}, user={boxUser}");
+
+        // Normal Add with a sign-in keeps both Request and the saved sign-in.
+        var okBox = DownloadAddDialog.MakeForVerification(client, outDir);
+        okBox.Show();
+        okBox.LinksForVerification.Text = MegaFolder(1);
+        bool okReady = await WaitUntilAsync(() => Task.FromResult(okBox.DoneForVerification && okBox.RowsForVerification.Length == 1), TimeSpan.FromSeconds(20));
+        okBox.SignInUserForVerification.Text = "box-ok@mail.example";
+        okBox.SignInPassForVerification.Password = "box-ok-pw";
+        client.ResolverOverrideForVerification = (method, args) =>
+            Task.FromResult(JsonDocument.Parse(method == "pathweft.siteCheck" ? """{"ok":true,"kind":"Free"}""" : """{"cancelled":true,"waits":false}""").RootElement.Clone());
+        try { await okBox.AddForVerification(); await DownloadSignIns.Ending; }
+        finally { client.ResolverOverrideForVerification = usual; okBox.Close(); }
+        string okUser = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User;
+        string okPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
+        check(okReady && okBox.Request != null && okUser == "box-ok@mail.example" && okPw == "box-ok-pw",
+            $"#709 normal Add with sign-in keeps Request and saved sign-in: ready={okReady}, req={okBox.Request != null}, user={okUser}");
         DownloadSignIns.Remove("mega.nz", client);
         await DownloadSignIns.Ending;
     }
