@@ -67,7 +67,7 @@ internal sealed partial class DownloadProgramsCommand
         ["id"] = i.Gid, ["name"] = Public(i.Name), ["state"] = i.ModuleNote == "Choose files" ? "choose_files" : i.Status, ["status"] = Public(DownloadRow.StatusOf(i, note)), ["folder"] = i.Dir,
         ["size"] = i.TotalLength > 0 ? i.TotalLength : null, ["done"] = i.CompletedLength, ["progress"] = Math.Round(i.Progress, 1), ["speed"] = i.DownloadSpeed, ["upload_speed"] = i.UploadSpeed, ["uploaded"] = i.Uploaded,
         ["seconds_left"] = DownloadRow.SecondsLeft(i) is { } left ? (long)Math.Ceiling(left) : null, ["torrent"] = i.IsTorrent, ["seeding"] = i.Seeding && i.Status == "active",
-        ["source"] = i.From?.Site, ["torbox"] = i.From?.TorBox, ["mirrors"] = i.From is { Mirrors.Length: > 1 } from ? Array(from.Mirrors.Select(m => m.Site)) : null,
+        ["source"] = i.From?.Site, ["torbox"] = i.From?.TorBox, ["with_account"] = i.WithAccount, ["mirrors"] = i.From is { Mirrors.Length: > 1 } from ? Array(from.Mirrors.Select(m => m.Site)) : null,
         ["file"] = i.FirstFile, ["files"] = i.Files.Length, ["error"] = string.IsNullOrEmpty(i.ErrorMessage) ? null : Public(i.ErrorMessage), ["tries_again_in"] = i is { Status: "waiting", Again: > 0 } ? i.Again : null,
         ["unpack"] = i.Unpack, ["blocked"] = i.Blocked is { } b ? new JsonObject { ["domain"] = b.Domain, ["reason"] = b.Reason, ["malware"] = b.Malware, ["allowed"] = b.Allowed } : null,
     };

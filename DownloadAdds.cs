@@ -3,7 +3,7 @@ using System.IO;
 namespace FileExplorer;
 
 /// What an add did: the ids the service gave, each source it refused, whether an outcome is unknown, and how many ids could be read back.
-internal sealed record DownloadAddResult(int Expected, List<string> Gids, List<(string Source, string Error)> Errors, bool Unknown, int Verified)
+internal sealed record DownloadAddResult(int Expected, List<string> Gids, List<(string Source, string Error)> Errors, bool Unknown, int Verified, string AccountTrouble = null)
 {
     /// Confirmed = read back; Accepted = the service took it, not read back; Partly applied; Unknown; Not applied (DL-08).
     internal string State => Gids.Count == Expected && Errors.Count == 0 ? (Verified == Gids.Count ? "Confirmed" : "Accepted")

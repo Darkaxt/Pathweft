@@ -20,7 +20,7 @@ internal sealed record DownloadItem(
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
     long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
     string Unpack = null, // DL-29: what happened to the archive
-    long Uploaded = 0, bool Seeding = false)
+    long Uploaded = 0, bool Seeding = false, bool WithAccount = false)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;

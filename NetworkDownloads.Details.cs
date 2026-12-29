@@ -411,7 +411,8 @@ internal sealed partial class PerformancePanel
             if (hasConn)
                 ovConnections.Text = detail.IsTorrent ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)" : detail.Connections.ToString(CultureInfo.InvariantCulture);
 
-            string link = DownloadsClient.LinkOf(detail) ?? "", source = row.Item.From?.Line(link) ?? DownloadSource.Shown(link);
+            string link = DownloadsClient.LinkOf(detail) ?? "", shownLink = DownloadSource.Shown(link);
+            string source = row.Item.From?.Line(link, row.Item.WithAccount) ?? (row.Item.WithAccount ? (shownLink.Length > 0 ? $"With your account · {shownLink}" : "With your account") : shownLink);
             ovSourceRow.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ovSource.Text = source;
 

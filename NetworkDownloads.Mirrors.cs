@@ -19,9 +19,9 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
     internal string Text => Mirrors.Length > 1 ? $"{Site} +{Mirrors.Length - 1}" : Site;
     internal string Tip => (TorBox switch { true => "Through TorBox", false => this is { Site: "Torrent", Link: null } ? "Directly, as a torrent" : $"Directly from {Site}", _ => Site }) + (Mirrors.Length > 1 ? $"\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : "");
     /// The Source line of Details; `address` stands in when the service gave no link.
-    internal string Line(string address)
+    internal string Line(string address, bool withAccount = false)
     {
-        string link = Shown(Link is { Length: > 0 } ? Link : address ?? ""), way = TorBox switch { true => "Through TorBox", false => "Direct", _ => "" };
+        string link = Shown(Link is { Length: > 0 } ? Link : address ?? ""), way = TorBox switch { true => "Through TorBox", false => withAccount ? "Direct, with your account" : "Direct", _ => withAccount ? "With your account" : "" };
         return way.Length == 0 ? link : link.Length == 0 ? way : $"{way} · {link}";
     }
 

@@ -301,6 +301,8 @@ internal sealed partial class DownloadProgramsCommand
             ["folder"] = ask.Folder?.ToLowerInvariant(), ["torbox"] = ask.Plan.TorBox, ["choose_files"] = ask.Plan.Choose, ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password, ["sign_in"] = ask.SignIn is { } sign ? new JsonArray(sign.User, sign.Password) : null,
             ["options"] = ask.Plan.Options == null ? null : new JsonObject(ask.Plan.Options.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => KeyValuePair.Create(o.Key, (JsonNode)o.Value))),
         };
+        // #721: non-default keep changes retention, without altering old default fingerprints.
+        if (ask.Keep) said["keep"] = true;
         string content = "-";
         if (ask.File != null)
             try { using var s = System.IO.File.OpenRead(ask.File); content = Convert.ToHexString(SHA256.HashData(s)); }

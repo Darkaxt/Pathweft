@@ -48,8 +48,9 @@ public partial class MainWindow
     {
         var result = await adding;
         int added = result.Gids.Count;
-        Status.Text = result.Errors.Count == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
+        string status = result.Errors.Count == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
             : added > 0 ? $"Added {added}, failed {result.Errors.Count}: {result.Errors[0].Error}" : $"Download failed: {result.Errors[0].Error}";
+        Status.Text = string.IsNullOrEmpty(result.AccountTrouble) ? status : status + " — " + PerformancePanel.AccountAttentionText(result.AccountTrouble);
     }
 
     RegisteredWaitHandle grabWait;
