@@ -67,13 +67,12 @@ public partial class MainWindow
         for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(tipDir, $"item-{i:D2}.txt"), "x");
         await S1Verification.Navigate(Left, tipDir);
         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        var upItem = Left.List.Items.OfType<Entry>().FirstOrDefault(e => e.IsUp);
         var fileItem = Left.Items.FirstOrDefault(e => !e.IsUp);
         var fileRow = fileItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(fileItem) as ListViewItem : null;
         check(fileRow != null && !Left.OpenToolTipForVerification(fileRow) && Equals(fileRow.ToolTip, fileItem.Tip), "Lazy tooltip populates Entry.Tip on ToolTipOpening");
-        var upRow = upItem != null ? Left.List.ItemContainerGenerator.ContainerFromItem(upItem) as ListViewItem : null;
-        if (upRow != null) upRow.ToolTip = "stale-tip";
-        check(upRow != null && Left.OpenToolTipForVerification(upRow) && string.IsNullOrEmpty(upRow.ToolTip as string), "Lazy tooltip suppresses rows without a tip and clears stale tips");
+        // No listing has a ".." row, the only entry without a tip: a row of its own stands in for a recycled one.
+        var upRow = new ListViewItem { DataContext = new Entry { Name = "..", Path = tipDir, IsDir = true }, ToolTip = "stale-tip" };
+        check(Left.OpenToolTipForVerification(upRow) && string.IsNullOrEmpty(upRow.ToolTip as string), "Lazy tooltip suppresses rows without a tip and clears stale tips");
         Left.SetView(PaneView.ViewMode.IconsL);
         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var lastItem = Left.Items.Last();
