@@ -121,14 +121,14 @@ internal sealed partial class PerformancePanel
     static Style BuildNetworkColumnItemStyle()
     {
         var style = new Style(typeof(ListBoxItem));
-        style.Setters.Add(new Setter(PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(MarginProperty, new Thickness(0)));
-        style.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0)));
-        style.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
-        style.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         style.Setters.Add(new Setter(FocusableProperty, false));
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        style.Setters.Add(new Setter(TemplateProperty, new ControlTemplate(typeof(ListBoxItem)) { VisualTree = presenter }));
+        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ListBoxItem)) { VisualTree = presenter }));
         return style;
     }
 

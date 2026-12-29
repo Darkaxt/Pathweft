@@ -168,14 +168,14 @@ public partial class MainWindow
             string hash=Hash(actualArchive);
             await S1Verification.Navigate(Left,Path.GetDirectoryName(actualArchive));SetActive(Left);
             Left.List.SelectedItem=Left.Items.Single(e=>e.Path==actualArchive);PreviewFollow();await sidePreview.Completion;
-            tree=(TreeView)PreviewBody.Content; var first=Rows(tree).First(); first.IsExpanded=true;
-            check(Rows(first).Length>0 && Hash(actualArchive)==hash,"Reported real ZIP expands without changing its source");
+            tree=(TreeView)PreviewBody.Content; var firstData=Rows(tree).First(); var first=ContainerOf(tree,firstData); first.IsExpanded=true;await Settle();
+            check(firstData.Children.OfType<ArchiveTree.Row>().Any() && Hash(actualArchive)==hash,"Reported real ZIP expands without changing its source");
             foreach(string mode in new[]{"dark","light"})
             {
                 Settings.NativeMode=mode;ApplyAppearance();await sidePreview.Completion;
-                tree=(TreeView)PreviewBody.Content;Rows(tree).First().IsExpanded=true;await Settle();
+                tree=(TreeView)PreviewBody.Content;var modeFirst=ContainerOf(tree,Rows(tree).First());modeFirst.IsExpanded=true;await Settle();
                 check(tree.IsVisible&&tree.ActualHeight>100&&PreviewTitle.Text.Contains(Path.GetFileName(actualArchive)),"Actual side-pane archive tree remains current after "+mode+" theme refresh");
-                var label=((StackPanel)Rows(tree).First().Header).Children.OfType<TextBlock>().First();
+                var label=PreviewChildren<TextBlock>(modeFirst).First();
                 check(((SolidColorBrush)label.Foreground).Color==((SolidColorBrush)FindResource("Palette.E8EEF6")).Color,"Tree row text uses the actual "+mode+" theme foreground");
                 await S1Verification.Snapshot(this,root,"archive-tree-"+mode);
             }
