@@ -478,5 +478,27 @@ mod tests {
                    (from_full[0].index, from_full[0].size, from_full[0].done, from_full[0].chosen));
         assert_eq!((from_summary[1].index, from_summary[1].size, from_summary[1].done, from_summary[1].chosen),
                    (from_full[2].index, from_full[2].size, from_full[2].done, from_full[2].chosen));
+
+        // Held magnet waiting for file choice (summary has `first` only, no `selected`):
+        // Item::seen_as preserves each file's path and size identically to full `files`.
+        let held_summary = json!({
+            "gid": "3", "status": "paused", "pathweftMark": "m",
+            "pathweftFiles": {
+                "count": 3, "selectedCount": 3,
+                "first": { "index": "1", "path": "D:/Out/T/a.bin", "length": "100", "completedLength": "0", "uris": [] }
+            }
+        });
+        let held_seen = super::super::from_engine(&held_summary);
+        let item2 = super::super::Item {
+            file: 2,
+            name: "b.bin".into(),
+            path: "D:\\Out\\T\\b.bin".into(),
+            size: 200,
+            ..Default::default()
+        };
+        let (own2, done2) = item2.seen_as(&held_seen);
+        assert_eq!(own2.path, "D:\\Out\\T\\b.bin");
+        assert_eq!(own2.done, 0);
+        assert!(!done2);
     }
 }

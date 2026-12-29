@@ -262,30 +262,90 @@ internal static partial class DownloadsVerification
             var chooseItem = DownloadsClient.ParseItemForVerification(chooseDoc.RootElement);
             check(chooseItem.ModuleNote == "Choose files", "#737: pathweftChoose sets ModuleNote to Choose files");
 
-            // 3. Earlier service returning neither pathweftFiles nor files is retried without keys.
+            // 3. Earlier service returning neither pathweftFiles nor files is retried without keys,
+            // and RemoveAndDeleteAsync keeps a shared file while deleting a file only the removed download owns.
             var client = new DownloadsClient(scratch);
             string sharedPath = Path.Combine(scratch, "shared.bin");
+            string onlyPath = Path.Combine(scratch, "only.bin");
             File.WriteAllText(sharedPath, "keep-me");
+            File.WriteAllText(onlyPath, "delete-me");
             bool sawNoKeysRetry = false;
+            bool removedGid3 = false;
             client.RpcReadOverrideForVerification = (method, args) =>
             {
+                if (method == "aria2.tellStatus")
+                {
+                    string gid = args.Length > 0 ? args[0]?.ToString() : "";
+                    if (gid == "0000000000000003")
+                    {
+                        string st = JsonSerializer.Serialize(new
+                        {
+                            gid = "0000000000000003",
+                            status = removedGid3 ? "removed" : "paused",
+                            dir = scratch,
+                            files = new[]
+                            {
+                                new { index = "1", path = sharedPath, length = "7", completedLength = "0", selected = "true", uris = Array.Empty<object>() },
+                                new { index = "2", path = onlyPath, length = "9", completedLength = "0", selected = "true", uris = Array.Empty<object>() }
+                            }
+                        });
+                        return Task.FromResult<JsonElement?>(JsonDocument.Parse(st).RootElement.Clone());
+                    }
+                    return Task.FromResult<JsonElement?>(null);
+                }
                 if (method == "aria2.tellActive")
                 {
                     if (args.Length > 0)
-                        return Task.FromResult<JsonElement?>(JsonDocument.Parse("""[{"gid":"0000000000000003","status":"active","dir":"D:\\Out"}]""").RootElement.Clone());
+                        return Task.FromResult<JsonElement?>(JsonDocument.Parse("""[{"gid":"0000000000000004","status":"active","dir":"D:\\Out"}]""").RootElement.Clone());
                     sawNoKeysRetry = true;
                     string full = JsonSerializer.Serialize(new[]
                     {
-                        new { gid = "0000000000000003", status = "active", dir = scratch, files = new[] { new { index = "1", path = sharedPath, length = "7", completedLength = "7", selected = "true", uris = Array.Empty<object>() } } }
+                        new { gid = "0000000000000004", status = "active", dir = scratch, files = new[] { new { index = "1", path = sharedPath, length = "7", completedLength = "7", selected = "true", uris = Array.Empty<object>() } } }
                     });
                     return Task.FromResult<JsonElement?>(JsonDocument.Parse(full).RootElement.Clone());
                 }
                 return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
             };
+            client.RpcWriteOverrideForVerification = (method, args) =>
+            {
+                if (method is "aria2.remove" or "aria2.forceRemove") removedGid3 = true;
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("\"OK\"").RootElement.Clone());
+            };
             client.ResolverOverrideForVerification = (_, _) => Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
             var fallbackList = await client.ListAllPagedAsync();
             check(sawNoKeysRetry && fallbackList is { Complete: true, Items.Count: 1 } && fallbackList.Items[0].Files.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
                 "#734: earlier service without pathweftFiles is retried without keys and keeps files");
+
+            var delRes = await client.RemoveAndDeleteAsync("0000000000000003", deleteFiles: true);
+            check(delRes.Removed && File.Exists(sharedPath) && !File.Exists(onlyPath),
+                "#734: RemoveAndDeleteAsync with earlier-service list keeps shared file and deletes unshared file");
+
+            // 4. First tellActive unanswered while service process is running shows "has not answered yet" and no Stopped banner; next good answer shows rows.
+            bool firstSilent = true;
+            client.ServiceProcessRunningForVerification = true;
+            client.RpcReadOverrideForVerification = (method, args) =>
+            {
+                if (method == "aria2.tellActive")
+                {
+                    if (firstSilent) return Task.FromResult<JsonElement?>(null);
+                    string ok = JsonSerializer.Serialize(new[]
+                    {
+                        new { gid = "0000000000000005", status = "active", dir = scratch, totalLength = "10", completedLength = "5", downloadSpeed = "1", uploadSpeed = "0",
+                            pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = sharedPath, length = "10", completedLength = "5", uris = Array.Empty<object>() } } }
+                    });
+                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(ok).RootElement.Clone());
+                }
+                return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
+            };
+            var panel = new PerformancePanel { DownloadsClientInstance = client };
+            panel.BuildDownloadsForVerification();
+            await panel.RefreshDownloadsAsync();
+            bool waitingMsg = panel.DownloadsMessageForVerification.Contains("has not answered yet", StringComparison.OrdinalIgnoreCase);
+            bool noStopped = !panel.DownloadsStoppedShownForVerification;
+            firstSilent = false;
+            await panel.RefreshDownloadsAsync();
+            check(waitingMsg && noStopped && panel.DownloadsRowsForVerification.Count == 1,
+                "#736: first unanswered tellActive with running service shows 'has not answered yet' without Stopped banner, then rows appear on next answer");
         }
         finally
         {

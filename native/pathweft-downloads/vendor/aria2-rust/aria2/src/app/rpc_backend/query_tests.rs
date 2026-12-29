@@ -136,26 +136,32 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
     assert_eq!(sel[0].index, 1);
     assert_eq!(sel[299].path, "D:/Downloads/Set/f299.bin");
 
-    // While waiting for file choice, `selected` is omitted.
-    let g_choose = RequestGroup::new(
-        GroupId::new(2001),
-        vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002001".to_string()],
-        DownloadOptions {
-            pause_metadata: Some(true),
-            ..Default::default()
-        },
-    );
-    let _ = g_choose.pause();
-    let mut ctx_choose = DownloadContext::default();
-    ctx_choose.set_file_entries(vec![
-        FileEntry::new("D:/Downloads/Wait/a.bin".into(), 100, 0, vec![]),
-        FileEntry::new("D:/Downloads/Wait/b.bin".into(), 200, 100, vec![]),
-    ]);
-    g_choose.set_download_context(Arc::new(ctx_choose));
-    let st_choose =
-        CoreRpcBackend::status_from_group_mode(&g_choose, "00000000000007d1", summary_mode);
-    if g_choose.waits_for_choice() {
-        assert!(st_choose.pathweft_files.as_ref().unwrap().selected.is_none());
+    // While waiting for file choice, `selected` is omitted, `first` is present, and `count` is 2.
+    #[cfg(feature = "bittorrent")]
+    {
+        let g_choose = RequestGroup::new(
+            GroupId::new(2001),
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002001".to_string()],
+            DownloadOptions {
+                pause_metadata: Some(true),
+                ..Default::default()
+            },
+        );
+        g_choose.set_bt_metadata_data(vec![1, 2, 3]);
+        g_choose.pause().unwrap();
+        let mut ctx_choose = DownloadContext::default();
+        ctx_choose.set_file_entries(vec![
+            FileEntry::new("D:/Downloads/Wait/a.bin".into(), 100, 0, vec![]),
+            FileEntry::new("D:/Downloads/Wait/b.bin".into(), 200, 100, vec![]),
+        ]);
+        g_choose.set_download_context(Arc::new(ctx_choose));
+        assert!(g_choose.waits_for_choice());
+        let st_choose =
+            CoreRpcBackend::status_from_group_mode(&g_choose, "00000000000007d1", summary_mode);
+        let choose_sum = st_choose.pathweft_files.as_ref().unwrap();
+        assert!(choose_sum.selected.is_none());
+        assert!(choose_sum.first.is_some());
+        assert_eq!(choose_sum.count, 2);
     }
 
     // Without keys, pathweftFiles must not be populated and full files are returned.

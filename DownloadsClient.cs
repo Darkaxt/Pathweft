@@ -314,6 +314,8 @@ internal sealed partial class DownloadsClient
     internal Func<string, bool> OfflineForVerification;
     /// Scripted read RPC answers for unit verification without a live engine.
     internal Func<string, object[], Task<JsonElement?>> RpcReadOverrideForVerification;
+    /// Scripted write RPC answers for unit verification without a live engine.
+    internal Func<string, object[], Task<JsonElement?>> RpcWriteOverrideForVerification;
     /// Override for whether the downloads service process is considered running in verification.
     internal bool? ServiceProcessRunningForVerification;
     internal static DownloadItem ParseItemForVerification(JsonElement el) => ParseItem(el, []);
@@ -374,6 +376,10 @@ internal sealed partial class DownloadsClient
     // unsaved: what to say when the engine did it but could not write it down.
     internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default, string unsaved = null)
     {
+#if DEBUG
+        if (RpcWriteOverrideForVerification != null)
+            return await RpcWriteOverrideForVerification(method, extraParams ?? Array.Empty<object>());
+#endif
         var info = ReadRpcInfo();
         if ((info == null || !IsDownloaddProcess(info.Value.Pid)) && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {

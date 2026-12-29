@@ -316,7 +316,7 @@ pub struct PathweftFilesSummary {
     pub selected_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<PathweftFirstFile>,
-    /// Populated when 2..=256 files are selected so normal torrents stay complete in list rows.
+    /// All selected files of the download; omitted while waiting for file choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<Vec<PathweftSelectedFile>>,
 }
