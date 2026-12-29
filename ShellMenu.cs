@@ -9,105 +9,13 @@ namespace FileExplorer;
 // The real Windows context menu (Explorer's "Show more options" menu, with shell extensions:
 // 7-Zip, Send to, Open with, ...). IShellFolder.GetUIObjectOf → IContextMenu → TrackPopupMenuEx.
 // Owner-drawn submenus (Send to, Open with) only fill in if their messages are forwarded to
-// IContextMenu2/3, hence the window hook while the menu is open.
+// IContextMenu2/3, hence the window hook while the menu is open (ShellMenuShow.cs).
 public static partial class ShellMenu
 {
     // GetUIObjectOf consumes child PIDLs relative to one IShellFolder. Search
     // results from unrelated parents cannot be combined through this API.
     internal static bool CanShowItems(IReadOnlyList<string> items)=>items.Count<=1||
         items.Select(path=>Path.GetDirectoryName(path.TrimEnd('\\'))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is {Length:1} parents&&parents[0]!=null;
-    /// Shows the menu for items (all in one folder) or, with none, the folder's background menu.
-    /// Returns the verb the user picked when Pathweft should handle it itself (e.g. "rename"), else null.
-    /// `view`: Pathweft' View modes, as a View submenu at the top of the folder's menu, where Explorer has its own
-    /// (the folder's menu from the shell has none: Explorer adds it from its window).
-    /// `rename`: false where Pathweft has no in-place rename to offer (the sidebar's drives and folders), so Windows
-    /// leaves Rename out instead of showing an item that does nothing.
-    /// `top`: Pathweft' own commands above Windows' (a Quick access folder's Move up, Move down and Remove).
-    /// `at`: where it opens, in screen pixels (the focused item, from the keyboard); else at the pointer.
-    public static string Show(Window owner, string folder, IReadOnlyList<string> items, IReadOnlyList<(string Text, bool On, Action Run)> view = null, bool rename = true,
-        IReadOnlyList<(string Text, Action Run)> top = null, (int X, int Y)? at = null)
-    {
-        if(!CanShowItems(items))return null;
-        var hwnd = new WindowInteropHelper(owner).Handle;
-        var pidls = new List<IntPtr>();
-        IntPtr menu = IntPtr.Zero;
-        IContextMenu ctx = null;
-        HwndSource source = null;
-        HwndSourceHook hook = null;
-        try
-        {
-            ctx = items.Count > 0 ? ItemsMenu(hwnd, items, pidls) : BackgroundMenu(hwnd, folder, pidls);
-            if (ctx == null) return null;
-
-            menu = CreatePopupMenu();
-            uint flags = CMF_NORMAL | CMF_EXPLORE | (rename ? CMF_CANRENAME : 0);
-            if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) flags |= CMF_EXTENDEDVERBS;
-            ctx.QueryContextMenu(menu, 0, FirstId, LastId, flags);
-            var own = new List<Action>(); // Pathweft' own items: ids OwnFirst, OwnFirst + 1, ... past the shell's range
-            if (view != null)
-            {
-                var sub = CreatePopupMenu(); // destroyed with the menu
-                foreach (var (text, on, run) in view) { AppendMenu(sub, on ? MF_CHECKED : 0, (UIntPtr)(OwnFirst + own.Count), text); own.Add(run); }
-                InsertMenu(menu, 0, MF_BYPOSITION | MF_POPUP, (UIntPtr)(ulong)sub, "&View");
-                InsertMenu(menu, 1, MF_BYPOSITION | MF_SEPARATOR, UIntPtr.Zero, null);
-            }
-            if (top != null)
-            {
-                for (int i = 0; i < top.Count; i++) { InsertMenu(menu, i, MF_BYPOSITION, (UIntPtr)(OwnFirst + own.Count), top[i].Text); own.Add(top[i].Run); }
-                InsertMenu(menu, top.Count, MF_BYPOSITION | MF_SEPARATOR, UIntPtr.Zero, null);
-            }
-
-            var ctx2 = ctx as IContextMenu2;
-            var ctx3 = ctx as IContextMenu3;
-            source = HwndSource.FromHwnd(hwnd);
-            hook = (IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
-            {
-                if (msg is WM_INITMENUPOPUP or WM_DRAWITEM or WM_MEASUREITEM or WM_MENUCHAR)
-                {
-                    if (ctx3 != null && ctx3.HandleMenuMsg2((uint)msg, w, l, out var result) == 0) { handled = true; return result; }
-                    if (ctx2 != null && ctx2.HandleMenuMsg((uint)msg, w, l) == 0) { handled = true; return IntPtr.Zero; }
-                }
-                return IntPtr.Zero;
-            };
-            source.AddHook(hook);
-#if DEBUG
-            if (HiddenTrialPresentation.Enabled && InspectForVerification != null)
-            {
-                var verbs = new List<string>();
-                for (int index=0;index<GetMenuItemCount(menu);index++)
-                {
-                    var entry=new MENUITEMINFO {cbSize=Marshal.SizeOf<MENUITEMINFO>(),fMask=MIIM_ID};
-                    if(GetMenuItemInfo(menu,(uint)index,true,ref entry)&&entry.wID>=FirstId&&entry.wID<=LastId)
-                        verbs.Add(Verb(ctx,entry.wID-FirstId));
-                }
-                InspectForVerification(items,verbs,top?.Select(item=>item.Text).ToArray()??Array.Empty<string>());
-                return null;
-            }
-#endif
-
-            POINT pt;
-            if (at is { } point) pt = new POINT { X = point.X, Y = point.Y }; else GetCursorPos(out pt);
-            int cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hwnd, IntPtr.Zero);
-            if (cmd >= OwnFirst && cmd < OwnFirst + own.Count) { own[cmd - (int)OwnFirst](); return null; }
-            if (cmd < FirstId) return null; // dismissed
-
-            var verb = Verb(ctx, (uint)(cmd - FirstId));
-            if (verb is "rename") return verb; // needs an in-place editor, which is ours
-            Invoke(Host.Of(owner), ctx, cmd - (int)FirstId, folder, items, pt);
-            return null;
-        }
-        catch (COMException) { return null; } // a broken shell extension shouldn't take the app down
-        finally
-        {
-            if (hook != null) source?.RemoveHook(hook);
-            if (menu != IntPtr.Zero) DestroyMenu(menu);
-            if (ctx != null) Marshal.ReleaseComObject(ctx);
-            foreach (var p in pidls) Marshal.FreeCoTaskMem(p);
-        }
-    }
-#if DEBUG
-    internal static Action<IReadOnlyList<string>,IReadOnlyList<string>,IReadOnlyList<string>> InspectForVerification;
-#endif
 
     /// Runs the command `offset` of a menu the shell (or one extension) filled, for these items, as Explorer does.
     static void Invoke(Host owner, IContextMenu ctx, int offset, string folder, IReadOnlyList<string> items, POINT pt)

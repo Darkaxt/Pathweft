@@ -119,7 +119,7 @@ public partial class MainWindow : Window
             b.PreviewMouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                ShellMenu.Show(this, path.StartsWith("::") ? path : Path.GetDirectoryName(path) ?? path, new[] { path }, rename: false);
+                _ = ShellMenu.ShowAsync(this, path.StartsWith("::") ? path : Path.GetDirectoryName(path) ?? path, new[] { path }, rename: false);
             };
         }
 
@@ -506,7 +506,7 @@ public partial class MainWindow : Window
         b.Click += (_, _) => { active.Navigate(d.Name); active.FocusList(); };
         b.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { active.OpenInBackgroundTab(d.Name); e.Handled = true; } };
         // Windows' own menu for the drive (Properties, Eject, Format, BitLocker…), hosted as the folders' Windows menu is
-        b.MouseRightButtonUp += (_, e) => { e.Handled = true; ShellMenu.Show(this, d.Name, new[] { d.Name }, rename: false); RefreshDrives(); };
+        b.MouseRightButtonUp += async (_, e) => { e.Handled = true; await ShellMenu.ShowAsync(this, d.Name, new[] { d.Name }, rename: false); RefreshDrives(); };
         return b;
     }
 
@@ -583,7 +583,7 @@ public partial class MainWindow : Window
             {
                 if (!Settings.NativeMenu || missingPins.Contains(path)) return;
                 e.Handled = true;
-                ShellMenu.Show(this, Path.GetDirectoryName(path.TrimEnd('\\')) ?? path, new[] { path }, rename: false, top: own);
+                _ = ShellMenu.ShowAsync(this, Path.GetDirectoryName(path.TrimEnd('\\')) ?? path, new[] { path }, rename: false, top: own);
             };
             // drag to reorder; the sidebar's drop handler places it (SidebarSections.cs)
             b.PreviewMouseLeftButtonDown += (_, e) => { pinDrag = path; pinDragFrom = e.GetPosition(QuickAccess); };

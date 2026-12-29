@@ -47,8 +47,8 @@ public partial class MainWindow
         ShellMenu.InspectForVerification=(items,verbs,own)=>menus.Add((items.ToArray(),own.ToArray(),verbs.Count));ArchiveTree.OpenForVerification=opened.Add;
         try
         {
-            leafRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});
-            folderTree.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});
+            leafRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});await ShellMenu.ShownForVerification;
+            folderTree.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});await ShellMenu.ShownForVerification;
             check(menus.Count==2,"PREVIEW-52: a right-click on a folder preview row and one on its empty space each open a menu (opened "+menus.Count+")");
             check(menus[0].Items.SequenceEqual(new[]{leafPath})&&menus[0].Own.SequenceEqual(new[]{"&Show in folder","Copy &path"})&&menus[0].Verbs>0&&leafRow.IsSelected,
                 "PREVIEW-52: right-clicking a folder preview row opens Windows' menu for that file with Show in folder and Copy path, and selects the row");

@@ -200,7 +200,7 @@ public partial class MainWindow
         {
             actualNative.Add(new{paths,verbs,own});check(verbs.Contains("properties")&&verbs.Contains("copy"),"The real Windows IContextMenu retains native Properties and clipboard verbs");
         };
-        try{Settings.NativeMenu=true;Left.S4ContextAction();}finally{Settings.NativeMenu=false;ShellMenu.InspectForVerification=null;}
+        try{Settings.NativeMenu=true;Left.S4ContextAction();await ShellMenu.ShownForVerification;}finally{Settings.NativeMenu=false;ShellMenu.InspectForVerification=null;}
         File.WriteAllText(Path.Combine(root,"native-menu.json"),JsonSerializer.Serialize(actualNative));
         check(!ShellMenu.CanShowItems(new[]{file,Path.Combine(target,"move.txt")})&&ShellMenu.CanShowItems(new[]{file,shortcut}),"Native Shell eligibility refuses unrelated child PIDLs while preserving same-folder mixed selections");
         check(!SupportsProperties(new[]{file,@"C:\\synthetic-unavailable.txt"})&&SupportsProperties(new[]{file,Path.Combine(target,"move.txt")}),"Combined Properties eligibility matches the supported shared-drive boundary");
