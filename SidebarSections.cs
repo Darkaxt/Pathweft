@@ -110,7 +110,7 @@ public partial class MainWindow
         {
             if (FindNode(e.OriginalSource as DependencyObject) != node) return;
             e.Handled = true;
-            ShellMenu.Show(this, Path.GetDirectoryName(path) ?? path, new[] { path }, rename: false);
+            _ = ShellMenu.ShowAsync(this, Path.GetDirectoryName(path) ?? path, new[] { path }, rename: false);
         };
         return node;
     }

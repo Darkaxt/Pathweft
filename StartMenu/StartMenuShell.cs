@@ -69,7 +69,7 @@ internal static class StartMenuShell
     // ---- opening: SAB-06 folder routing to Pathweft, everything else as Windows' menu opens it ----
 
     /// The Shell's Properties window of a file or shortcut, as the Windows menu shows it.
-    internal static void Properties(string path) => SHObjectProperties(IntPtr.Zero, 0x2 /* SHOP_FILEPATH */, path, null);
+    internal static void Properties(string path) => _ = ShellThread.Run(() => SHObjectProperties(IntPtr.Zero, 0x2 /* SHOP_FILEPATH */, path, null)); // #329
 
     /// Folders, drives and This PC open in Pathweft (a new tab in the running window, or a new window); a file
     /// path opens its folder with the file selected. Never through Explorer.

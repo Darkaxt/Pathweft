@@ -197,21 +197,21 @@ internal static class ArchiveTree
         }
         static string PathOf(TreeViewItem row) => row?.Tag is Node node ? node.Path : null;
         // after a menu command or a drag the file may be gone (deleted, moved); its row goes with it
-        static void Prune(TreeViewItem row, string path)
+        static async void Prune(TreeViewItem row, string path)
         {
-            if (!File.Exists(path) && !System.IO.Directory.Exists(path)) (row.Parent as ItemsControl)?.Items.Remove(row);
+            if (await BrowsedPath.Soon(() => !File.Exists(path) && !System.IO.Directory.Exists(path))) (row.Parent as ItemsControl)?.Items.Remove(row);
         }
-        void Menu(TreeViewItem row, (int X, int Y)? at)
+        async void Menu(TreeViewItem row, (int X, int Y)? at)
         {
             var owner = Window.GetWindow(tree) ?? Application.Current.MainWindow;
             if (owner == null) return;
             if (PathOf(row) is { } path)
             {
-                ShellMenu.Show(owner, System.IO.Path.GetDirectoryName(path.TrimEnd('\\')), new[] { path }, rename: false,
+                await ShellMenu.ShowAsync(owner, System.IO.Path.GetDirectoryName(path.TrimEnd('\\')), new[] { path }, rename: false,
                     top: new (string, Action)[] { ("&Show in folder", () => (Application.Current.MainWindow as MainWindow)?.RevealItem(path)), ("Copy &path", () => Clipboard.SetText(path)) }, at: at);
                 Prune(row, path);
             }
-            else ShellMenu.Show(owner, folder, Array.Empty<string>(), rename: false, at: at);
+            else _ = ShellMenu.ShowAsync(owner, folder, Array.Empty<string>(), rename: false, at: at);
         }
         async void Open(TreeViewItem row)
         {

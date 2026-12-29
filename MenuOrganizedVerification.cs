@@ -137,12 +137,12 @@ public partial class MainWindow
         try
         {
             await select(new[]{Path.GetFileName(file)});
-            S49ShowMenu(Left,ctrl:true,keyboard:false);
+            S49ShowMenu(Left,ctrl:true,keyboard:false);await ShellMenu.ShownForVerification;
             check(natives.Count==1&&natives[0].Paths.SequenceEqual(new[]{file})&&natives[0].At==null&&verbs.Count==1&&verbs[0].Contains("properties"),"MENU-07: Ctrl+right-click opens the standard Windows menu for the same file, at the pointer");
-            S49ShowMenu(Left,ctrl:true,keyboard:true);
+            S49ShowMenu(Left,ctrl:true,keyboard:true);await ShellMenu.ShownForVerification;
             check(natives.Count==2&&natives[1].At!=null,"MENU-07: from the keyboard it opens at the focused item");
             await select(Array.Empty<string>());
-            S49ShowMenu(Left,ctrl:true,keyboard:false);
+            S49ShowMenu(Left,ctrl:true,keyboard:false);await ShellMenu.ShownForVerification;
             check(natives.Count==3&&natives[2].Paths.Length==0&&verbs.Count==3,"MENU-07: Ctrl+right-click on empty space opens the folder's Windows menu");
             Settings.NativeMenu=true;await select(new[]{Path.GetFileName(file)});
             archiveMenuForVerification=null;captureS4Menu=true;
@@ -154,8 +154,19 @@ public partial class MainWindow
             try{S49ShowMenu(Left,ctrl:true,keyboard:false);}finally{captureS4Menu=false;}
             check(natives.Count==3&&archiveMenuForVerification!=null,"MENU-07: inside an archive Ctrl+right-click shows Pathweft's archive menu");
             await S1Verification.Navigate(Left,source);
+            // #329: a shell that does not answer holds its own thread, not the window; asking again meanwhile starts no second menu
+            await select(new[]{Path.GetFileName(file)});
+            using var answer=new System.Threading.ManualResetEventSlim();int window=Environment.CurrentManagedThreadId,menuThread=0,asked=0,before=verbs.Count;
+            ShellMenu.BuildingForVerification=()=>{menuThread=Environment.CurrentManagedThreadId;asked++;answer.Wait(10_000);};
+            var clock=System.Diagnostics.Stopwatch.StartNew();S49ShowMenu(Left,ctrl:true,keyboard:false);long held=clock.ElapsedMilliseconds;
+            var slow=ShellMenu.ShownForVerification;S49ShowMenu(Left,ctrl:true,keyboard:true);await ShellMenu.ShownForVerification;
+            bool waiting=!slow.IsCompleted&&verbs.Count==before;
+            var other=await ShellThread.Run(()=>(Id:Environment.CurrentManagedThreadId,Sta:System.Threading.Thread.CurrentThread.GetApartmentState()==System.Threading.ApartmentState.STA));
+            answer.Set();await slow;
+            check(held<1000&&waiting&&asked==1&&verbs.Count==before+1&&verbs[^1].Contains("properties")&&menuThread!=window&&other.Sta&&other.Id!=window&&other.Id!=menuThread,
+                $"#329: a shell that does not answer holds the window {held} ms; the menu follows, and Properties asked meanwhile gets a thread of its own");
         }
-        finally{Settings.NativeMenu=false;NativeMenuForVerification=null;ShellMenu.InspectForVerification=null;captureS4Menu=false;}
+        finally{ShellMenu.BuildingForVerification=null;Settings.NativeMenu=false;NativeMenuForVerification=null;ShellMenu.InspectForVerification=null;captureS4Menu=false;}
 
         // MENU-05: the program carries no ecosystem link, and the one ecosystem file Pathweft wrote is removed
         var program=File.ReadAllBytes(typeof(MainWindow).Assembly.Location);

@@ -77,7 +77,7 @@ public partial class MainWindow
 
     /// The menu for the pane's selection, or for its folder when nothing is selected. `ctrl`: the other menu than the
     /// right-click setting picks (MENU-07); `keyboard`: opened from the keyboard, so at the focused item.
-    void ShowMenu(PaneView p, bool ctrl = false, bool keyboard = false)
+    async void ShowMenu(PaneView p, bool ctrl = false, bool keyboard = false)
     {
         if(closingPreviews)return;
         var at = MenuPoint(p, keyboard);
@@ -92,8 +92,8 @@ public partial class MainWindow
                 if ((map ? WNetConnectionDialog(hwnd, 1) : WNetDisconnectDialog(hwnd, 1)) == 0) { RefreshDrives(); p.Refresh(); } // RESOURCETYPE_DISK
             }
             (string, Action)[] net = { ("&Map network drive…", () => Net(true)), ("&Disconnect network drive…", () => Net(false)) };
-            ShellMenu.Show(this, PaneView.ThisPC, drive != null ? new[] { drive.Path } : Array.Empty<string>(), rename: false, top: drive == null ? net : null, at: at);
-            p.Refresh();
+            await ShellMenu.ShowAsync(this, PaneView.ThisPC, drive != null ? new[] { drive.Path } : Array.Empty<string>(), rename: false, top: drive == null ? net : null, at: at);
+            if (!closingPreviews) p.Refresh();
             return;
         }
         if (p.ArchiveRoot is var (archive, _))
@@ -128,7 +128,9 @@ public partial class MainWindow
 #endif
             // the folder's menu gets Pathweft' View submenu; Paste on a folder, or a shortcut to one, is Windows' own here
             (string, Action)[] games = GamePicturesFolder(p, sel) is { } cloud ? [("Get &game pictures…", () => GetGamePictures(cloud))] : null; // GAME-12d
-            if (ShellMenu.Show(this, p.Dir, sel.Select(x => x.Path).ToList(), sel.Count == 0 ? p.ViewChoices() : null, top: games, at: at) == "rename") Rename();
+            var picked = await ShellMenu.ShowAsync(this, p.Dir, sel.Select(x => x.Path).ToList(), sel.Count == 0 ? p.ViewChoices() : null, top: games, at: at);
+            if (closingPreviews) return;
+            if (picked == "rename") Rename();
             p.Refresh();
             return;
         }
@@ -565,26 +567,34 @@ public partial class MainWindow
     // Several items get Explorer's combined dialog (total size, counts). The shell wants them as IDs
     // relative to one folder (relative to the desktop it answers "properties not available"), so
     // that folder is the deepest one they share — search results from several subfolders work too.
-    internal bool Properties(IReadOnlyList<string> paths,Window owner=null)
+    internal void Properties(IReadOnlyList<string> paths,Window owner=null)
     {
-        if(!SupportsProperties(paths))return false;
+        if(!SupportsProperties(paths))return;
         owner??=this;
 #if DEBUG
-        if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return true;}
+        if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return;}
 #endif
         if (paths.Count == 1 && BrowsedPath.Ask(() => LinkDescription(paths[0]), "") is { Length: > 0 } link)
         {
             string target = Links.Target(paths[0]);
             switch (LinkPropertiesDialog.Show(owner, paths[0], link, target))
             {
-                case 0: active.Navigate(Path.GetDirectoryName(target.TrimEnd('\\')) ?? target, select: target); active.FocusList(); return true;
+                case 0: active.Navigate(Path.GetDirectoryName(target.TrimEnd('\\')) ?? target, select: target); active.FocusList(); return;
                 case 1: break;
-                default: return true;
+                default: return;
             }
         }
-        if (paths.Count == 1) return SHObjectProperties(new System.Windows.Interop.WindowInteropHelper(owner).Handle, 2 /* SHOP_FILEPATH */, paths[0], null);
+        if (paths.Count > 1 && paths.Select(p => Path.GetDirectoryName(p.TrimEnd('\\')) ?? p).Aggregate(SharedFolder) == null) { Status.Text = "Properties of items on different drives can't be shown together"; return; }
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+        _ = ShellThread.Run(() => ShowProperties(hwnd, paths)); // #329: the shell reads the files before its window opens
+    }
+
+    // Neither call says when its window closes. Nothing here has to know: the shell holds the data object itself, and a
+    // ShellThread goes on answering for it.
+    static bool ShowProperties(IntPtr hwnd, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 1) return SHObjectProperties(hwnd, 2 /* SHOP_FILEPATH */, paths[0], null);
         var common = paths.Select(p => Path.GetDirectoryName(p.TrimEnd('\\')) ?? p).Aggregate(SharedFolder);
-        if (common == null) { Status.Text = "Properties of items on different drives can't be shown together"; return false; }
         var pidls = new List<IntPtr>();
         try
         {
