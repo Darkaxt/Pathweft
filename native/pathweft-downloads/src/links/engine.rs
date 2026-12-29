@@ -317,8 +317,8 @@ impl Links {
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_keyed(&web, &url, key.as_ref(), account.as_ref(), password, hooks).await.map_err(|e| match e {
-                    Refusal::Limit(secs, msg) => {
-                        self.limit_met(source, &request_user, u64::from(secs));
+                    Refusal::Limit(secs, msg, with_account) => {
+                        self.limit_met(source, if with_account { &request_user } else { "" }, u64::from(secs));
                         NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false }
                     }
                     Refusal::Retry(secs, msg) => {

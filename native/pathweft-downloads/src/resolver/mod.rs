@@ -101,7 +101,7 @@ pub struct Found {
     pub unchosen: bool,
     /// Its host wants to be asked again only then (seconds since 1970).
     pub again_at: Option<u64>,
-    /// A transfer limit met while listing, to be kept as a durable hold on add (seconds since 1970).
+    /// Transfer limit met while listing (Unix seconds).
     pub limit_until: Option<u64>,
     /// Files inside a torrent or metalink (DL-24).
     pub files: Vec<LinkFile>,
@@ -363,7 +363,7 @@ impl Crawl {
                     Refusal::Gone => f.state = State::Offline,
                     Refusal::Unusable(_) => f.no_file = true,
                     Refusal::Retry(seconds, _) => f.again_at = Some(now() + u64::from(seconds)),
-                    Refusal::Limit(seconds, _) => {
+                    Refusal::Limit(seconds, _, _) => {
                         let at = now() + u64::from(seconds);
                         f.again_at = Some(at);
                         f.limit_until = Some(at);
