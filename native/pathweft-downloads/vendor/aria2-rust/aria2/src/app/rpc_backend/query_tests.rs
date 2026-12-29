@@ -448,3 +448,164 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
     assert!(g2.waits_for_choice());
     assert_eq!(g2.total_length(), 4096);
 }
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn wait_for_choice_restores_all_four_states_without_starting_any() {
+    use crate::app::App;
+    use aria2_core::config::OptionValue;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_core::session::active_session::ActiveSessionManager;
+
+    let mut torrent = b"d4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let session_path = temp_dir.path().join("session.txt");
+
+    let app = App::new();
+    let gid1 = GroupId::new(911); // pause-metadata=true, known desc, not paused
+    let gid2 = GroupId::new(912); // paused, pause-metadata=false, known desc, select-file=1
+    let gid3 = GroupId::new(913); // paused, pause-metadata=true, no desc yet
+    let gid4 = GroupId::new(914); // waiting, pause-metadata=false, known desc, select-file=1
+
+    let base_dir = Some(temp_dir.path().to_string_lossy().into_owned());
+    app.request_man
+        .add_group_with_gid(
+            gid1,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000911".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: true,
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid1)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent.clone());
+
+    app.request_man
+        .add_group_with_gid(
+            gid2,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000912".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: false,
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid2)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent.clone());
+    app.request_man.pause_group(gid2).unwrap();
+
+    app.request_man
+        .add_group_with_gid(
+            gid3,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000913".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: true,
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man.pause_group(gid3).unwrap();
+
+    app.request_man
+        .add_group_with_gid(
+            gid4,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000914".to_string()],
+            DownloadOptions {
+                dir: base_dir,
+                pause_metadata: false,
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid4)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent);
+
+    ActiveSessionManager::new(session_path.clone())
+        .save_session_of(&app.request_man)
+        .await
+        .expect("save session");
+
+    // Without wait_for_choice: gid4 is waiting and gets promoted; gid2 does not wait for choice.
+    let without = App::new();
+    without
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(without.restore_session().await.unwrap(), 4);
+    assert!(!without.request_man.find_group(gid2).unwrap().recover().waits_for_choice());
+    assert_eq!(
+        without.request_man.find_group(gid4).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
+    let promoted = without.request_man.fill_from_reserver();
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].recover().gid(), gid4);
+
+    // With wait_for_choice: none is started, even with StartPermits enabled.
+    let mut with_list = App::new();
+    with_list.wait_for_choice(vec![
+        gid1.to_hex_string(),
+        gid2.to_hex_string(),
+        gid3.to_hex_string(),
+        gid4.to_hex_string(),
+    ]);
+    with_list
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(with_list.restore_session().await.unwrap(), 4);
+
+    for gid in [gid1, gid2, gid4] {
+        let g = with_list.request_man.find_group(gid).unwrap();
+        let g = g.recover();
+        assert_eq!(g.status(), DownloadStatus::Paused);
+        assert!(g.waits_for_choice());
+        assert_eq!(g.total_length(), 4096);
+        assert!(g.options().select_file.is_none());
+    }
+    {
+        let g3 = with_list.request_man.find_group(gid3).unwrap();
+        let g3 = g3.recover();
+        assert_eq!(g3.status(), DownloadStatus::Paused);
+        assert!(g3.options().pause_metadata);
+        assert!(g3.options().select_file.is_none());
+    }
+
+    assert!(with_list.request_man.fill_from_reserver().is_empty());
+    let permits = with_list.start_permits();
+    permits.enable();
+    for gid in [gid1, gid2, gid3, gid4] {
+        permits.grant(gid);
+    }
+    assert!(with_list.request_man.fill_from_reserver().is_empty());
+}

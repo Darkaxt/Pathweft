@@ -177,6 +177,10 @@ impl App {
             // Pathweft PROG-15: whether it waits is the state the entry was saved in. The option is how it was added; one that was
             // added paused and started since would wait again after every start.
             restored_options.remove("pause");
+            if self.wait_for_choice_gids.contains(&GroupId::new(entry.gid)) {
+                restored_options.insert("pause-metadata".to_string(), "true".to_string());
+                restored_options.remove("select-file");
+            }
             for (name, value) in &proxy {
                 match value {
                     Some(value) => restored_options.insert((*name).to_string(), value.clone()),

@@ -518,3 +518,90 @@ async fn pause_and_remove_cancel_active_file_allocation_and_resume_finishes() {
         DownloadStatus::Removed
     );
 }
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
+    let ctx = test_ctx(false);
+    ctx.group_man.set_max_concurrent(4);
+
+    let mut torrent = b"d4:infod5:filesl\
+        d6:lengthi4096e4:pathl5:a.binee\
+        d6:lengthi4096e4:pathl5:b.binee\
+        e4:name4:pair12:piece lengthi8192e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir1 = temp.path().join("d1").to_string_lossy().into_owned();
+    let dir2 = temp.path().join("d2").to_string_lossy().into_owned();
+
+    let gid1 = ctx
+        .group_man
+        .add_group(
+            vec!["bt://0000000000000001".to_string()],
+            DownloadOptions {
+                dir: Some(dir1),
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    let gid2 = ctx
+        .group_man
+        .add_group(
+            vec!["bt://0000000000000002".to_string()],
+            DownloadOptions {
+                dir: Some(dir2),
+                select_file: Some("2".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+
+    for gid in [gid1, gid2] {
+        ctx.group_man
+            .find_group(gid)
+            .unwrap()
+            .recover_mut()
+            .set_bt_metadata_data(torrent.clone());
+    }
+
+    // First promotion starts only gid1; gid2 waits in the queue without failing.
+    let first = ctx.group_man.fill_from_reserver();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].recover().gid(), gid1);
+    assert_eq!(
+        ctx.group_man.find_group(gid2).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
+
+    // Complete gid1 -> gid2 is promoted next and also completes.
+    ctx.group_man.find_group(gid1).unwrap().recover().inc_commands();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((gid1, 1, TaskResult::Success)).unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid1.to_hex_string())
+            .expect("gid1 stopped")
+            .status,
+        DownloadStatus::Complete
+    );
+
+    let second = ctx.group_man.fill_from_reserver();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].recover().gid(), gid2);
+
+    ctx.group_man.find_group(gid2).unwrap().recover().inc_commands();
+    tx.send((gid2, 2, TaskResult::Success)).unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid2.to_hex_string())
+            .expect("gid2 stopped")
+            .status,
+        DownloadStatus::Complete
+    );
+}
