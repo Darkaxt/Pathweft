@@ -287,6 +287,6 @@ impl Links {
 
     async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {
         let wanted = path_key(dir, name);
-        Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
+        Ok(self.everything().await?.iter().find(|d| crate::rpc_client::first_file(d)["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
     }
 }

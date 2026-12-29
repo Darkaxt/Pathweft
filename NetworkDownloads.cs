@@ -379,6 +379,8 @@ internal sealed partial class PerformancePanel
                 ShowDownloadsMessage($"The sign-in for {site} needs your attention: {trouble}. Files go on without it. Settings, Downloads has the account under Mega.");
     }
 
+    bool downloadsEverLoaded;
+
     internal async Task RefreshDownloadsAsync()
     {
         if (!DownloadsShown) return;
@@ -396,13 +398,23 @@ internal sealed partial class PerformancePanel
         downloadsStoppedBanner.Visibility = Visibility.Collapsed;
         if (!result.Complete)
         {
-            // DL-43: half a list changes nothing; the rows stay as last read, and the line goes with the next whole answer.
-            downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + result.Error + ").";
+            if (!downloadsEverLoaded)
+            {
+                downloadsWaitingLine = "The downloads service has not answered yet (" + result.Error + "). Trying again.";
+                downloadsCardValue.Text = "Loading...";
+                downloadsCardText.Text = "Waiting for downloads service";
+            }
+            else
+            {
+                // DL-43: half a list changes nothing; the rows stay as last read, and the line goes with the next whole answer.
+                downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + result.Error + ").";
+            }
             ShowDownloadsMessage(downloadsWaitingLine);
             return;
         }
         if (downloadsWaitingLine != null && downloadsActionStatus.Text == downloadsWaitingLine) ShowDownloadsMessage(null);
         downloadsWaitingLine = null;
+        downloadsEverLoaded = true;
 
         Dictionary<string, string> stateNotes = null;
         string schedBadge = null;

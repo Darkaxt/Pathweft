@@ -295,7 +295,11 @@ impl DownloadModule for SiteAuthModule {
         if ctx.settings.sites.is_empty() {
             return;
         }
-        let Ok(stopped) = ctx.rpc.tell_stopped_all().await else {
+        let Ok(stopped) = ctx
+            .rpc
+            .tell_stopped_all_keys(&["gid", "status", "errorCode", "errorMessage", "dir", "pathweftFiles"])
+            .await
+        else {
             return;
         };
         for item in &stopped {

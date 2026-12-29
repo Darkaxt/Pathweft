@@ -87,8 +87,9 @@ pub use server::{
 };
 pub use types::{
     BittorrentInfo, BittorrentMetaInfo, DhtStatus, DownloadStatus, FileInfo, GlobalStat,
-    PeerDetails, PeerFlags, PeerInfo, PeerStats, ServerInfo, ServerInfoIndex, SessionInfo,
-    StatusInfo, TrackerInfo, UriEntry, UriStatus, VersionInfo, create_gid,
+    PathweftFilesSummary, PathweftFirstFile, PeerDetails, PeerFlags, PeerInfo, PeerStats,
+    ServerInfo, ServerInfoIndex, SessionInfo, StatusInfo, TrackerInfo, UriEntry, UriStatus,
+    VersionInfo, create_gid,
 };
 pub use websocket::{
     DownloadEvent, EventPublisher, EventType, NotificationBatcher, WsConfig, WsSession,

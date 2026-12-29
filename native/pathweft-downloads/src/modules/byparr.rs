@@ -558,7 +558,11 @@ impl DownloadModule for ByparrModule {
         if !ctx.settings.byparr.enabled {
             return;
         }
-        let stopped = match ctx.rpc.tell_stopped_all().await {
+        let stopped = match ctx
+            .rpc
+            .tell_stopped_all_keys(&["gid", "status", "errorCode", "errorMessage", "dir", "pathweftFiles"])
+            .await
+        {
             Ok(list) => list,
             Err(_) => return,
         };

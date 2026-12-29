@@ -33,7 +33,7 @@ fn failed_at(status: &Value) -> Option<Url> {
     if status["status"] != "error" || status.get("infoHash").is_some() || http_status(status["errorMessage"].as_str().unwrap_or("")).is_some() {
         return None;
     }
-    Url::parse(status["files"][0]["uris"][0]["uri"].as_str()?).ok()
+    Url::parse(crate::rpc_client::first_file(status)["uris"][0]["uri"].as_str()?).ok()
 }
 
 #[cfg(test)]

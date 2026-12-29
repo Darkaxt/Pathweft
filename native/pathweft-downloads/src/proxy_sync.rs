@@ -51,12 +51,12 @@ impl ProxySync {
             self.took.clear();
         }
         // The resting ones first, they take it at once: one that gets the place of a paused download must not start the old way.
-        let resting = gids(rpc.tell_waiting_all().await?);
+        let resting = gids(rpc.tell_waiting_all_keys(&["gid"]).await?);
         for gid in &resting {
             self.give(rpc, gid).await?;
         }
         // The last one first: each goes back to the front, so they end in their old order.
-        for gid in gids(rpc.tell_active().await?).into_iter().rev().filter(|g| !self.took.contains(g)).collect::<Vec<_>>() {
+        for gid in gids(rpc.tell_active_keys(&["gid"]).await?).into_iter().rev().filter(|g| !self.took.contains(g)).collect::<Vec<_>>() {
             // Paused for it, which also ends its open connections.
             std::fs::write(&self.held_file, &gid).map_err(|e| format!("the pause could not be noted: {e}"))?;
             if let Err(CallError::Rejected(_)) = rpc.call_checked("aria2.pause", vec![json!(gid)]).await {

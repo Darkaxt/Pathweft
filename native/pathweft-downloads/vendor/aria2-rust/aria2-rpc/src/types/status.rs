@@ -303,6 +303,42 @@ pub struct StatusInfo {
     /// Pathweft DL-24: "true" while the download waits for its files to be chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_choose: Option<String>,
+    /// Pathweft #732: compact file summary for list views, populated only when asked for in `keys`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_files: Option<PathweftFilesSummary>,
+}
+
+/// Compact summary of a download's files for list queries (`pathweftFiles`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathweftFilesSummary {
+    pub count: usize,
+    pub selected_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<PathweftFirstFile>,
+}
+
+/// First selected file entry inside [`PathweftFilesSummary`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathweftFirstFile {
+    #[serde(
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub index: usize,
+    pub path: String,
+    #[serde(
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub length: u64,
+    #[serde(
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub completed_length: u64,
+    pub uris: Vec<UriEntry>,
 }
 
 impl Default for StatusInfo {
@@ -343,6 +379,7 @@ impl Default for StatusInfo {
             pathweft_size: None,
             pathweft_mark: None,
             pathweft_choose: None,
+            pathweft_files: None,
         }
     }
 }

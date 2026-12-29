@@ -32,3 +32,83 @@ fn pending_magnet_status_and_get_files_use_the_resolved_output_path() {
         "aria2.getFiles shares the active-task file projection"
     );
 }
+
+#[test]
+fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() {
+    use aria2_core::download::download_context::DownloadContext;
+    use aria2_core::download::file_entry::FileEntry;
+    use aria2_core::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    const NUM_GROUPS: usize = 36;
+    const NUM_FILES: usize = 14_000;
+
+    let mut groups = Vec::with_capacity(NUM_GROUPS);
+    for g in 0..NUM_GROUPS {
+        let group = RequestGroup::new(
+            GroupId::new(1000 + g as u64),
+            vec![format!("magnet:?xt=urn:btih:{g:040x}")],
+            DownloadOptions {
+                dir: Some("D:/Downloads".to_string()),
+                ..Default::default()
+            },
+        );
+        let mut ctx = DownloadContext::new();
+        let mut entries = Vec::with_capacity(NUM_FILES);
+        for f in 0..NUM_FILES {
+            let mut fe = FileEntry::new(format!("D:/Downloads/Torrent/dir/file_{f:05}.bin"), 1024, (f as u64) * 1024);
+            fe.set_requested(f == g);
+            entries.push(Arc::new(fe));
+        }
+        ctx.set_file_entries(entries);
+        group.set_download_context(Arc::new(ctx));
+        groups.push(group);
+    }
+
+    let list_keys: Vec<String> = [
+        "gid", "status", "totalLength", "completedLength", "dir", "pathweftFiles",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let summary_mode = StatusFileMode::from_keys(&list_keys);
+    assert!(!summary_mode.include_files);
+    assert!(summary_mode.include_summary);
+
+    let t0 = Instant::now();
+    let statuses: Vec<StatusInfo> = groups
+        .iter()
+        .map(|g| CoreRpcBackend::status_from_group_mode(g, &g.gid().to_hex_string(), summary_mode))
+        .collect();
+    let json = serde_json::to_vec(&statuses).unwrap();
+    let elapsed = t0.elapsed();
+
+    assert!(
+        json.len() < 200 * 1024,
+        "36-download summary list must be under 200 KB, got {} B",
+        json.len()
+    );
+    assert!(
+        elapsed.as_millis() < 200,
+        "36-download summary list must be under 200 ms, got {elapsed:?}"
+    );
+    assert!(statuses[0].files.is_none());
+    let summary = statuses[0].pathweft_files.as_ref().unwrap();
+    assert_eq!(summary.count, NUM_FILES);
+    assert_eq!(summary.selected_count, 1);
+    assert_eq!(
+        summary.first.as_ref().unwrap().path,
+        "D:/Downloads/Torrent/dir/file_00000.bin"
+    );
+
+    // Without keys, pathweftFiles must not be populated and full files are returned.
+    let full = CoreRpcBackend::status_from_group(&groups[0], &groups[0].gid().to_hex_string());
+    assert!(full.pathweft_files.is_none());
+    assert_eq!(full.files.as_ref().unwrap().len(), NUM_FILES);
+
+    eprintln!(
+        "issue-732-list-bench: summary_json={}B elapsed={elapsed:?}",
+        json.len()
+    );
+}

@@ -290,7 +290,7 @@ pub(super) fn address_failed(d: &Value) -> bool {
 
 /// Folder and name of a download in the engine's list.
 pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
-    let path = PathBuf::from(d["files"][0]["path"].as_str().filter(|p| !p.is_empty())?);
+    let path = PathBuf::from(crate::rpc_client::first_file(d)["path"].as_str().filter(|p| !p.is_empty())?);
     Some((path.parent()?.to_path_buf(), path.file_name()?.to_str()?.to_string()))
 }
 
@@ -465,7 +465,7 @@ impl Store {
         }
         all.iter().find_map(|d| {
             let gid = d["gid"].as_str()?;
-            let path = d["files"][0]["path"].as_str()?;
+            let path = crate::rpc_client::first_file(d)["path"].as_str()?;
             let handed = self.downloads.get(&self.owner(gid));
             if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(declared(d))) {
                 return None;
@@ -474,7 +474,9 @@ impl Store {
                 Some(h) if !h.key.is_empty() => h.key == key,
                 _ => key_of(path) == key,
             };
-            let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
+            let single_file = d["pathweftFiles"]["count"].as_u64() == Some(1)
+                || d["files"].as_array().is_some_and(|f| f.len() == 1);
+            let web = d.get("infoHash").is_none() && single_file && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
             // One with a sign-in in its address keeps to itself: the address would be written down.
             let own = handed.is_none() && addresses(d).iter().any(|a| signed_in(a));
             if !there || !web || own || !matches_size(self.size_of_row(d)) {
@@ -483,7 +485,7 @@ impl Store {
             match d["status"].as_str()? {
                 "complete" => Path::new(path).exists().then(|| Same::Done(gid.into())),
                 "removed" => None,
-                _ => (handed.is_some() || d["files"][0]["uris"][0]["uri"].is_string()).then(|| Same::Download(gid.into())),
+                _ => (handed.is_some() || crate::rpc_client::first_file(d)["uris"][0]["uri"].is_string()).then(|| Same::Download(gid.into())),
             }
         })
     }
