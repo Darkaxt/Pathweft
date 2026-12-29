@@ -192,7 +192,7 @@ public partial class CompressDialog : Window
         if (rar) { ThreadsBox.ToolTip = "The embedded RAR writer chooses its own threads and dictionary."; ToolTipService.SetShowOnDisabled(ThreadsBox, true); }
         else ThreadsBox.ToolTip = null;
         VolumeField.Visibility = Tag(SplitBox, 0L) == -1 ? Visibility.Visible : Visibility.Collapsed;
-        PasswordField.IsEnabled = RepeatField.IsEnabled = ShowBox.IsEnabled = !tar;
+        PasswordField.IsEnabled = RepeatBox.IsEnabled = ShowBox.IsEnabled = !tar;
         if (tar) { PasswordField.ToolTip = "TAR has no encryption."; ToolTipService.SetShowOnDisabled(PasswordField, true); } else PasswordField.ToolTip = null;
         bool password = !tar && Password.Length > 0;
         CipherBox.IsEnabled = password && format == "zip";

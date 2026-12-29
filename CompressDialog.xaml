@@ -23,13 +23,6 @@
     <Style x:Key="Under" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
       <Setter Property="Margin" Value="140,0,0,8"/>
     </Style>
-    <Style x:Key="Secret" TargetType="PasswordBox">
-      <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="Foreground" Value="{DynamicResource Palette.F0FFFFFF}"/>
-      <Setter Property="CaretBrush" Value="{DynamicResource Palette.F0FFFFFF}"/>
-      <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
   </Window.Resources>
   <Grid x:Name="Root" Background="{DynamicResource Palette.B30A0D13}">
     <DockPanel Margin="{StaticResource AuxiliaryMargin}">
@@ -95,18 +88,14 @@
           <TextBlock Style="{StaticResource Section}" Text="Encryption"/>
           <DockPanel Style="{StaticResource Row}">
             <TextBlock Style="{StaticResource Label}" Text="Password"/>
-            <Border x:Name="PasswordField" Style="{StaticResource AuxiliaryField}">
-              <Grid>
-                <PasswordBox x:Name="PasswordBox" Style="{StaticResource Secret}" AutomationProperties.Name="Password" PasswordChanged="Password_Changed"/>
-                <TextBox x:Name="PlainBox" Style="{StaticResource Bare}" AutomationProperties.Name="Password shown" Visibility="Collapsed" TextChanged="Password_Changed"/>
-              </Grid>
-            </Border>
+            <Grid x:Name="PasswordField">
+              <PasswordBox x:Name="PasswordBox" Style="{StaticResource SettingsSecret}" AutomationProperties.Name="Password" PasswordChanged="Password_Changed"/>
+              <TextBox x:Name="PlainBox" Style="{StaticResource AuxiliaryText}" AutomationProperties.Name="Password shown" Visibility="Collapsed" TextChanged="Password_Changed"/>
+            </Grid>
           </DockPanel>
           <DockPanel x:Name="RepeatRow" Style="{StaticResource Row}">
             <TextBlock Style="{StaticResource Label}" Text="Re-enter password"/>
-            <Border x:Name="RepeatField" Style="{StaticResource AuxiliaryField}">
-              <PasswordBox x:Name="RepeatBox" Style="{StaticResource Secret}" AutomationProperties.Name="Re-enter password" PasswordChanged="Password_Changed"/>
-            </Border>
+            <PasswordBox x:Name="RepeatBox" Style="{StaticResource SettingsSecret}" AutomationProperties.Name="Re-enter password" PasswordChanged="Password_Changed"/>
           </DockPanel>
           <CheckBox x:Name="ShowBox" Content="Show password" Style="{StaticResource Under}" Click="Show_Click"/>
           <DockPanel Style="{StaticResource Row}">
