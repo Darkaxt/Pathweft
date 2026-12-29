@@ -228,13 +228,25 @@ internal sealed class DownloadUnpack
 
             var unfinishedSets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var it in list.Items.Where(i => i.Status is "active" or "waiting" or "paused"))
-                foreach (string f in it.Files.Where(IsUnpackableArchive))
+            {
+                if (string.Equals(it.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase)) continue;
+                var files = it.SelectedFileCount > it.Files.Length ? (await client.SelectedFilesAsync(it, cancel) ?? it.Files) : it.Files;
+                foreach (string f in files.Where(IsUnpackableArchive))
                     unfinishedSets.Add(ClassifyPart(f).SetKey);
+            }
 
             // DownloadItem.Files already contains only selected files for torrents. Files are looked at off the UI thread: a download
             // folder on a share that does not answer must not hold the window.
-            var completed = list.Items.Where(i => i.Status == "complete").SelectMany(i => i.Files.Where(IsUnpackableArchive).Select(f => (Item: i, Path: f))).ToArray();
-            completed = await Task.Run(() => completed.Where(c => File.Exists(c.Path)).ToArray(), cancel);
+            var completedList = new List<(DownloadItem Item, string Path)>();
+            foreach (var it in list.Items.Where(i => i.Status == "complete"))
+            {
+                var files = !state.Gids.Contains(it.Gid) && it.SelectedFileCount > it.Files.Length
+                    ? (await client.SelectedFilesAsync(it, cancel) ?? it.Files)
+                    : it.Files;
+                foreach (string f in files.Where(IsUnpackableArchive))
+                    completedList.Add((it, f));
+            }
+            var completed = await Task.Run(() => completedList.Where(c => File.Exists(c.Path)).ToArray(), cancel);
             var completedSets = new Dictionary<string, List<(DownloadItem Item, string Path, int Part, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (it, f) in completed)
             {

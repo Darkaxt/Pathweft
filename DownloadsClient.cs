@@ -556,8 +556,37 @@ internal sealed partial class DownloadsClient
     internal async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
-        var r = await CallReadAsync("aria2.tellStatus", [gid, ListKeys], cancel);
+        var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
+    }
+
+    readonly Dictionary<(string Gid, int SelectedCount), string[]> selectedFilesCache = [];
+
+    /// Returns all selected file paths for a download, fetching `aria2.getFiles` only when the list summary was cut (>256 selected).
+    /// Returns null if the full file list could not be read.
+    internal async Task<string[]> SelectedFilesAsync(DownloadItem item, CancellationToken cancel = default)
+    {
+        if (item == null) return [];
+        if (item.SelectedFileCount <= item.Files.Length) return item.Files;
+        var key = (item.Gid, item.SelectedFileCount);
+        lock (selectedFilesCache)
+            if (selectedFilesCache.TryGetValue(key, out var cached)) return cached;
+        var r = await CallReadAsync("aria2.getFiles", [item.Gid], cancel, allowRestart: false);
+        if (r is not { ValueKind: JsonValueKind.Array } arr) return null;
+        var paths = new List<string>();
+        foreach (var f in arr.EnumerateArray())
+        {
+            bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
+            string p = Str(f, "path");
+            if (selected && !string.IsNullOrEmpty(p)) paths.Add(p);
+        }
+        var result = paths.ToArray();
+        lock (selectedFilesCache)
+        {
+            if (selectedFilesCache.Count > 128) selectedFilesCache.Clear();
+            selectedFilesCache[key] = result;
+        }
+        return result;
     }
 
     internal async Task<string> AddUriAsync(string uri, Dictionary<string, string> options = null, CancellationToken cancel = default)
@@ -684,14 +713,31 @@ internal sealed partial class DownloadsClient
         {
             fileCount = (int)ParseLong(pf, "count");
             selectedFileCount = (int)ParseLong(pf, "selectedCount");
+            bool hasSelected = pf.TryGetProperty("selected", out var selArr) && selArr.ValueKind == JsonValueKind.Array;
+            if (hasSelected)
+            {
+                foreach (var sf in selArr.EnumerateArray())
+                {
+                    string sp = Str(sf, "path");
+                    if (!string.IsNullOrEmpty(sp))
+                    {
+                        files.Add(sp);
+                        lengths.Add(ParseLong(sf, "length", -1));
+                        name ??= Path.GetFileName(sp);
+                    }
+                }
+            }
             if (pf.TryGetProperty("first", out var f) && f.ValueKind == JsonValueKind.Object)
             {
                 string p = Str(f, "path");
                 if (address == null && f.TryGetProperty("uris", out var given) && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() > 0) address = Str(given[0], "uri");
                 if (!string.IsNullOrEmpty(p))
                 {
-                    files.Add(p);
-                    lengths.Add(ParseLong(f, "length", -1));
+                    if (!hasSelected)
+                    {
+                        files.Add(p);
+                        lengths.Add(ParseLong(f, "length", -1));
+                    }
                     name ??= Path.GetFileName(p);
                 }
                 else if (name == null && f.TryGetProperty("uris", out var uris) && uris.ValueKind == JsonValueKind.Array && uris.GetArrayLength() > 0)

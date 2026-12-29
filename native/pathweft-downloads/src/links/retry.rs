@@ -108,7 +108,7 @@ pub(super) fn way(h: &Handed, d: &Value) -> Way {
 /// The addresses of a row of the engine, each once.
 pub(super) fn addresses(d: &Value) -> Vec<&str> {
     let mut all: Vec<&str> = Vec::new();
-    for u in d["files"][0]["uris"].as_array().into_iter().flatten().filter_map(|u| u["uri"].as_str()) {
+    for u in crate::rpc_client::first_file(d)["uris"].as_array().into_iter().flatten().filter_map(|u| u["uri"].as_str()) {
         if !all.contains(&u) {
             all.push(u);
         }
@@ -119,7 +119,7 @@ pub(super) fn addresses(d: &Value) -> Vec<&str> {
 /// Whether a row the engine had from the start is one that can wait here: one file with addresses that may be written down.
 fn can_wait(d: &Value) -> bool {
     let from = addresses(d);
-    d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !from.is_empty() && !from.iter().any(|a| signed_in(a))
+    d.get("infoHash").is_none() && crate::rpc_client::is_single_file(d) && !from.is_empty() && !from.iter().any(|a| signed_in(a))
 }
 
 fn direct(url: &str, referer: Option<String>) -> Source {
@@ -329,7 +329,7 @@ impl Links {
             restart_416_used: false,
             single_use: false,
             mirrors,
-            key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
+            key: if named { crate::rpc_client::first_file(d)["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
             size: size_again(d, &options),
             size_precision: None,
             damage: Default::default(),

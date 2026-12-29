@@ -319,7 +319,7 @@ impl CoreRpcBackend {
             .iter()
             .map(Self::status_from_result)
             .collect::<Vec<_>>();
-        let global_stat = global_stat(&active, &waiting, stopped.len());
+        let global_stat = self.global_stat_fast();
         BackendReadSnapshot {
             active,
             waiting,
@@ -454,25 +454,6 @@ fn map_status(status: DownloadStatus) -> aria2_rpc::DownloadStatus {
         DownloadStatus::Error(message) => aria2_rpc::DownloadStatus::Error(message),
         DownloadStatus::Complete => aria2_rpc::DownloadStatus::Complete,
         DownloadStatus::Removed => aria2_rpc::DownloadStatus::Removed,
-    }
-}
-
-fn global_stat(active: &[StatusInfo], waiting: &[StatusInfo], stopped: usize) -> GlobalStat {
-    GlobalStat {
-        download_speed: active
-            .iter()
-            .chain(waiting)
-            .filter_map(|status| status.download_speed)
-            .fold(0, u64::saturating_add),
-        upload_speed: active
-            .iter()
-            .chain(waiting)
-            .filter_map(|status| status.upload_speed)
-            .fold(0, u64::saturating_add),
-        num_active: active.len(),
-        num_waiting: waiting.len(),
-        num_stopped: stopped,
-        num_stopped_total: stopped,
     }
 }
 

@@ -316,6 +316,26 @@ pub struct PathweftFilesSummary {
     pub selected_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<PathweftFirstFile>,
+    /// Populated when 2..=256 files are selected so normal torrents stay complete in list rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<Vec<PathweftSelectedFile>>,
+}
+
+/// Selected file entry inside [`PathweftFilesSummary::selected`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathweftSelectedFile {
+    #[serde(
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub index: usize,
+    pub path: String,
+    #[serde(
+        serialize_with = "wire::serialize_display_as_string",
+        deserialize_with = "wire::deserialize_string_or_number"
+    )]
+    pub length: u64,
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].

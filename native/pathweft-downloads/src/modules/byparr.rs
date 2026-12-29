@@ -213,6 +213,16 @@ impl ByparrModule {
     }
 
     fn extract_http_uri(item: &Value) -> Option<String> {
+        let first = crate::rpc_client::first_file(item);
+        if let Some(uris) = first.get("uris").and_then(Value::as_array) {
+            for u in uris {
+                if let Some(uri) = u.get("uri").and_then(Value::as_str)
+                    && (uri.starts_with("http://") || uri.starts_with("https://"))
+                {
+                    return Some(uri.to_string());
+                }
+            }
+        }
         let files = item.get("files")?.as_array()?;
         for file in files {
             if let Some(uris) = file.get("uris").and_then(Value::as_array) {

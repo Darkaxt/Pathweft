@@ -18,7 +18,7 @@ pub use session::{
 };
 pub use status::{
     BittorrentInfo, BittorrentMetaInfo, DownloadStatus, FileInfo, PathweftFilesSummary,
-    PathweftFirstFile, StatusInfo,
+    PathweftFirstFile, PathweftSelectedFile, StatusInfo,
 };
 pub use transfer::{
     PeerDetails, PeerFlags, PeerInfo, PeerStats, ServerInfo, ServerInfoIndex, TrackerInfo,

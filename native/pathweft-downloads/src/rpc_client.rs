@@ -126,6 +126,7 @@ impl RpcClient {
         self.call("aria2.changeGlobalOption", vec![val]).await
     }
 
+    #[cfg(test)]
     pub async fn tell_stopped(&self, offset: i64, num: i64) -> Result<Vec<Value>, String> {
         self.tell_stopped_keys(offset, num, &[]).await
     }
@@ -147,6 +148,7 @@ impl RpcClient {
     }
 
     /// Page through `aria2.tellStopped` until all stopped entries are retrieved (#231).
+    #[cfg(test)]
     pub async fn tell_stopped_all(&self) -> Result<Vec<Value>, String> {
         self.tell_stopped_all_keys(&[]).await
     }
@@ -167,6 +169,7 @@ impl RpcClient {
         Ok(all)
     }
 
+    #[cfg(test)]
     pub async fn tell_active(&self) -> Result<Vec<Value>, String> {
         self.tell_active_keys(&[]).await
     }
@@ -182,6 +185,7 @@ impl RpcClient {
     }
 
     /// Waiting and paused downloads, all pages.
+    #[cfg(test)]
     pub async fn tell_waiting_all(&self) -> Result<Vec<Value>, String> {
         self.tell_waiting_all_keys(&[]).await
     }
@@ -263,6 +267,12 @@ impl RpcClient {
 pub fn first_file(row: &Value) -> &Value {
     let pf = &row["pathweftFiles"]["first"];
     if pf.is_object() { pf } else { &row["files"][0] }
+}
+
+/// Whether `row` represents a single-file download from either `pathweftFiles.count` or `files.len()`.
+pub fn is_single_file(row: &Value) -> bool {
+    row["pathweftFiles"]["count"].as_u64() == Some(1)
+        || row["files"].as_array().is_some_and(|f| f.len() == 1)
 }
 
 /// How a call failed: refused by the engine (nothing happened) or unknown (the reply was lost).

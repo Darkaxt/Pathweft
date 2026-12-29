@@ -102,6 +102,29 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
         "D:/Downloads/Torrent/dir/file_00000.bin"
     );
 
+    // Verify 2..=256 selected files populate `selected`, and >256 omits it.
+    let mut ctx_multi = DownloadContext::new();
+    ctx_multi.set_file_entries(
+        (0..3)
+            .map(|f| {
+                let mut fe = FileEntry::new(format!("D:/Downloads/Set/f{f}.bin"), 512, (f as u64) * 512);
+                fe.set_requested(true);
+                Arc::new(fe)
+            })
+            .collect(),
+    );
+    let g_multi = RequestGroup::new(
+        GroupId::new(2000),
+        vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002000".to_string()],
+        DownloadOptions::default(),
+    );
+    g_multi.set_download_context(Arc::new(ctx_multi));
+    let st_multi = CoreRpcBackend::status_from_group_mode(&g_multi, "00000000000007d0", summary_mode);
+    let sel = st_multi.pathweft_files.as_ref().unwrap().selected.as_ref().unwrap();
+    assert_eq!(sel.len(), 3);
+    assert_eq!(sel[0].index, 1);
+    assert_eq!(sel[2].path, "D:/Downloads/Set/f2.bin");
+
     // Without keys, pathweftFiles must not be populated and full files are returned.
     let full = CoreRpcBackend::status_from_group(&groups[0], &groups[0].gid().to_hex_string());
     assert!(full.pathweft_files.is_none());

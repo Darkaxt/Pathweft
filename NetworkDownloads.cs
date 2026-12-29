@@ -232,7 +232,7 @@ internal sealed partial class PerformancePanel
             var first = single ? sel[0].Item : null;
             open.IsEnabled = single && first.Status == "complete";
             show.IsEnabled = single && first.FirstFile is { Length: > 0 };
-            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
+            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.FileCount > 1 || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
                 ? Visibility.Visible : Visibility.Collapsed;
             limit.IsEnabled = any && sel.Any(r => !DownloadsClient.IsJob(r.Gid));
             bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));

@@ -125,7 +125,11 @@ internal static class DownloadProgressWatcher
         foreach (var item in result.Items)
         {
             if (item.Status is not ("active" or "waiting" or "paused" or "error")) continue;
-            foreach (string rawPath in item.Files)
+            if (string.Equals(item.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase)) continue;
+            var itemFiles = item.SelectedFileCount > item.Files.Length
+                ? (await Client.SelectedFilesAsync(item, cancel) ?? item.Files)
+                : item.Files;
+            foreach (string rawPath in itemFiles)
             {
                 if (string.IsNullOrWhiteSpace(rawPath)) continue;
                 // DL-15: bar goes on the payload file only, never on the .aria2 control file.

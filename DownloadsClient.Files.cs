@@ -100,7 +100,10 @@ internal sealed partial class DownloadsClient
         foreach (var other in all.Items)
         {
             if (other.Gid == item.Gid) continue;
-            foreach (string f in other.Files)
+            if (string.Equals(other.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase)) continue;
+            var otherFiles = await SelectedFilesAsync(other, cancel);
+            if (otherFiles == null) return null;
+            foreach (string f in otherFiles)
             {
                 string full = FullOrNull(f);
                 if (full == null) continue;

@@ -573,7 +573,7 @@ impl Store {
                 let gid = self.owner(&gid);
                 failed = d.filter(|d| d["status"] == "error" && d["gid"] == gid.as_str()).cloned();
                 plain = !self.downloads.contains_key(&gid);
-                if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
+                if let Some(url) = d.and_then(|d| crate::rpc_client::first_file(d)["uris"][0]["uri"].as_str()).filter(|_| plain) {
                     let source = Source::Direct { url: url.into(), referer: None, cookie: None };
                     self.downloads.insert(gid.clone(), Handed::plain(source, key.into(), size));
                 }

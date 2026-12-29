@@ -383,7 +383,7 @@ struct Seen {
 
 fn from_engine(d: &Value) -> Seen {
     let number = |name: &str| d[name].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let path = d["files"][0]["path"].as_str().unwrap_or("").replace('/', "\\");
+    let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("").replace('/', "\\");
     let state = match d["status"].as_str().unwrap_or("") {
         "active" => "downloading",
         "paused" => "paused",
