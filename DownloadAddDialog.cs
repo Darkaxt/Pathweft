@@ -649,7 +649,6 @@ internal sealed class DownloadAddDialog : Window
     internal Task LookForVerification() => LookAsync();
     internal TextBox SignInUserForVerification => optSignInUserBox;
     internal PasswordBox SignInPassForVerification => optSignInPassBox;
-    internal Task AddForVerification() => AddAsync();
     internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
     internal TextBox SearchForVerification => search;
     internal ListView ListForVerification => list;
