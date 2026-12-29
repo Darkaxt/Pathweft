@@ -391,7 +391,10 @@ public class FileList : ListView
         shown.Focus();
     }
 #if DEBUG
-    internal object AnchorForVerification => AnchorItem;
+    // WPF's getter gives its own ItemInfo around the row, not the row its setter was given.
+    internal object AnchorForVerification => AnchorItem is { } anchor
+        && anchor.GetType().GetProperty("Item", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) is { } item
+        ? item.GetValue(anchor) : AnchorItem;
 #endif
 
     // Esc arrives as the character 27 too, and type-to-find compares names the culture's way, which
