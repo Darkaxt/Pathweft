@@ -188,7 +188,7 @@ impl ProtocolAdapterRegistry {
     ) -> Option<Duration> {
         let (first_uri, options) = {
             let group = group.recover();
-            (group.uris().first()?.clone(), group.options_arc())
+            (group.uris().first()?.to_string(), group.options_arc())
         };
         let request = ProtocolCommandRequest {
             group: Arc::clone(group),
