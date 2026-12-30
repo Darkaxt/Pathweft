@@ -350,6 +350,7 @@ async fn a_magnet_without_trackers_says_why_dht_cannot_be_used() {
     let gid = GroupId::new(828);
     let mut cmd = MagnetDownloadCommand::new(gid, TEST_MAGNET_URI, &options, None).unwrap();
     cmd.set_bt_registry(Arc::new(std::sync::RwLock::new(registry)));
+    cmd.group.recover_mut().start().unwrap();
     let magnet = aria2_protocol::bittorrent::magnet::MagnetLink::parse(TEST_MAGNET_URI).unwrap();
     let error = cmd.fetch_magnet_metadata(&magnet).await.unwrap_err();
     assert!(error.to_string().contains("DHT listen address"), "{error}");
