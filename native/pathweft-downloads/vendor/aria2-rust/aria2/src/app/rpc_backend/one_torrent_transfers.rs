@@ -60,10 +60,16 @@ fn real<'a>(seed: &'a Seed, files: &Files, number: usize) -> &'a [u8] {
     &seed.data[start..start + files[number - 1].1]
 }
 
-/// Ids of their own, with room for those that follow: the events of all downloads of this program go to every listener.
-fn new_gid() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0x7000);
-    GroupId::new(NEXT.fetch_add(0x100, Ordering::SeqCst)).to_hex_string()
+/// Ids of their own: the events of all downloads of this program go to every listener, and ids begin with the time.
+fn take_own_ids(app: &App) {
+    static HOSTS: AtomicU64 = AtomicU64::new(1);
+    let man = &app.request_man;
+    let first = man.next_available_gid().value() + (HOSTS.fetch_add(1, Ordering::SeqCst) << 32);
+    let options = aria2_core::request::request_group::DownloadOptions::default();
+    man.add_group_with_gid(GroupId::new(first), vec!["bt://ids".into()], options)
+        .unwrap();
+    man.remove_group(GroupId::new(first)).unwrap();
+    man.purge_stopped_results();
 }
 
 /// The backend and a running engine with one folder.
@@ -84,6 +90,7 @@ impl Host {
     /// With the list that another one saved in this folder.
     async fn start_in(dir: tempfile::TempDir) -> Self {
         let app = App::new();
+        take_own_ids(&app);
         let session = dir.path().join("session.txt");
         if session.exists() {
             let session = OptionValue::Str(session.to_string_lossy().into_owned());
@@ -153,7 +160,6 @@ impl Host {
             "dir": self.downloads().to_string_lossy(),
             "pathweft-part-dir": self.dir.path().join("parts").to_string_lossy(),
             "select-file": select,
-            "gid": new_gid(),
             "seed-time": "0",
             "enable-dht": "false",
             "enable-public-trackers": "false",

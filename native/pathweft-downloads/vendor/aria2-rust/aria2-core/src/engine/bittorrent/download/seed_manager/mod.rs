@@ -146,9 +146,6 @@ pub struct BtSeedManager {
     seeder_choke: BtSeederStateChoke,
     /// Cancellation token for graceful shutdown
     cancel_token: CancellationToken,
-    /// When set before cancelling, exit seeding without shutting down peers or tracker actor
-    /// so a widened torrent can resume downloading on the same connections (TORR-02).
-    preserve_swarm_on_exit: Arc<std::sync::atomic::AtomicBool>,
     /// Shared peer storage used to release seeding sessions on disconnect.
     peer_storage: Option<
         std::sync::Arc<

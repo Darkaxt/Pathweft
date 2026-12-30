@@ -140,6 +140,8 @@ pub struct RequestGroup {
     pub(crate) bt_selection_notify: Arc<Notify>,
     /// Extra trackers joined onto a live torrent/magnet (TORR-01).
     pub(crate) bt_extra_trackers: std::sync::RwLock<Vec<String>>,
+    /// The run ends by itself, as only paused files are left: started before it is gone, it has to start again.
+    pub(crate) bt_waits_for_files: bool,
     /// See `close_bt_choice`.
     pub(crate) bt_choice_closed: bool,
     /// Changes when new trackers are joined onto a live torrent.
@@ -375,6 +377,7 @@ impl RequestGroup {
             bt_selection_notify: Arc::new(Notify::new()),
             bt_extra_trackers: std::sync::RwLock::new(Vec::new()),
             bt_choice_closed: false,
+            bt_waits_for_files: false,
             bt_trackers_generation: Arc::new(AtomicU64::new(0)),
             bt_trackers_notify: Arc::new(Notify::new()),
             bt_metadata_notify: Arc::new(Notify::new()),

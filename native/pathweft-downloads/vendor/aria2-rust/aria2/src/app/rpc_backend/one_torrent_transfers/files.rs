@@ -186,6 +186,34 @@ async fn a_file_with_priority_comes_first() {
     host.stop().await;
 }
 
+/// The peers that have everything are let go of while a torrent is shared, and the tracker is asked again only much later.
+#[tokio::test]
+async fn a_file_added_while_the_torrent_is_shared_comes_at_once() {
+    let (host, swarm) = (Host::start().await, torrent_of(&FOUR, ALL).await);
+    let seed = &swarm.seed;
+    let mut options = host.options("1");
+    options["seed-time"] = json!("5");
+    let first = host.add_torrent(&swarm.torrent, options).await;
+    within("the first file", || {
+        std::fs::read(host.file("one")).is_ok_and(|now| now == real(seed, &FOUR, 1))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(host.status(&first.gid), Some(DownloadStatus::Active));
+    let second = host.add_torrent(&swarm.torrent, host.options("3")).await;
+    assert_eq!((second.joined, &second.gid), (true, &first.gid));
+    within("the added file", || {
+        std::fs::read(host.file("three")).is_ok_and(|now| now == real(seed, &FOUR, 3))
+    })
+    .await;
+    let wanted = FOUR[0].1 + FOUR[2].1;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(host.progress(&first.gid).await, (wanted, wanted));
+    assert_eq!(host.status(&first.gid), Some(DownloadStatus::Active));
+    assert_eq!(seed.again.load(Ordering::SeqCst), 0, "fetched twice");
+    host.stop().await;
+}
+
 /// 4g: one file is taken out of the choice.
 #[tokio::test]
 async fn a_file_that_is_let_go_leaves_the_others_running() {

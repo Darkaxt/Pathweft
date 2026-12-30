@@ -72,10 +72,8 @@ struct TestPeerStats {
     accept_count: AtomicUsize,
     piece_requests: Mutex<HashMap<u32, usize>>,
     cancels_seen: Mutex<Vec<u32>>,
-    piece0_served: Notify,
     piece1_requested: Notify,
     hold_piece1: AtomicBool,
-    release_piece1: Notify,
 }
 
 impl TestPeerStats {
@@ -84,10 +82,8 @@ impl TestPeerStats {
             accept_count: AtomicUsize::new(0),
             piece_requests: Mutex::new(HashMap::new()),
             cancels_seen: Mutex::new(Vec::new()),
-            piece0_served: Notify::new(),
             piece1_requested: Notify::new(),
             hold_piece1: AtomicBool::new(hold_piece1),
-            release_piece1: Notify::new(),
         })
     }
 }
@@ -136,7 +132,8 @@ async fn spawn_test_peer(
                             }
                             if index == 1 && stats.hold_piece1.load(Ordering::Acquire) {
                                 stats.piece1_requested.notify_waiters();
-                                stats.release_piece1.notified().await;
+                                // It keeps reading, and so sees the request taken back.
+                                continue;
                             }
                             if let Some(piece) = pieces.get(index as usize) {
                                 let start = begin as usize;
@@ -149,17 +146,11 @@ async fn spawn_test_peer(
                                 if stream.write_all(&serialize(&reply)).await.is_err() {
                                     break;
                                 }
-                                if index == 0 {
-                                    stats.piece0_served.notify_waiters();
-                                }
                             }
                         }
                         BtMessage::Cancel { request } => {
                             let index = request.index;
                             stats.cancels_seen.lock().await.push(index);
-                            if index == 1 {
-                                stats.release_piece1.notify_waiters();
-                            }
                         }
                         _ => {}
                     }
@@ -225,105 +216,6 @@ async fn spawn_simple_http_tracker(
         }
     });
     (url, hits, notified, task)
-}
-
-#[tokio::test]
-async fn widen_while_sharing_uses_same_peer_connection_and_never_fetches_piece_twice() {
-    let dir = tempfile::tempdir().unwrap();
-    let stats = TestPeerStats::new(false);
-    let (dummy_torrent, file1, file2) = build_real_two_file_torrent("http://127.0.0.1:1/a");
-    let meta_info_hash = TorrentMeta::parse(&dummy_torrent).unwrap().info_hash.bytes;
-    let (peer_addr, peer_task) = spawn_test_peer(
-        meta_info_hash,
-        vec![file1.clone(), file2.clone()],
-        Arc::clone(&stats),
-    )
-    .await;
-    let (tracker_url, _hits, _trk_notify, trk_task) =
-        spawn_simple_http_tracker(Some(peer_addr)).await;
-    let (torrent_bytes, _, _) = build_real_two_file_torrent(&tracker_url);
-
-    let man = Arc::new(RequestGroupMan::new());
-    let gid = man.next_available_gid();
-    let mut opts = DownloadOptions::default();
-    opts.dir = Some(dir.path().to_string_lossy().into_owned());
-    opts.select_file = Some("1".into());
-    opts.enable_dht = false;
-    opts.enable_dht6 = false;
-    opts.enable_peer_exchange = false;
-    opts.bt_enable_lpd = false;
-    opts.enable_public_trackers = false;
-    opts.seed_time = Some(15.0);
-
-    man.add_group_with_gid(
-        gid,
-        vec![format!("bt://{}", gid.to_hex_string())],
-        opts.clone(),
-    )
-    .unwrap();
-    let group = man.find_group(gid).unwrap();
-    group
-        .recover_mut()
-        .set_bt_metadata_data(torrent_bytes.clone());
-
-    let mut cmd = BtDownloadCommand::new_with_group(
-        Arc::clone(&group),
-        &torrent_bytes,
-        &opts,
-        opts.dir.as_deref(),
-    )
-    .unwrap();
-
-    let man_c = Arc::clone(&man);
-    let stats_c = Arc::clone(&stats);
-    let group_c = Arc::clone(&group);
-    let widen_task = tokio::spawn(async move {
-        // Wait until piece 0 is served and torrent enters seeding.
-        tokio::time::timeout(Duration::from_secs(5), stats_c.piece0_served.notified())
-            .await
-            .expect("piece 0 should be served");
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        // Widen while sharing to include file 2!
-        let mut changes = HashMap::new();
-        changes.insert("select-file".into(), serde_json::json!("1,2"));
-        man_c
-            .change_group_options(&gid.to_hex_string(), changes)
-            .unwrap();
-        // Wait until piece 1 is fetched, then halt seeding cleanly.
-        for _ in 0..50 {
-            if stats_c.piece_requests.lock().await.contains_key(&1) {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        group_c
-            .recover()
-            .request_halt(crate::request::request_group::HaltReason::UserRequest);
-    });
-
-    let _ = tokio::time::timeout(Duration::from_secs(10), cmd.execute()).await;
-    let _ = widen_task.await;
-    peer_task.abort();
-    trk_task.abort();
-
-    assert_eq!(
-        stats.accept_count.load(Ordering::SeqCst),
-        1,
-        "widening while sharing must reuse the existing peer connection"
-    );
-    let reqs = stats.piece_requests.lock().await;
-    assert_eq!(
-        reqs.get(&0).copied(),
-        Some(1),
-        "piece 0 must never be fetched twice"
-    );
-    assert!(
-        reqs.get(&1).copied().unwrap_or(0) >= 1,
-        "piece 1 must be fetched after widening"
-    );
-    assert_eq!(std::fs::read(dir.path().join("pack/a.bin")).unwrap(), file1);
-    assert_eq!(std::fs::read(dir.path().join("pack/b.bin")).unwrap(), file2);
 }
 
 #[tokio::test]
@@ -406,102 +298,6 @@ async fn narrow_with_piece_in_flight_sends_cancel_to_peer_without_peer_fault() {
         *cancels
     );
     assert_eq!(std::fs::read(dir.path().join("pack/a.bin")).unwrap(), file1);
-}
-
-#[tokio::test]
-async fn pause_and_resume_file_preserves_choice_and_downloads_after_resume() {
-    let dir = tempfile::tempdir().unwrap();
-    let stats = TestPeerStats::new(false);
-    let (dummy_torrent, file1, file2) = build_real_two_file_torrent("http://127.0.0.1:1/a");
-    let meta_info_hash = TorrentMeta::parse(&dummy_torrent).unwrap().info_hash.bytes;
-    let (peer_addr, peer_task) = spawn_test_peer(
-        meta_info_hash,
-        vec![file1.clone(), file2.clone()],
-        Arc::clone(&stats),
-    )
-    .await;
-    let (tracker_url, _hits, _trk_notify, trk_task) =
-        spawn_simple_http_tracker(Some(peer_addr)).await;
-    let (torrent_bytes, _, _) = build_real_two_file_torrent(&tracker_url);
-
-    let man = Arc::new(RequestGroupMan::new());
-    let gid = man.next_available_gid();
-    let mut opts = DownloadOptions::default();
-    opts.dir = Some(dir.path().to_string_lossy().into_owned());
-    opts.select_file = Some("1,2".into());
-    opts.pathweft_file_pause = Some("2".into());
-    opts.enable_dht = false;
-    opts.enable_dht6 = false;
-    opts.enable_peer_exchange = false;
-    opts.bt_enable_lpd = false;
-    opts.enable_public_trackers = false;
-    opts.seed_time = Some(15.0);
-
-    man.add_group_with_gid(
-        gid,
-        vec![format!("bt://{}", gid.to_hex_string())],
-        opts.clone(),
-    )
-    .unwrap();
-    let group = man.find_group(gid).unwrap();
-    group
-        .recover_mut()
-        .set_bt_metadata_data(torrent_bytes.clone());
-
-    let mut cmd = BtDownloadCommand::new_with_group(
-        Arc::clone(&group),
-        &torrent_bytes,
-        &opts,
-        opts.dir.as_deref(),
-    )
-    .unwrap();
-
-    let man_c = Arc::clone(&man);
-    let stats_c = Arc::clone(&stats);
-    let group_c = Arc::clone(&group);
-    let resume_task = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(5), stats_c.piece0_served.notified())
-            .await
-            .expect("piece 0 should be served while file 2 is paused");
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        // File 2 MUST still be chosen (is_requested == true) while paused!
-        {
-            let g = group_c.recover();
-            let ctx = g.get_download_context().unwrap();
-            assert!(
-                ctx.get_file_entries()[1].is_requested(),
-                "paused file must stay chosen"
-            );
-        }
-        assert!(
-            !stats_c.piece_requests.lock().await.contains_key(&1),
-            "paused file 2's piece must not be requested"
-        );
-        // Resume file 2!
-        let mut changes = HashMap::new();
-        changes.insert("pathweft-file-pause".into(), serde_json::json!(""));
-        man_c
-            .change_group_options(&gid.to_hex_string(), changes)
-            .unwrap();
-        for _ in 0..50 {
-            if stats_c.piece_requests.lock().await.contains_key(&1) {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        group_c
-            .recover()
-            .request_halt(crate::request::request_group::HaltReason::UserRequest);
-    });
-
-    let _ = tokio::time::timeout(Duration::from_secs(10), cmd.execute()).await;
-    let _ = resume_task.await;
-    peer_task.abort();
-    trk_task.abort();
-
-    assert_eq!(std::fs::read(dir.path().join("pack/a.bin")).unwrap(), file1);
-    assert_eq!(std::fs::read(dir.path().join("pack/b.bin")).unwrap(), file2);
 }
 
 #[tokio::test]

@@ -12,12 +12,6 @@ use crate::engine::bittorrent::piece::downloader::FileBackedPieceProvider;
 use crate::error::{Aria2Error, Result};
 use crate::util::rwlock_ext::RwLockRecover;
 
-/// Outcome of a seeding phase: either finished or resumed downloading after live widening.
-pub(crate) enum SeedingOutcome {
-    Finished,
-    ResumeDownload(PeerSwarm),
-}
-
 impl BtDownloadCommand {
     pub(crate) fn attach_seed_observers(&self, manager: &mut BtSeedManager) {
         let (connection_state, peer_snapshot_store) = {
@@ -67,7 +61,7 @@ impl BtDownloadCommand {
         info_hash: [u8; 20],
         info_hash_v2: Option<[u8; 32]>,
         total_size: u64,
-    ) -> Result<SeedingOutcome> {
+    ) -> Result<()> {
         swarm.set_local_metadata(std::sync::Arc::clone(&self.local_metadata));
         let file_provider: std::sync::Arc<
             dyn crate::engine::bittorrent::peer::upload_session::PieceDataProvider,
@@ -200,7 +194,6 @@ impl BtDownloadCommand {
             )
         };
         let cancellation_token = manager.cancellation_token();
-        let preserve_swarm = manager.preserve_swarm_flag();
         let mut resume_download = false;
         let mut seeding_loop = Box::pin(manager.run_seeding_loop());
         let mut lifecycle_error = None;
@@ -213,7 +206,6 @@ impl BtDownloadCommand {
             }
             if !resume_download && self.group.recover().lacks_chosen_pieces(false) {
                 resume_download = true;
-                preserve_swarm.store(true, std::sync::atomic::Ordering::Release);
                 cancellation_token.cancel();
             }
 
@@ -246,7 +238,6 @@ impl BtDownloadCommand {
                         && self.group.recover().lacks_chosen_pieces(false)
                     {
                         resume_download = true;
-                        preserve_swarm.store(true, std::sync::atomic::Ordering::Release);
                         cancellation_token.cancel();
                     }
                 }
@@ -269,13 +260,7 @@ impl BtDownloadCommand {
 
         self.total_uploaded = manager.total_uploaded();
         if resume_download {
-            let (swarm, incoming) = manager.take_swarm_and_incoming();
-            self.incoming_peers = incoming;
-            info!(
-                peers = swarm.len(),
-                "Seeding widened to new files; returning live swarm to piece download"
-            );
-            return Ok(SeedingOutcome::ResumeDownload(swarm));
+            info!("A file was chosen; the torrent is no longer only shared");
         }
 
         if manager.halt_requested() {
@@ -286,7 +271,7 @@ impl BtDownloadCommand {
             self.total_uploaded,
             manager.seeding_duration()
         );
-        Ok(SeedingOutcome::Finished)
+        Ok(())
     }
 
     fn seeding_lifecycle_error(&self) -> Option<Aria2Error> {

@@ -529,6 +529,6 @@ mod tests {
         let bittorrent = base.with_bittorrent();
         assert_eq!(bittorrent.methods.len(), 47);
         assert_eq!(bittorrent.methods[1], "aria2.addTorrent");
-        assert_eq!(bittorrent.methods[9], "aria2.remove");
+        assert_eq!(bittorrent.methods[9], "pathweft.addTorrent");
     }
 }

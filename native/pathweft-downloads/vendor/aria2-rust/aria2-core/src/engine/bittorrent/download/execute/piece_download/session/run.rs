@@ -157,7 +157,10 @@ impl PieceDownloadSession<'_> {
                 }
                 // What is left belongs to files that are paused: the torrent waits with them and gives its place away.
                 if self.command.group.recover().lacks_chosen_pieces(true) {
-                    self.command.group.recover_mut().pause()?;
+                    let mut group = self.command.group.recover_mut();
+                    group.bt_waits_for_files = true;
+                    group.pause()?;
+                    drop(group);
                     continue;
                 }
                 if self.endgame_state.is_endgame_active() {

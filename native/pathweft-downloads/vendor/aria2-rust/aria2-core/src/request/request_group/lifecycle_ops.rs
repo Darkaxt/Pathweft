@@ -179,11 +179,12 @@ impl super::RequestGroup {
         // Pathweft DL-26: the command that still ends knows nothing of the options that wait: it starts again once that is gone.
         if self.status().is_paused()
             && self.num_commands() > 0
-            && !self.pending_options().is_empty()
+            && (!self.pending_options().is_empty() || self.bt_waits_for_files)
         {
             self.request_restart();
             return Ok(());
         }
+        self.bt_waits_for_files = false;
         // Pathweft DL-24: started once, it no longer waits for a choice of files.
         let waited = self.waits_for_choice();
         if waited {

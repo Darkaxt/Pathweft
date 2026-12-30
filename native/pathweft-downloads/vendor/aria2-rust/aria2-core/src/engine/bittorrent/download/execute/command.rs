@@ -278,114 +278,93 @@ impl Command for BtDownloadCommand {
         self.restored_bytes = self.completed_bytes;
         let speed_reporter = super::spawn_download_speed_reporter(Arc::clone(&self.progress));
         let transfer_result = async {
-            loop {
-                let piece_result = self
-                    .download_pieces_loop(
-                        &mut session,
-                        &mut meta,
-                        piece_length,
-                        total_size,
-                        num_pieces,
-                        &verified_piece_indices,
-                    )
-                    .await;
-                self.group.recover().clear_bt_peer_snapshots();
-                verified_piece_indices = self.complete_pieces(num_pieces);
-                if let Err(error) = piece_result {
-                    session.swarm.shutdown_all().await;
-                    if let Some(actor) = self.tracker_actor.as_ref() {
-                        actor.stop().await;
-                    }
-                    return Err(error);
-                }
-
+            let piece_result = self
+                .download_pieces_loop(
+                    &mut session,
+                    &mut meta,
+                    piece_length,
+                    total_size,
+                    num_pieces,
+                    &verified_piece_indices,
+                )
+                .await;
+            self.group.recover().clear_bt_peer_snapshots();
+            verified_piece_indices = self.complete_pieces(num_pieces);
+            if let Err(error) = piece_result {
+                session.swarm.shutdown_all().await;
                 if let Some(actor) = self.tracker_actor.as_ref() {
-                    actor.announce_completed().await;
+                    actor.stop().await;
                 }
+                return Err(error);
+            }
 
-                if self.seed_enabled {
-                    let seeding_connections = if session.initial_peers.is_empty() {
-                        Vec::new()
-                    } else {
-                        match self
-                            .connect_to_peers(
-                                &session.initial_peers,
-                                &network_info_hash,
-                                meta.info_hash_v2,
-                                num_pieces,
-                                piece_length,
-                                total_size,
-                            )
-                            .await
-                        {
-                            Ok(connections) => connections,
-                            Err(error) => {
-                                session.swarm.shutdown_all().await;
-                                return Err(error);
-                            }
-                        }
-                    };
-                    info!(
-                        "Starting seeding phase with {} connected peers ({} new connections, {} retained actors)...",
-                        seeding_connections.len() + session.swarm.len(),
-                        seeding_connections.len(),
-                        session.swarm.len()
-                    );
-                    let swarm = std::mem::replace(
-                        &mut session.swarm,
-                        crate::engine::bittorrent::peer::message_handler::PeerSwarm::new(0),
-                    );
+            if let Some(actor) = self.tracker_actor.as_ref() {
+                actor.announce_completed().await;
+            }
+
+            if self.seed_enabled {
+                let seeding_connections = if session.initial_peers.is_empty() {
+                    Vec::new()
+                } else {
                     match self
-                        .run_seeding_phase_with_swarm(
-                            seeding_connections,
-                            swarm,
-                            Arc::clone(&session.upload_counter),
-                            session.last_pex_send,
-                            piece_length,
-                            num_pieces,
-                            network_info_hash,
+                        .connect_to_peers(
+                            &session.initial_peers,
+                            &network_info_hash,
                             meta.info_hash_v2,
+                            num_pieces,
+                            piece_length,
                             total_size,
                         )
-                        .await?
+                        .await
                     {
-                        crate::engine::bittorrent::download::seeding::SeedingOutcome::Finished => {
-                            let stopped = self.group.recover().must_stop();
-                            if stopped || self.group.recover_mut().close_bt_choice() {
-                                break;
-                            }
-                            // Its peers are gone: start again for the file that was added just now.
-                            self.keep_progress_again(&meta, &verified_piece_indices)
-                                .await?;
-                            let mut group = self.group.recover_mut();
-                            group.request_restart();
-                            group.pause()?;
-                            return Err(Aria2Error::DownloadFailed(
-                                "BitTorrent download halted".into(),
-                            ));
-                        }
-                        crate::engine::bittorrent::download::seeding::SeedingOutcome::ResumeDownload(
-                            mut live_swarm,
-                        ) => {
-                            live_swarm.set_local_seeder(false);
-                            session.swarm = live_swarm;
-                            session.initial_peers.clear();
-                            meta = self.fetch_more(&mut verified_piece_indices).await?;
-                            continue;
+                        Ok(connections) => connections,
+                        Err(error) => {
+                            session.swarm.shutdown_all().await;
+                            return Err(error);
                         }
                     }
-                } else {
-                    if !self.group.recover_mut().close_bt_choice() {
-                        info!("A file was chosen while the torrent ended; fetching goes on");
-                        meta = self.fetch_more(&mut verified_piece_indices).await?;
-                        continue;
-                    }
-                    info!("Skipping seeding (enabled={})", self.seed_enabled,);
-                    session.swarm.shutdown_all().await;
-                    if let Some(actor) = self.tracker_actor.as_ref() {
-                        actor.stop().await;
-                    }
-                    break;
+                };
+                info!(
+                    "Starting seeding phase with {} connected peers ({} new connections, {} retained)",
+                    seeding_connections.len() + session.swarm.len(),
+                    seeding_connections.len(),
+                    session.swarm.len()
+                );
+                let swarm = std::mem::replace(
+                    &mut session.swarm,
+                    crate::engine::bittorrent::peer::message_handler::PeerSwarm::new(0),
+                );
+                self.run_seeding_phase_with_swarm(
+                        seeding_connections,
+                        swarm,
+                        Arc::clone(&session.upload_counter),
+                        session.last_pex_send,
+                        piece_length,
+                        num_pieces,
+                        network_info_hash,
+                        meta.info_hash_v2,
+                        total_size,
+                    )
+                    .await?;
+                if !self.group.recover().must_stop()
+                    && !self.group.recover_mut().close_bt_choice()
+                {
+                    info!("A file was chosen while the torrent was shared; it starts again");
+                    return Err(self
+                        .start_again_for_more(&meta, num_pieces, &verified_piece_indices)
+                        .await?);
+                }
+            } else {
+                info!("Skipping seeding (enabled={})", self.seed_enabled,);
+                session.swarm.shutdown_all().await;
+                if let Some(actor) = self.tracker_actor.as_ref() {
+                    actor.stop().await;
+                }
+                if !self.group.recover_mut().close_bt_choice() {
+                    info!("A file was chosen while the torrent ended; it starts again");
+                    return Err(self
+                        .start_again_for_more(&meta, num_pieces, &verified_piece_indices)
+                        .await?);
                 }
             }
 
