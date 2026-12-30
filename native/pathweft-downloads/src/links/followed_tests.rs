@@ -235,10 +235,8 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
     for folder in ["followed", "given"] {
         let folder = s.out.join(folder);
         let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
-        // What had come before the restart is left beside them in hidden parts.
-        names.retain(|name| !name.starts_with('.'));
         names.sort();
-        assert_eq!(names, files.map(|(name, _)| name), "the names in {}", folder.display());
+        assert_eq!(names, files.map(|(name, _)| name), "no owned metalink staging leftovers in {}", folder.display());
         for (name, data) in files {
             assert!(std::fs::read(folder.join(name)).unwrap() == data, "the bytes of {name}");
         }
