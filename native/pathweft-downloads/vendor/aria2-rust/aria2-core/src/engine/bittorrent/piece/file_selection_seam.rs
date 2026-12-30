@@ -35,7 +35,7 @@ pub struct MultiFileLayoutSelectionSeam {
 }
 
 impl MultiFileLayoutSelectionSeam {
-    pub fn new(
+    pub(crate) fn new(
         layout: Option<MultiFileLayout>,
         context: Option<Arc<DownloadContext>>,
         budget: Option<Arc<OpenFileBudget>>,

@@ -79,6 +79,44 @@ async fn each_file_is_at_its_own_place_and_reported_once() {
     host.stop().await;
 }
 
+/// 4d: a place set while the torrent runs is told, by the running download and by the ended one.
+#[tokio::test]
+async fn a_place_set_while_running_is_told_before_and_after_the_end() {
+    let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 1).await);
+    let first = host.add_torrent(&swarm.torrent, host.options("3")).await;
+    within("one block", || sent(&swarm.seed) == 1).await;
+    let mine = host.dir.path().join("mine");
+    let theirs = host.dir.path().join("theirs");
+    let mut options = host.options("1,4");
+    options["pathweft-file-places"] = json!(format!(
+        "1={}\n4={}",
+        mine.join("a.bin").display(),
+        theirs.join("d.bin").display()
+    ));
+    let second = host.add_uri(&swarm.magnet, options).await;
+    assert_eq!((second.joined, &second.gid), (true, &first.gid));
+
+    for ended in [false, true] {
+        if ended {
+            swarm.seed.allow.send_replace(ALL);
+            host.all_done().await;
+        }
+        let request = BackendRequest::TellStatus {
+            gid: first.gid.clone(),
+            keys: vec!["pathweftFiles".to_string()],
+        };
+        let row = host.call(request).await.into_json_value().unwrap();
+        let files = row["pathweftFiles"]["selected"].as_array().unwrap();
+        let path = |at: usize| Path::new(files[at]["path"].as_str().unwrap());
+        assert_eq!(files.len(), 3);
+        assert_eq!(path(0), mine.join("a.bin"), "ended: {ended}");
+        assert_eq!(path(2), theirs.join("d.bin"), "ended: {ended}");
+    }
+    assert_eq!(host.left("mine"), names(&["a.bin"]));
+    assert_eq!(host.left("theirs"), names(&["d.bin"]));
+    host.stop().await;
+}
+
 /// 4e: by the space that the disk really gave.
 #[cfg(windows)]
 #[tokio::test]

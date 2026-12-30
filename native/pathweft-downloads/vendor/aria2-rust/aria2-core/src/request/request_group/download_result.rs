@@ -533,9 +533,9 @@ impl DownloadResult {
                     let path = if index == 0 {
                         resolved_path
                             .clone()
-                            .unwrap_or_else(|| file.path().to_string())
+                            .unwrap_or_else(|| file.effective_path())
                     } else {
-                        file.path().to_string()
+                        file.effective_path()
                     };
                     let completed_length = completion
                         .as_ref()

@@ -211,6 +211,10 @@ impl super::RequestGroup {
             let entries = context.get_file_entries();
             for (one_based, abs_path) in parsed {
                 if let Some(entry) = entries.get(one_based - 1) {
+                    if one_based == 1 {
+                        // The answers name the first file by this path, taken at the start.
+                        self.set_resolved_output_path(abs_path.clone());
+                    }
                     entry.set_path_live(abs_path);
                 }
             }
