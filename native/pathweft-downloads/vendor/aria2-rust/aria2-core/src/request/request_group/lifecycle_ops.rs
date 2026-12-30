@@ -49,6 +49,30 @@ impl super::RequestGroup {
         self.alloc_cancel
             .recover()
             .store(true, std::sync::atomic::Ordering::Release);
+        self.lifecycle_notify.notify_waiters();
+    }
+
+    /// Verify the group is runnable at command entry without restarting a
+    /// halted/paused group or replacing its promotion's allocation token.
+    ///
+    /// Promotion (`fill_from_reserver`) already starts the group; direct
+    /// command callers that never went through promotion (status `Waiting`
+    /// with no pause/halt) are transitioned to `Active` here.
+    pub fn ensure_runnable_or_start(&mut self) -> Result<()> {
+        if self.is_paused_flag() || self.is_pause_requested() {
+            return Err(crate::error::Aria2Error::DownloadFailed(
+                "Download paused".to_string(),
+            ));
+        }
+        if self.is_removed() || self.is_halt_requested() || self.is_force_halt_requested() {
+            return Err(crate::error::Aria2Error::DownloadFailed(
+                "Download cancelled".to_string(),
+            ));
+        }
+        if matches!(self.status(), DownloadStatus::Waiting) {
+            self.start()?;
+        }
+        Ok(())
     }
 
     /// Transition to `Active` status and record the start time.

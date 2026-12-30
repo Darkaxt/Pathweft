@@ -91,7 +91,7 @@ impl SftpDownloadCommand {
         // Phase 0: Initialization
         // -----------------------------------------------------------------
         if !self.started {
-            self.group.recover_mut().start()?;
+            self.group.recover_mut().ensure_runnable_or_start()?;
             self.started = true;
         }
 

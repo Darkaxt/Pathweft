@@ -162,6 +162,7 @@ impl RpcEngine {
             "aria2.pause" => handlers::task::parse_pause(&mut req),
             "aria2.forcePause" => handlers::task::parse_force_pause(&mut req),
             "aria2.unpause" => handlers::task::parse_unpause(&mut req),
+            "aria2.unpauseChosen" => handlers::task::parse_unpause_chosen(&mut req),
             "aria2.tellStatus" => handlers::task::parse_tell_status(&mut req),
             "aria2.tellActive" => handlers::status::parse_tell_active(&mut req),
             "aria2.tellWaiting" => handlers::status::parse_tell_waiting(&mut req),
