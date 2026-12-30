@@ -135,32 +135,11 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
         var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var guid in CandidateInterfaceGuids())
         {
-            var g = guid;
-            nint hDevInfo = SetupDiGetClassDevsW(ref g, 0, 0, DigcfPresent | DigcfDeviceInterface);
-            if (hDevInfo == -1 || hDevInfo == 0) continue;
-            try
+            foreach (string path in HidNative.DevicePaths(guid))
             {
-                for (uint i = 0; ; i++)
-                {
-                    var ifData = new SpDeviceInterfaceData { cbSize = (uint)Marshal.SizeOf<SpDeviceInterfaceData>() };
-                    if (!SetupDiEnumDeviceInterfaces(hDevInfo, 0, ref g, i, ref ifData)) break;
-                    SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, 0, 0, out uint required, 0);
-                    if (required == 0) continue;
-                    nint buf = Marshal.AllocHGlobal((int)required);
-                    try
-                    {
-                        Marshal.WriteInt32(buf, IntPtr.Size == 8 ? 8 : 6);
-                        if (SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, buf, required, out _, 0))
-                        {
-                            string path = Marshal.PtrToStringUni(buf + 4);
-                            if (!string.IsNullOrEmpty(path) && PathMatchesInstance(path, expectedInstanceId))
-                                matches.Add(path);
-                        }
-                    }
-                    finally { Marshal.FreeHGlobal(buf); }
-                }
+                if (PathMatchesInstance(path, expectedInstanceId))
+                    matches.Add(path);
             }
-            finally { SetupDiDestroyDeviceInfoList(hDevInfo); }
         }
         if (matches.Count == 0)
             throw new InvalidOperationException("Could not open the WinUSB interface for the confirmed download-mode device.");
@@ -230,15 +209,6 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SpDeviceInterfaceData
-    {
-        public uint cbSize;
-        public Guid InterfaceClassGuid;
-        public uint Flags;
-        public nint Reserved;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct NativeOverlapped
     {
         public nint InternalLow;
@@ -250,18 +220,6 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
 
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
     private static extern uint CM_Locate_DevNodeW(out uint devInst, string deviceId, uint flags);
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern nint SetupDiGetClassDevsW(ref Guid classGuid, nint enumerator, nint hwndParent, uint flags);
-
-    [DllImport("setupapi.dll", SetLastError = true)]
-    private static extern bool SetupDiEnumDeviceInterfaces(nint deviceInfoSet, nint deviceInfoData, ref Guid interfaceClassGuid, uint memberIndex, ref SpDeviceInterfaceData deviceInterfaceData);
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool SetupDiGetDeviceInterfaceDetailW(nint deviceInfoSet, ref SpDeviceInterfaceData deviceInterfaceData, nint detailData, uint detailDataSize, out uint requiredSize, nint deviceInfoData);
-
-    [DllImport("setupapi.dll", SetLastError = true)]
-    private static extern bool SetupDiDestroyDeviceInfoList(nint deviceInfoSet);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint CreateFileW(string fileName, uint desiredAccess, uint shareMode, nint securityAttributes, uint creationDisposition, uint flagsAndAttributes, nint templateFile);

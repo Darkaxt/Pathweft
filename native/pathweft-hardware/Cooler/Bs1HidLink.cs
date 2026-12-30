@@ -36,27 +36,27 @@ internal static class Bs1HidLink
     {
         denied = false;
         var list = new List<(string, bool)>();
-        foreach (string path in HidPaths())
+        foreach (string path in HidNative.HidPaths())
         {
-            using var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero);
+            using var probe = HidNative.CreateFile(path, 0, HidNative.ShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
             if (probe.IsInvalid) { denied |= Refused(path); continue; }
-            var attrs = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
-            if (!Native.HidD_GetAttributes(probe, ref attrs)) continue;
+            var attrs = new HidNative.HiddAttributes { Size = Marshal.SizeOf<HidNative.HiddAttributes>() };
+            if (!HidNative.HidD_GetAttributes(probe, ref attrs)) continue;
             if (attrs.VendorId != Bs1Protocol.VendorId || attrs.ProductId != Bs1Protocol.ProductId) continue;
 
             ushort usagePage = 0;
-            if (Native.HidD_GetPreparsedData(probe, out IntPtr preparsed))
+            if (HidNative.HidD_GetPreparsedData(probe, out IntPtr preparsed))
             {
                 try
                 {
-                    if (Native.HidP_GetCaps(preparsed, out var caps) == Native.HidpStatusSuccess)
+                    if (HidNative.HidP_GetCaps(preparsed, out var caps) == HidNative.HidpStatusSuccess)
                         usagePage = caps.UsagePage;
                 }
-                finally { Native.HidD_FreePreparsedData(preparsed); }
+                finally { HidNative.HidD_FreePreparsedData(preparsed); }
             }
             if (!Bs1Protocol.IsValidHidCandidate(attrs.VendorId, attrs.ProductId, usagePage)) continue;
 
-            string productName = ReadString(probe, Native.HidD_GetProductString);
+            string productName = ReadString(probe, HidNative.HidD_GetProductString);
             list.Add((path, productName != null && productName.Contains(Bs1Protocol.ProductNameMatch, StringComparison.Ordinal)));
         }
         return list;
@@ -69,8 +69,8 @@ internal static class Bs1HidLink
         string chosen = mine.FirstOrDefault(c => c.Preferred).Path ?? mine.FirstOrDefault().Path;
         if (chosen == null) return null;
 
-        var handle = Native.CreateFile(chosen, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
-            Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
+        var handle = HidNative.CreateFile(chosen, HidNative.GenericRead | HidNative.GenericWrite, HidNative.ShareReadWrite, IntPtr.Zero,
+            HidNative.OpenExisting, HidNative.FlagOverlapped, IntPtr.Zero);
         if (handle.IsInvalid)
         {
             denied |= Refused(chosen);
@@ -99,32 +99,6 @@ internal static class Bs1HidLink
         int end = text.IndexOf('\0');
         text = (end >= 0 ? text[..end] : text).Trim();
         return text.Length > 0 ? text : null;
-    }
-
-    private static IEnumerable<string> HidPaths()
-    {
-        Native.HidD_GetHidGuid(out Guid guid);
-        IntPtr set = Native.SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero, Native.DigcfPresent | Native.DigcfDeviceInterface);
-        if (set == new IntPtr(-1)) yield break;
-        try
-        {
-            var data = new Native.SpDeviceInterfaceData { Size = Marshal.SizeOf<Native.SpDeviceInterfaceData>() };
-            for (uint i = 0; Native.SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, i, ref data); i++)
-            {
-                Native.SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out int size, IntPtr.Zero);
-                if (size <= 0) continue;
-                IntPtr detail = Marshal.AllocHGlobal(size);
-                try
-                {
-                    Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);
-                    if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref data, detail, size, out _, IntPtr.Zero)) continue;
-                    string path = Marshal.PtrToStringUni(detail + 4);
-                    if (!string.IsNullOrEmpty(path)) yield return path;
-                }
-                finally { Marshal.FreeHGlobal(detail); }
-            }
-        }
-        finally { Native.SetupDiDestroyDeviceInfoList(set); }
     }
 
     private sealed class Link(SafeFileHandle handle) : ICoolerLink
@@ -209,12 +183,12 @@ internal static class Bs1HidLink
 
         public CoolerHidInfo Describe()
         {
-            var attrs = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
-            string release = !handle.IsClosed && Native.HidD_GetAttributes(handle, ref attrs)
+            var attrs = new HidNative.HiddAttributes { Size = Marshal.SizeOf<HidNative.HiddAttributes>() };
+            string release = !handle.IsClosed && HidNative.HidD_GetAttributes(handle, ref attrs)
                 ? $"{attrs.VersionNumber >> 8:X}.{attrs.VersionNumber & 0xFF:X2}" : null;
-            return new(ReadString(handle, Native.HidD_GetManufacturerString),
-                ReadString(handle, Native.HidD_GetProductString),
-                ReadString(handle, Native.HidD_GetSerialNumberString), release);
+            return new(ReadString(handle, HidNative.HidD_GetManufacturerString),
+                ReadString(handle, HidNative.HidD_GetProductString),
+                ReadString(handle, HidNative.HidD_GetSerialNumberString), release);
         }
 
         public void Dispose()
@@ -227,45 +201,5 @@ internal static class Bs1HidLink
             }
             try { pending?.Wait(Bs1Protocol.HidCloseWaitMs); } catch (AggregateException) { }
         }
-    }
-
-    private static class Native
-    {
-        public const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, ShareReadWrite = 3, OpenExisting = 3, FlagOverlapped = 0x40000000;
-        public const int DigcfPresent = 2, DigcfDeviceInterface = 0x10, HidpStatusSuccess = 0x00110000;
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct HiddAttributes { public int Size; public ushort VendorId, ProductId, VersionNumber; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct SpDeviceInterfaceData { public int Size; public Guid InterfaceClassGuid; public int Flags; public IntPtr Reserved; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct HidpCaps
-        {
-            public ushort Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)] public ushort[] Reserved;
-            public ushort NumberLinkCollectionNodes, NumberInputButtonCaps, NumberInputValueCaps, NumberInputDataIndices,
-                NumberOutputButtonCaps, NumberOutputValueCaps, NumberOutputDataIndices, NumberFeatureButtonCaps,
-                NumberFeatureValueCaps, NumberFeatureDataIndices;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
-        [DllImport("hid.dll")] public static extern void HidD_GetHidGuid(out Guid guid);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HiddAttributes attributes);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetManufacturerString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetSerialNumberString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_FreePreparsedData(IntPtr data);
-        [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr data, out HidpCaps caps);
-        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
-        [DllImport("setupapi.dll", SetLastError = true)]
-        public static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid guid, uint index, ref SpDeviceInterfaceData data);
-        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref SpDeviceInterfaceData data, IntPtr detail, int size, out int required, IntPtr info);
-        [DllImport("setupapi.dll")] public static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
     }
 }

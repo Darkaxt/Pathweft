@@ -147,7 +147,7 @@ internal sealed class LenovoHost : ILenovoHost
             if (energy is not { IsInvalid: false })
             {
                 energy?.Dispose();
-                energy = Native.CreateFile(@"\\.\EnergyDrv", 3 /* read and write data */, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+                energy = HidNative.CreateFile(@"\\.\EnergyDrv", 3 /* read and write data */, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
                 if (energy.IsInvalid) throw new WmiUnavailableException("Lenovo's energy driver is not available");
             }
             if (!Native.DeviceIoControl(energy, code, ref input, 4, out uint output, 4, out _, IntPtr.Zero))
@@ -168,7 +168,7 @@ internal sealed class LenovoHost : ILenovoHost
             if (energy is not { IsInvalid: false })
             {
                 energy?.Dispose();
-                energy = Native.CreateFile(@"\\.\EnergyDrv", 3, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+                energy = HidNative.CreateFile(@"\\.\EnergyDrv", 3, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
                 if (energy.IsInvalid) throw new WmiUnavailableException("Lenovo's energy driver is not available");
             }
             var output = new byte[outputSize];
@@ -185,14 +185,15 @@ internal sealed class LenovoHost : ILenovoHost
 
     public ILenovoLights Lights(int length, int skip)
     {
-        foreach (string path in Native.HidPaths("vid_048d"))
+        foreach (string path in HidNative.HidPaths())
         {
-            var handle = Native.CreateFile(path, 3, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+            if (!path.Contains("vid_048d", StringComparison.OrdinalIgnoreCase)) continue;
+            var handle = HidNative.CreateFile(path, 3, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
             if (!handle.IsInvalid)
             {
-                var attributes = new Native.HidAttributes { Size = Marshal.SizeOf<Native.HidAttributes>() };
+                var attributes = new HidNative.HiddAttributes { Size = Marshal.SizeOf<HidNative.HiddAttributes>() };
                 // Four zones: product C9xx; the per-key device is told by its report length and its own compatibility answer.
-                if (Native.HidD_GetAttributes(handle, ref attributes) && attributes.VendorId == 0x048D
+                if (HidNative.HidD_GetAttributes(handle, ref attributes) && attributes.VendorId == 0x048D
                     && (length != LenovoKeyboard.ZoneReport || (attributes.ProductId & 0xFF00) == 0xC900) && Native.FeatureLength(handle) == length && skip-- == 0)
                     return new LightsDevice(handle, length, ParentOf(path));
             }
@@ -214,12 +215,12 @@ internal sealed class LenovoHost : ILenovoHost
     {
         public int Length => length;
         public string ParentId => parentId;
-        public bool Set(byte[] report) => Native.HidD_SetFeature(handle, report, report.Length);
+        public bool Set(byte[] report) => HidNative.HidD_SetFeature(handle, report, report.Length);
         public byte[] Get()
         {
             var report = new byte[length];
             report[0] = 7;
-            return Native.HidD_GetFeature(handle, report, length) ? report : null;
+            return HidNative.HidD_GetFeature(handle, report, length) ? report : null;
         }
         public void Dispose() => handle.Dispose();
     }
@@ -329,72 +330,26 @@ internal sealed class LenovoHost : ILenovoHost
 
     private static class Native
     {
-        [StructLayout(LayoutKind.Sequential)] public struct HidAttributes { public int Size; public ushort VendorId, ProductId, Version; }
-        [StructLayout(LayoutKind.Sequential)] private struct InterfaceData { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
         [StructLayout(LayoutKind.Sequential)]
         public struct PowerStatus { public byte AcLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
-        public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref uint input, int inputSize, out uint output, int outputSize, out int returned, IntPtr overlapped);
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref uint input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
         [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out PowerStatus status);
         [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid scheme);
-        [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid guid);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_FreePreparsedData(IntPtr data);
-        [DllImport("hid.dll")] private static extern int HidP_GetCaps(IntPtr data, byte[] caps);
-        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetClassDevsW")]
-        private static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
-        [DllImport("setupapi.dll", SetLastError = true)]
-        private static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid guid, uint index, ref InterfaceData data);
-        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetDeviceInterfaceDetailW")]
-        private static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int required, IntPtr info);
-        [DllImport("setupapi.dll")] private static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
 
         /// HIDP_CAPS.FeatureReportByteLength (the fifth 16-bit field).
         public static int FeatureLength(SafeFileHandle device)
         {
-            if (!HidD_GetPreparsedData(device, out IntPtr data)) return 0;
+            if (!HidNative.HidD_GetPreparsedData(device, out IntPtr data)) return 0;
             try
             {
                 var caps = new byte[64];
-                return HidP_GetCaps(data, caps) == 0x00110000 ? BitConverter.ToUInt16(caps, 8) : 0;
+                return HidNative.HidP_GetCaps(data, caps) == HidNative.HidpStatusSuccess ? BitConverter.ToUInt16(caps, 8) : 0;
             }
-            finally { HidD_FreePreparsedData(data); }
-        }
-
-        public static List<string> HidPaths(string containing)
-        {
-            var paths = new List<string>();
-            HidD_GetHidGuid(out Guid guid);
-            IntPtr set = SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero, 0x12 /* present, interfaces */);
-            if (set == new IntPtr(-1)) return paths;
-            try
-            {
-                var data = new InterfaceData { Size = Marshal.SizeOf<InterfaceData>() };
-                for (uint i = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, i, ref data); i++)
-                {
-                    SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out int size, IntPtr.Zero);
-                    if (size <= 0) continue;
-                    IntPtr detail = Marshal.AllocHGlobal(size);
-                    try
-                    {
-                        Marshal.WriteInt32(detail, 8); // cbSize of SP_DEVICE_INTERFACE_DETAIL_DATA_W on x64
-                        if (SetupDiGetDeviceInterfaceDetail(set, ref data, detail, size, out _, IntPtr.Zero)
-                            && Marshal.PtrToStringUni(detail + 4) is { Length: > 0 } path && path.Contains(containing, StringComparison.OrdinalIgnoreCase))
-                            paths.Add(path);
-                    }
-                    finally { Marshal.FreeHGlobal(detail); }
-                }
-            }
-            finally { SetupDiDestroyDeviceInfoList(set); }
-            return paths;
+            finally { HidNative.HidD_FreePreparsedData(data); }
         }
     }
 }

@@ -112,13 +112,13 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
 
             // Open with access 0 first to inspect caps without touching non-LampArray HID devices.
             bool isLampArray = false;
-            using (var probe = HidNative.CreateFile(path, 0, HidNative.FileShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero))
+            using (var probe = HidNative.CreateFile(path, 0, HidNative.ShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero))
             {
                 if (!probe.IsInvalid && HidNative.HidD_GetPreparsedData(probe, out IntPtr preparsed))
                 {
                     try
                     {
-                        isLampArray = HidNative.TryGetCaps(preparsed, out var caps)
+                        isLampArray = LampHid.TryGetCaps(preparsed, out var caps)
                             && caps.UsagePage == LightingPage && caps.Usage == UsageLampArray;
                     }
                     finally { HidNative.HidD_FreePreparsedData(preparsed); }
@@ -126,17 +126,17 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
             }
             if (!isLampArray) continue;
 
-            using var handle = HidNative.CreateFile(path, HidNative.GenericRead, HidNative.FileShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
+            using var handle = HidNative.CreateFile(path, HidNative.GenericRead, HidNative.ShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
             if (handle.IsInvalid) continue;
             if (!HidNative.HidD_GetPreparsedData(handle, out IntPtr data)) continue;
             try
             {
-                if (!HidNative.TryGetCaps(data, out var caps)) continue;
+                if (!LampHid.TryGetCaps(data, out var caps)) continue;
                 var layout = HidLampLayout.Inspect(data, caps);
                 if (layout == null) continue;
-                var attrs = new HidNative.HidAttributes { Size = Marshal.SizeOf<HidNative.HidAttributes>() };
+                var attrs = new HidNative.HiddAttributes { Size = Marshal.SizeOf<HidNative.HiddAttributes>() };
                 if (!HidNative.HidD_GetAttributes(handle, ref attrs)) continue;
-                string name = ProductName(HidNative.GetProductString(handle), path) ?? $"Light device ({attrs.VendorId:X4}:{attrs.ProductId:X4})";
+                string name = ProductName(LampHid.GetProductString(handle), path) ?? $"Light device ({attrs.VendorId:X4}:{attrs.ProductId:X4})";
                 if (!HidLampProtocol.ReadAttributes(handle, data, layout, out var arrayAttrs)) continue;
                 if (!HidLampProtocol.ReadLamps(handle, data, layout, arrayAttrs.LampCount, out var lamps)) continue;
                 var desc = new LampDeviceDescriptor(path, attrs.VendorId, attrs.ProductId, name, arrayAttrs, lamps);
@@ -155,18 +155,18 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
     /// LN-18: a light device that a program offers through Windows' virtual HID driver carries that driver's name; the device
     /// above it, the mouse or keyboard itself, has reported its own.
     internal static string ProductName(string reported, string path, Func<string, string> above = null) =>
-        reported != null && !reported.Contains("VHF", StringComparison.Ordinal) ? reported : (above ?? HidNative.ReportedNameAbove)(path);
+        reported != null && !reported.Contains("VHF", StringComparison.Ordinal) ? reported : (above ?? LampHid.ReportedNameAbove)(path);
 
     public ILampArrayDevice Open(LampDeviceDescriptor descriptor)
     {
-        var handle = HidNative.CreateFile(descriptor.Path, HidNative.GenericRead | HidNative.GenericWrite, HidNative.FileShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
+        var handle = HidNative.CreateFile(descriptor.Path, HidNative.GenericRead | HidNative.GenericWrite, HidNative.ShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
         if (handle.IsInvalid) throw new IOException($"Could not open light device (error {Marshal.GetLastPInvokeError()}).");
         if (!HidNative.HidD_GetPreparsedData(handle, out IntPtr preparsed))
         {
             handle.Dispose();
             throw new IOException("Could not read HID preparsed data for light device.");
         }
-        if (!HidNative.TryGetCaps(preparsed, out var caps) || HidLampLayout.Inspect(preparsed, caps) is not { } layout)
+        if (!LampHid.TryGetCaps(preparsed, out var caps) || HidLampLayout.Inspect(preparsed, caps) is not { } layout)
         {
             HidNative.HidD_FreePreparsedData(preparsed);
             handle.Dispose();
@@ -226,10 +226,10 @@ internal sealed class HidLampLayout
     public bool HasRange => RangeUpdateReportId != 0 && RangeFlags != null && RangeStart != null && RangeEnd != null
         && RangeRed != null && RangeGreen != null && RangeBlue != null && RangeIntensity != null;
 
-    public static HidLampLayout Inspect(IntPtr preparsed, HidNative.HidCaps caps)
+    public static HidLampLayout Inspect(IntPtr preparsed, LampHid.HidCaps caps)
     {
         if (caps.FeatureReportByteLength <= 1 || caps.NumberFeatureValueCaps == 0) return null;
-        var values = HidNative.GetFeatureValueCaps(preparsed, caps.NumberFeatureValueCaps);
+        var values = LampHid.GetFeatureValueCaps(preparsed, caps.NumberFeatureValueCaps);
         if (values == null) return null;
 
         byte attrId = 0, reqId = 0, respId = 0, multiId = 0, rangeId = 0, ctrlId = 0;
@@ -325,7 +325,7 @@ internal sealed class HidLampLayout
         return layout.MultiCapacity > 0 ? layout : null;
     }
 
-    private static bool ProbeCap(IntPtr preparsed, HidNative.HidValueCap cap, byte[] report, out List<(ushort Usage, HidField Field)> fields)
+    private static bool ProbeCap(IntPtr preparsed, LampHid.HidValueCap cap, byte[] report, out List<(ushort Usage, HidField Field)> fields)
     {
         fields = [];
         if (cap.BitSize == 0 || cap.BitSize > 32) return false;
@@ -355,7 +355,7 @@ internal sealed class HidLampLayout
         WriteBits(buf, 0, cap.BitSize, mask);
         Array.Clear(report);
         report[0] = cap.ReportID;
-        if (HidNative.HidP_SetUsageValueArray(HidNative.ReportTypeFeature, cap.UsagePage, cap.LinkCollection, cap.UsageMin,
+        if (HidNative.HidP_SetUsageValueArray(LampHid.ReportTypeFeature, cap.UsagePage, cap.LinkCollection, cap.UsageMin,
             buf, (ushort)buf.Length, preparsed, report, (uint)report.Length) != HidNative.HidpStatusSuccess)
             return false;
         int firstBit = FirstSetBit(report);
@@ -372,7 +372,7 @@ internal sealed class HidLampLayout
         report[0] = reportId;
         var data = new HidNative.HidpData[] { new() { DataIndex = dataIndex, RawValue = mask } };
         uint len = 1;
-        if (HidNative.HidP_SetData(HidNative.ReportTypeFeature, data, ref len, preparsed, report, (uint)report.Length) != HidNative.HidpStatusSuccess)
+        if (HidNative.HidP_SetData(LampHid.ReportTypeFeature, data, ref len, preparsed, report, (uint)report.Length) != HidNative.HidpStatusSuccess)
             return false;
         bit = FirstSetBit(report);
         return bit >= 8;
@@ -504,10 +504,10 @@ internal static class HidLampProtocol
     }
 
     public static bool GetVal(IntPtr preparsed, byte[] report, ushort usage, out uint value)
-        => HidNative.HidP_GetUsageValue(HidNative.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, out value, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
+        => HidNative.HidP_GetUsageValue(LampHid.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, out value, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
 
     public static bool SetVal(IntPtr preparsed, byte[] report, ushort usage, uint value)
-        => HidNative.HidP_SetUsageValue(HidNative.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, value, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
+        => HidNative.HidP_SetUsageValue(LampHid.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, value, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
 }
 
 internal sealed class RealLampArrayDevice : ILampArrayDevice
@@ -600,18 +600,9 @@ internal sealed class RealLampArrayDevice : ILampArrayDevice
     }
 }
 
-internal static class HidNative
+internal static class LampHid
 {
-    public const uint GenericRead = 0x80000000;
-    public const uint GenericWrite = 0x40000000;
-    public const uint FileShareReadWrite = 3;
-    public const uint OpenExisting = 3;
     public const int ReportTypeFeature = 2;
-    public const int HidpStatusSuccess = 0x00110000;
-
-    [StructLayout(LayoutKind.Sequential)] public struct HidAttributes { public int Size; public ushort VendorId, ProductId, Version; }
-    [StructLayout(LayoutKind.Sequential)] private struct InterfaceData { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
-    [StructLayout(LayoutKind.Sequential)] public struct HidpData { public ushort DataIndex; public ushort Reserved; public uint RawValue; }
 
     internal readonly record struct HidCaps(ushort Usage, ushort UsagePage, ushort InputReportByteLength, ushort OutputReportByteLength, ushort FeatureReportByteLength, ushort NumberFeatureValueCaps);
 
@@ -619,33 +610,10 @@ internal static class HidNative
         ushort UsagePage, byte ReportID, ushort LinkCollection, ushort LinkUsage, ushort LinkUsagePage,
         byte IsRange, ushort BitSize, ushort ReportCount, ushort UsageMin, ushort UsageMax, ushort DataIndexMin, ushort DataIndexMax);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
-    public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
-    [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid guid);
-    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
-    [DllImport("hid.dll", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
-    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
-    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
-    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_FreePreparsedData(IntPtr data);
-    [DllImport("hid.dll")] private static extern int HidP_GetCaps(IntPtr data, byte[] caps);
-    [DllImport("hid.dll")] private static extern int HidP_GetValueCaps(int reportType, byte[] valueCaps, ref ushort length, IntPtr preparsed);
-    [DllImport("hid.dll")] public static extern int HidP_GetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, out uint usageValue, IntPtr preparsed, byte[] report, uint reportLength);
-    [DllImport("hid.dll")] public static extern int HidP_SetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, uint usageValue, IntPtr preparsed, byte[] report, uint reportLength);
-    [DllImport("hid.dll")] public static extern int HidP_SetUsageValueArray(int reportType, ushort usagePage, ushort linkCollection, ushort usage, byte[] usageValue, ushort usageValueByteLength, IntPtr preparsed, byte[] report, uint reportLength);
-    [DllImport("hid.dll")] public static extern int HidP_SetData(int reportType, [In] HidpData[] dataList, ref uint dataLength, IntPtr preparsed, byte[] report, uint reportLength);
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetClassDevsW")]
-    private static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
-    [DllImport("setupapi.dll", SetLastError = true)]
-    private static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid guid, uint index, ref InterfaceData data);
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetDeviceInterfaceDetailW")]
-    private static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int required, IntPtr info);
-    [DllImport("setupapi.dll")] private static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
-
     public static string GetProductString(SafeFileHandle device)
     {
         var buf = new byte[256];
-        if (!HidD_GetProductString(device, buf, buf.Length)) return null;
+        if (!HidNative.HidD_GetProductString(device, buf, buf.Length)) return null;
         string s = System.Text.Encoding.Unicode.GetString(buf).TrimEnd('\0').Trim();
         return s.Length > 0 ? s : null;
     }
@@ -678,7 +646,7 @@ internal static class HidNative
     public static bool TryGetCaps(IntPtr preparsed, out HidCaps caps)
     {
         var buf = new byte[64];
-        if (HidP_GetCaps(preparsed, buf) != HidpStatusSuccess) { caps = default; return false; }
+        if (HidNative.HidP_GetCaps(preparsed, buf) != HidNative.HidpStatusSuccess) { caps = default; return false; }
         caps = new(
             BitConverter.ToUInt16(buf, 0),
             BitConverter.ToUInt16(buf, 2),
@@ -694,7 +662,7 @@ internal static class HidNative
         if (count == 0) return [];
         ushort len = count;
         var buf = new byte[count * 72];
-        if (HidP_GetValueCaps(ReportTypeFeature, buf, ref len, preparsed) != HidpStatusSuccess) return null;
+        if (HidNative.HidP_GetValueCaps(ReportTypeFeature, buf, ref len, preparsed) != HidNative.HidpStatusSuccess) return null;
         var list = new List<HidValueCap>(len);
         for (int i = 0; i < len; i++)
         {
@@ -714,33 +682,5 @@ internal static class HidNative
                 BitConverter.ToUInt16(buf, o + 70)));
         }
         return list;
-    }
-
-    public static List<string> HidPaths()
-    {
-        var paths = new List<string>();
-        HidD_GetHidGuid(out Guid guid);
-        IntPtr set = SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero, 0x12);
-        if (set == new IntPtr(-1)) return paths;
-        try
-        {
-            var data = new InterfaceData { Size = Marshal.SizeOf<InterfaceData>() };
-            for (uint i = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, i, ref data); i++)
-            {
-                SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out int size, IntPtr.Zero);
-                if (size <= 0) continue;
-                IntPtr detail = Marshal.AllocHGlobal(size);
-                try
-                {
-                    Marshal.WriteInt32(detail, 8);
-                    if (SetupDiGetDeviceInterfaceDetail(set, ref data, detail, size, out _, IntPtr.Zero)
-                        && Marshal.PtrToStringUni(detail + 4) is { Length: > 0 } path)
-                        paths.Add(path);
-                }
-                finally { Marshal.FreeHGlobal(detail); }
-            }
-        }
-        finally { SetupDiDestroyDeviceInfoList(set); }
-        return paths;
     }
 }
