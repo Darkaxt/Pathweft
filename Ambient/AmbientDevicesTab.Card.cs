@@ -24,6 +24,8 @@ internal sealed partial class AmbientDevicesTab
         /// The zones or groups, a line each.
         internal Grid Parts;
         internal ContentControl Note;
+        /// What the line under its name says after the number of LEDs.
+        internal string Says;
     }
 
     LightCard NewCard(string id, string name, bool mapped = true)
@@ -92,8 +94,8 @@ internal sealed partial class AmbientDevicesTab
         foreach (var words in new[] { card.Sign, card.Name }) words.SetResourceReference(TextBlock.ForegroundProperty, here ? "Palette.E8EEF6" : "Muted");
         int leds = Leds(light.Id);
         string unsaved = Mapped(light.Id) != followed ? "Not saved yet" : null;
-        string[] parts = [leds == 0 ? null : leds == 1 ? "1 LED" : $"{leds} LEDs", here ? Shows(light, device, old, followed, pathweft) : "Not connected", unsaved];
-        card.State.Text = string.Join(" \u00B7 ", parts.Where(p => p != null));
+        card.Says = Joined(here ? Shows(light, device, old, followed, pathweft) : "Not connected", unsaved);
+        card.State.Text = Joined(leds == 0 ? null : leds == 1 ? "1 LED" : $"{leds} LEDs", card.Says);
 
         if (busy == 0) card.Follows.IsChecked = follows;
         card.Follows.IsEnabled = !(Refuses && old is { Own: true });
@@ -118,6 +120,8 @@ internal sealed partial class AmbientDevicesTab
         return here;
     }
 
+    static string Joined(params string[] parts) => string.Join(" \u00B7 ", parts.Where(p => !string.IsNullOrEmpty(p)));
+
     static bool HasEffects(AmbientOldLight old) => old.Kinds.Length > 0 || old.ZonesWithEffects.Length > 0;
 
     /// AMB-59: a light the OpenRGB program has found and that is not in the light map. Nothing but what is chosen here sets it.
@@ -129,7 +133,8 @@ internal sealed partial class AmbientDevicesTab
         (card.Name.Text, card.Name.ToolTip) = (old.Name, old.Name);
         foreach (var words in new[] { card.Sign, card.Name }) words.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         int leds = old.LedNames.Length;
-        card.State.Text = (leds == 1 ? "1 LED" : $"{leds} LEDs") + (old.Own ? " \u00B7 Shows its own effect: " + (old.ShownName ?? "not known") : "");
+        card.Says = old.Own ? "Shows its own effect: " + (old.ShownName ?? "not known") : "";
+        card.State.Text = Joined(leds == 1 ? "1 LED" : $"{leds} LEDs", card.Says);
         foreach (var part in new UIElement[] { card.Follows, card.Groups, card.Map, card.Keyboard, card.Identify }) Shown(part, false);
         Shown(card.Hardware, true);
         Shown(card.Effect, HasEffects(old) && !Refuses);

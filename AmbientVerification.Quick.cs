@@ -214,35 +214,39 @@ public partial class MainWindow
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
 
-        // Issue #783 part B: 7 connected lights with long names (20+ chars) and 3 connected lights
-        using var seven = new FakeLightProgram();
-        seven.MakeOwn(7);
-        string[] longNames = [
-            "Mechanical Keyboard Main", "Gaming Wireless Mouse Pro", "Laptop Built-in Keyboard",
-            "Monitor Backlight Strip A", "Monitor Light Bars H8048", "Desk Edge Strip MAGRGB Pro", "Corner Floor Ambient Lamp"
-        ];
-        seven.Change(s =>
-        {
-            var devs = (JsonArray)s["intensity"]["devices"];
-            var lightsArr = (JsonArray)s["lights"];
-            for (int i = 0; i < 7; i++) { devs[i]["name"] = longNames[i]; devs[i]["online"] = true; if (i < lightsArr.Count) lightsArr[i]["online"] = true; }
-        });
-        AmbientClient.UseForVerification(() => seven.Endpoint);
+        // the desk: all seven lights connected, then its three
+        using var desk = new FakeLightProgram();
+        desk.MakeDesk();
+        desk.Change(s => { for (int i = 0; i < 7; i++) (s["intensity"]["devices"][i]["online"], s["lights"][i]["online"]) = (true, true); });
+        AmbientClient.UseForVerification(() => desk.Endpoint);
         await Laid();
         await Open("Ambient lights");
-        var sv7 = (ScrollViewer)panel.BodyForVerification;
-        check(All<Slider>().Count(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true) == 8 && sv7.ScrollableHeight <= 1, $"AMB-30 quick controls shows all 7 long-named lights without scrolling: scrollable={sv7.ScrollableHeight:0}");
+        string kinds = string.Join(" ", tile("ambient.lights").Levels.Skip(1).Select(l => l.KindKey));
+        check(kinds == "mouse strip laptop light-bars keyboard desk-strip lamp", "AMB-48 each light has the picture of its kind: " + kinds);
+        var body = (ScrollViewer)panel.BodyForVerification;
+        check(All<Slider>().Count(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true) == 8 && body.ScrollableHeight <= 1, $"AMB-48 seven lights with their full names are seen without scrolling: {body.ScrollableHeight:0}");
         Picture("quick-ambient-7");
         await Back();
-        seven.Change(s =>
-        {
-            var devs = (JsonArray)s["intensity"]["devices"];
-            for (int i = 3; i < 7; i++) devs[i]["online"] = false;
-        });
+        desk.MakeDesk();
         await Laid();
         await Open("Ambient lights");
         Picture("quick-ambient-3");
         await Back();
+
+        // the OpenRGB program calls them all strips
+        using var older = new FakeLightProgram();
+        older.Change(s =>
+        {
+            var lights = (JsonArray)s["intensity"]["devices"];
+            foreach (var (at, id, name) in new[] { (0, "net-h8048-1", "Shelf"), (1, "a2", "Shelf H8048"), (2, "net-magrgb-1", "Wall") })
+                (lights[at]["id"], lights[at]["name"], lights[at]["kind"], lights[at]["online"]) = (id, name, "strip", true);
+            lights.Add((JsonNode)new JsonObject { ["id"] = "a4", ["name"] = "Wall MAGRGB", ["online"] = true, ["value"] = 50, ["kind"] = "strip" });
+            lights.Add((JsonNode)new JsonObject { ["id"] = "a5", ["name"] = "Wall", ["online"] = true, ["value"] = 50, ["kind"] = "strip" });
+        });
+        AmbientClient.UseForVerification(() => older.Endpoint);
+        await Laid();
+        kinds = string.Join(" ", tile("ambient.lights").Levels.Skip(1).Select(l => l.KindKey));
+        check(kinds == "light-bars light-bars desk-strip desk-strip strip", "AMB-48 light bars and a desk strip are known by the id or the name the OpenRGB program gives them: " + kinds);
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
     }

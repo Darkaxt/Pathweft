@@ -318,6 +318,15 @@ public partial class MainWindow
             double edge = keys.Max(k => { var c = Get<FrameworkElement>(k); return c.TransformToAncestor(page).Transform(new Point(c.ActualWidth, 0)).X; });
             check(edge <= page.ActualWidth + 0.5, $"AMB-06 nothing runs past the edge of the page: {edge:0} of {page.ActualWidth:0}");
             WholePagePicture(settings, "settings-ambient");
+            string usual = AmbientNightRows(page, page.State.Levels.Lights, oneRow: true);
+            double before = settings.Width;
+            settings.Width = settings.MinWidth;
+            await AmbientDrawn(); settings.UpdateLayout();
+            string small = AmbientNightRows(page, page.State.Levels.Lights, oneRow: false);
+            WholePagePicture(settings, "settings-ambient-narrow");
+            settings.Width = before;
+            await AmbientDrawn(); settings.UpdateLayout();
+            check(usual == "" && small == "", $"AMB-42 the levels at night can be read and set in Settings at its usual and its smallest width: {usual} / {small}");
 
             void Tick(string key) { var box = Get<CheckBox>(key); box.IsChecked = box.IsChecked != true; box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
             void Type(string key, string text) { var box = Get<TextBox>(key); box.Text = text; box.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, 0, box, null) { RoutedEvent = UIElement.LostKeyboardFocusEvent }); }

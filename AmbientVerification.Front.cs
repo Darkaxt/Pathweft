@@ -165,6 +165,8 @@ public partial class MainWindow
         await Turn(screen.Turn);
         check(shown && screen.Turn.IsChecked == true && fake.Read(s => s["screen"]).Yes("managed"), "AMB-65 the switch takes the warm screen into use");
         check(page.SwitchesForVerification[2].Turn == null, "AMB-65 Keep awake has its menu only");
+        string[] menu = [.. page.LightsMenu().Items.OfType<MenuItem>().Select(i => i.Header.ToString())];
+        check(menu.Length > 2 && menu.All(t => !t.Contains("Lights page")), "AMB-54 the page's own menu does not offer to open the page: " + string.Join(", ", menu));
     });
 
     async Task AmbientFrontSizes(FakeLightProgram fake, AmbientPage page, string desk, Action<bool, string> check)

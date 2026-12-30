@@ -65,7 +65,7 @@ namespace FileExplorer.Ambient
             var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == id) : null;
             var groups = card.Mapped ? Groups(id) : [];
             int leds = card.Mapped ? Leds(id) : old?.LedNames.Length ?? 0;
-            var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+            var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.Says);
             LightEffectPart[] parts = state is { Own: true } ? device is { Online: true, Effects: true } ? await OwnPartsAsync(program, card) : []
                 : old != null && HasEffects(old) ? (await OldPartsAsync(program, card)).Parts : [];
             var dialogs = new List<(string Part, Window Dialog)>

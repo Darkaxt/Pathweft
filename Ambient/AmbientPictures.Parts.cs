@@ -132,7 +132,12 @@ internal sealed partial class AmbientPictures
         var tray = List(told, "tray");
         foreach (var (name, menu) in new[] { ("window", window.TrayForPictures()), ("helper", ThermalsHost.MenuForPictures()) })
             using (menu)
+            {
                 tray.Add(new JsonObject { ["menu"] = name, ["path"] = Save(menu, "tray-" + name), ["entries"] = Entries(menu.Items) });
+                int open = 0;
+                foreach (var item in menu.Items.OfType<Forms.ToolStripMenuItem>().Where(i => i.HasDropDownItems))
+                    tray.Add(new JsonObject { ["menu"] = $"{name}-{++open}", ["path"] = Save(menu, $"tray-{name}-{open}", item), ["entries"] = Entries(item.DropDownItems) });
+            }
         foreach (var (name, menu) in new[] { ("lights", page.LightsMenu()), ("warm-screen", page.ScreenMenu()), ("keep-awake", page.AwakeMenu()) }) Add(menu, name);
 
         void Add(ContextMenu menu, string name)
@@ -164,13 +169,21 @@ internal sealed partial class AmbientPictures
         return entry;
     }
 
-    string Save(Forms.ContextMenuStrip menu, string name)
+    /// open: its entries are beside the menu.
+    string Save(Forms.ContextMenuStrip menu, string name, Forms.ToolStripMenuItem open = null)
     {
-        menu.CreateControl();
-        menu.Size = menu.GetPreferredSize(System.Drawing.Size.Empty);
-        menu.PerformLayout();
-        using var bitmap = new System.Drawing.Bitmap(menu.Width, menu.Height);
+        static void Lay(Forms.ToolStripDropDown part) { part.CreateControl(); part.Size = part.GetPreferredSize(System.Drawing.Size.Empty); part.PerformLayout(); }
+        Lay(menu);
+        var (whole, at) = (menu.Size, System.Drawing.Point.Empty);
+        if (open != null)
+        {
+            Lay(open.DropDown);
+            at = new(menu.Width, open.Bounds.Top);
+            whole = new(menu.Width + open.DropDown.Width, Math.Max(menu.Height, at.Y + open.DropDown.Height));
+        }
+        using var bitmap = new System.Drawing.Bitmap(whole.Width, whole.Height);
         menu.DrawToBitmap(bitmap, new(System.Drawing.Point.Empty, menu.Size));
+        open?.DropDown.DrawToBitmap(bitmap, new(at, open.DropDown.Size));
         string path = Path.Combine(wish.Folder, name + ".png");
         bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
         return path;

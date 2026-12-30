@@ -74,7 +74,8 @@ internal sealed partial class FakeLightProgram
         ["id"] = id, ["identity"] = "identity of " + id, ["name"] = "Light " + id, ["native_name"] = "Model of " + id, ["vendor"] = "A maker", ["description"] = "", ["version"] = "2.1", ["serial"] = "", ["location"] = "HID: made up",
         ["mapped"] = mapped, ["owner"] = mapped ? "ambience" : "unmanaged", ["selection"] = new JsonObject(), ["active_mode"] = 0, ["modes"] = new JsonArray([.. modes]),
         ["leds"] = new JsonArray([.. Enumerable.Range(1, 8).Select(n => (JsonNode)new JsonObject { ["name"] = "Key " + n, ["color"] = 0x0000FF })]), // red
-        ["zones"] = new JsonArray(new JsonObject { ["index"] = 0, ["name"] = "All", ["type"] = matrix ? 2 : 1, ["modes"] = new JsonArray() }),
+        ["zones"] = new JsonArray(new JsonObject { ["index"] = 0, ["name"] = "All", ["type"] = matrix ? 2 : 1, ["first"] = 0, ["count"] = 8, ["min"] = 8, ["max"] = 8, ["flags"] = 0,
+            ["matrix_width"] = matrix ? 4 : 0, ["matrix_height"] = matrix ? 2 : 0, ["segments"] = new JsonArray(), ["modes"] = new JsonArray() }),
     };
 
     JsonNode WithHardware()

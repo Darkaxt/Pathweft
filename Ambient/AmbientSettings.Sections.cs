@@ -41,6 +41,36 @@ internal sealed partial class AmbientSettings
         return to;
     }
 
+    /// The light's name, its level in the room that is left, and its switch.
+    Grid NightRow(string light, Slider slider, FrameworkElement value, CheckBox follow)
+    {
+        var name = new TextBlock { Text = light, ToolTip = light, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var row = new Grid { Margin = new(0, 2, 0, 2) };
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto, SharedSizeGroup = "NightName" });
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        FrameworkElement[] cells = [name, slider, value, follow];
+        for (int i = 0; i < cells.Length; i++) { Grid.SetColumn(cells[i], i); row.Children.Add(cells[i]); }
+        LayNight(row);
+        return row;
+    }
+
+    /// Where the room is too small for one row, as in the smallest Settings window, the name stands above the rest.
+    void LayNight(Grid row)
+    {
+        const double OneRow = 500;
+        double room = nightRows.ActualWidth;
+        bool narrow = room is > 0 and < OneRow;
+        var name = (TextBlock)row.Children[0];
+        Grid.SetColumnSpan(name, narrow ? 4 : 1);
+        name.MaxWidth = narrow || room == 0 ? double.PositiveInfinity : room * 0.3;
+        ((Slider)row.Children[1]).Margin = new(narrow ? 0 : 12, 0, 0, 0);
+        for (int i = 1; i < row.Children.Count; i++) Grid.SetRow(row.Children[i], narrow ? 1 : 0);
+    }
+
     // ---- how wide the controls are: in Settings always the same, in a card what the words leave
 
     static readonly DependencyProperty SliderWidthProperty = DependencyProperty.RegisterAttached("SliderWidth", typeof(double), typeof(AmbientSettings), new FrameworkPropertyMetadata(180.0, FrameworkPropertyMetadataOptions.Inherits));

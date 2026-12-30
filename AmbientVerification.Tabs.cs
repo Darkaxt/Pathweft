@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -105,6 +106,12 @@ public partial class MainWindow
             });
             await AmbientDrawn();
         }
+        void CheckNightRows(string where)
+        {
+            var rows = page.DayForVerification.RowsForVerification;
+            string wrong = AmbientNightRows(rows, page.State.Levels.Lights, oneRow: true);
+            check(wrong == "", $"AMB-42 {where} each light's level has the room between its name and its switch: {wrong}");
+        }
         string Outside()
         {
             var all = page.CardsForVerification.Select(c => (FrameworkElement)c.Root).Append(page);
@@ -129,16 +136,10 @@ public partial class MainWindow
                     }
                 }
             }
-            // Issue #783 part B: 7 lights (3 connected, 4 not) at 1000x700, 1440x900 and 1920x1080
+            // the desk, as on the first tab
             (Settings.NativeTheme, Settings.NativeMode) = (true, "dark");
             ApplyAppearance();
-            fake.MakeOwn(7);
-            fake.Change(s =>
-            {
-                var devs = (JsonArray)s["intensity"]["devices"];
-                var lightsArr = (JsonArray)s["lights"];
-                for (int i = 3; i < devs.Count; i++) { devs[i]["online"] = false; if (i < lightsArr.Count) lightsArr[i]["online"] = false; }
-            });
+            fake.MakeDesk();
             await page.RefreshAsync();
             foreach (var (w, h) in new[] { (1000, 700), (1440, 900), (1920, 1080) })
             {
@@ -148,12 +149,24 @@ public partial class MainWindow
                 {
                     page.DayForVerification.SelectSubjectForVerification(c);
                     await AmbientDrawn();
+                    if (c == 0) CheckNightRows($"at {w} x {h}");
                     if (w == 1440 && c == 0) check(page.DayForVerification.ScrollableHeight <= 1, $"AMB-27 Day and night with 7 lights fits at 1440x900 without scrolling: scrollable={page.DayForVerification.ScrollableHeight:0}");
-                    await Picture($"ambient-7-day-c{c}-{w}x{h}");
+                    await Picture($"ambient-desk-day-c{c}-{w}x{h}");
                 }
                 page.DayForVerification.SelectSubjectForVerification(0);
                 await Ready(AmbientTab.Devices);
-                await Picture($"ambient-7-devices-{w}x{h}");
+                await Picture($"ambient-desk-devices-{w}x{h}");
+            }
+
+            foreach (var (part, dialog) in await page.DevicesForVerification.DialogsAsync("l5"))
+            {
+                HiddenTrialPresentation.Prepare(dialog);
+                dialog.Show(); await AmbientDrawn();
+                string state = PreviewChildren<TextBox>(dialog).FirstOrDefault(b => AutomationProperties.GetName(b) == "State")?.Text, leds = PreviewChildren<TextBox>(dialog).FirstOrDefault(b => AutomationProperties.GetName(b) == "LEDs")?.Text;
+                if (part == "Device") check(state == "Shows the screen's colours" && leds == "38", $"AMB-44 the window of a light says its number of LEDs once: {state}; {leds}");
+                var whole = (FrameworkElement)dialog.Content;
+                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), "ambient-desk-dialog-" + part.ToLowerInvariant());
+                dialog.Close();
             }
 
             (Settings.NativeTheme, Settings.NativeMode, Width, Height) = (native, mode, 1100, 700);
@@ -178,5 +191,24 @@ public partial class MainWindow
             ApplyAppearance();
         }
     });
+
+    /// What is wrong with the night rows, or nothing: name, slider, value and switch stand in this order, or the name above the rest.
+    static string AmbientNightRows(AmbientSettings rows, AmbientLight[] lights, bool oneRow)
+    {
+        List<string> wrong = [];
+        List<double> begins = [];
+        foreach (var light in lights)
+        {
+            var slider = rows.ControlForVerification<Slider>("night:" + light.Id);
+            if (slider?.Parent is not Grid row) { wrong.Add(light.Name + " has no row"); continue; }
+            Rect Of(UIElement part) => part.TransformToAncestor(row).TransformBounds(new(part.RenderSize));
+            Rect[] at = [.. row.Children.Cast<UIElement>().Select(Of)];
+            bool above = at[0].Bottom <= at[1].Top + 0.5, order = at[1].Right <= at[2].Left + 0.5 && at[2].Right <= at[3].Left + 0.5 && at[3].Right <= row.ActualWidth + 0.5;
+            if (above == oneRow || oneRow && at[0].Right > at[1].Left + 0.5 || !order || at[1].Width < 100) wrong.Add($"{light.Name} {string.Join(" ", at.Select(r => $"{r.X:0},{r.Y:0},{r.Width:0}"))} of {row.ActualWidth:0}");
+            begins.Add(at[1].X);
+        }
+        if (begins.Count > 0 && begins.Max() - begins.Min() > 1) wrong.Add("the sliders do not begin under each other");
+        return string.Join("; ", wrong);
+    }
 }
 #endif

@@ -21,7 +21,7 @@ internal sealed class AmbientDayTab : ScrollViewer
     readonly Button[] subjectButtons = new Button[Choices.Length];
     readonly Grid subjectsHost = new();
     readonly TextBlock firstHeading = new() { Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed };
-    readonly TextBlock secondHeading = new() { Margin = new(16, 0, 0, 6), Visibility = Visibility.Collapsed };
+    readonly TextBlock secondHeading = new() { Margin = new(32, 0, 0, 6), Visibility = Visibility.Collapsed };
     readonly StackPanel commands = new() { Margin = new(0, 10, 0, 0) };
     readonly Grid facts = new() { Margin = new(0, 10, 0, 0) };
     readonly TextBlock problem = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
@@ -175,7 +175,7 @@ internal sealed class AmbientDayTab : ScrollViewer
             else if (twoSubjects && i == companion)
             {
                 panels[i].Visibility = Visibility.Visible;
-                panels[i].Margin = new(16, 0, 0, 0);
+                panels[i].Margin = new(32, 0, 0, 0);
                 Grid.SetColumn(panels[i], 1);
                 Grid.SetRow(panels[i], 1);
             }

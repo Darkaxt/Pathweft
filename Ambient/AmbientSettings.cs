@@ -177,8 +177,19 @@ internal sealed partial class AmbientSettings : ContentControl
     FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Action<double> write, Func<AmbientState, bool> when = null,
         string hint = null, Func<AmbientClient, double, Task> live = null)
     {
-        var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, VerticalAlignment = VerticalAlignment.Center };
+        var (slider, value) = Scale(key, label, low, high, step, say, read, write, live);
         Sized(slider, SliderWidthProperty);
+        var row = Row(label, new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, value } });
+        row.ToolTip = hint;
+        to.Children.Add(row);
+        if (when != null) Only(row, when, key);
+        return row;
+    }
+
+    /// A slider and its value with the arrows, bound under the key.
+    (Slider Slider, FrameworkElement Value) Scale(string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Action<double> write, Func<AmbientClient, double, Task> live)
+    {
+        var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, VerticalAlignment = VerticalAlignment.Center };
         // AMB-38: the value can be typed too, finer than the slider's steps
         var value = new TextBox { Width = 72, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
         AutomationProperties.SetName(value, label + ": value");
@@ -203,11 +214,7 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         value.LostKeyboardFocus += (_, _) => Typed();
         value.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
-        var row = Row(label, new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, AmbientSteps.Beside(value, label, slider, Typed) } });
-        row.ToolTip = hint;
-        to.Children.Add(row);
-        if (when != null) Only(row, when, key);
-        return row;
+        return (slider, AmbientSteps.Beside(value, label, slider, Typed));
     }
 
     FrameworkElement Pick(Panel to, string key, string label, Choice[] choices, Func<AmbientState, string> read, Action<string> chosen)
@@ -277,6 +284,8 @@ internal sealed partial class AmbientSettings : ContentControl
         night.Children.Add(Heading("Night levels"));
         Line(night, "night_needs", s => s.Screen.Managed ? null : "They need the warm screen, which is off. Until it is on, the lights follow the display's brightness.");
         night.Children.Add(nightRows);
+        Grid.SetIsSharedSizeScope(nightRows, true); // the sliders begin under each other
+        nightRows.SizeChanged += (_, _) => { foreach (Grid row in nightRows.Children) LayNight(row); };
     }
 
     void BuildNightRows(AmbientLight[] lights)
@@ -290,42 +299,12 @@ internal sealed partial class AmbientSettings : ContentControl
             string id = light.Id;
             AmbientLight Now(AmbientState s) => s.Levels.Lights.FirstOrDefault(l => l.Id == id) ?? light;
             double Shown(AmbientState s) => Now(s).Night ?? s.Screen.Settings.At("NightConfiguration").Number("Brightness", 0.85) * 100;
-            var row = new Grid { Margin = new(0, 2, 0, 2) };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var name = new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
-            var follow = new CheckBox { Content = "Follows screen", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 0) };
+            var follow = new CheckBox { Content = "Follows the screen", VerticalAlignment = VerticalAlignment.Center, Margin = new(12, 0, 0, 0) };
             Bind("follow:" + id, follow, light.Name + ": follow the screen at night", s => follow.IsChecked = Now(s).Night == null);
             follow.Click += (_, _) => { int start = (int)Math.Round(Shown(State)); Send("follow:" + id, c => c.NightLevelAsync(id, follow.IsChecked == true ? null : start)); };
-            var slider = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true, SmallChange = 1, LargeChange = 5, Width = 110, VerticalAlignment = VerticalAlignment.Center };
-            var value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
-            AutomationProperties.SetName(value, light.Name + ": level at night: value");
-            controls["night:" + id + ".value"] = value;
-            Bind("night:" + id, slider, light.Name + ": level at night", s => { if (!slider.IsMouseCaptureWithin) { double v = Shown(s); slider.Value = v; if (!value.IsKeyboardFocused) value.Text = Percent(v); } });
-            double? held = null;
-            slider.ValueChanged += (_, _) =>
-            {
-                if (filling) return;
-                double v = Math.Round(slider.Value, 2);
-                value.Text = Percent(v);
-                if (slider.IsMouseCaptureWithin) held = v;
-                else Later("night:" + id, c => c.NightLevelAsync(id, (int)v));
-            };
-            slider.LostMouseCapture += (_, _) => { if (held is { } v) { held = null; Send("night:" + id, c => c.NightLevelAsync(id, (int)v)); } };
-            void Typed()
-            {
-                string text = value.Text.Trim();
-                if (text != Percent(slider.Value) && Amount(text) is { } typed) slider.Value = Math.Clamp(typed, 0, 100);
-                value.Text = Percent(slider.Value);
-            }
-            value.LostKeyboardFocus += (_, _) => Typed();
-            value.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
-            var levelBox = new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, AmbientSteps.Beside(value, light.Name + ": level at night", slider, Typed) } };
-            bindings.Add(("night:" + id, s => levelBox.IsEnabled = Now(s).Night != null));
-            Grid.SetColumn(name, 0); Grid.SetColumn(follow, 1); Grid.SetColumn(levelBox, 2);
-            row.Children.Add(name); row.Children.Add(follow); row.Children.Add(levelBox);
-            nightRows.Children.Add(row);
+            var (slider, value) = Scale("night:" + id, light.Name + ": level at night", 0, 100, 1, Percent, Shown, null, (c, v) => c.NightLevelAsync(id, (int)v));
+            bindings.Add(("night:" + id, s => slider.IsEnabled = value.IsEnabled = Now(s).Night != null));
+            nightRows.Children.Add(NightRow(light.Name, slider, value, follow));
         }
     }
 

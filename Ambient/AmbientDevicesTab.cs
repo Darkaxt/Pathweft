@@ -311,7 +311,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
         var groups = card.Mapped ? Groups(card.Id) : [];
         int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
-        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.Says);
         LightEffectPart[] parts = [];
         AmbientOldLight[] targets = [];
         try
@@ -346,7 +346,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
         var groups = card.Mapped ? Groups(card.Id) : [];
         int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
-        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.Says);
         var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, first, said, program, old, groups, card.Mapped, initialTab: 1, totalLeds: leds);
         return dialog.ShowDialog() == true ? dialog.ChosenEffect : null;
     }

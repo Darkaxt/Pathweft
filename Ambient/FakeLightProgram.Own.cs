@@ -36,6 +36,7 @@ internal sealed partial class FakeLightProgram
     internal void MakeOwn(int count = 5)
     {
         SetLights(count);
+        wide = false;
         Picture(); // drawn here, not on a thread of the pipe
         Change(s =>
         {
@@ -75,7 +76,7 @@ internal sealed partial class FakeLightProgram
         });
     }
 
-    /// A whole desk before a wide screen: seven lights with one to four groups, three of them connected, one a keyboard with its keys in rows.
+    /// A whole desk before a wide screen: a light of each kind that has a picture or a sign, with one to four groups, three of them connected.
     internal void MakeDesk()
     {
         MakeOwn(7);
@@ -83,9 +84,9 @@ internal sealed partial class FakeLightProgram
         Picture(true);
         (string Name, string Kind, bool There, (string Name, int Leds)[] Groups)[] desk =
         [
-            ("Desk mouse", "mouse", true, [("Logo", 6)]), ("Shelf strip", "network", false, [("Left", 5), ("Top", 8), ("Right", 5), ("Bottom", 6)]),
-            ("Laptop keyboard", "keyboard", true, [("Keys", 96), ("Front", 5)]), ("Tower bars", "network", false, [("Left bar", 8), ("Right bar", 8)]),
-            ("Office keyboard", "keyboard", true, [("Keys", 24), ("Light bar", 12), ("Logo", 2)]), ("Desk edge", "network", false, [("Edge", 40)]), ("Travel keyboard", "keyboard", false, [("Keys", 60)]),
+            ("Wireless mouse", "mouse", true, [("Logo", 6)]), ("Shelf strip", "network", false, [("Left", 5), ("Top", 8), ("Right", 5), ("Bottom", 6)]),
+            ("Laptop keyboard", "keyboard", true, [("Keys", 96), ("Front", 5)]), ("Tower light bars", "network", false, [("Left bar", 8), ("Right bar", 8)]),
+            ("Office keyboard", "keyboard", true, [("Keys", 24), ("Light bar", 12), ("Logo", 2)]), ("Desk edge strip", "network", false, [("Edge", 40)]), ("Reading lamp in the corner", "network", false, [("Bulb", 1)]),
         ];
         Change(s =>
         {
@@ -101,10 +102,15 @@ internal sealed partial class FakeLightProgram
                 if (i == 2) // six rows of keys over the middle of the picture, and a row under them
                     entry["regions"] = new JsonArray([.. Enumerable.Range(0, leds).Select(n => n < 96 ? (X: 0.25 + n % 16 / 32.0, Y: 0.35 + n / 16 * 0.09, W: 1 / 32.0, H: 0.09) : (X: 0.25 + (n - 96) / 10.0, Y: 0.91, W: 0.1, H: 0.06))
                         .Select(r => (JsonNode)new JsonArray(r.X, r.Y, r.X + r.W, r.Y + r.H))]);
+                if (leds == 1) entry["regions"] = new JsonArray(new JsonArray(0.02, 0.68, 0.16, 0.94));
                 s["layout"][i] = entry;
                 (s["intensity"]["devices"][i]["name"], s["intensity"]["devices"][i]["online"]) = (name, there);
                 var light = s["lights"][i];
-                (light["kind"], light["online"], light["leds"], light["network"], light["shared"]) = (kind, there, leds, null, i == 2);
+                bool shared = i == 2, network = kind == "network";
+                (light["kind"], light["online"], light["leds"], light["shared"], light["effects"], light["can_identify"], light["about"]) = (kind, there, leds, shared, !shared, there, "");
+                (light["vendor"], light["identity"]) = (network ? (int?)null : kind == "mouse" ? 0x046D : shared ? 0x4321 : 0x1234, there ? "identity of l" + (i + 1) : null);
+                light["network"] = network ? new JsonObject { ["kind"] = "govee", ["address"] = "192.0.2." + (20 + i), ["model"] = "H0000", ["sections"] = null } : null;
+                light["info"] = new JsonObject { ["maker"] = "A maker", ["model"] = "Model of the " + name.ToLowerInvariant(), ["firmware"] = "1.02", ["serial"] = "", ["connection"] = network ? "Network, 192.0.2." + (20 + i) : "USB" };
                 online.Add(there);
                 colours.Add((JsonNode)new JsonArray([.. Enumerable.Range(0, leds).Select(n => (JsonNode)new JsonArray(40 + 180 * n / leds, 90 + 10 * i, 220 - 160 * n / leds))]));
                 used.Add(entry["regions"].DeepClone());

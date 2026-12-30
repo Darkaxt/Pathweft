@@ -17,6 +17,8 @@ public partial class MainWindow
         var native = hardware.Others.Length == 1 ? hardware.Others[0] : null;
         check(native is { Mapped: false, Id: "native-1", Zones.Length: 3 } && hardware.Lights.All(l => l.Mapped) && native.Zones[1] is { Kind: "Line", First: 1, Count: 3, Least: 0, Most: 120, Resizable: true, Parts.Length: 2 }
             && native.Zones[2] is { Kind: "Grid", Grid: "2 \u00D7 2", Resizable: false } && native.Zones[0] is { Kind: "Single", Grid: "" }, "AMB-59 a light outside the light map is told of, with its zones and their parts");
+        var counted = hardware.Lights.Concat(hardware.Others).Where(l => l.Zones.Sum(z => z.Count) != l.LedNames.Length).Select(l => l.Id).ToArray();
+        check(hardware.Lights.Length > 0 && counted.Length == 0, "AMB-59 the zones of a light have all its LEDs: " + string.Join(", ", counted));
 
         // effects by zone
         var strip = native.Part(native.Zones[1]);
