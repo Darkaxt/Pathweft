@@ -361,11 +361,36 @@ async fn a_private_torrent_stays_known_over_a_restart() {
                 assert!(std::fs::read(s.out.join(folder).join(NAME)).unwrap() == swarm.seed.data, "{folder}");
             }
         } else {
-            // What is left of it is its tracker's address, which holds the user's key.
-            assert!(s.links.again(&pages[0].0).await.is_err());
+            // #864: without its description file, the followed private torrent still keeps its hash,
+            // own tracker and private mark as a magnet link, never the bare tracker address.
+            let link = s.links.again(&pages[0].0).await.unwrap().text;
+            let expected_hash: String = pages[0].1.seed.hash.iter().map(|b| format!("{b:02x}")).collect();
+            let prefix = format!("magnet:?xt=urn:btih:{expected_hash}");
+            assert!(
+                link.starts_with(&prefix),
+                "expected magnet with followed private hash ({prefix}), got {link}"
+            );
+            assert_eq!(
+                link.split('&').filter(|part| *part == "x.private=1").count(),
+                1,
+                "expected exactly one x.private=1 in {link}"
+            );
+            let tracker = pages[0].1.magnet.split('&').find(|part| part.starts_with("tr=")).unwrap();
+            assert_eq!(
+                link.split('&').filter(|part| part.starts_with("tr=")).collect::<Vec<_>>(),
+                [tracker],
+                "expected own tracker once in {link}"
+            );
+            assert_eq!(
+                link.split('&').collect::<Vec<_>>(),
+                vec![prefix.as_str(), tracker, "x.private=1"],
+                "expected only xt, tr and x.private=1 in {link}"
+            );
             until("DHT is asked for the public one", async || asked.lock().unwrap().contains(&open.seed.hash).then_some(())).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
-            assert!(!asked.lock().unwrap().contains(&secret.seed.hash), "the private one was looked up");
+            let seen = asked.lock().unwrap();
+            assert!(!seen.contains(&secret.seed.hash), "the private one was looked up");
+            assert!(!seen.contains(&pages[0].1.seed.hash), "the followed private one was looked up");
         }
         s.end().await;
     }
