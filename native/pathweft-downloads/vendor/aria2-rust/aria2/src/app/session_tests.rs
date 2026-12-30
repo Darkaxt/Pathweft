@@ -426,3 +426,83 @@ fn a_link_lists_torrent_starts_from_the_session_and_not_from_the_network() {
             .unwrap_or_else(|_| panic!("not complete; held at the start: {held_at_the_start}"));
     }
 }
+
+/// #864: a followed private torrent whose description file is removed before
+/// restore keeps its hash, trackers (one tracker per tier in the recovery
+/// magnet), web seed, and private mark across two real save/restore cycles.
+#[tokio::test]
+async fn followed_private_torrent_without_description_keeps_hash_trackers_web_seed_and_private_mark() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+
+    let dir = tempfile::tempdir().unwrap();
+    let session = dir.path().join("session.txt");
+    let tier1 = "http://tracker1.invalid/announce";
+    let tier2 = "http://tracker2.invalid/announce";
+    let web_seed = "https://seed.invalid/item.bin";
+    let torrent = format!(
+        "d8:announce{}:{tier1}13:announce-listll{}:{tier1}el{}:{tier2}ee8:url-list{}:{web_seed}4:infod6:lengthi16384e4:name8:item.bin12:piece lengthi16384e6:pieces20:012345678901234567897:privatei1eee",
+        tier1.len(),
+        tier1.len(),
+        tier2.len(),
+        web_seed.len(),
+    )
+    .into_bytes();
+
+    let options = DownloadOptions {
+        dir: Some(dir.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let group = Arc::new(RwLock::new(RequestGroup::new(
+        GroupId::new(8649),
+        vec![web_seed.to_string()],
+        options.clone(),
+    )));
+    let meta = prepare_group_metadata(
+        Arc::clone(&group),
+        &torrent,
+        &options,
+        options.dir.as_deref(),
+        &[],
+    )
+    .expect("prepare torrent metadata");
+    let expected_hash = meta.info_hash.as_hex();
+    group.recover().set_parsed_bt_metadata(torrent, &meta);
+
+    let mut app = app_with(&session).await;
+    app.request_man.add_group_arc(group);
+    app.request_man.pause_group(GroupId::new(8649)).unwrap();
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+
+    // Remove the saved description sidecar directory before restoring.
+    let torrents_dir = dir.path().join("session.txt-torrents");
+    if torrents_dir.exists() {
+        std::fs::remove_dir_all(&torrents_dir).unwrap();
+    }
+
+    for round in 1..=2 {
+        app = app_with(&session).await;
+        assert_eq!(app.restore_session().await.unwrap(), 1, "round {round}");
+        {
+            let g_lock = held(&app, 8649);
+            let g = g_lock.recover();
+            assert_eq!(
+                g.get_bt_info_hash_hex().as_deref(),
+                Some(expected_hash.as_str()),
+                "round {round}: hash"
+            );
+            // Tiers become one tracker per tier in the recovery magnet.
+            assert_eq!(
+                g.own_trackers(),
+                vec![vec![tier1.to_string()], vec![tier2.to_string()]],
+                "round {round}: trackers"
+            );
+            assert!(
+                g.uris().iter().any(|u| u.as_ref() == web_seed),
+                "round {round}: web seed in {:?}",
+                g.uris()
+            );
+            assert!(g.is_private_torrent(), "round {round}: private mark");
+        }
+        assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "save round {round}");
+    }
+}
