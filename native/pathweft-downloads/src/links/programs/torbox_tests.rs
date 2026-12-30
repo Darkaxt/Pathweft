@@ -145,14 +145,21 @@ async fn cold_site_list_is_fetched_with_sites_true_and_no_content_lookup() {
 
 #[tokio::test]
 async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() {
-    use crate::resolver::{Request, Sessions};
     use crate::resolver::web::{Req, Resp, Web};
-    struct NoHashWeb(std::sync::atomic::AtomicUsize);
+    struct CountingTorBoxWeb {
+        cached_calls: std::sync::atomic::AtomicUsize,
+        hoster_calls: std::sync::atomic::AtomicUsize,
+    }
     #[async_trait::async_trait]
-    impl Web for NoHashWeb {
+    impl Web for CountingTorBoxWeb {
         async fn send(&self, req: Req) -> Result<Resp, String> {
             if req.url.contains("checkcached") {
-                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.cached_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Ok(Resp { status: 200, body: br#"{"success":true,"data":{}}"#.to_vec(), ..Default::default() });
+            }
+            if req.url.contains("/webdl/hosters") {
+                self.hoster_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Ok(Resp { status: 200, body: br#"{"success":true,"data":[]}"#.to_vec(), ..Default::default() });
             }
             Ok(Resp { status: 200, body: br#"{"success":true,"data":[]}"#.to_vec(), ..Default::default() })
         }
@@ -161,18 +168,29 @@ async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() 
         fn cookie_header(&self, _url: &str) -> Option<String> { None }
         fn user_agent(&self, _url: &str) -> String { String::new() }
     }
-    let web = Arc::new(NoHashWeb(Default::default()));
-    let sessions = Sessions::default();
-    let req = Request { text: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x".into(), ..Default::default() };
-    let scope = crate::resolver::TorBoxScope { torrents: true, ..Default::default() };
-    let id = sessions.start(Arc::clone(&web) as Arc<dyn Web>, Arc::clone(&web) as Arc<dyn Web>, req, &HashSet::new(), async move { scope }, |_hashes| async move { None }).unwrap();
-    let s = sessions.get(&id).unwrap();
-    for _ in 0..50 {
-        if s.done() { break; }
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let web = Arc::new(CountingTorBoxWeb { cached_calls: Default::default(), hoster_calls: Default::default() });
+    l.set_test_torbox_account(crate::torbox::TorBox::new(Arc::clone(&web) as Arc<dyn Web>, "test-key".into()), "both");
+    let api = crate::server::Api::new("sec", Arc::clone(&l), Arc::new(std::sync::RwLock::new(crate::state::ServiceState::default())), String::new());
+    let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x";
+
+    // lookup: false -> fetches site list, makes ZERO checkcached calls.
+    let id1 = api.call("pathweft.resolve", &json!({ "text": magnet, "torbox": true, "lookup": false })).await.unwrap()["id"].as_str().unwrap().to_string();
+    for _ in 0..100 {
+        if api.call("pathweft.resolveStatus", &json!({ "id": id1 })).await.unwrap()["state"] == "done" { break; }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert!(s.done());
-    assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(web.cached_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(web.hoster_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // Control: lookup: true -> DOES call checkcached.
+    let id2 = api.call("pathweft.resolve", &json!({ "text": magnet, "torbox": true, "lookup": true })).await.unwrap()["id"].as_str().unwrap().to_string();
+    for _ in 0..100 {
+        if api.call("pathweft.resolveStatus", &json!({ "id": id2 })).await.unwrap()["state"] == "done" { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(web.cached_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

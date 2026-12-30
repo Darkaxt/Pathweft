@@ -32,6 +32,10 @@ internal sealed partial class DownloadProgramsCommand
     static bool UseTorBox(bool? asked, AllowedProgram allowed, bool unlistedToo = false) =>
         asked ?? (allowed == null ? unlistedToo : allowed.Rights.TorBox);
 
+    /// #860, #861, TBX-3: fetch TorBox's site list only when the program has the right, is unlisted, or explicitly asked torbox: true.
+    static bool FetchTorBoxSites(bool? asked, AllowedProgram allowed) =>
+        asked == true || (asked == null && (allowed == null || allowed.Rights.TorBox));
+
     // --- find (PROG-13, PROG-14) ---
 
     async Task<JsonObject> FullFindAsync(Request ask, AllowedProgram allowed)
@@ -52,7 +56,7 @@ internal sealed partial class DownloadProgramsCommand
             using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
             await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
         }
-        string id = ask.Session ?? await LookAsync(ask, ask.TorBox != false, UseTorBox(ask.TorBox, allowed));
+        string id = ask.Session ?? await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed));
         return await FoundAsync(ask, id);
     }
 
@@ -120,7 +124,7 @@ internal sealed partial class DownloadProgramsCommand
         string id = ask.Session;
         try
         {
-            id ??= await LookAsync(ask, ask.TorBox != false, UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
+            id ??= await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
             string site = ask.SignIn == null ? null : SiteOf(found, take);

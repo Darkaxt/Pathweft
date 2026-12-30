@@ -139,7 +139,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
 
     async Task<JsonObject> FindAsync(Request ask, AllowedProgram allowed)
     {
-        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: true, lookup: UseTorBox(null, allowed));
+        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: FetchTorBoxSites(null, allowed), lookup: UseTorBox(null, allowed));
         await client.ForgetResolveAsync(id);
         var files = found.Links.Where(l => !l.Mirror).ToArray();
         // MEGA-R4: no list was longer before.
@@ -169,7 +169,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         try
         {
             bool torBox = UseTorBox(null, allowed, unlistedToo: true);
-            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: true, lookup: allowed?.Rights.TorBox == true);
+            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: FetchTorBoxSites(null, allowed), lookup: allowed?.Rights.TorBox == true);
             var files = Files(ask, found);
             bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || (!torBox && McpTools.OnlyTorBox(l));
             var foreign = files.Where(Foreign).ToArray();

@@ -393,7 +393,7 @@ internal sealed partial class DownloadProgramsCommand
         async Task<JsonObject> LookedAsync()
         {
             (string Id, string Folder) list;
-            try { list = await client.AgainAsync(ask.Again, ask.TorBox != false, UseTorBox(ask.TorBox, allowed)); }
+            try { list = await client.AgainAsync(ask.Again, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed)); }
             catch (InvalidOperationException ex) { throw new Refusal(Refused, "refused", "no_link", ex.Message); }
             return (await FoundAsync(ask, list.Id)).Also("folder", list.Folder);
         }
