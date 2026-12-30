@@ -25,7 +25,7 @@ async fn start(dir: &Scratch) -> Service {
 }
 
 /// As the owner adds a torrent file, with these files chosen.
-async fn give_by(s: &Links, swarm: &Swarm, files: &[usize], dir: Option<PathBuf>) -> crate::links::Added {
+async fn give_by(s: &Links, swarm: &Swarm, files: &[usize], dir: Option<PathBuf>) -> crate::links::add::Added {
     let sessions = Sessions::default();
     let web = s.web();
     let public: Arc<dyn Web> = Arc::new(web.public());

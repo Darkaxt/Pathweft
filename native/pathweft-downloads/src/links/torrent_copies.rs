@@ -65,7 +65,7 @@ impl Kept {
 impl Links {
     pub(super) async fn torrent_loop(self: Arc<Self>, mut events: DownloadEventStream, mut shutdown: watch::Receiver<bool>) {
         self.retry_copies();
-        self.read_files().await;
+        self.read_all_files().await;
         let copies = tokio::spawn(Arc::clone(&self).copy_loop(shutdown.clone()));
         loop {
             tokio::select! {
@@ -78,7 +78,7 @@ impl Links {
                         }
                     }
                     Ok(_) => {}
-                    Err(RecvError::Lagged(_)) => self.read_files().await,
+                    Err(RecvError::Lagged(_)) => self.read_all_files().await,
                     Err(RecvError::Closed) => break,
                 },
             }
@@ -114,7 +114,7 @@ impl Links {
                 Err(CallError::Uncertain(_)) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
             }
         }
-        self.read_files().await;
+        self.read_all_files().await;
     }
 
     /// Takes the complete files of a torrent over, or only this one.
@@ -146,7 +146,7 @@ impl Links {
     }
 
     /// The states of all files, once: what became complete while nobody listened.
-    pub(super) async fn read_files(&self) {
+    pub(super) async fn read_all_files(&self) {
         let rows = loop {
             match self.everything().await {
                 Ok(rows) => break rows,
