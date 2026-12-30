@@ -212,6 +212,22 @@ fn value_as_cli_string(val: &Value) -> Option<String> {
     }
 }
 
+/// Why a download cannot have this option at all.
+pub fn not_for_a_download(name: &str) -> Option<String> {
+    let canonical = OptionRegistry::canonical_name(name);
+    if matches!(canonical, "dir" | "gid" | "pause" | "http-user" | "ftp-user")
+        || canonical.contains("proxy")
+        || canonical.starts_with("on-")
+        || canonical.starts_with("rpc-")
+        || canonical.ends_with("-passwd")
+    {
+        return Some(owned_reason(canonical).unwrap_or("This option cannot be set on a download").to_string());
+    }
+    let allowed = DOWNLOAD_EXTRA_OPTIONS.contains(&canonical)
+        || is_option_changeable(canonical, false) != ChangeableKind::NotChangeable;
+    (!allowed).then(|| format!("Option '{name}' cannot be set on a download"))
+}
+
 /// Validate a map of engine options for `settings.json` or `pathweft.checkOptions` (DL-19, DL-26).
 pub fn check_options(
     options: &Map<String, Value>,
@@ -223,27 +239,8 @@ pub fn check_options(
     for (name, val) in options {
         let canonical = OptionRegistry::canonical_name(name);
         if is_download {
-            if matches!(canonical, "dir" | "gid" | "pause" | "http-user" | "ftp-user")
-                || canonical.contains("proxy")
-                || canonical.starts_with("on-")
-                || canonical.starts_with("rpc-")
-                || canonical.ends_with("-passwd")
-            {
-                errors.insert(
-                    name.clone(),
-                    owned_reason(canonical)
-                        .unwrap_or("This option cannot be set on a download")
-                        .to_string(),
-                );
-                continue;
-            }
-            let allowed = DOWNLOAD_EXTRA_OPTIONS.contains(&canonical)
-                || is_option_changeable(canonical, false) != ChangeableKind::NotChangeable;
-            if !allowed {
-                errors.insert(
-                    name.clone(),
-                    format!("Option '{name}' cannot be set on a download"),
-                );
+            if let Some(why) = not_for_a_download(name) {
+                errors.insert(name.clone(), why);
                 continue;
             }
         } else if let Some(reason) = owned_reason(canonical) {
