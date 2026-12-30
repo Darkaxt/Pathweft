@@ -1,5 +1,5 @@
 use super::discovery::{
-    DhtStarter, append_unique_tracker_peers, metadata_tracker_urls, tracker_peer_socket_addr,
+    append_unique_tracker_peers, metadata_tracker_urls, tracker_peer_socket_addr,
 };
 use std::net::SocketAddr;
 

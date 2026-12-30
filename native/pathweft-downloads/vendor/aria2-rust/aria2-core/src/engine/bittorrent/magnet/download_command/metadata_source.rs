@@ -1,7 +1,8 @@
 //! Resolve magnet metadata from exact sources, trackers, DHT, and BEP 9 peers.
 
-use super::discovery::{DhtSearch, DhtStarter};
+use super::discovery::DhtSearch;
 use super::{MAX_MAGNET_METADATA_PEERS_PER_SOURCE, MagnetDownloadCommand};
+use crate::engine::bittorrent::dht::starter::DhtStarter;
 use crate::engine::bittorrent::magnet::metadata_exchange::MetadataExchangeConfig;
 use crate::engine::bittorrent::magnet::metadata_swarm::{
     MetadataDialer, MetadataPeerSwarm, MetadataSource,
@@ -361,13 +362,14 @@ impl MagnetDownloadCommand {
         // When each peer was asked last.
         let mut asked = HashMap::new();
         let mut turn = 0u64;
+        let mut dht_error = None;
         loop {
             if trackers.is_empty() && lookups.is_empty() && swarm.is_idle() {
-                return Err(Aria2Error::Recoverable(
-                    RecoverableError::TemporaryNetworkFailure {
+                return Err(dht_error.unwrap_or_else(|| {
+                    Aria2Error::Recoverable(RecoverableError::TemporaryNetworkFailure {
                         message: "No peers found via trackers or DHT".to_string(),
-                    },
-                ));
+                    })
+                }));
             }
             let (kind, number, mut peers) = tokio::select! {
                 Some((number, announcer, peers)) = trackers.next(), if !trackers.is_empty() => {
@@ -382,10 +384,10 @@ impl MagnetDownloadCommand {
                         lookups.push(search.next(magnet.info_hash));
                         (BtPeerSource::Dht, 0, peers)
                     }
-                    // The options for DHT are wrong: that is no reason to give up the trackers.
-                    Err(error) if trackers.is_empty() && swarm.is_idle() => return Err(error),
+                    // That is no reason to give up the trackers; without them it is why the search ends.
                     Err(error) => {
                         warn!(%error, "Magnet: DHT cannot be used");
+                        dht_error = Some(error);
                         continue;
                     }
                 },

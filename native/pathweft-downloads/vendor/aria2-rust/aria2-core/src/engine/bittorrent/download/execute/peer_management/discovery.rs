@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tracing::{debug, info, warn};
 
+use crate::engine::bittorrent::dht::starter::DhtStarter;
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::error::{Aria2Error, FatalError, Result};
@@ -57,6 +58,14 @@ pub(super) fn prepare_tracker_tiers(
 }
 
 impl BtDownloadCommand {
+    fn has_web_seeds(&self) -> bool {
+        let context = self.group.recover().get_download_context();
+        context.is_some_and(|context| {
+            let mut files = context.get_file_entries().iter();
+            files.any(|file| file.has_uri_sources())
+        })
+    }
+
     /// Discover peers via tracker announce (HTTP/WebSocket/UDP), DHT, public trackers, and LPD.
     ///
     /// Uses the `TrackerAnnouncer` state machine for proper HTTP/WebSocket/UDP dispatch,
@@ -251,69 +260,23 @@ impl BtDownloadCommand {
             info!("[BT] Private torrent: DHT disabled (BEP 0027)");
         }
         if !self.is_private {
-            let gid = self.group.recover().gid().value();
-            for (use_ipv6, enabled) in [(false, options.enable_dht), (true, options.enable_dht6)] {
-                let family_present = if use_ipv6 {
-                    self.dht_engines.ipv6().is_some()
-                } else {
-                    self.dht_engines.ipv4().is_some()
-                };
-                if !enabled || family_present {
-                    continue;
+            let starter = DhtStarter {
+                gid: self.group.recover().gid().value(),
+                registry: self.bt_registry.as_ref(),
+                outbound_network_policy: &self.outbound_network_policy,
+                dns_cache: &self.dns_cache,
+                options: &options,
+            };
+            if let Err(error) = starter.start(&mut self.dht_engines).await {
+                let other_source = !tracker_tiers.is_empty()
+                    || enable_public_trackers
+                    || !peers.is_empty()
+                    || (options.bt_enable_lpd && self.lpd_manager.is_some())
+                    || (options.bt_enable_web_seed && self.has_web_seeds());
+                if !other_source {
+                    return Err(error);
                 }
-
-                if self.dht_engines.attach_global_if_present(
-                    self.bt_registry.as_ref(),
-                    gid,
-                    use_ipv6,
-                ) {
-                    continue;
-                }
-
-                let dht_options = self
-                    .bt_registry
-                    .as_ref()
-                    .map(|registry| {
-                        registry
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .global_dht_options()
-                    })
-                    .unwrap_or_else(|| {
-                        Arc::new(
-                            crate::engine::bittorrent::dht::config::DhtEngineOptions::default(),
-                        )
-                    });
-                let dht_config =
-                    crate::engine::bittorrent::dht::config::build_dht_engine_config_for_family_with_dns_cache(
-                        &dht_options,
-                        &self.outbound_network_policy,
-                        &self.dns_cache,
-                        use_ipv6,
-                    )
-                    .await?;
-                let Some(dht_config) = dht_config else {
-                    tracing::info!(
-                        ipv6 = use_ipv6,
-                        "Skipping DHT family without a compatible outbound source"
-                    );
-                    continue;
-                };
-                match self
-                    .dht_engines
-                    .start_or_join(
-                        self.bt_registry.as_ref(),
-                        gid,
-                        dht_config,
-                        dht_options.protocol_peer_storage_config(),
-                    )
-                    .await
-                {
-                    Ok(()) => tracing::info!(ipv6 = use_ipv6, "[BT] DHT family engine ready"),
-                    Err(error) => {
-                        warn!(ipv6 = use_ipv6, %error, "[BT] DHT family engine start failed")
-                    }
-                }
+                warn!(%error, "[BT] DHT cannot be used");
             }
         }
 
