@@ -108,23 +108,30 @@ internal sealed partial class DownloadProgramsCommand
         foreach (var d in behind.Where(d => !own.Contains(d.Id)).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number]));
         if (ask.Queue == null && !ask.StartNow) return rows;
         var ids = behind.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
-        await PassedAsync(ask, await WholeListAsync(), ids, own, rows);
+        // A choice in this same request ends the wait of what it chooses in, and of nothing else.
+        var chosen = behind.Where(d => ask.Take?.Any(t => t.Source == (string)files[d.Number]["source"] && (int?)files[d.Number]["file"] is { } inside && t.Files.Contains(inside)) == true).Select(d => d.Id).ToHashSet();
+        await PassedAsync(ask, await WholeListAsync(), ids, own, rows, chosen, alone: ask.Take == null && ids.Count == 1);
         return rows;
     }
 
-    /// Whom a place in the queue or a start at once pushes back.
-    async Task PassedAsync(Request ask, List<DownloadItem> list, HashSet<string> ids, HashSet<string> own, List<string> rows)
+    /// Whom a place in the queue or a start at once pushes back. chosen: the downloads whose files this request chooses first. alone: the one
+    /// download that was named, which starts whole.
+    async Task PassedAsync(Request ask, List<DownloadItem> list, HashSet<string> ids, HashSet<string> own, List<string> rows, HashSet<string> chosen, bool alone)
     {
         if (ask.Queue != null && DownloadsClient.PassesOthers(list, ids, own, ask.Queue)) rows.Add("Goes before waiting downloads that are not its own");
-        var starting = list.Where(i => ids.Contains(i.Gid) && CanStart(i)).ToArray();
-        if (!ask.StartNow || starting.Length == 0) return;
-        if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
-        if (client.ReadSettings().ConcurrentBelowKbps > 0) return; // by speed none has to wait for it
-        int places = await client.PlacesByNumberAsync() ?? 0;
-        // As the start itself: of several, one that waits for a choice stays. A choice in this same request may end that wait.
-        var ready = ids.Count == 1 || ask.Take != null || ask.Files.Length > 0 ? starting : starting.Where(i => !DownloadsClient.WaitsForChoice(i));
-        foreach (var i in DownloadsClient.PlanStartByNumber(ready, list, places).SelectMany(s => s.Displace).Where(i => !own.Contains(i.Gid)))
-            rows.Add("Has to wait for it: " + Public(i.Name));
+        if (!ask.StartNow) return;
+        // As the start itself: of several, one that waits for a choice stays, and by number so does one that gets no place (#793).
+        var starting = list.Where(i => ids.Contains(i.Gid) && CanStart(i) && (alone || chosen.Contains(i.Gid) || !DownloadsClient.WaitsForChoice(i))).ToArray();
+        DownloadItem[] displaced = [];
+        // By speed none has to wait for it.
+        if (starting.Length > 0 && client.ReadSettings().ConcurrentBelowKbps <= 0)
+        {
+            var plan = DownloadsClient.PlanStartByNumber(starting, list, await client.PlacesByNumberAsync() ?? 0);
+            starting = [.. plan.Where(s => s.CanStart).Select(s => s.Target)];
+            displaced = [.. plan.SelectMany(s => s.Displace)];
+        }
+        if (DownloadsClient.PassesOthers(list, starting.Select(i => i.Gid).ToHashSet(), own, "top")) rows.Add("Starts before waiting downloads that are not its own");
+        foreach (var i in displaced.Where(i => !own.Contains(i.Gid))) rows.Add("Has to wait for it: " + Public(i.Name));
     }
 
     /// Contract 7: nothing is changed on half a list.

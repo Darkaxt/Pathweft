@@ -159,7 +159,9 @@ impl Book {
                 s.put(place.take(), new, &mut given);
             }
             for i in s.items.iter().filter(|i| i.id == c.gid) {
-                if let Some(p) = s.parts.get_mut(i.part) {
+                // The other downloads of a link list still wait.
+                let more = !i.place.is_empty() && s.items.iter().any(|o| o.part == i.part && o.id != c.gid && o.state == State::Open);
+                if let Some(p) = s.parts.get_mut(i.part).filter(|_| !more) {
                     p.choose = false;
                 }
             }
@@ -167,9 +169,10 @@ impl Book {
         }
     }
 
-    /// A submission has this download and waits for its files to be chosen, not paused on purpose.
-    fn waits(&self, gid: &str) -> bool {
-        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.waits_for_choice(i) && s.parts.get(i.part).is_some_and(|p| !p.paused)))
+    /// A submission has this download, of which `d` is the engine's row, and waits for its files to be chosen, not paused on purpose.
+    fn waits(&self, gid: &str, d: &Value) -> bool {
+        let live = from_engine(d).live;
+        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.waits_still(i, &live) && s.parts.get(i.part).is_some_and(|p| !p.paused)))
     }
 
     /// The link that brought this download is still on its way into the engine, or its files have no names yet.
@@ -202,7 +205,7 @@ impl Links {
             if b.coming(&d) {
                 return Err("It is being added this moment; try again".into());
             }
-            (b.choice(gid, &d, files, None), b.waits(gid))
+            (b.choice(gid, &d, files, None), b.waits(gid, &d))
         };
         let choice = choice.and_start(start || waits);
         if !choice.says.is_empty() {
@@ -313,7 +316,7 @@ impl Links {
     }
 
     /// Its files are chosen and it stays paused: from now on it is only that, also when the list is the same or its start was taken back (#771).
-    async fn waits_no_more(&self, gid: &str) -> Result<Result<(), String>, String> {
+    pub(super) async fn waits_no_more(&self, gid: &str) -> Result<Result<(), String>, String> {
         let d = self.rpc.tell_status(gid).await.map_err(|_| LATER)?;
         if d["status"] != "paused" || d["pathweftChoose"] != "true" {
             return Ok(Ok(()));

@@ -143,6 +143,8 @@ struct Live {
     torbox: bool,
     /// Its address was fetched with the user's account (#718).
     with_account: bool,
+    /// The engine does not hold this download of a link list for a choice.
+    free: bool,
 }
 
 pub struct Programs {
@@ -377,7 +379,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
+    Seen { live: Live { state, speed: number("downloadSpeed"), free: lists::holds(d) > 0 && d["pathweftChoose"] != "true", ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
 }
 
 impl Programs {
@@ -538,7 +540,7 @@ impl Links {
                 let failed = j.step == Step::Failed;
                 let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: j.speed, torbox, with_account: !j.account_user.is_empty(), note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
+                let live = Live { state, speed: j.speed, torbox, with_account: !j.account_user.is_empty(), free: false, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: j.done(), error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -685,7 +687,7 @@ impl Links {
                     Ok(held) if state != "paused" => self.pause_one(&i.id, true).await.map_err(|e| if held > 0 { format!("The new choice of files does not start it by itself any more, but the pause was not confirmed: {e}") } else { e }),
                     r => r.map(|_| ()),
                 },
-                ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err(waiting::CHOOSE_FIRST.into()),
+                ("resume", State::Open) if of.as_ref().is_some_and(|s| s.waits_now(i, lives.get(&i.id))) => Err(waiting::CHOOSE_FIRST.into()),
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),

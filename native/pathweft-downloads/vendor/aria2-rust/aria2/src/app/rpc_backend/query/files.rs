@@ -292,7 +292,8 @@ pub(super) fn build_files_summary_with_bitfield(
         );
         let mut selected_count = 0usize;
         let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
-        let include_selected = !group.waits_for_choice();
+        // A download of a link list has only its own files.
+        let include_selected = !group.waits_for_choice() || group.is_file_of_list();
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
         for (index, file) in entries.iter().enumerate() {
             if file.is_requested() {

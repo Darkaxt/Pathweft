@@ -276,7 +276,7 @@ internal sealed partial class DownloadProgramsCommand
         var rows = new List<string>();
         if (ask.Delete) rows.Add("Deletes what was downloaded of these; the files don't go to the Recycle Bin");
         rows.AddRange(list.Where(i => ids.Contains(i.Gid) && !own.Contains(i.Gid)).Select(Named));
-        if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows);
+        if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows, chosen: ask.Files.Length > 0 ? ids : [], alone: ask.Downloads.Length == 1);
         return rows;
     }
 

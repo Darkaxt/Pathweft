@@ -143,7 +143,17 @@ impl super::RequestGroup {
     pub fn waits_for_choice(&self) -> bool {
         self.options.pause_metadata
             && self.status().is_paused()
-            && (self.knows_torrent() || self.following_gid().is_some())
+            && (self.is_file_of_list()
+                || self.knows_torrent()
+                || self.following_gid().is_some())
+    }
+
+    /// Pathweft CHO-2: one download of a submission's link list, whose mark names the files it holds. They are known from the start.
+    pub fn is_file_of_list(&self) -> bool {
+        self.options
+            .pathweft_mark
+            .as_deref()
+            .is_some_and(|mark| mark.contains('/'))
     }
 
     /// Resume a paused download. Running commands remain Active; stopped groups

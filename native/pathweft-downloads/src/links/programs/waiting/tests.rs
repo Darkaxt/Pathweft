@@ -2,6 +2,7 @@ use super::super::super::replacement::tests::{mock_rpc, test_links};
 use super::super::lists::Part;
 use super::*;
 
+mod lists;
 mod settled;
 mod uploaded;
 
@@ -32,6 +33,9 @@ struct Engine {
     silent: bool,
     /// Its session cannot be written.
     unsaved: bool,
+    saves: usize,
+    /// Once all are started, it does not tell what has stopped.
+    unlisted: bool,
     /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys, or after the running
     /// ones were read.
     late: bool,
@@ -91,16 +95,23 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
                 e.rows.insert(uploaded::T.into(), Torrent { mark, ..paused(3, o["pathweft-choose"] == "true") });
                 return ok(json!(uploaded::T));
             }
+            "aria2.addMetalink" => return ok(lists::add(&mut e, &params[2])),
+            "aria2.getGlobalOption" => return ok(json!({})),
             "aria2.saveSession" if e.unsaved => return no("The disk is full"),
             "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
+            "aria2.tellStopped" if e.unlisted && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellStopped" => return ok(json!([])),
             "aria2.unpauseAll" => {
                 e.said.push("all".into());
                 e.rows.values_mut().filter(|t| t.status == "paused" && !(t.flag && t.known)).for_each(|t| t.status = "active");
                 return ok(json!("OK"));
             }
-            "aria2.saveSession" | "aria2.removeDownloadResult" => return ok(json!("OK")),
+            "aria2.saveSession" => {
+                e.saves += 1;
+                return ok(json!("OK"));
+            }
+            "aria2.removeDownloadResult" => return ok(json!("OK")),
             _ => {}
         }
         let (refuses, late) = (e.refuses, e.late && params[2].is_array());

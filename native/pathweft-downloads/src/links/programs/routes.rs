@@ -3,6 +3,7 @@
 
 use super::choices::NOT_CHOSEN;
 use super::lists::{Hand, Part};
+use super::waiting::in_engine;
 use super::*;
 use crate::links::torbox::chosen_numbers;
 use crate::links::{Asked, Job, Parted, Work};
@@ -338,14 +339,23 @@ impl Links {
             drop(store);
             self.save()?;
         } else {
+            let mut gone = HashSet::new();
             for (at, i) in left {
                 let stays = wanted.iter().any(|(_, w)| w.id == i.id);
-                self.cancel_file(&s.id, at, i, stays).await?;
+                // Several files that all go can be one download: it is taken away once.
+                if stays || gone.insert(i.id.as_str()) {
+                    self.cancel_file(&s.id, at, i, stays).await?;
+                }
             }
             // Several of its files can be one download.
             let on: HashSet<&str> = wanted.iter().filter(|_| held).map(|(_, i)| i.id.as_str()).collect();
             for gid in on {
                 self.go_on(gid).await?;
+            }
+            // Added paused, the chosen ones stay so, and no longer for the choice.
+            let off: HashSet<&str> = wanted.iter().filter(|(_, i)| !held && in_engine(&i.id)).map(|(_, i)| i.id.as_str()).collect();
+            for gid in off {
+                self.waits_no_more(gid).await??;
             }
             self.rpc.save_session().await.map_err(|_| "The downloads service could not write its list; choose the files again")?;
         }

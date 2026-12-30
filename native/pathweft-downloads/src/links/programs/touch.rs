@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::links::Job;
+use crate::options::{check_options, not_for_a_download};
 use serde_json::Map;
 use std::collections::BTreeMap;
 
@@ -159,8 +160,11 @@ impl Links {
         self.after_change(id).await
     }
 
-    /// The options a waiting job hands over with its file; with `change` these are set first.
+    /// The options a waiting job hands over with its file; with `change` these are set first. One the engine would refuse changes nothing (#791).
     pub fn job_options(&self, id: &str, change: Option<&Map<String, Value>>) -> Result<Value, String> {
+        if let Some(change) = change {
+            refuse(change)?;
+        }
         let mut s = self.store();
         let Some(at) = s.jobs.iter().position(|j| j.id == id && j.step != Step::Adding) else { return Err("It is being handed over this moment; try again".into()) };
         if let Some(change) = change {
@@ -175,9 +179,34 @@ impl Links {
     }
 }
 
+/// An empty value takes the option away, also where the option itself cannot be empty.
+fn is_empty(value: &Value) -> bool {
+    value.is_null() || value.as_str() == Some("")
+}
+
+fn writable(change: &Map<String, Value>) -> impl Iterator<Item = (&String, &Value)> {
+    change.iter().filter(|(name, _)| !FIXED.contains(&name.as_str()))
+}
+
+fn refuse(change: &Map<String, Value>) -> Result<(), String> {
+    let (gone, set): (Vec<_>, Vec<_>) = writable(change).partition(|(_, value)| is_empty(value));
+    let set = set.into_iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+    let mut wrong = check_options(&set, "download");
+    wrong.extend(gone.into_iter().filter_map(|(name, _)| Some((name.clone(), not_for_a_download(name)?))));
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(wrong.iter().map(|(name, why)| format!("{name}: {why}")).collect::<Vec<_>>().join("\n"))
+}
+
 fn merge(job: &mut Job, change: &Map<String, Value>) {
-    for (name, value) in change.iter().filter(|(name, _)| !FIXED.contains(&name.as_str())) {
-        job.options.insert(name.clone(), value.clone());
+    for (name, value) in writable(change) {
+        // An empty text can be a value too, such as no referrer in place of the site's.
+        if is_empty(value) && !check_options(&Map::from_iter([(name.clone(), value.clone())]), "download").is_empty() {
+            job.options.remove(name);
+        } else {
+            job.options.insert(name.clone(), value.clone());
+        }
     }
 }
 
@@ -293,6 +322,30 @@ mod tests {
             assert_eq!(said.lock().unwrap().iter().any(|m| m == "aria2.removeDownloadResult"), fails);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[tokio::test]
+    async fn an_option_the_engine_would_refuse_leaves_the_job_as_it_was() {
+        use crate::links::replacement::tests::{mock_rpc, test_links};
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut job = crate::links::hand_over_tests::job(&[]);
+        job.options = Map::from_iter([("max-download-limit".into(), json!("5")), ("referer".into(), json!("https://a.example/"))]);
+        l.store().jobs.push(job);
+        let change = |v: Value| l.job_options("job-1", v.as_object());
+        let before = l.job_options("job-1", None).unwrap();
+        for (wrong, name) in [
+            (json!({ "referer": "https://b.example/", "max-download-limit": "fast" }), "max-download-limit"),
+            (json!({ "referer": "https://b.example/", "all-proxy": "http://127.0.0.1:1" }), "all-proxy"),
+            (json!({ "referer": "", "no-such-option": "" }), "no-such-option"),
+        ] {
+            assert!(change(wrong).unwrap_err().starts_with(&format!("{name}: ")));
+            assert_eq!(l.job_options("job-1", None).unwrap(), before);
+        }
+        // Its folder and name are nobody's to change here, and no fault.
+        assert_eq!(change(json!({ "dir": "D:/Other", "out": "x", "split": "3" })).unwrap(), json!({ "max-download-limit": "5", "referer": "https://a.example/", "split": "3" }));
+        // Taken away: one that cannot be empty is gone, the other is none.
+        assert_eq!(change(json!({ "max-download-limit": "", "referer": "", "split": null })).unwrap(), json!({ "referer": "" }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

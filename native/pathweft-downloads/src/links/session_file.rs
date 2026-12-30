@@ -178,24 +178,29 @@ fn split_blocks(text: &str) -> Vec<&str> {
     blocks
 }
 
-/// A plain file from the web: a torrent has its magnet link or its own file there.
+/// The download a torrent of a link list belongs to. The entry itself has the address and the GID of its description.
+const PAYLOAD: &str = "aria2-rust-payload-gid";
+
+/// A plain file from the web. A torrent of a link list starts with a web address too, that of its description (#790).
 fn is_web(block: &str) -> bool {
     let first = block.trim_start().to_ascii_lowercase();
-    ["http://", "https://", "ftp://", "sftp://"].iter().any(|s| first.starts_with(s))
+    ["http://", "https://", "ftp://", "sftp://"].iter().any(|s| first.starts_with(s)) && !is_torrent(block)
 }
 
-/// Extracts the 16-hex-digit GID (lowercased) from a session block, if present.
+fn is_torrent(block: &str) -> bool {
+    [PAYLOAD, "aria2-rust-bt-metadata-ref", "aria2-rust-bt-metadata-data", "INFO_HASH"].iter().any(|name| value(block, name).is_some())
+}
+
+/// What the entry says under this name, None when nothing.
+fn value<'a>(block: &'a str, name: &str) -> Option<&'a str> {
+    let told = |line: &'a str| line.strip_prefix([' ', '\t'])?.strip_prefix(name)?.strip_prefix('=');
+    block.lines().skip(1).find_map(told).map(str::trim).filter(|v| !v.is_empty())
+}
+
+/// The 16-hex-digit GID (lowercased) the download of this entry has in the lists of the service, if there is one.
 fn block_gid(block: &str) -> Option<String> {
-    for line in block.lines().skip(1) {
-        let line = line.trim_end_matches('\r');
-        if let Some(rest) = line.strip_prefix(" GID=").or_else(|| line.strip_prefix("\tGID=")) {
-            let gid = rest.trim();
-            if gid.len() == 16 && gid.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some(gid.to_ascii_lowercase());
-            }
-        }
-    }
-    None
+    let gid = value(block, PAYLOAD).or_else(|| value(block, "GID"))?;
+    (gid.len() == 16 && gid.bytes().all(|b| b.is_ascii_hexdigit())).then(|| gid.to_ascii_lowercase())
 }
 
 #[cfg(test)]
@@ -313,6 +318,37 @@ magnet:?xt=urn:btih:0000000000000000000000000000000000000002
         for (gid, there) in [("1", true), ("2", false), ("3", false), ("6", false), ("7", true)] {
             assert_eq!(after.contains(&format!("000001000000000{gid}")), there, "{gid}: {after}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seeding_torrent_of_a_link_list_is_no_plain_file() {
+        let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        // As the engine writes them: the address and the GID of the description first; a restored one has only its description or its hash.
+        let of = |gid: &str, more: &str| format!("https://a.example/{gid}\n GID={gid}\n{more} STATUS=active\n INFO_HASH=\n\n");
+        let graph = of("00000100000000a2", " aria2-rust-payload-gid=0000010000000002\n aria2-rust-metadata-uri=https://a.example/x.torrent\n");
+        let known = of("0000010000000004", " aria2-rust-bt-metadata-ref=aaaa\n");
+        let hashed = of("0000010000000006", "").replace("INFO_HASH=", "INFO_HASH=0000000000000000000000000000000000000001");
+        let plain = of("0000010000000008", "");
+        let failed: String = ["1", "3", "5", "7"].iter().map(|n| of(&format!("000001000000000{n}"), "")).collect();
+        std::fs::write(dir.join("session.txt"), format!("{failed}{graph}{known}{hashed}{plain}")).unwrap();
+        let id = |n: usize| format!("000001000000000{n}");
+        let moving: serde_json::Map<String, serde_json::Value> = [1, 3, 5, 7].map(|n| (id(n), serde_json::json!({ "to": id(n + 1) }))).into_iter().collect();
+        std::fs::write(dir.join("links.json"), serde_json::json!({ "moving": moving }).to_string()).unwrap();
+        let done = [2, 4, 6, 8].map(|n| serde_json::json!({ "time": 1, "name": "f", "size": 1, "dir": "D:/Out", "gid": id(n) }));
+        std::fs::write(dir.join("finished.json"), serde_json::json!(done).to_string()).unwrap();
+        filter_session(&dir).unwrap();
+        let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
+        for n in 1..=8 {
+            assert_eq!(after.contains(&format!("={}\n", id(n))), [2, 4, 6].contains(&n), "{n}: {after}");
+        }
+        // Not finished yet, it is known by the download it belongs to and not by its description.
+        std::fs::write(dir.join("session.txt"), format!("{}{graph}", of(&id(1), ""))).unwrap();
+        std::fs::write(dir.join("finished.json"), "[]").unwrap();
+        filter_session(&dir).unwrap();
+        let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
+        assert!(after.contains(&id(2)) && !after.contains(&id(1)), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

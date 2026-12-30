@@ -20,7 +20,7 @@ Torrents that waited for a choice of files started whole after a time-out, a res
 | ID | Requirement and acceptance |
 | --- | --- |
 | CHO-1 | The size and the files of a waiting torrent are known as soon as its description is there, also after a restart; a program sees `choose_files` and its choice is carried out. |
-| CHO-2 | "Resume all", from the window, a program or an agent, and resuming several selected rows leave torrents that wait for a choice waiting, and say how many. Starting one such row by hand still starts it. |
+| CHO-2 | "Resume all", from the window, a program or an agent, and resuming several selected rows leave torrents that wait for a choice waiting, and say how many. Starting one such row by hand still starts it. A link list submitted to be chosen from waits in the same way with all its files, plain ones and those from a torrent, also at a restart and a proxy change, until its files are chosen; it counts as one, and a row of it that is started by hand goes alone. |
 | CHO-3 | A torrent that waits for a choice comes back waiting after a time-out or a restart, also one from an earlier version whose submission still waits. |
 | CHO-4 | Space is reserved only for the chosen files. Pause, stop and remove end it at once; reserving is no reason for a time-out. |
 | CHO-5 | A submission that waits keeps no copy of the torrent's file list: the files are read when asked for, and after a choice only the chosen ones are kept. Measured with 35 submissions of a torrent with 14,375 files: `programs.json` stays under 1 MB and is written in under a second. |
@@ -34,7 +34,7 @@ Torrents that waited for a choice of files started whole after a time-out, a res
 | Downloads page, its totals, details and review windows; the taskbar panel and notices | SESS-7, SESS-8; CHO-2 for Resume all, Resume and Force start; CHO-6 |
 | Programs (`--downloads`) and agents | SESS-7: their lists are read the short way and their answers stay as they were; CHO-1, CHO-2, CHO-5, CHO-7 |
 | The service's own readings: links, finished downloads, places, unpacking, proxy, sign-ins, CAPTCHA pages | SESS-7 |
-| Magnet links, uploaded torrents, link lists with torrents, the engine as a program or library of its own | SESS-1 to SESS-4; CHO-1, CHO-3 and CHO-4, but a torrent inside a link list has its files listed at once and does not wait by itself |
+| Magnet links, uploaded torrents, link lists with torrents, the engine as a program or library of its own | SESS-1 to SESS-4; CHO-1, CHO-3 and CHO-4, but a torrent inside a link list has its files listed at once and does not wait by itself, only with the whole list (CHO-2) |
 | Start with a list of an earlier version | SESS-3, CHO-3, CHO-5, CHO-7 |
 | Torrents that TorBox fetches | CHO-2: their files stay paused at Resume all and are counted; they keep one row per file, as each is a download of its own |
 | Downloads without a torrent | SESS-7; SESS-1 to SESS-4 do not apply, as they have no description |
