@@ -630,7 +630,7 @@ async fn a_changed_address_of_a_file_stays_over_a_failure_a_restart_and_a_retry(
     let at_a = |name: &str| vec![format!("{A}{name}")];
     let at_b = || vec![B.to_string()];
     let cases = [
-        (three_files(), at_a("three/a.bin"), vec![at_b(), at_a("three/b.bin"), at_a("three/c.bin")], A),
+        (three_files("three"), at_a("three/a.bin"), vec![at_b(), at_a("three/b.bin"), at_a("three/c.bin")], A),
         (one_file.to_vec(), at_a("only.bin"), vec![at_b()], B),
     ];
     for (data, delete_uris, files, seed) in cases {
