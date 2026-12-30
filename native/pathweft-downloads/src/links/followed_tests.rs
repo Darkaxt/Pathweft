@@ -245,54 +245,294 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
     s.end().await;
 }
 
-/// #824: resuming a failed web-seed-only .torrent through links/replacement.rs
-/// reuses its known metadata without asking a peer and preserves its web seed,
-/// destination folder, and file selection.
-#[tokio::test]
-async fn resume_failed_web_seed_torrent_keeps_metadata_and_web_seed() {
-    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
-    let mut engine = engine_options(&dir, port);
-    engine.insert("bt-stop-timeout".into(), "1".into());
-    let s = Service::start_with(&dir, &site, 2, engine).await;
-
-    let seed_url = "http://127.0.0.1:1/seed/";
-    let torrent = format!(
-        "d8:announce0:8:url-list{}:{seed_url}4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi16384e4:pathl5:b.bineee4:name3:set12:piece lengthi16384e6:pieces40:0123456789012345678901234567890123456789ee",
-        seed_url.len()
-    )
-    .into_bytes();
-    let chosen_dir = s.out.join("chosen");
-    let opts = json!({
-        "dir": chosen_dir.to_string_lossy(),
-        "select-file": "2",
-    });
-    let old_gid = s
-        .rpc
-        .add_file(false, STANDARD.encode(&torrent), opts.as_object().unwrap())
-        .await
-        .unwrap();
-
-    until("failed torrent stops with error", async || {
-        let row = s.rpc.tell_status(&old_gid).await.ok()?;
-        (row["status"] == "error").then_some(row)
-    })
-    .await;
-
-    let new_gid = s.links.add_again(&old_gid).await.expect("resume via replacement.rs");
-    let row = s.rpc.tell_status(&new_gid).await.expect("tellStatus new row");
-    assert_eq!(row["dir"], chosen_dir.to_string_lossy().as_ref());
+/// Shared assertion for #824: a resumed torrent (whether originally a peer-fetched
+/// magnet or an uploaded .torrent, resumed via `add_again` or `resume_all`) must
+/// already know its files without asking a peer, keep its destination, file choice,
+/// exact web seed URL, and (when expected) its tracker.
+fn assert_resumed_torrent(
+    row: &Value,
+    expected_dir: &Path,
+    expected_seed: &str,
+    expected_tracker: Option<&str>,
+    label: &str,
+) {
+    assert_eq!(
+        row["dir"],
+        expected_dir.to_string_lossy().as_ref(),
+        "{label}: destination dir"
+    );
     let files = row["files"].as_array().expect("files array");
-    assert_eq!(files.len(), 2, "resumed torrent must know its files without asking a peer");
-    assert_eq!(files[0]["selected"], "false");
-    assert_eq!(files[1]["selected"], "true");
+    assert_eq!(
+        files.len(),
+        2,
+        "{label}: resumed torrent must know its 2 files without asking a peer"
+    );
+    assert_eq!(files[0]["selected"], "false", "{label}: file 1 unselected");
+    assert_eq!(files[1]["selected"], "true", "{label}: file 2 selected");
     let uris: Vec<&str> = files
         .iter()
         .flat_map(|f| f["uris"].as_array().into_iter().flatten())
         .filter_map(|u| u["uri"].as_str())
         .collect();
     assert!(
-        uris.iter().any(|u| u.starts_with(seed_url)),
-        "resumed torrent must keep its web seed: {uris:?}"
+        uris.iter().any(|u| *u == expected_seed),
+        "{label}: expected exact web seed {expected_seed:?} in {uris:?}"
+    );
+    if let Some(tracker) = expected_tracker {
+        let tiers: Vec<Vec<&str>> = row["pathweftTrackers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|tier| {
+                tier.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            tiers,
+            vec![vec![tracker]],
+            "{label}: expected tracker {tracker:?} in pathweftTrackers"
+        );
+    }
+}
+
+/// Set up both a failed peer-fetched magnet (with 1 tracker + 1 ws=) and a failed
+/// web-seed-only .torrent, returning their old GIDs, expected dirs, seeds, tracker,
+/// and the peer swarm (with `allow` already set to 0 and metadata count recorded).
+async fn setup_failed_magnet_and_torrent(
+    s: &Service,
+) -> (String, String, PathBuf, PathBuf, String, String, String, Swarm, usize) {
+    use std::sync::atomic::Ordering;
+
+    let files_bencode = format!(
+        "5:filesld6:lengthi{BLOCK}e4:pathl5:a.bineed6:lengthi{BLOCK}e4:pathl5:b.bineee4:name3:set"
+    );
+    let swarm = swarm_with(
+        &files_bencode,
+        "",
+        2 * BLOCK,
+        BLOCK,
+        Duration::from_millis(1),
+        1,
+    )
+    .await;
+    let tracker_url = swarm
+        .magnet
+        .split('&')
+        .find_map(|p| p.strip_prefix("tr="))
+        .map(|raw| {
+            reqwest::Url::parse(&format!("http://x.invalid/?v={raw}"))
+                .unwrap()
+                .query_pairs()
+                .next()
+                .unwrap()
+                .1
+                .into_owned()
+        })
+        .expect("tracker url from swarm magnet");
+
+    let magnet_seed = "http://127.0.0.1:1/magnet-seed/".to_string();
+    let magnet_with_ws = format!(
+        "{}&ws=http%3A%2F%2F127.0.0.1%3A1%2Fmagnet-seed%2F",
+        swarm.magnet
+    );
+    let magnet_dir = s.out.join("magnet-chosen");
+    let old_magnet_gid = s
+        .rpc
+        .call(
+            "aria2.addUri",
+            vec![
+                json!([magnet_with_ws]),
+                json!({
+                    "dir": magnet_dir.to_string_lossy(),
+                    "select-file": "2",
+                }),
+            ],
+        )
+        .await
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Wait until the peer has delivered the description, then silence the peer so
+    // the download fails on bt-stop-timeout.
+    until("magnet description arrives from peer", async || {
+        let row = s.rpc.tell_status(&old_magnet_gid).await.ok()?;
+        (row["bittorrent"]["info"]["name"] == "set").then_some(())
+    })
+    .await;
+    swarm.seed.allow.send_replace(0);
+    let described_before = swarm.seed.described.load(Ordering::SeqCst);
+    assert!(described_before >= 1, "peer must have served description");
+
+    let torrent_seed = "http://127.0.0.1:1/torrent-seed/".to_string();
+    let torrent = format!(
+        "d8:announce0:8:url-list{}:{torrent_seed}4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi16384e4:pathl5:b.bineee4:name3:set12:piece lengthi16384e6:pieces40:0123456789012345678901234567890123456789ee",
+        torrent_seed.len()
+    )
+    .into_bytes();
+    let torrent_dir = s.out.join("torrent-chosen");
+    let opts = json!({
+        "dir": torrent_dir.to_string_lossy(),
+        "select-file": "2",
+    });
+    let old_torrent_gid = s
+        .rpc
+        .add_file(false, STANDARD.encode(&torrent), opts.as_object().unwrap())
+        .await
+        .unwrap();
+
+    for (label, gid) in [
+        ("magnet stops with error", &old_magnet_gid),
+        ("torrent stops with error", &old_torrent_gid),
+    ] {
+        until(label, async || {
+            let row = s.rpc.tell_status(gid).await.ok()?;
+            (row["status"] == "error").then_some(row)
+        })
+        .await;
+    }
+
+    (
+        old_magnet_gid,
+        old_torrent_gid,
+        magnet_dir,
+        torrent_dir,
+        magnet_seed,
+        torrent_seed,
+        tracker_url,
+        swarm,
+        described_before,
+    )
+}
+
+/// #824 (2a): resuming a failed peer-fetched magnet (tracker + ws=) and a failed
+/// web-seed-only .torrent via `links/replacement.rs` (`add_again`) when the peer
+/// is gone reuses their known metadata and preserves web seeds, trackers, folder,
+/// and file selection.
+#[tokio::test]
+async fn resume_failed_magnet_and_torrent_keep_metadata_trackers_and_web_seeds() {
+    use std::sync::atomic::Ordering;
+
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let mut engine = engine_options(&dir, port);
+    engine.insert("bt-stop-timeout".into(), "2".into());
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+
+    let (
+        old_magnet_gid,
+        old_torrent_gid,
+        magnet_dir,
+        torrent_dir,
+        magnet_seed,
+        torrent_seed,
+        tracker_url,
+        swarm,
+        described_before,
+    ) = setup_failed_magnet_and_torrent(&s).await;
+
+    let new_magnet_gid = s
+        .links
+        .add_again(&old_magnet_gid)
+        .await
+        .expect("add_again magnet");
+    let new_torrent_gid = s
+        .links
+        .add_again(&old_torrent_gid)
+        .await
+        .expect("add_again torrent");
+
+    let magnet_row = s.rpc.tell_status(&new_magnet_gid).await.expect("magnet status");
+    let torrent_row = s.rpc.tell_status(&new_torrent_gid).await.expect("torrent status");
+    assert_resumed_torrent(
+        &magnet_row,
+        &magnet_dir,
+        &magnet_seed,
+        Some(&tracker_url),
+        "add_again magnet",
+    );
+    assert_resumed_torrent(
+        &torrent_row,
+        &torrent_dir,
+        &torrent_seed,
+        None,
+        "add_again torrent",
+    );
+    assert_eq!(
+        swarm.seed.described.load(Ordering::SeqCst),
+        described_before,
+        "resumed magnet must not ask peer for description again"
+    );
+    s.end().await;
+}
+
+/// #824 (2b): the same peer-fetched magnet and web-seed-only .torrent resumed
+/// through `s.links.resume_all()`.
+#[tokio::test]
+async fn resume_all_failed_magnet_and_torrent_keep_metadata_trackers_and_web_seeds() {
+    use std::sync::atomic::Ordering;
+
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let mut engine = engine_options(&dir, port);
+    engine.insert("bt-stop-timeout".into(), "2".into());
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+
+    let (
+        _old_magnet_gid,
+        _old_torrent_gid,
+        magnet_dir,
+        torrent_dir,
+        magnet_seed,
+        torrent_seed,
+        tracker_url,
+        swarm,
+        described_before,
+    ) = setup_failed_magnet_and_torrent(&s).await;
+
+    let (errors, _) = s.links.resume_all().await.expect("resume_all");
+    assert!(errors.is_empty(), "resume_all errors: {errors:?}");
+
+    let mut rows = s.rpc.tell_active().await.unwrap();
+    if let Some(waiting) = s
+        .rpc
+        .call("aria2.tellWaiting", vec![json!(0), json!(100)])
+        .await
+        .unwrap()
+        .as_array()
+    {
+        rows.extend(waiting.iter().cloned());
+    }
+    let magnet_row = rows
+        .iter()
+        .find(|r| r["dir"] == magnet_dir.to_string_lossy().as_ref())
+        .expect("resumed magnet row");
+    let torrent_row = rows
+        .iter()
+        .find(|r| r["dir"] == torrent_dir.to_string_lossy().as_ref())
+        .expect("resumed torrent row");
+
+    assert_resumed_torrent(
+        magnet_row,
+        &magnet_dir,
+        &magnet_seed,
+        Some(&tracker_url),
+        "resume_all magnet",
+    );
+    assert_resumed_torrent(
+        torrent_row,
+        &torrent_dir,
+        &torrent_seed,
+        None,
+        "resume_all torrent",
+    );
+    assert_eq!(
+        swarm.seed.described.load(Ordering::SeqCst),
+        described_before,
+        "resume_all magnet must not ask peer for description again"
     );
     s.end().await;
 }
