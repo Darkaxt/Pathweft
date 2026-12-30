@@ -27,7 +27,7 @@ internal static partial class DownloadsVerification
         readonly HttpListener listener = new();
         readonly string realTarget = TorBoxKey.Target, realSecrets = DownloadsSecrets.TargetPrefix;
         internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
-        internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
+        internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, CacheLookups, Lists, DlcRequests;
         volatile bool expired;
         internal volatile bool Revived;
         internal volatile bool Busy = true; // DL-46: the site answers 503
@@ -138,6 +138,7 @@ internal static partial class DownloadsVerification
                 "/empty.html" => "<html><head><title>Nothing here</title></head><body><p>Text only.</p></body></html>",
                 "/share/sub/" => "<html><head><title>Index of /share/sub</title></head><body><a href=\"../\">Parent Directory</a><a href=\"b.bin\">b.bin</a></body></html>",
                 "/post.html" => "<html><head><title>Fixture post</title></head><body><a href=\"/about.html\">About</a><a href=\"/files/one.zip\">One</a><a href=\"https://www.mediafire.com/file/freshkey/fresh.bin/file\">Mirror</a></body></html>",
+                "/page-magnet" => $"<html><body><a href=\"magnet:?xt=urn:btih:{MagnetHash}&amp;dn=FromPage\">Magnet</a></body></html>",
                 _ => null
             };
             if (page != null) await Send(c, page);
@@ -201,7 +202,7 @@ internal static partial class DownloadsVerification
                     new { name = "Closed host", domains = new[] { "closed-fixture.example" }, status = false, type = "hoster", note = (string)null, daily_link_limit = 0, daily_link_used = 0 },
                     new { name = "Busy host", domains = new[] { "busy-fixture.example" }, status = true, type = "hoster", daily_link_limit = 10, daily_link_used = 12 },
                     new { name = "Video site", domains = new[] { "video-fixture.example" }, status = true, type = "stream", daily_link_limit = 0, daily_link_used = 0 } }; break;
-                case "/torrents/checkcached": data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
+                case "/torrents/checkcached": Interlocked.Increment(ref CacheLookups); data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
                 case "/queued/getqueued": data = Array.Empty<object>(); break;
                 case "/torrents/createtorrent":
                     Interlocked.Increment(ref Creates);

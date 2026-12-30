@@ -130,3 +130,37 @@ async fn cold_site_list_is_fetched_with_sites_true_and_no_content_lookup() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() {
+    use crate::resolver::session::Sessions;
+    use crate::resolver::web::{Req, Resp, Web};
+    use crate::resolver::Request;
+    struct NoHashWeb(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl Web for NoHashWeb {
+        async fn send(&self, req: Req) -> Result<Resp, String> {
+            if req.url.contains("checkcached") {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(Resp { status: 200, body: br#"{"success":true,"data":[]}"#.to_vec(), ..Default::default() })
+        }
+        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+        fn cookie_header(&self, _url: &str) -> Option<String> { None }
+        fn user_agent(&self, _url: &str) -> String { String::new() }
+    }
+    let web = Arc::new(NoHashWeb(Default::default()));
+    let sessions = Sessions::default();
+    let req = Request { text: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x".into(), ..Default::default() };
+    let scope = crate::resolver::TorBoxScope { torrents: true, ..Default::default() };
+    let id = sessions.start(Arc::clone(&web) as Arc<dyn Web>, Arc::clone(&web) as Arc<dyn Web>, req, &[], async move { scope }, |_hashes| async move { None }).unwrap();
+    let s = sessions.get(&id).unwrap();
+    for _ in 0..50 {
+        if s.done() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(s.done());
+    assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+
