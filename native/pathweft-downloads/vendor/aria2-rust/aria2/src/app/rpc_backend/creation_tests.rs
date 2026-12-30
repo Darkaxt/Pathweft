@@ -231,3 +231,130 @@ async fn a_link_list_added_to_be_chosen_waits_with_all_of_it_and_after_a_restart
     add_list(&app, json!({"dir": dir, "pathweft-mark": "sub-1:0", "pathweft-choose": "false", "pause-metadata": "true", "pause": "true"})).await;
     assert_eq!(app.request_man.unpause_all().len(), 3);
 }
+
+#[tokio::test]
+async fn reuse_metadata_on_resume_keeps_description_trackers_and_web_seeds() {
+    let app = App::new();
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&app.request_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(ConfigManager::new())),
+        None,
+        "test",
+    );
+
+    // (a) Stopped magnet with peer-fetched description (no announce-list in bytes),
+    // one tracker and one web seed in the magnet.
+    let info_only_torrent = b"d4:infod6:lengthi16384e4:name8:item.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
+    let tracker = "http://tracker.example/announce";
+    let web_seed = "https://seed.example/item.bin";
+    let magnet = format!(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=http%3A%2F%2Ftracker.example%2Fannounce&ws=https%3A%2F%2Fseed.example%2Fitem.bin"
+    );
+    let old_gid = app
+        .request_man
+        .add_group(
+            vec![magnet.clone(), web_seed.to_string()],
+            aria2_core::request::request_group::DownloadOptions::default(),
+        )
+        .expect("add old magnet");
+    {
+        let g = app.request_man.find_group(old_gid).unwrap();
+        g.recover_mut().set_bt_metadata_data(info_only_torrent.clone());
+        g.recover().mark_error("failed".to_string());
+    }
+    app.request_man.fill_from_reserver();
+    app.request_man.remove_stopped_groups(None);
+    assert!(
+        app.request_man
+            .find_stopped_result(&old_gid.to_hex_string())
+            .and_then(|r| r.bt_metadata_bytes().map(|b| !b.is_empty()))
+            .unwrap_or(false),
+        "stopped magnet must retain its metadata bytes"
+    );
+
+    let res = backend
+        .execute(BackendRequest::AddUri {
+            uris: vec![magnet.clone()],
+            options: serde_json::from_value(json!({
+                "pathweft-reuse-metadata": old_gid.to_hex_string()
+            }))
+            .unwrap(),
+            position: None,
+        })
+        .await
+        .expect("resume magnet via pathweft-reuse-metadata");
+    let BackendResponse::Gid(new_hex) = res.response else {
+        panic!("expected Gid");
+    };
+    let new_gid = GroupId::from_hex_string(&new_hex).unwrap();
+    let new_group = app.request_man.find_group(new_gid).unwrap();
+    let g = new_group.recover();
+    assert!(g.knows_torrent(), "resumed magnet must reuse known description");
+    assert_eq!(g.own_trackers(), vec![vec![tracker.to_string()]]);
+    assert!(
+        g.get_all_uris().iter().any(|u| u.contains("seed.example")),
+        "resumed magnet must keep its web seed: {:?}",
+        g.get_all_uris()
+    );
+    assert!(
+        !g.effective_option_snapshot()
+            .as_ref()
+            .is_some_and(|s| s.contains_key("pathweft-reuse-metadata")),
+        "internal option must never remain in snapshot"
+    );
+
+    // (b) Stopped .torrent with only a web seed (no trackers).
+    let web_seed_torrent = b"d8:url-list29:https://seed.example/only.bin4:infod6:lengthi16384e4:name8:only.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
+    let add_t = backend
+        .execute(BackendRequest::AddTorrent {
+            torrent_data: web_seed_torrent,
+            uris: vec![],
+            options: HashMap::new(),
+            position: None,
+        })
+        .await
+        .expect("add web-seed torrent");
+    let BackendResponse::Gid(old_t_hex) = add_t.response else {
+        panic!("expected Gid");
+    };
+    let old_t_gid = GroupId::from_hex_string(&old_t_hex).unwrap();
+    app.request_man
+        .find_group(old_t_gid)
+        .unwrap()
+        .recover()
+        .mark_error("failed".to_string());
+    app.request_man.fill_from_reserver();
+    app.request_man.remove_stopped_groups(None);
+
+    let res2 = backend
+        .execute(BackendRequest::AddUri {
+            uris: vec!["magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string()],
+            options: serde_json::from_value(json!({
+                "pathweft-reuse-metadata": old_t_hex
+            }))
+            .unwrap(),
+            position: None,
+        })
+        .await
+        .expect("resume web-seed torrent");
+    let BackendResponse::Gid(new_t_hex) = res2.response else {
+        panic!("expected Gid");
+    };
+    let new_t_gid = GroupId::from_hex_string(&new_t_hex).unwrap();
+    let new_t = app.request_man.find_group(new_t_gid).unwrap();
+    assert!(new_t.recover().knows_torrent());
+    assert!(
+        new_t
+            .recover()
+            .get_all_uris()
+            .iter()
+            .any(|u| u == "https://seed.example/only.bin")
+            || new_t
+                .recover()
+                .get_download_context()
+                .is_some_and(|ctx| ctx.first_file_entry().is_some_and(|f| f.remaining_uris().iter().any(|u| u == "https://seed.example/only.bin"))),
+        "resumed .torrent must keep its web seed"
+    );
+}
