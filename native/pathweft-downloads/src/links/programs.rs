@@ -597,8 +597,8 @@ impl Links {
         if links.len() > MAX_FILES {
             return Ok(refused("too_many", "These links lead to more than 256 links."));
         }
-        let scope = self.scope(torbox).await;
-        for f in &mut links { f.torbox = super::torbox::can_use_torbox(f, &scope); }
+        let scope = if torbox { self.scope(true).await } else { Default::default() };
+        for f in &mut links { super::torbox::settle_torbox(f, &scope); }
         // PROG: mirrors serve the file they belong to; they are no files of their own.
         let files: Vec<Found> = links.iter().filter(|f| !f.mirror).cloned().collect();
         if files.is_empty() {

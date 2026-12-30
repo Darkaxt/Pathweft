@@ -185,10 +185,10 @@ impl Links {
         if takes.is_empty() {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
         }
-        // #862: recompute TorBox eligibility from current settings and site list without refetching sources.
-        let scope = self.scope(routes.torbox).await;
+        // #862: settle kind and TorBox eligibility from current settings and site list without refetching sources.
+        let scope = if routes.torbox { self.scope(true).await } else { crate::resolver::TorBoxScope::default() };
         for t in &mut takes {
-            t.found.torbox = crate::links::torbox::can_use_torbox(&t.found, &scope);
+            crate::links::torbox::settle_torbox(&mut t.found, &scope);
         }
         // The numbers that were given are checked before any of them is left out.
         let foreign = |t: &Take| t.files.iter().copied().find(|n| t.found.files.iter().all(|f| f.index != *n)).filter(|_| !t.found.files.is_empty());

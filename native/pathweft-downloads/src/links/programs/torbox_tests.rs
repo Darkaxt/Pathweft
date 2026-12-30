@@ -244,31 +244,86 @@ async fn submission_recomputes_torbox_eligibility_from_current_settings_and_guar
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn can_use_torbox_matches_resolver_for_all_kinds_and_states() {
-    use crate::links::torbox::can_use_torbox;
-    use crate::resolver::{State as Look, TorBoxScope};
-    let scope = TorBoxScope { torrents: true, domains: vec!["host.example".into()], streams: vec!["stream.example".into()] };
-    let no_torrents = TorBoxScope { torrents: false, domains: vec!["host.example".into()], streams: vec!["stream.example".into()] };
-    let cases = [
-        (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", Look::Unknown, &scope, true),
-        (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", Look::Unknown, &no_torrents, false),
-        (Kind::Torrent(vec![1]), "https://a.example/x.torrent", Look::Online, &scope, true),
-        (Kind::Torrent(vec![1]), "https://a.example/x.torrent", Look::Offline, &scope, false),
-        (Kind::Host("h".into()), "https://host.example/f", Look::Online, &scope, true),
-        (Kind::Host("h".into()), "https://host.example/f", Look::Offline, &scope, false),
-        // Unreadable host page (Unknown) matches resolver/mod.rs:375 (has || has_stream); Online host only uses has (resolver/mod.rs:387).
-        (Kind::Host("h".into()), "https://stream.example/v", Look::Unknown, &scope, true),
-        (Kind::Host("h".into()), "https://stream.example/v", Look::Online, &scope, false),
-        (Kind::TorBoxOnly, "https://host.example/f", Look::Unknown, &scope, true),
-        (Kind::TorBoxOnly, "https://stream.example/v", Look::Unknown, &scope, true),
-        (Kind::TorBoxOnly, "https://other.example/f", Look::Unknown, &scope, false),
-        (Kind::Metalink(vec![1]), "https://a.example/x.metalink", Look::Online, &scope, false),
-        (Kind::Direct, "https://host.example/f.zip", Look::Online, &scope, false),
-    ];
-    for (kind, url, state, sc, expected) in cases {
-        let mut f = Found::default();
-        (f.kind, f.url, f.state) = (kind, url.into(), state);
-        assert_eq!(can_use_torbox(&f, sc), expected, "url={url} state={state:?}");
+#[tokio::test]
+async fn real_resolver_and_settled_kept_found_agree_for_all_address_types() {
+    use crate::links::torbox::settle_torbox;
+    use crate::resolver::web::{Req, Resp, Web};
+    use crate::resolver::{Request, Sessions, TorBoxScope};
+    struct FixtureWeb(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl Web for FixtureWeb {
+        async fn send(&self, req: Req) -> Result<Resp, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if req.url.contains("offline.example") {
+                return Ok(Resp { status: 404, url: req.url, ..Default::default() });
+            }
+            if req.url.contains("stream.example") {
+                return Ok(Resp { status: 200, url: req.url, content_type: "text/html".into(), body: b"<html><p>video</p></html>".to_vec(), ..Default::default() });
+            }
+            Ok(Resp { status: 200, url: req.url, content_type: "application/octet-stream".into(), length: Some(4096), ..Default::default() })
+        }
+        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+        fn cookie_header(&self, _url: &str) -> Option<String> { None }
+        fn user_agent(&self, _url: &str) -> String { String::new() }
     }
+    let scope = TorBoxScope { torrents: true, domains: vec!["covered.example".into()], streams: vec!["stream.example".into()] };
+    let empty = TorBoxScope::default();
+    async fn run_resolve(web: Arc<FixtureWeb>, text: &str, sc: TorBoxScope) -> Found {
+        let sessions = Sessions::default();
+        let id = sessions.start(Arc::clone(&web) as Arc<dyn Web>, Arc::clone(&web) as Arc<dyn Web>, Request { text: text.into(), ..Default::default() }, &HashSet::new(), async move { sc }, |_| async move { None }).unwrap();
+        let s = sessions.get(&id).unwrap();
+        for _ in 0..100 {
+            if s.done() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(s.done());
+        s.progress().found.into_iter().next().unwrap()
+    }
+    let urls = [
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=m",
+        "https://covered.example/file.bin",
+        "https://stream.example/watch?v=1",
+        "https://uncovered.example/file.bin",
+        "ftp://covered.example/file.bin",
+        "https://offline.example/gone.bin",
+    ];
+    for url in urls {
+        let fresh = run_resolve(Arc::new(FixtureWeb(Default::default())), url, scope.clone()).await;
+        let mut kept = run_resolve(Arc::new(FixtureWeb(Default::default())), url, empty.clone()).await;
+        settle_torbox(&mut kept, &scope);
+        assert_eq!((&kept.kind, kept.torbox), (&fresh.kind, fresh.torbox), "mismatch for {url}");
+    }
+}
+
+#[tokio::test]
+async fn kept_direct_file_on_covered_host_promotes_to_torbox_work_link_and_controls_stay_direct() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "gid-direct" })).await);
+    let mut kept = Found::default();
+    (kept.kind, kept.url, kept.name, kept.size, kept.state, kept.explicit) = (Kind::Direct, "https://covered.example/movie.mkv".into(), Some("movie.mkv".into()), Some(8192), crate::resolver::State::Online, true);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-862-direct".into(), fingerprint: "fp-862-direct".into(), folder: dir.clone() };
+    let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+
+    // Setting switched torrents -> both: full submission look names it and add creates Work::Link.
+    l.enable_test_torbox("both", &["covered.example"]);
+    let routes = Routes { upload: false, torbox: true };
+    let look = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: kept.clone(), files: vec![] }], plan.clone(), routes, Go::Look).await.unwrap();
+    assert_eq!(look["torbox"], json!(["s1"]));
+    let added = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: kept.clone(), files: vec![] }], plan.clone(), routes, Go::Add(Some(vec![dir.clone()]), Some(vec!["s1".into()]))).await.unwrap();
+    assert!(added["refused"].is_null());
+    assert!(matches!(l.store().jobs[0].work, super::super::Work::Link { ref link, .. } if link == "https://covered.example/movie.mkv"));
+
+    // Plain program_add also promotes kept Direct to Work::Link.
+    let plain_res = Arc::clone(&l).program_add(Order { key: "k-862-direct-plain".into(), ..o.clone() }, vec![Some(kept.clone())], true, None).await.unwrap();
+    assert!(plain_res["refused"].is_null());
+    assert!(matches!(l.store().jobs[1].work, super::super::Work::Link { ref link, .. } if link == "https://covered.example/movie.mkv"));
+
+    // Controls: routes.torbox = false (opt-out or no right) and uncovered host stay Direct with name & size intact.
+    let no_tb_look = Arc::clone(&l).submission_add(Order { key: "k-862-optout".into(), ..o.clone() }, vec![Take { source: "s2".into(), found: kept.clone(), files: vec![] }], plan.clone(), Routes { upload: false, torbox: false }, Go::Look).await.unwrap();
+    assert_eq!(no_tb_look["torbox"], json!([]));
+    let mut uncov = kept.clone();
+    uncov.url = "https://uncovered.example/movie.mkv".into();
+    let uncov_look = Arc::clone(&l).submission_add(Order { key: "k-862-uncov".into(), ..o }, vec![Take { source: "s3".into(), found: uncov, files: vec![] }], plan, routes, Go::Look).await.unwrap();
+    assert_eq!(uncov_look["torbox"], json!([]));
+    let _ = std::fs::remove_dir_all(&dir);
 }

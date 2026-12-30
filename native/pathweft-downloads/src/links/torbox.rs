@@ -288,17 +288,36 @@ impl Links {
     }
 }
 
-/// #862: one rule for whether a resolved link may go through TorBox under the current settings and site list.
-pub(crate) fn can_use_torbox(f: &crate::resolver::Found, scope: &crate::resolver::TorBoxScope) -> bool {
+/// #862: one rule that settles both `f.kind` and `f.torbox` under the current settings and site list,
+/// shared by the resolver and every submission path (full and plain).
+pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resolver::TorBoxScope) {
     use crate::resolver::{Kind, State};
     if f.state == State::Offline {
-        return false;
+        f.torbox = false;
+        return;
     }
     match &f.kind {
-        Kind::Magnet | Kind::Torrent(_) => scope.torrents,
-        Kind::Host(_) => Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || (f.state == State::Unknown && scope.has_stream(&u))),
-        Kind::TorBoxOnly => Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || scope.has_stream(&u)),
-        Kind::Metalink(_) | Kind::Direct => false,
+        Kind::Magnet | Kind::Torrent(_) => f.torbox = scope.torrents,
+        Kind::Host(_) => f.torbox = Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || (f.state == State::Unknown && scope.has_stream(&u))),
+        Kind::TorBoxOnly => f.torbox = Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || scope.has_stream(&u)),
+        Kind::Direct => {
+            let url = Url::parse(&f.url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
+            let promote = url.as_ref().is_some_and(|u| {
+                host_for(u).is_none()
+                    && (scope.has(u) || (f.explicit && f.state == State::Unknown && f.detail.as_deref() != Some("Sign-in saved") && scope.has_stream(u)))
+            });
+            if promote {
+                f.kind = Kind::TorBoxOnly;
+                f.torbox = true;
+                f.no_file = false;
+                if f.name.is_none() {
+                    f.name = crate::resolver::text::name_of(&f.url);
+                }
+            } else {
+                f.torbox = false;
+            }
+        }
+        Kind::Metalink(_) => f.torbox = false,
     }
 }
 
