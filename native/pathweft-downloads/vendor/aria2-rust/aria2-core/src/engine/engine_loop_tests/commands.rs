@@ -242,3 +242,57 @@ async fn external_task_completed_command_does_not_mark_session_dirty() {
 
     assert!(!dirty.load(std::sync::atomic::Ordering::Acquire));
 }
+
+#[tokio::test]
+async fn raw_remove_after_add_cancels_pending_add_without_losing_control_priority() {
+    let mut ctx = test_ctx(false);
+    let (tx, mut rx) = crate::engine::engine_command::channel();
+
+    let gid1 = GroupId::new(8431);
+    let g1 = Arc::new(std::sync::RwLock::new(
+        crate::request::request_group::RequestGroup::new(
+            gid1,
+            vec!["http://example.test/one.bin".to_string()],
+            crate::request::request_group::DownloadOptions::default(),
+        ),
+    ));
+    let gid2 = GroupId::new(8432);
+    let g2 = Arc::new(std::sync::RwLock::new(
+        crate::request::request_group::RequestGroup::new(
+            gid2,
+            vec!["http://example.test/two.bin".to_string()],
+            crate::request::request_group::DownloadOptions::default(),
+        ),
+    ));
+
+    tx.send(EngineCommand::AddDownload {
+        group: Arc::clone(&g1),
+    })
+    .unwrap();
+    tx.send(EngineCommand::RemoveDownload { gid: gid1 })
+        .unwrap();
+    tx.send(EngineCommand::AddDownload {
+        group: Arc::clone(&g2),
+    })
+    .unwrap();
+    tx.send(EngineCommand::ForceRemoveDownload { gid: gid2 })
+        .unwrap();
+
+    let mut halt_requested = false;
+    let mut force_halt_requested = false;
+    let (completion_tx, _completion_rx) = mpsc::unbounded_channel();
+    process_engine_commands(
+        &mut ctx,
+        &mut rx,
+        &mut Vec::new(),
+        &mut halt_requested,
+        &mut force_halt_requested,
+        &completion_tx,
+    )
+    .await;
+
+    assert!(ctx.group_man.find_group(gid1).is_none());
+    assert!(ctx.group_man.find_group(gid2).is_none());
+    assert_eq!(g1.recover().status(), DownloadStatus::Removed);
+    assert_eq!(g2.recover().status(), DownloadStatus::Removed);
+}

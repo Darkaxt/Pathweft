@@ -113,12 +113,19 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
     completion_tx: &mpsc::UnboundedSender<(GroupId, CommandGeneration, TaskResult)>,
 ) -> bool {
     let mut processed = false;
+    let mut pending_removals: HashSet<GroupId> = HashSet::new();
     while let Ok(cmd) = cmd_rx.try_command() {
         processed = true;
         match cmd {
             EngineCommand::AddDownload { group } => {
                 let man = &ctx.group_man;
                 let gid = group.recover().gid();
+                if pending_removals.remove(&gid) {
+                    // Pathweft #843: a control Remove/ForceRemove overtook its
+                    // own queued AddDownload in the same drain pass.
+                    group.recover().mark_removed();
+                    continue;
+                }
                 // Add to the reserved queue; the current event pass promotes
                 // it immediately after command processing.
                 man.add_group_arc(group);
@@ -148,6 +155,10 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 )
                 .await;
                 let man = &ctx.group_man;
+                if man.find_group(gid).is_none() {
+                    pending_removals.insert(gid);
+                    continue;
+                }
                 if let Err(e) = man.remove_group(gid) {
                     warn!(gid = gid.value(), error = %e, "Failed to remove download");
                     continue;
@@ -166,6 +177,10 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 )
                 .await;
                 let man = &ctx.group_man;
+                if man.find_group(gid).is_none() {
+                    pending_removals.insert(gid);
+                    continue;
+                }
                 if let Err(e) = man.force_remove_group(gid) {
                     warn!(gid = gid.value(), error = %e, "Failed to force-remove download");
                     continue;
