@@ -233,7 +233,7 @@ public partial class MainWindow
         Picture("quick-ambient-3");
         await Back();
 
-        // the OpenRGB program calls them all strips
+        // the OpenRGB program calls them all strips, and a laptop a keyboard
         using var older = new FakeLightProgram();
         older.Change(s =>
         {
@@ -242,11 +242,13 @@ public partial class MainWindow
                 (lights[at]["id"], lights[at]["name"], lights[at]["kind"], lights[at]["online"]) = (id, name, "strip", true);
             lights.Add((JsonNode)new JsonObject { ["id"] = "a4", ["name"] = "Wall MAGRGB", ["online"] = true, ["value"] = 50, ["kind"] = "strip" });
             lights.Add((JsonNode)new JsonObject { ["id"] = "a5", ["name"] = "Wall", ["online"] = true, ["value"] = 50, ["kind"] = "strip" });
+            foreach (var (id, name, kind) in new[] { ("Legion", "Keys", "keyboard"), ("a7", "Lenovo Legion 7", "keyboard"), ("a8", "Office keys", "keyboard"), ("a9", "Lenovo Legion mouse", "mouse") })
+                lights.Add((JsonNode)new JsonObject { ["id"] = id, ["name"] = name, ["online"] = true, ["value"] = 50, ["kind"] = kind });
         });
         AmbientClient.UseForVerification(() => older.Endpoint);
         await Laid();
         kinds = string.Join(" ", tile("ambient.lights").Levels.Skip(1).Select(l => l.KindKey));
-        check(kinds == "light-bars light-bars desk-strip desk-strip strip", "AMB-48 light bars and a desk strip are known by the id or the name the OpenRGB program gives them: " + kinds);
+        check(kinds == "light-bars light-bars desk-strip desk-strip strip laptop laptop keyboard mouse", "AMB-30 AMB-48 light bars, a desk strip and a laptop are known by the id or the name the OpenRGB program gives them, and other keyboards stay keyboards: " + kinds);
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
     }

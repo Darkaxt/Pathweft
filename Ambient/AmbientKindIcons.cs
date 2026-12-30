@@ -20,6 +20,8 @@ internal static class AmbientKindIcons
             || device?.Info?.Model?.Contains(code, StringComparison.OrdinalIgnoreCase) == true;
         string told = light.Kind is { Length: > 0 } ? light.Kind : light.Leds?.Kind;
         if (device is { Shared: true } || told == "laptop" || Called("laptop")) return "laptop";
+        // the OpenRGB program tells only "keyboard" of a laptop's own light; its id and name are those of OfficeAmbience.cpp
+        if ((device?.Kind ?? told) != "mouse" && (light.Id == "Legion" || Model("Lenovo Legion"))) return "laptop";
         if (device?.Kind is "keyboard" or "mouse") return device.Kind;
         if (Model("H8048") || told is "light-bars" or "light_bars" or "bars") return "light-bars";
         if (Model("MAGRGB") || told is "desk-strip" or "desk_strip") return "desk-strip";
