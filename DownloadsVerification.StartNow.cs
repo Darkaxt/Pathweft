@@ -110,16 +110,18 @@ internal static partial class DownloadsVerification
         internal async Task<JsonObject> ReviewedStartAsync(string[] gids, params (string Gid, string Status, bool Held)[] rows)
         {
             Reviewed.Clear();
-            var before = DownloadChangeWindow.ShownForVerification;
+            var (before, here) = (DownloadChangeWindow.ShownForVerification, McpReview.HereForVerification);
             programs.SetRights(Program, r => r with { All = false });
             DownloadChangeWindow.ShownForVerification = w => { Reviewed.AddRange(w.RowsForVerification); return w.ApplyForVerification(); };
+            // The checks have the application already; the review would start one of its own.
+            McpReview.HereForVerification = true;
             try
             {
                 return await ChangeAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]), ["review"] = "ask" }, rows);
             }
             finally
             {
-                DownloadChangeWindow.ShownForVerification = before;
+                (DownloadChangeWindow.ShownForVerification, McpReview.HereForVerification) = (before, here);
                 programs.SetRights(Program, r => r with { All = true });
             }
         }
