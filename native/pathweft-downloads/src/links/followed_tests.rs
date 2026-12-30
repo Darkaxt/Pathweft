@@ -250,11 +250,9 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
 /// destination folder, and file selection.
 #[tokio::test]
 async fn resume_failed_web_seed_torrent_keeps_metadata_and_web_seed() {
-    let dir = Scratch::new();
-    let site = local_swarm::site(None).await;
-    let port = free_port();
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
     let mut engine = engine_options(&dir, port);
-    engine.push(("bt-stop-timeout", "1".into()));
+    engine.insert("bt-stop-timeout".into(), "1".into());
     let s = Service::start_with(&dir, &site, 2, engine).await;
 
     let seed_url = "http://127.0.0.1:1/seed/";
