@@ -119,12 +119,15 @@ impl CoreRpcBackend {
                     .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
                     .collect();
                 for uri in &uris {
-                    if let Ok(magnet) =
-                        aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri)
+                    if uri.starts_with("magnet:")
+                        && let Ok(parsed) = reqwest::Url::parse(uri)
                     {
-                        for ws in magnet.web_seeds {
-                            if !seeds.contains(&ws) {
-                                seeds.push(ws);
+                        for (k, v) in parsed.query_pairs() {
+                            if k == "ws" && (v.starts_with("http://") || v.starts_with("https://")) {
+                                let ws = v.into_owned();
+                                if !seeds.contains(&ws) {
+                                    seeds.push(ws);
+                                }
                             }
                         }
                     }
