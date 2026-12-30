@@ -106,43 +106,53 @@ internal sealed partial class DownloadsClient
             && o.TryGetProperty("max-concurrent-downloads", out var n) && int.TryParse(n.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places)
             ? places == 0 ? int.MaxValue : places : null;
 
-    /// Plans which running downloads must wait when starting `targets` by number.
-    internal static List<(DownloadItem Target, DownloadItem Displace, bool CanStart)> PlanStartByNumber(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list, int places)
+    /// Plans which running downloads must wait when starting `targets` by number. More may run than the number allows, as after the change from
+    /// by speed: then the first target displaces those too, or it would get no place (#786). At most `places` targets start.
+    internal static List<(DownloadItem Target, List<DownloadItem> Displace, bool CanStart)> PlanStartByNumber(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list, int places)
     {
         var targetList = targets.ToList();
         var targetIds = targetList.Select(i => i.Gid).ToHashSet(StringComparer.Ordinal);
         var active = list.Where(i => i.Status == "active" && !IsJob(i.Gid)).ToList();
         var displaceable = active.Where(i => !targetIds.Contains(i.Gid)).ToList();
-        int free = Math.Max(0, places - active.Count);
-        var plan = new List<(DownloadItem, DownloadItem, bool)>(targetList.Count);
+        // The last started make room first.
+        displaceable.Reverse();
+        var plan = new List<(DownloadItem, List<DownloadItem>, bool)>(targetList.Count);
+        int displaced = 0;
         for (int i = 0; i < targetList.Count; i++)
         {
-            if (i < free) plan.Add((targetList[i], null, true));
-            else
-            {
-                int need = i - free;
-                plan.Add(need < displaceable.Count ? (targetList[i], displaceable[displaceable.Count - 1 - need], true) : (targetList[i], null, false));
-            }
+            int needed = Math.Max(0, active.Count + i + 1 - places);
+            bool canStart = i < places && needed <= displaceable.Count;
+            plan.Add((targetList[i], canStart ? displaceable[displaced..needed] : [], canStart));
+            if (canStart) displaced = needed;
         }
         return plan;
     }
 
     /// DL-25, DL-48: starts these at once. By number, if all places are taken, the last started downloads are paused and resumed at once, so they wait
     /// at position 1; by speed the service gives one more start without pausing another. What went wrong comes back, by its id.
-    internal async Task<List<(string Gid, string Error)>> StartNowAsync(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list)
+    /// alone: the user or a program named this one row and no other. Only then one that was seen waiting for a choice of its files starts, whole (CHO-2).
+    internal async Task<List<(string Gid, string Error)>> StartNowAsync(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list, bool alone = false)
     {
         var targetList = targets.ToList();
         var errors = new List<(string, string)>();
         int? places = null;
-        Dictionary<string, (DownloadItem Target, DownloadItem Displace, bool CanStart)> plan = null;
+        Queue<(List<DownloadItem> Displace, bool CanStart)> room = null;
         // One that cannot be started does not keep the others from it.
         for (int i = 0; i < targetList.Count; i++)
         {
             var one = targetList[i];
+            bool whole = alone && WaitsForChoice(one);
+            if (!whole && WaitsForChoice(one))
+            {
+                errors.Add((one.Gid, ChooseFirst));
+                continue;
+            }
             try
             {
                 // The service knows which of the two is in force; it may change between two of them.
-                if (await ForceStartAsync(one.Gid)) continue;
+                var (started, left) = await ForceStartAsync(one.Gid, whole);
+                if (left) errors.Add((one.Gid, ChooseFirst));
+                if (started || left) continue;
                 places ??= await PlacesByNumberAsync();
                 if (places is not int most)
                 {
@@ -150,14 +160,21 @@ internal sealed partial class DownloadsClient
                     errors.AddRange(targetList.Skip(i).Select(t => (t.Gid, why)));
                     break;
                 }
-                plan ??= PlanStartByNumber(targetList.Skip(i), list, most).ToDictionary(s => s.Target.Gid, StringComparer.Ordinal);
-                var step = plan[one.Gid];
-                if (!step.CanStart)
+                // Who gets a place and who makes room is known before anything changes; one without a place stays as it is (#786).
+                room ??= new(PlanStartByNumber(targetList.Skip(i).Where(t => whole || !WaitsForChoice(t)), list, most).Select(s => (s.Displace, s.CanStart)));
+                var place = room.Peek();
+                if (!place.CanStart)
                 {
                     errors.Add((one.Gid, $"Only {most} {(most == 1 ? "download" : "downloads")} may run at once; it cannot start now."));
                     continue;
                 }
-                await StartByNumberAsync(one, step.Displace, errors);
+                room.Dequeue();
+                // Left as it was, it takes no place: the next one gets it.
+                if (await StartByNumberAsync(one, place.Displace, whole, errors))
+                {
+                    errors.Add((one.Gid, ChooseFirst));
+                    room = new(room.Prepend(place));
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
         }
@@ -165,20 +182,39 @@ internal sealed partial class DownloadsClient
         return errors;
     }
 
-    async Task StartByNumberAsync(DownloadItem one, DownloadItem displace, List<(string Gid, string Error)> errors)
+    /// True when its files are still to be chosen: then it was left as it was, and nothing makes room for it.
+    async Task<bool> StartByNumberAsync(DownloadItem one, List<DownloadItem> displace, bool whole, List<(string Gid, string Error)> errors)
     {
-        // As it is now: the service may have let go of it already.
-        if (one.Status == "paused" && (await TellStatusAsync(one.Gid))?.Status == "paused" && await UnpauseAsync(one.Gid) == null)
+        // Also one that was seen waiting for its turn: its files may have come since (#766).
+        if (!whole)
+        {
+            if (await UnpauseChosenAsync(one.Gid)) return true;
+        }
+        // Pressed twice, it runs already.
+        else if ((await TellStatusAsync(one.Gid))?.Status == "paused" && await UnpauseAsync(one.Gid) == null)
             throw new InvalidOperationException(LastError ?? "The downloads service did not answer.");
         string refused = null;
         try { if (await ChangePositionAsync(one.Gid, 0, "POS_SET") == null) refused = LastError ?? "The downloads service did not answer."; }
         catch (InvalidOperationException ex) { refused = ex.Message; }
         // One that was still stopping runs on at once and has no place in the queue (#479).
-        if (refused != null && (await TellStatusAsync(one.Gid))?.Status == "active") return;
+        if (refused != null && (await TellStatusAsync(one.Gid))?.Status == "active") return false;
         // By speed since then: it has its start, and no other is paused for it (#478).
-        if (await ForceStartAsync(one.Gid)) return;
+        var (started, left) = await ForceStartAsync(one.Gid);
+        if (started || left) return left;
         if (refused != null) throw new InvalidOperationException(refused);
-        if (displace == null) return;
+        foreach (var other in displace)
+        {
+            (bool settled, left) = await MakeRoomAsync(one, other, errors);
+            if (settled) return left;
+        }
+        return false;
+    }
+
+    /// Pauses one that runs, so that `one` gets its place. Settled: `one` has its start, waits for a choice of its files, or can get no place;
+    /// then no other is paused for it.
+    async Task<(bool Settled, bool Left)> MakeRoomAsync(DownloadItem one, DownloadItem displace, List<(string Gid, string Error)> errors)
+    {
+        bool started = false, left = false;
         bool pauseSent = true; // also when the answer is lost
         string noPlace = null;
         try
@@ -188,17 +224,35 @@ internal sealed partial class DownloadsClient
             // Only a paused one can go back to the queue; it then waits behind the one started here.
             if (pauseSent) await WaitPausedAsync(displace.Gid);
         }
+        catch (InvalidOperationException ex)
+        {
+            // Refused: that is no pause of ours, and there is nothing to take back (#778). One that no longer runs has made room all the same.
+            pauseSent = false;
+            if (await StatusIfReadAsync(displace.Gid) is null or { Status: "active" }) noPlace = ex.Message;
+        }
         finally
         {
             if (pauseSent) await GoesOnAfterOwnPauseAsync(displace, await ResumeAfterOwnPauseAsync(displace.Gid), errors);
             // The rule may have changed during the pause: then the chosen one needs a start of its own too.
             try
             {
-                if (!await ForceStartAsync(one.Gid) && noPlace != null && (await TellStatusAsync(one.Gid))?.Status != "active")
+                (started, left) = await ForceStartAsync(one.Gid);
+                if (!started && !left && noPlace != null && (await TellStatusAsync(one.Gid))?.Status != "active")
                     errors.Add((one.Gid, $"It waits first in the queue: {displace.Name} could not be paused to make room ({noPlace})"));
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                errors.Add((one.Gid, ex.Message));
+                noPlace ??= ex.Message;
+            }
         }
+        return (started || left || noPlace != null, left);
+    }
+
+    async Task<DownloadItem> StatusIfReadAsync(string gid)
+    {
+        try { return await EngineStatusAsync(gid); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return null; }
     }
 
     // By speed nothing that ran may stay behind: when the rule changed meanwhile it gets its start back (#478).
@@ -207,19 +261,18 @@ internal sealed partial class DownloadsClient
         if (!resumed)
         {
             // Not known to be resumed: it may wait all the same when only the answer was lost.
-            DownloadItem now = null;
-            try { now = await EngineStatusAsync(one.Gid); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-            if (now is { Status: "active", Stopping: false } or { Status: "complete" or "error" or "removed" }) return;
+            var now = await StatusIfReadAsync(one.Gid);
+            // Its files came meanwhile: now it waits for the choice, and its row says so (#778).
+            if (now is { Status: "active", Stopping: false } or { Status: "complete" or "error" or "removed" } || now != null && WaitsForChoice(now)) return;
             if (now?.Status != "waiting")
             {
                 errors.Add((one.Gid, "It was paused to make room and may still be paused; press Resume."));
                 return;
             }
         }
-        bool started = false;
-        try { started = await ForceStartAsync(one.Gid); }
+        bool started = false, left = false;
+        try { (started, left) = await ForceStartAsync(one.Gid); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
-        if (!started) await TryMoveAsync(one.Gid, 1);
+        if (!started && !left) await TryMoveAsync(one.Gid, 1);
     }
 }

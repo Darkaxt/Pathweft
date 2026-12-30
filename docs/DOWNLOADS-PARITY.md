@@ -166,7 +166,7 @@ Checked by the downloads scenario on this PC only, with made-up services.
 | Row | What a person can do or see | Values | A program in 1.1.290 | Requirement |
 | --- | --- | --- | --- | --- |
 | ORDER-1 | Choose start mode when adding ("Start now", "Start next", "Add paused") | `now`, `next`, `paused`; default `now` | no | PROG-18 |
-| ORDER-2 | Force start a waiting or paused download (context menu "Force start") | Selected waiting/paused non-job rows; by-speed uses `pathweft.forceStart`, by-number moves to pos 0 and pauses/resumes last active | no | PROG-19 |
+| ORDER-2 | Force start a waiting or paused download (context menu "Force start") | Selected waiting/paused non-job rows; by-speed uses `pathweft.forceStart`, by-number moves those with a place to pos 0, pausing the last active | no | PROG-19 |
 | ORDER-3 | Move waiting download(s) to top of queue (context menu "Move to top") | `pos = 0, how = "POS_SET"` | no | PROG-19 |
 | ORDER-4 | Move waiting download(s) up in queue (context menu "Move up" or `Alt+Up`) | `pos = -1, how = "POS_CUR"` | no | PROG-19 |
 | ORDER-5 | Move waiting download(s) down in queue (context menu "Move down" or `Alt+Down`) | `pos = 1, how = "POS_CUR"` | no | PROG-19 |
@@ -180,7 +180,7 @@ Checked by the downloads scenario on this PC only, with made-up services.
 | RUN-1 | Pause one or more selected active/waiting downloads (toolbar "Pause" or context menu "Pause") | Selected rows (`active` or `waiting`, not `Returning`) | partly | PROG-21 |
 | RUN-2 | Pause all downloads (toolbar "Pause all") | All active/waiting downloads and jobs | no | PROG-21 |
 | RUN-3 | Resume one or more selected paused/failed/waiting-job downloads (toolbar "Resume" or context menu "Resume") | Selected rows (`paused`, `error`, or `waiting` job/returning) | partly | PROG-21 |
-| RUN-4 | Resume all paused or failed downloads (toolbar "Resume all") | All paused/failed downloads | no | PROG-21 |
+| RUN-4 | Resume all paused or failed downloads (toolbar "Resume all") | All paused/failed downloads, except torrents that wait for a choice of files (CHO-2) | no | PROG-21 |
 | RUN-5 | Limit speed of one or more running downloads (context menu "Limit speed…") | Integer KB/s >= 0 (`0` = no limit) | no | PROG-19 |
 | RUN-6 | Change non-live per-download options while running (automatic pause -> wait paused -> `aria2.changeOption` -> resume -> move to pos 0) | `select-file`, `max-connection-per-server`, `split`, `referer`, `user-agent`, `header`, `seed-ratio`, `seed-time`, `bt-piece-selection-strategy` | no | PROG-19 |
 | RUN-7 | Allow a Control D-blocked download's domain (toolbar "Allow in Control D" or context menu "Allow in Control D…") | Opens `ControlDChangeWindow` review for `block.Endpoint` and `block.Domain`; auto-resumes once DNS resolves (up to 5 min) | no | PROG-25 |

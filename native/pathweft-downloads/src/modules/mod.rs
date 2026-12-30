@@ -172,7 +172,7 @@ pub fn preserved_download_options(
 ) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     for (k, v) in old_opts {
-        if matches!(k.as_str(), "gid" | "pause")
+        if matches!(k.as_str(), "gid" | "pause" | "pathweft-choose")
             || k.ends_with("-passwd")
             || k.contains("proxy")
             || v.is_null()

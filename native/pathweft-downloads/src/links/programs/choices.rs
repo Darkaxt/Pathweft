@@ -16,7 +16,7 @@ pub(super) const NOT_CHOSEN: &str = "Not chosen";
 pub(super) struct Choice {
     /// Its download can get another id meanwhile; this stays.
     key: String,
-    gid: String,
+    pub(super) gid: String,
     /// The files that are fetched from now on, as the engine numbers them.
     list: String,
     says: Vec<Says>,
@@ -34,9 +34,26 @@ struct Says {
     gone: Vec<usize>,
     /// Files of the torrent that it did not have before.
     new: Vec<(usize, String, u64)>,
+    /// Of a torrent it waited to choose from, how many files that has: each keeps its number, chosen or not.
+    #[serde(default, skip_serializing_if = "none")]
+    count: usize,
 }
 
 impl Choice {
+    pub(super) fn names_rows_of(&self, id: &str) -> bool {
+        self.says.iter().any(|s| s.id == id)
+    }
+
+    /// These rows of the submission, in their order, are gone.
+    pub(super) fn rows_went(&mut self, id: &str, went: &[usize]) {
+        for s in self.says.iter_mut().filter(|s| s.id == id) {
+            for places in [&mut s.on, &mut s.off, &mut s.gone] {
+                places.retain(|at| went.binary_search(at).is_err());
+                places.iter_mut().for_each(|at| *at -= went.partition_point(|w| *w < *at));
+            }
+        }
+    }
+
     pub(super) fn and_start(mut self, start: bool) -> Self {
         self.start = start;
         self
@@ -58,26 +75,30 @@ impl Book {
         let mut files = files.to_vec();
         files.sort_unstable();
         files.dedup();
+        let wanted: HashSet<usize> = files.iter().copied().collect();
         let row = from_engine(d);
         // One that let go of the download altogether stays out of it.
         let in_it = |i: &Item| i.id == gid && i.file > 0 && !i.alone && (i.state != State::Cancelled || i.error == NOT_CHOSEN);
-        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it)).collect();
+        let unchosen = |s: &Submission| s.items.iter().any(|i| i.id == gid && s.holds_place(i));
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it) || unchosen(s)).collect();
         let only = of.len() == 1 && !of[0].items.iter().any(|i| i.id == gid && i.shared);
         let says = of.iter().map(|s| {
-            let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new() };
-            let mut has = Vec::new();
+            let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new(), count: 0 };
+            let mut has = HashSet::new();
             for (at, i) in s.items.iter().enumerate().filter(|(_, i)| i.id == gid && i.file > 0 && !i.alone) {
                 let Some(n) = i.own(&row).map(|f| f.index) else { continue };
-                has.push(n);
-                match (files.contains(&n), i.state) {
+                has.insert(n);
+                match (wanted.contains(&n), i.state) {
                     (true, State::Cancelled) => says.on.push(at),
                     (false, State::Open | State::Failed) => says.off.push(at),
                     _ => {}
                 }
             }
-            // A torrent in a link list numbers its files in its own way.
-            if row.holds == 0 && (by == Some(s.id.as_str()) || by.is_none() && only) {
-                says.new = named(d).into_iter().filter(|(n, ..)| files.contains(n) && !has.contains(n)).collect();
+            // A torrent in a link list numbers its files in its own way. One that waited for the choice has none of them yet.
+            if row.holds == 0 && (unchosen(s) || by == Some(s.id.as_str()) || by.is_none() && only) {
+                let all = named(d);
+                says.count = if unchosen(s) { waiting::most(&all) } else { 0 };
+                says.new = all.into_iter().filter(|(n, ..)| wanted.contains(n) && !has.contains(n)).collect();
             }
             says
         }).collect();
@@ -111,6 +132,13 @@ impl Book {
         for says in c.says {
             let Some(s) = self.submissions.iter_mut().find(|s| s.id == says.id) else { continue };
             let Some(one) = s.items.iter().find(|i| i.id == c.gid).cloned() else { continue };
+            // The row that stood for all files becomes the first that was chosen; the places of the others stay. Cancelled meanwhile, it stays so.
+            let mut place = s.items.iter().position(|i| i.id == c.gid && s.holds_place(i));
+            let gone = one.file == 0 && place.is_none();
+            let has: HashSet<usize> = s.items.iter().filter(|i| i.id == c.gid).map(|i| i.file).collect();
+            // One that failed has its message, also when it is tried again; and who takes a file out does not choose.
+            let first = |i: &Item| i.id == c.gid && i.file > 0 && i.state == State::Open && i.error.is_empty() && s.parts.get(i.part).is_some_and(|p| p.choose);
+            let never: Vec<usize> = says.off.iter().copied().filter(|at| says.gone.is_empty() && s.items.get(*at).is_some_and(first)).collect();
             for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| i.id == c.gid && i.state != State::Complete) {
                 if says.on.contains(&at) {
                     (i.state, i.missing) = (State::Open, None);
@@ -122,16 +150,20 @@ impl Book {
                     i.error.clear();
                 }
             }
-            for (file, name, size) in says.new {
-                if s.items.iter().all(|i| i.id != c.gid || i.file != file) {
-                    s.items.push(Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() });
-                }
+            if let Some(at) = place {
+                s.arrange(at, says.count.max(waiting::most(&says.new)));
+            }
+            let mut given = s.given();
+            for (file, name, size) in says.new.into_iter().filter(|(file, ..)| !gone && !has.contains(file)) {
+                let new = Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() };
+                s.put(place.take(), new, &mut given);
             }
             for i in s.items.iter().filter(|i| i.id == c.gid) {
                 if let Some(p) = s.parts.get_mut(i.part) {
                     p.choose = false;
                 }
             }
+            self.drop_unchosen(&says.id, &never);
         }
     }
 
@@ -177,9 +209,11 @@ impl Links {
             return self.choose(choice).await;
         }
         // No submission has it: there is nothing to keep in step.
-        self.select(gid, &choice.list).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        self.select(gid, &choice.list, start).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
         if start {
             self.go_on(gid).await?;
+        } else {
+            self.waits_no_more(gid).await??;
         }
         self.rpc.save_session().await.map(|_| ()).map_err(|_| "The files are chosen, but the downloads service could not write that down; after a restart the earlier choice may be back".into())
     }
@@ -207,19 +241,21 @@ impl Links {
 
     async fn settle_choice(&self, key: &str) -> Result<(), String> {
         let Some(c) = self.chosen_now(key) else { return Ok(()) };
-        match self.select(&c.gid, &c.list).await {
+        match self.select(&c.gid, &c.list, c.start).await {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
-                let mut b = self.programs.book();
-                let before = b.choices.len();
-                b.choices.retain(|now| now.key != key || now.gid != c.gid);
-                if b.choices.len() == before {
-                    return Err(LATER.into());
-                }
-                drop(b);
-                let _ = self.programs.save();
-                return Err(super::super::plain_error(&e));
+                let mut found = false;
+                let done = self.programs.commit(|b| {
+                    let before = b.choices.len();
+                    b.choices.retain(|now| now.key != key || now.gid != c.gid);
+                    found = b.choices.len() != before;
+                    if found {
+                        b.shorten();
+                    }
+                    found
+                }).is_ok();
+                return Err(if found && done { super::super::plain_error(&e) } else { LATER.into() });
             }
             Err(CallError::Uncertain(_)) => return Err(LATER.into()),
         }
@@ -230,9 +266,16 @@ impl Links {
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            self.programs.book().settle(key);
+            let done = self.programs.commit(|b| {
+                b.settle(key);
+                b.shorten();
+                true
+            });
+            // It cannot be written: the choice stays open, and a later round goes on with it.
+            if done.is_err() {
+                return Err(LATER.into());
+            }
         }
-        self.programs.save()?;
         went
     }
 
@@ -249,16 +292,35 @@ impl Links {
     async fn let_go(&self, key: &str) -> Result<Result<(), String>, String> {
         // No pause comes between the look and the start.
         let _go = self.programs.go.lock().await;
-        let Some(c) = self.chosen_now(key).filter(|c| c.start) else { return Ok(Ok(())) };
+        let Some(c) = self.chosen_now(key) else { return Ok(Ok(())) };
+        if !c.start {
+            return self.waits_no_more(&c.gid).await;
+        }
         let held = |d: Value| d["status"] == "paused";
         if !held(self.rpc.tell_status(&c.gid).await.map_err(|_| LATER)?) {
             return Ok(Ok(()));
         }
         match self.rpc.call_checked("aria2.unpause", vec![json!(c.gid)]).await {
             Ok(_) => Ok(Ok(())),
-            Err(CallError::Rejected(e)) => Ok(Err(super::super::plain_error(&e))),
+            Err(CallError::Rejected(e)) => {
+                let _ = self.waits_no_more(&c.gid).await;
+                Ok(Err(super::super::plain_error(&e)))
+            }
             // Only a download that is seen to run counts as started; one that cannot be read does not.
             Err(CallError::Uncertain(_)) if self.rpc.tell_status(&c.gid).await.is_ok_and(|d| !held(d)) => Ok(Ok(())),
+            Err(CallError::Uncertain(_)) => Err(LATER.into()),
+        }
+    }
+
+    /// Its files are chosen and it stays paused: from now on it is only that, also when the list is the same or its start was taken back (#771).
+    async fn waits_no_more(&self, gid: &str) -> Result<Result<(), String>, String> {
+        let d = self.rpc.tell_status(gid).await.map_err(|_| LATER)?;
+        if d["status"] != "paused" || d["pathweftChoose"] != "true" {
+            return Ok(Ok(()));
+        }
+        match self.rpc.call_checked("aria2.changeOption", vec![json!(gid), json!({ "pause-metadata": "false" })]).await {
+            Ok(_) => Ok(Ok(())),
+            Err(CallError::Rejected(e)) => Ok(Err(super::super::plain_error(&e))),
             Err(CallError::Uncertain(_)) => Err(LATER.into()),
         }
     }
@@ -311,11 +373,15 @@ impl Links {
     }
 
     /// Which files of a download are fetched. The engine itself stops a running one for that, and it keeps its place.
-    async fn select(&self, gid: &str, list: &str) -> Result<(), CallError> {
+    /// `start`: it is let go next, which ends its waiting for a choice; one that stays paused is told here.
+    async fn select(&self, gid: &str, list: &str, start: bool) -> Result<(), CallError> {
         if self.selected(gid).await? == list {
             return Ok(());
         }
-        let change = json!({ "select-file": list, "pathweft-restart": "true" });
+        let mut change = json!({ "select-file": list, "pathweft-restart": "true" });
+        if !start {
+            change["pause-metadata"] = json!("false");
+        }
         match self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change]).await {
             Ok(_) => Ok(()),
             // The answer was lost: the engine says what it has.
@@ -382,7 +448,7 @@ mod tests {
                     ok(json!("OK"))
                 }
                 "aria2.unpause" if t.stuck => json!({}),
-                "aria2.unpause" => {
+                "aria2.unpause" | "aria2.unpauseChosen" => {
                     t.held = false;
                     ok(json!("t"))
                 }
@@ -393,7 +459,7 @@ mod tests {
         {
             let mut b = l.programs.book();
             let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
-            let items = [1, 2].map(|n| Item { file: n, name: format!("{n}.bin"), size: 4, id: "t".into(), state: State::Open, ..Item::of(&Found::default()) });
+            let items = [1, 2].map(|n| Item { file: n, name: format!("{n}.bin"), size: 4, id: "t".into(), state: State::Open, error: String::new(), ..Item::of(&Found::default()) });
             b.begin_with(o, items.into(), vec![Part { source: "s".into(), choose, ..Default::default() }]);
             (b.submissions[0].id, b.adding) = ("sub-x".into(), None);
         }
@@ -424,7 +490,7 @@ mod tests {
             let t = t.lock().unwrap();
             assert_eq!((t.list.as_str(), t.held), ("1,3", false));
         }
-        assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled), (3, State::Open)]);
+        assert_eq!(states(&l), [(1, State::Open), (3, State::Open)]);
         assert!(l.programs.book().choices.is_empty() && !std::fs::read_to_string(&l.programs.file).unwrap().contains("choice"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -492,7 +558,7 @@ mod tests {
             again(&l);
             l.finish_lists().await;
             assert!(matches!(&*t.lock().unwrap(), Torrent { list, held: true, .. } if list == "1"));
-            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            assert_eq!(states(&l), [(1, State::Open)]);
             assert_eq!(l.program_change("sub-x", "resume", &[1]).await.unwrap()["errors"], json!([]));
             assert!(!t.lock().unwrap().held);
             let _ = std::fs::remove_dir_all(&dir);
@@ -543,7 +609,7 @@ mod tests {
             again(&l);
             l.finish_lists().await;
             assert!(t.lock().unwrap().held && l.programs.book().choices.is_empty());
-            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            assert_eq!(states(&l), [(1, State::Open)]);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

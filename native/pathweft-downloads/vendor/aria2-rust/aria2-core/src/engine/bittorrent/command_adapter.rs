@@ -20,6 +20,27 @@ pub(crate) struct BtCommandServices {
     pub(crate) open_file_budget: Arc<crate::filesystem::open_file_budget::OpenFileBudget>,
 }
 
+struct PauseForChoiceCommand {
+    gid: crate::request::request_group::GroupId,
+    status: crate::engine::command::CommandStatus,
+}
+
+#[async_trait]
+impl Command for PauseForChoiceCommand {
+    async fn execute(&mut self) -> Result<()> {
+        self.status = crate::engine::command::CommandStatus::Completed;
+        Ok(())
+    }
+
+    fn status(&self) -> crate::engine::command::CommandStatus {
+        self.status.clone()
+    }
+
+    fn gid(&self) -> crate::request::request_group::GroupId {
+        self.gid
+    }
+}
+
 pub(crate) struct BtCommandAdapter {
     services: BtCommandServices,
 }
@@ -94,6 +115,26 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                 };
                 Aria2Error::Fatal(FatalError::Config(msg.to_string()))
             })?;
+            // #764: a torrent with pause-metadata must list its files and pause
+            // before any payload command or file reservation runs.
+            if request.options.pause_metadata {
+                crate::engine::bittorrent::download::command::prepare_group_metadata(
+                    Arc::clone(&request.group),
+                    &torrent_bytes,
+                    &request.options,
+                    request.options.dir.as_deref(),
+                    &[],
+                )?;
+                let gid = {
+                    let mut group = request.group.recover_mut();
+                    group.pause()?;
+                    group.gid()
+                };
+                return Ok(Box::new(PauseForChoiceCommand {
+                    gid,
+                    status: crate::engine::command::CommandStatus::Pending,
+                }));
+            }
             let mut command = crate::engine::bittorrent::download::command::BtDownloadCommand::new_with_group_and_mappings_with_policy(
                 request.group,
                 &torrent_bytes,
@@ -221,5 +262,80 @@ mod tests {
             Some(meta.as_slice())
         );
         assert!(group.recover().unread_bt_metadata().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_description_held_at_start_with_pause_metadata_pauses_then_starts_on_resume() {
+        let adapter = BtCommandAdapter::new(BtCommandServices {
+            public_tracker_catalog: Arc::new(
+                aria2_protocol::bittorrent::tracker::public_list::PublicTrackerList::new(),
+            ),
+            bt_registry: Arc::new(std::sync::RwLock::new(
+                crate::engine::bittorrent::registry::BtRegistry::new(),
+            )),
+            bt_listener: Arc::new(
+                crate::engine::bittorrent::peer::listener::BtPeerListenerManager::new(),
+            ),
+            lpd_manager: Arc::new(crate::engine::bittorrent::discovery::lpd::LpdManager::new()),
+            open_file_budget: crate::filesystem::open_file_budget::OpenFileBudget::new(20),
+        });
+        let services = ProtocolServices {
+            dns_cache: Arc::new(tokio::sync::Mutex::new(
+                crate::dns::dns_cache::DnsCache::new(),
+            )),
+            outbound_network_policy: Arc::new(crate::network::OutboundNetworkPolicy::direct()),
+            global_limiter: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let session_path = dir.path().join("session.txt");
+        let mut raw = b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi4096e4:name8:hold.bin12:piece lengthi4096e6:pieces20:".to_vec();
+        raw.extend_from_slice(&[0u8; 20]);
+        raw.extend_from_slice(b"ee");
+        let meta = BtMetadata::from_bytes(raw);
+        write_metadata_file(&torrents_dir_for_session(&session_path), &meta).unwrap();
+
+        let options = Arc::new(DownloadOptions {
+            dir: Some(dir.path().to_string_lossy().into_owned()),
+            pause_metadata: true,
+            ..DownloadOptions::default()
+        });
+        let group = RequestGroup::new(
+            GroupId::new(91),
+            vec!["bt://000000000000005b".to_string()],
+            (*options).clone(),
+        );
+        group.set_saved_bt_metadata(SavedBtMetadata::NotRead {
+            sha256: meta.sha256().to_string(),
+            session_path,
+        });
+        let group = Arc::new(std::sync::RwLock::new(group));
+        let req = ProtocolCommandRequest {
+            group: Arc::clone(&group),
+            first_uri: "bt://000000000000005b".to_string(),
+            options: Arc::clone(&options),
+        };
+
+        let mut cmd = adapter.create(req, &services).await.expect("pause command");
+        cmd.execute().await.expect("harmless command completes");
+        {
+            let g = group.recover();
+            assert_eq!(g.status(), DownloadStatus::Paused);
+            assert!(g.waits_for_choice());
+            assert_eq!(g.total_length(), 4096);
+            assert!(g.get_download_context().is_some());
+        }
+        assert!(!dir.path().join("hold.bin").exists());
+
+        // Explicit resume clears pause_metadata; next create() produces the real payload command.
+        group.recover_mut().resume().unwrap();
+        let resumed_opts = Arc::new(group.recover().options().clone());
+        assert!(!resumed_opts.pause_metadata);
+        let req2 = ProtocolCommandRequest {
+            group: Arc::clone(&group),
+            first_uri: "bt://000000000000005b".to_string(),
+            options: resumed_opts,
+        };
+        assert!(adapter.create(req2, &services).await.is_ok());
+        assert!(!group.recover().waits_for_choice());
     }
 }

@@ -13,6 +13,8 @@ mod ftp_reuse_options;
 mod http_adaptive_options;
 #[path = "tests/http_auth_options.rs"]
 mod http_auth_options;
+#[path = "tests/pause_commands.rs"]
+mod pause_commands;
 #[path = "tests/public_tracker_sources.rs"]
 mod public_tracker_sources;
 #[cfg(feature = "sftp")]

@@ -316,3 +316,592 @@ async fn a_batch_answers_its_short_lists_from_the_snapshot() {
         assert_eq!(list[0].pathweft_files.is_some(), !full);
     }
 }
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn pause_metadata_status_restore_unpause_all_and_change_option() {
+    use crate::app::App;
+    use aria2_core::config::OptionValue;
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_core::session::active_session::ActiveSessionManager;
+    use std::collections::HashMap;
+
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let session_path = temp_dir.path().join("session.txt");
+
+    let app = App::new();
+    let gid = GroupId::new(901);
+    let options = DownloadOptions {
+        dir: Some(temp_dir.path().to_string_lossy().into_owned()),
+        pause_metadata: true,
+        ..DownloadOptions::default()
+    };
+    app.request_man
+        .add_group_with_gid(
+            gid,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000901".to_string()],
+            options.clone(),
+        )
+        .expect("add magnet");
+    let group = app.request_man.find_group(gid).expect("group exists");
+    prepare_group_metadata(
+        Arc::clone(&group),
+        &torrent,
+        &options,
+        options.dir.as_deref(),
+        &[],
+    )
+    .expect("prepare metadata");
+    {
+        let mut g = group.recover_mut();
+        g.set_bt_metadata_data(torrent.clone());
+        g.pause().expect("pause");
+    }
+
+    // (a) tellStatus row has totalLength > 0 and pathweftChoose == "true"
+    {
+        let g = group.recover();
+        let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
+        assert_eq!(st.total_length, Some(4096));
+        assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
+    }
+
+    // (b) save + restore preserves totalLength, paused state, and pathweftChoose
+    ActiveSessionManager::new(session_path.clone())
+        .save_session_of(&app.request_man)
+        .await
+        .expect("save session");
+
+    let restored = App::new();
+    restored
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .expect("set input-file");
+    assert_eq!(restored.restore_session().await.expect("restore"), 1);
+    let r_group = restored.request_man.find_group(gid).expect("restored group");
+    {
+        let g = r_group.recover();
+        assert_eq!(g.status(), DownloadStatus::Paused);
+        assert!(g.waits_for_choice());
+        let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
+        assert_eq!(st.total_length, Some(4096));
+        assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
+    }
+
+    // (c) unpauseAll skips waiting group; unpause(gid) starts it
+    restored.request_man.unpause_all();
+    assert_eq!(r_group.recover().status(), DownloadStatus::Paused);
+    assert!(r_group.recover().waits_for_choice());
+
+    restored.request_man.unpause_group(gid).expect("unpause single");
+    assert_eq!(r_group.recover().status(), DownloadStatus::Waiting);
+    assert!(!r_group.recover().waits_for_choice());
+
+    // (g) changeOption pause-metadata=true on a paused torrent with known files
+    restored.request_man.pause_group(gid).expect("pause again");
+    assert!(!r_group.recover().waits_for_choice());
+    restored
+        .request_man
+        .change_group_options(
+            &gid.to_hex_string(),
+            HashMap::from([("pause-metadata".to_string(), serde_json::json!("true"))]),
+        )
+        .expect("changeOption pause-metadata");
+    assert!(r_group.recover().waits_for_choice());
+
+    ActiveSessionManager::new(session_path.clone())
+        .save_session_of(&restored.request_man)
+        .await
+        .expect("save after changeOption");
+
+    // (d) restored entry saved with error/timeout status + pause-metadata=true still comes back paused and waiting
+    let saved_text = std::fs::read_to_string(&session_path).expect("read session");
+    let errored_text = saved_text
+        .replace(" PAUSE=true\n", "")
+        .replace(" STATUS=paused\n", " STATUS=error\n");
+    assert!(!errored_text.contains("PAUSE=true") && errored_text.contains(" STATUS=error\n"));
+    std::fs::write(&session_path, errored_text).expect("write modified session");
+
+    let restored_again = App::new();
+    restored_again
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .expect("set input-file");
+    assert_eq!(restored_again.restore_session().await.expect("restore again"), 1);
+    let r2 = restored_again.request_man.find_group(gid).expect("restored again");
+    let g2 = r2.recover();
+    assert_eq!(g2.status(), DownloadStatus::Paused);
+    assert!(g2.waits_for_choice());
+    assert_eq!(g2.total_length(), 4096);
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn wait_for_choice_restores_all_four_states_without_starting_any() {
+    use crate::app::App;
+    use aria2_core::config::OptionValue;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_core::session::active_session::ActiveSessionManager;
+
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let session_path = temp_dir.path().join("session.txt");
+
+    let app = App::new();
+    let gid1 = GroupId::new(911); // pause-metadata=true, known desc, not paused
+    let gid2 = GroupId::new(912); // paused, pause-metadata=false, known desc, select-file=1
+    let gid3 = GroupId::new(913); // paused, pause-metadata=true, no desc yet
+    let gid4 = GroupId::new(914); // waiting, pause-metadata=false, known desc, select-file=1
+
+    let base_dir = Some(temp_dir.path().to_string_lossy().into_owned());
+    app.request_man
+        .add_group_with_gid(
+            gid1,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000911".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: true,
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid1)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent.clone());
+
+    app.request_man
+        .add_group_with_gid(
+            gid2,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000912".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: false,
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid2)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent.clone());
+    app.request_man.pause_group(gid2).unwrap();
+
+    app.request_man
+        .add_group_with_gid(
+            gid3,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000913".to_string()],
+            DownloadOptions {
+                dir: base_dir.clone(),
+                pause_metadata: true,
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man.pause_group(gid3).unwrap();
+
+    app.request_man
+        .add_group_with_gid(
+            gid4,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000914".to_string()],
+            DownloadOptions {
+                dir: base_dir,
+                pause_metadata: false,
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    app.request_man
+        .find_group(gid4)
+        .unwrap()
+        .recover_mut()
+        .set_bt_metadata_data(torrent);
+
+    ActiveSessionManager::new(session_path.clone())
+        .save_session_of(&app.request_man)
+        .await
+        .expect("save session");
+
+    // Without wait_for_choice: gid4 is waiting and gets promoted; gid2 does not wait for choice.
+    let without = App::new();
+    without
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(without.restore_session().await.unwrap(), 4);
+    assert!(!without.request_man.find_group(gid2).unwrap().recover().waits_for_choice());
+    assert_eq!(
+        without.request_man.find_group(gid4).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
+    let promoted = without.request_man.fill_from_reserver();
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].recover().gid(), gid4);
+
+    // With wait_for_choice: none is started, even with StartPermits enabled.
+    let mut with_list = App::new();
+    with_list.wait_for_choice(vec![
+        gid1.to_hex_string(),
+        gid2.to_hex_string(),
+        gid3.to_hex_string(),
+        gid4.to_hex_string(),
+    ]);
+    with_list
+        .config
+        .write()
+        .await
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(with_list.restore_session().await.unwrap(), 4);
+
+    for gid in [gid1, gid2, gid4] {
+        let g = with_list.request_man.find_group(gid).unwrap();
+        let g = g.recover();
+        assert_eq!(g.status(), DownloadStatus::Paused);
+        assert!(g.waits_for_choice());
+        assert_eq!(g.total_length(), 4096);
+        assert!(g.options().select_file.is_none());
+    }
+    {
+        let g3 = with_list.request_man.find_group(gid3).unwrap();
+        let g3 = g3.recover();
+        assert_eq!(g3.status(), DownloadStatus::Paused);
+        assert!(g3.options().pause_metadata);
+        assert!(g3.options().select_file.is_none());
+    }
+
+    assert!(with_list.request_man.fill_from_reserver().is_empty());
+    let permits = with_list.start_permits();
+    permits.enable();
+    for gid in [gid1, gid2, gid3, gid4] {
+        permits.grant(gid);
+    }
+    assert!(with_list.request_man.fill_from_reserver().is_empty());
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emits_only_changed() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::engine::engine_command::EngineCommand;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_rpc::backend::{BackendEvent, BackendRequest, RpcBackend};
+    use std::collections::HashMap;
+
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
+        d6:lengthi1024e4:pathl5:a.binee\
+        d6:lengthi2048e4:pathl5:b.binee\
+        d6:lengthi1024e4:pathl5:c.binee\
+        e4:name5:three12:piece lengthi4096e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let group_man = Arc::new(aria2_core::request::request_group_man::RequestGroupMan::new());
+    let (sender, mut receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&group_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(
+            aria2_core::config::ConfigManager::new(),
+        )),
+        None,
+        "test",
+    );
+
+    let gid_held = GroupId::new(921);
+    let gid_queued = GroupId::new(922);
+    let gid_plain = GroupId::new(923);
+
+    for gid in [gid_held, gid_queued] {
+        let opts = DownloadOptions {
+            pause_metadata: gid == gid_held,
+            index_out: Some("2=custom/second.bin".to_string()),
+            ..DownloadOptions::default()
+        };
+        group_man
+            .add_group_with_gid(gid, vec![format!("bt://{}", gid.to_hex_string())], opts.clone())
+            .unwrap();
+        let g = group_man.find_group(gid).unwrap();
+        prepare_group_metadata(Arc::clone(&g), &torrent, &opts, None, &[]).unwrap();
+        g.recover_mut().set_bt_metadata_data(torrent.clone());
+    }
+    group_man.pause_group(gid_held).unwrap();
+
+    group_man
+        .add_group_with_gid(
+            gid_plain,
+            vec!["https://example.test/plain.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man.pause_group(gid_plain).unwrap();
+
+    // #782: choosing file 2 of 3 on held (paused) and queued (waiting) shows only file 2 immediately,
+    // even while another caller holds a clone of the context Arc, preserving index-out paths.
+    let summary_mode = StatusFileMode::from_keys(&["pathweftFiles".to_string()]);
+    for gid in [gid_held, gid_queued] {
+        let _held_arc = group_man
+            .find_group(gid)
+            .unwrap()
+            .recover()
+            .get_download_context()
+            .expect("context present");
+        group_man
+            .change_group_options(
+                &gid.to_hex_string(),
+                HashMap::from([("select-file".to_string(), serde_json::json!("2"))]),
+            )
+            .unwrap();
+        let g = group_man.find_group(gid).unwrap();
+        let g = g.recover();
+        let files = build_file_infos(&g, 0);
+        assert_eq!(files.len(), 3);
+        assert!(!files[0].selected && files[1].selected && !files[2].selected);
+        assert!(files[1].path.ends_with("second.bin"));
+
+        if gid == gid_queued {
+            let st = CoreRpcBackend::status_from_group_mode(&g, &gid.to_hex_string(), summary_mode);
+            let sel = st.pathweft_files.as_ref().unwrap().selected.as_ref().unwrap();
+            assert_eq!(sel.len(), 1);
+            assert_eq!(sel[0].index, 2);
+        }
+    }
+
+    // #765/#772: UnpauseAll emits DownloadStart only for gid_plain (not gid_held), and sends Wake.
+    let res = backend.execute(BackendRequest::UnpauseAll).await.unwrap();
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_plain.to_hex_string())]
+    );
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(
+        group_man.find_group(gid_held).unwrap().recover().status(),
+        DownloadStatus::Paused
+    );
+    assert_eq!(
+        group_man.find_group(gid_plain).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_later_pause() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::engine::engine_command::EngineCommand;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId, MetadataInfo};
+    use aria2_rpc::backend::{BackendEvent, BackendRequest, BackendResponse, RpcBackend};
+
+    let mut torrent =
+        b"d8:announce0:4:infod6:lengthi4096e4:name8:hold.bin12:piece lengthi4096e6:pieces20:"
+            .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let group_man = Arc::new(aria2_core::request::request_group_man::RequestGroupMan::new());
+    let (sender, mut receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&group_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(
+            aria2_core::config::ConfigManager::new(),
+        )),
+        None,
+        "test",
+    );
+
+    // Description and hold arrive before unpauseChosen -> left: true, still Paused, no DownloadStart.
+    let gid_wait = GroupId::new(931);
+    let opts = DownloadOptions {
+        pause_metadata: true,
+        ..DownloadOptions::default()
+    };
+    group_man
+        .add_group_with_gid(
+            gid_wait,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000931".to_string()],
+            opts.clone(),
+        )
+        .unwrap();
+    let g_wait = group_man.find_group(gid_wait).unwrap();
+    prepare_group_metadata(Arc::clone(&g_wait), &torrent, &opts, None, &[]).unwrap();
+    {
+        let mut g = g_wait.recover_mut();
+        g.set_bt_metadata_data(torrent.clone());
+        g.pause().unwrap();
+    }
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: true, .. }
+    ));
+    assert!(res.events.is_empty());
+    assert_eq!(g_wait.recover().status(), DownloadStatus::Paused);
+    assert!(g_wait.recover().waits_for_choice());
+
+    // Explicit aria2.unpause starts the waiting row and sends Wake (not a second Unpause).
+    let res = backend
+        .execute(BackendRequest::Unpause {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_wait.to_hex_string())]
+    );
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(g_wait.recover().status(), DownloadStatus::Waiting);
+
+    // Calling unpauseChosen on a Waiting row returns left: false with no DownloadStart event.
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert!(res.events.is_empty());
+
+    // Pause after unpauseChosen: draining the queued Wake does not undo the pause.
+    let gid_plain = GroupId::new(932);
+    group_man
+        .add_group_with_gid(
+            gid_plain,
+            vec!["https://example.test/plain.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man.pause_group(gid_plain).unwrap();
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_plain.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_plain.to_hex_string())]
+    );
+    group_man.pause_group(gid_plain).unwrap();
+    // Queue holds only Wake, never a replayed EngineCommand::Unpause.
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(
+        group_man.find_group(gid_plain).unwrap().recover().status(),
+        DownloadStatus::Paused
+    );
+
+    // Unknown GID returns the same error as unpause.
+    assert!(
+        backend
+            .execute(BackendRequest::UnpauseChosen {
+                gid: "0000000000009999".to_string(),
+            })
+            .await
+            .is_err()
+    );
+
+    // #788: single-file context keeps its sole entry requested even when select-file=2 is applied live.
+    group_man
+        .change_group_options(
+            &gid_wait.to_hex_string(),
+            std::collections::HashMap::from([("select-file".to_string(), serde_json::json!("2"))]),
+        )
+        .unwrap();
+    let files = build_file_infos(&g_wait.recover(), 0);
+    assert_eq!(files.len(), 1);
+    assert!(files[0].selected);
+
+    // #766: unpauseChosen on a metalink metadata group must not resume a related payload that waits for a choice.
+    let gid_meta = GroupId::new(933);
+    let gid_payload = GroupId::new(934);
+    group_man
+        .add_group_with_gid(
+            gid_meta,
+            vec!["https://example.test/meta.torrent".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man
+        .add_group_with_gid(
+            gid_payload,
+            vec![format!("bt://{}", gid_meta.to_hex_string())],
+            opts.clone(),
+        )
+        .unwrap();
+    let g_meta = group_man.find_group(gid_meta).unwrap();
+    let g_payload = group_man.find_group(gid_payload).unwrap();
+    g_meta.recover().set_belongs_to_gid(gid_payload);
+    // The two are related only when the payload names its metadata too.
+    g_payload.recover().set_metadata_info(MetadataInfo::new(gid_meta, "https://example.test/meta.torrent"));
+    prepare_group_metadata(Arc::clone(&g_payload), &torrent, &opts, None, &[]).unwrap();
+    {
+        let mut p = g_payload.recover_mut();
+        p.set_bt_metadata_data(torrent);
+        p.pause().unwrap();
+    }
+    group_man.pause_group(gid_meta).unwrap();
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_meta.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert_eq!(g_meta.recover().status(), DownloadStatus::Waiting);
+    assert_eq!(g_payload.recover().status(), DownloadStatus::Paused);
+    assert!(g_payload.recover().waits_for_choice());
+}

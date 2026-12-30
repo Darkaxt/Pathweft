@@ -69,9 +69,10 @@ impl Book {
             }
             // Its files were not known before: the first takes the row that is there, the others follow at the end.
             let one = s.items[first].clone();
+            let mut given = s.given();
             for (n, f) in p.files.iter().enumerate() {
                 let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
-                if n == 0 { s.items[first] = i } else { s.items.push(i) }
+                s.put((n == 0).then_some(first), i, &mut given);
             }
             if let Some(part) = s.parts.get_mut(one.part) {
                 part.names = false;
@@ -84,9 +85,10 @@ impl Book {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
         let Some(first) = s.items.iter().position(|i| i.part == part) else { return };
         let one = s.items[first].clone();
+        let mut given = s.given();
         for (at, (number, name, size)) in files.iter().enumerate() {
             let i = Item { name: name.clone(), size: *size, file: *number, path: String::new(), done: 0, ..one.clone() };
-            if at == 0 { s.items[first] = i } else { s.items.push(i) }
+            s.put((at == 0).then_some(first), i, &mut given);
         }
         if let Some(p) = s.parts.get_mut(part) {
             p.names = false;
@@ -96,14 +98,13 @@ impl Book {
     /// The links whose files are not known yet, with the download that finds them.
     fn unnamed(&self) -> Vec<(String, usize, String)> {
         let of = |s: &Submission, n: usize| s.items.iter().find(|i| i.part == n && i.state == State::Open && !i.id.is_empty() && !i.id.starts_with("job-")).map(|i| (s.id.clone(), n, i.id.clone()));
-        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| p.names && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
+        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| (p.names || p.started) && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
     }
 }
 
 /// The files a torrent's row names, by their place inside the torrent; none while its description is not there.
 pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
-    let total: u64 = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
-    if total == 0 {
+    if !waiting::described(d) {
         return Vec::new();
     }
     let dir = PathBuf::from(d["dir"].as_str().unwrap_or(""));
@@ -153,9 +154,17 @@ impl Links {
         let mut changed = false;
         for (id, part, gid) in open {
             let Some(d) = all.iter().find(|d| d["gid"] == gid.as_str()) else { continue };
+            if !waiting::described(d) {
+                continue;
+            }
+            // CHO-5: one that waits for a choice keeps its one row.
+            let (rows, new) = self.programs.book().described(&id, part, &gid, d);
+            changed |= new;
+            if !rows {
+                continue;
+            }
             let mut row = d.clone();
-            let has_desc = row["totalLength"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) > 0;
-            if has_desc && !row["files"].is_array() {
+            if !row["files"].is_array() {
                 match self.rpc.call("aria2.getFiles", vec![json!(gid)]).await {
                     Ok(files) => row["files"] = files,
                     Err(_) => continue,
@@ -163,8 +172,11 @@ impl Links {
             }
             let files = named(&row);
             if !files.is_empty() {
-                self.programs.book().name(&id, part, &files);
-                changed = true;
+                // Not written down, they have no names yet, and the next round goes on.
+                drop(self.programs.commit(|b| {
+                    b.name(&id, part, &files);
+                    true
+                }));
             }
         }
         if changed {
@@ -270,15 +282,18 @@ impl Links {
             }
             let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part).collect();
             // One torrent in the engine has all of its files, also those that were not taken before.
-            let whole = items.first().filter(|f| f.file > 0 && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
+            let whole = items.first().filter(|f| (f.file > 0 || s.holds_place(f)) && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
             let whole = match whole {
                 Some(gid) => Some((self.rpc.tell_status(&gid).await?, gid)),
                 None => None,
             };
-            let there: Vec<usize> = match &whole {
+            let there: HashSet<usize> = match &whole {
                 Some((d, _)) => named(d).into_iter().map(|(n, ..)| n).collect(),
                 None => items.iter().filter(|i| i.file > 0 && !matches!(i.state, State::Cancelled)).map(|i| i.file).collect(),
             };
+            if there.is_empty() && whole.is_some() {
+                return Ok(refused("not_ready", "Its files are not known yet; ask for the state again."));
+            }
             if let Some(n) = files.iter().find(|n| !there.contains(n)) {
                 return Ok(refused("not_in_list", &format!("There is no file {n} to choose.")));
             }
@@ -293,7 +308,11 @@ impl Links {
                     let choice = self.programs.book().choice(gid, d, files, Some(id)).and_start(held);
                     self.choose(choice).await
                 }
-                None => self.choose_among(&s, part, files, held).await,
+                None => {
+                    // The choice before this one can have taken rows out.
+                    let now = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
+                    self.choose_among(now.as_ref().unwrap_or(&s), part, files, held).await
+                }
             };
             if let Err(message) = done {
                 errors.push(json!({ "source": s.parts[part].source, "message": message }));
@@ -437,7 +456,7 @@ mod tests {
 
     #[test]
     fn a_magnet_tells_its_files_when_it_knows_them() {
-        let row = |total: &str| json!({ "gid": "g", "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": total, "bittorrent": { "info": { "name": "Set" } },
+        let row = |total: &str| json!({ "gid": "g", "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": total, "bittorrent": (total != "0").then(|| json!({ "info": { "name": "Set" } })),
             "files": [{ "index": "1", "path": "D:/Out/Set/a.bin", "length": "4" }, { "index": "2", "path": "D:/Out/Set/sub/b.bin", "length": "5" }] });
         assert!(named(&row("0")).is_empty());
         let files = named(&row("9"));

@@ -31,6 +31,7 @@ fn encode_bitfield_hex(bytes: &[u8]) -> String {
 }
 
 impl CoreRpcBackend {
+    #[cfg(test)]
     pub(super) fn status_from_group(group: &RequestGroup, gid: &str) -> StatusInfo {
         Self::status_from_group_mode(group, gid, StatusFileMode::full())
     }
@@ -165,12 +166,6 @@ impl CoreRpcBackend {
             }
         }
         info
-    }
-
-    pub(super) fn status_from_result(
-        result: &aria2_core::request::request_group::DownloadResult,
-    ) -> StatusInfo {
-        Self::status_from_result_mode(result, StatusFileMode::full())
     }
 
     fn status_from_result_mode(

@@ -14,8 +14,12 @@ mod queue;
 mod tests;
 
 pub use dispatch::{SharedFileAllocationMan, shared};
+#[cfg(test)]
+pub(crate) use dispatch::test_manager;
 pub(crate) use helpers::cancel_gid;
-pub use helpers::{enqueue_multi, enqueue_path};
+pub use helpers::{
+    enqueue_multi, enqueue_multi_with_cancel, enqueue_path, enqueue_path_with_cancel,
+};
 #[cfg(test)]
 pub(crate) use queue::FileAllocationEntry;
 pub use queue::FileAllocationMan;

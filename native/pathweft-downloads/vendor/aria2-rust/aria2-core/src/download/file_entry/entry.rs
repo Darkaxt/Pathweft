@@ -74,7 +74,7 @@ pub struct FileEntry {
 
     // ── Flags ────────────────────────────────────────────────────────────
     /// Whether this file is selected for download.
-    pub(super) requested: bool,
+    pub(super) requested: std::sync::atomic::AtomicBool,
     /// All URIs use the same protocol.
     pub(super) unique_protocol: bool,
 }
@@ -97,7 +97,7 @@ impl Default for FileEntry {
             suffix_path: String::new(),
             last_faster_replace: Instant::now(),
             max_connection_per_server: crate::constants::DEFAULT_MAX_CONNECTION_PER_SERVER,
-            requested: false,
+            requested: std::sync::atomic::AtomicBool::new(false),
             unique_protocol: false,
         }
     }
@@ -125,7 +125,7 @@ impl FileEntry {
             length,
             offset,
             path,
-            requested: true,
+            requested: std::sync::atomic::AtomicBool::new(true),
             ..Self::default()
         };
         // Add URIs via add_uri to validate each one.
@@ -255,12 +255,19 @@ impl FileEntry {
 
     /// Return whether this file is selected for download.
     pub fn is_requested(&self) -> bool {
-        self.requested
+        self.requested.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Set the requested flag.
     pub fn set_requested(&mut self, flag: bool) {
-        self.requested = flag;
+        self.requested
+            .store(flag, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Set the requested flag through a shared reference (live torrent selection).
+    pub fn set_requested_live(&self, flag: bool) {
+        self.requested
+            .store(flag, std::sync::atomic::Ordering::Release);
     }
 
     /// Return whether all URIs use the same protocol.

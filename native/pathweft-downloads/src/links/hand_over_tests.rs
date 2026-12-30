@@ -97,7 +97,7 @@ async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stay
     links.store().jobs.push(job(&[]));
     let (_stop, cancel) = watch::channel(false);
     links.hand_over_one(job(&[]), cancel).await;
-    assert_eq!(*asked.lock().unwrap(), ["aria2.addUri", "aria2.pause", "aria2.unpause", "aria2.saveSession", "aria2.tellStatus"]);
+    assert_eq!(*asked.lock().unwrap(), ["aria2.addUri", "aria2.pause", "aria2.unpauseChosen", "aria2.saveSession", "aria2.tellStatus"]);
     assert!(!early.load(std::sync::atomic::Ordering::SeqCst), "it is in one of the two saved lists at every moment");
     let s = links.store();
     let gid = s.downloads.keys().next().unwrap();
@@ -316,7 +316,7 @@ fn row_in(state: Arc<Mutex<Value>>) -> impl Fn(&str) -> Result<Value, &'static s
         };
         match method {
             "aria2.pause" => turn(&mut row, &["active", "waiting"], "paused"),
-            "aria2.unpause" => turn(&mut row, &["paused"], "waiting"),
+            "aria2.unpause" | "aria2.unpauseChosen" => turn(&mut row, &["paused"], "waiting"),
             "aria2.tellStatus" => Ok(row.clone()),
             "aria2.getOption" | "aria2.getGlobalOption" => Ok(json!({})),
             _ => Ok(json!("OK")),
@@ -473,7 +473,7 @@ async fn a_row_without_a_place_says_so_and_shows_what_is_already_here() {
 #[tokio::test]
 async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
     let (links, dir, asked) = engine_with(|links, method, _| {
-        if method == "aria2.unpause" {
+        if method == "aria2.unpauseChosen" {
             links.permits.end_at(5);
             links.permits.settle(5);
         }
@@ -481,15 +481,15 @@ async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
     })
     .await;
     links.permits.enable();
-    assert_eq!(links.force_start(A).await, Ok(true));
+    assert_eq!(links.force_start(A, false).await, Ok((true, false)));
     assert!(!links.permits.is_enabled());
-    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpause", "aria2.changePosition"]);
+    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpauseChosen", "aria2.changePosition"]);
     let _ = std::fs::remove_dir_all(&dir);
     // Refused its place in the line: done only if it runs.
     for (then, done) in [("active", true), ("waiting", false)] {
         let resumed = std::sync::atomic::AtomicBool::new(false);
         let (links, dir, _) = engine_with(move |links, method, _| match method {
-            "aria2.unpause" => {
+            "aria2.unpauseChosen" => {
                 resumed.store(true, std::sync::atomic::Ordering::SeqCst);
                 links.permits.end_at(5);
                 links.permits.settle(5);
@@ -500,7 +500,7 @@ async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
         })
         .await;
         links.permits.enable();
-        assert_eq!(links.force_start(A).await.is_ok(), done);
+        assert_eq!(links.force_start(A, false).await.is_ok(), done);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -547,11 +547,11 @@ async fn a_start_used_while_the_lists_are_read_leaves_the_decision_to_the_next_l
 async fn force_start_does_nothing_while_the_engine_starts_by_number() {
     let (links, dir, asked) = engine(|_| json!({ "status": "paused" })).await;
     links.settings.write().unwrap().concurrent_below_kbps = 100; // saved, not in force yet
-    assert_eq!(links.force_start(A).await, Ok(false));
+    assert_eq!(links.force_start(A, false).await, Ok((false, false)));
     assert!(asked.lock().unwrap().is_empty());
     links.permits.enable();
-    assert_eq!(links.force_start(A).await, Ok(true));
-    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpause"], "its place in the queue stays");
+    assert_eq!(links.force_start(A, false).await, Ok((true, false)));
+    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpauseChosen"], "its place in the queue stays");
     assert!(links.permits.has(id(A)));
     let _ = std::fs::remove_dir_all(&dir);
 }

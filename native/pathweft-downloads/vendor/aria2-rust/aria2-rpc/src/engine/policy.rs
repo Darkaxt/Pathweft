@@ -37,6 +37,7 @@ pub(crate) fn rpc_method_is_mutating(method: &str) -> bool {
             | "aria2.pause"
             | "aria2.forcePause"
             | "aria2.unpause"
+            | "aria2.unpauseChosen"
             | "aria2.purgeDownloadResult"
             | "aria2.removeDownloadResult"
             | "aria2.removeDownloadFiles"

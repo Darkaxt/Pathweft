@@ -490,13 +490,13 @@ impl Account {
         loop {
             let session = self.session(http, before, user, code, ended.as_ref(), true).await?;
             let answer = account::standing(http, &session, now).await;
-            if let Err(SignInError::Mega(MegaError::Limit { seconds })) = answer
-                && !self.unchanged(before, user)
-            {
-                return Err(SignInError::Mega(MegaError::Limit { seconds }));
-            }
+            // The sign-in is another one by now: a transfer limit is still told, as it is that of the account that was asked (#707).
+            let changed = || match &answer {
+                Err(limit @ SignInError::Mega(MegaError::Limit { .. })) => limit.clone(),
+                _ => SignInError::Changed,
+            };
             if !self.unchanged(before, user) {
-                return Err(SignInError::Changed);
+                return Err(changed());
             }
             if matches!(answer, Err(SignInError::Mega(MegaError::SignedOut))) && ended.is_none() {
                 ended = Some(session);
@@ -504,9 +504,9 @@ impl Account {
             }
             let mut state = self.state.lock().await;
             if !self.unchanged(before, user) {
-                return Err(SignInError::Changed);
+                return Err(changed());
             }
-            let Some(owner) = before.owner.as_ref() else { return Err(SignInError::Changed) };
+            let Some(owner) = before.owner.as_ref() else { return Err(changed()) };
             self.apply_standing(&mut state, owner, &answer, now, true);
             return answer;
         }

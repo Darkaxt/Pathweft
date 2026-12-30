@@ -71,7 +71,7 @@ impl BtStatusSnapshot {
 impl super::RequestGroup {
     /// Capture all protocol-independent progress and BT status fields.
     pub fn status_snapshot(&self) -> DownloadStatusSnapshot {
-        let bt_info_hash = self.get_bt_info_hash_hex();
+        let bt_info_hash = self.known_info_hash_hex();
         let bt_num_pieces = self.get_bt_num_pieces();
         let bt = (bt_info_hash.is_some() || bt_num_pieces > 0).then(|| {
             let bitfield = self.get_bt_bitfield();

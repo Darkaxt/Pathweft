@@ -142,6 +142,11 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
             }
 
             EngineCommand::RemoveDownload { gid } => {
+                crate::filesystem::file_allocation_man::cancel_gid(
+                    &ctx.file_alloc_man,
+                    gid.value(),
+                )
+                .await;
                 let man = &ctx.group_man;
                 if let Err(e) = man.remove_group(gid) {
                     warn!(gid = gid.value(), error = %e, "Failed to remove download");
@@ -155,6 +160,11 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
             }
 
             EngineCommand::ForceRemoveDownload { gid } => {
+                crate::filesystem::file_allocation_man::cancel_gid(
+                    &ctx.file_alloc_man,
+                    gid.value(),
+                )
+                .await;
                 let man = &ctx.group_man;
                 if let Err(e) = man.force_remove_group(gid) {
                     warn!(gid = gid.value(), error = %e, "Failed to force-remove download");
@@ -167,6 +177,11 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
             }
 
             EngineCommand::Pause { gid } => {
+                crate::filesystem::file_allocation_man::cancel_gid(
+                    &ctx.file_alloc_man,
+                    gid.value(),
+                )
+                .await;
                 let man = &ctx.group_man;
                 let should_apply = man.find_group(gid).is_some_and(|group| {
                     matches!(
@@ -184,6 +199,11 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
             }
 
             EngineCommand::ForcePause { gid } => {
+                crate::filesystem::file_allocation_man::cancel_gid(
+                    &ctx.file_alloc_man,
+                    gid.value(),
+                )
+                .await;
                 let man = &ctx.group_man;
                 let should_apply = man.find_group(gid).is_some_and(|group| {
                     matches!(
@@ -237,12 +257,14 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
             EngineCommand::PauseAll => {
                 let man = &ctx.group_man;
                 man.pause_all();
+                cancel_running_file_allocations(ctx, running_downloads).await;
                 mark_session_dirty(ctx);
             }
 
             EngineCommand::ForcePauseAll => {
                 let man = &ctx.group_man;
                 man.force_pause_all();
+                cancel_running_file_allocations(ctx, running_downloads).await;
                 mark_session_dirty(ctx);
                 // Like ForcePause, tasks are left to terminate on their own
                 // via the Paused status so num_commands stays balanced and
@@ -255,9 +277,14 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 mark_session_dirty(ctx);
             }
 
+            EngineCommand::Wake => {
+                mark_session_dirty(ctx);
+            }
+
             EngineCommand::HaltAll { reason } => {
                 let man = &ctx.group_man;
                 man.halt_all(reason);
+                cancel_running_file_allocations(ctx, running_downloads).await;
                 mark_session_dirty(ctx);
                 *halt_requested = true;
             }

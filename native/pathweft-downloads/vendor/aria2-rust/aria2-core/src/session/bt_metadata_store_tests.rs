@@ -236,9 +236,10 @@ async fn concurrent_saves_are_serialized_and_preserve_sidecars() {
     let g1 = make_bt_group(30, b"concurrent-meta-a".to_vec());
     let g2 = make_bt_group(31, b"concurrent-meta-b".to_vec());
 
+    let (first, both) = ([g1.clone()], [g1.clone(), g2.clone()]);
     let (r1, r2) = tokio::join!(
-        save_to_file_with_results(&session_path, &[g1.clone()], &[]),
-        save_to_file_with_results(&session_path, &[g1.clone(), g2.clone()], &[]),
+        save_to_file_with_results(&session_path, &first, &[]),
+        save_to_file_with_results(&session_path, &both, &[]),
     );
     r1.unwrap();
     r2.unwrap();

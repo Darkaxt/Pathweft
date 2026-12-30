@@ -197,7 +197,16 @@ impl RequestGroupMan {
         uris: Vec<String>,
         options: DownloadOptions,
     ) -> Result<()> {
-        let _lifecycle = self.lifecycle_guard();
+        self.add_prepared_group(Self::new_group(gid, uris, options)?)
+    }
+
+    /// Pathweft: a download that nobody sees yet, already paused when its options say so. What it needs besides is set before
+    /// `add_prepared_group`.
+    pub fn new_group(
+        gid: GroupId,
+        uris: Vec<String>,
+        options: DownloadOptions,
+    ) -> Result<Arc<std::sync::RwLock<RequestGroup>>> {
         let memory_download = uris
             .first()
             .is_some_and(|uri| options.uses_memory_download_for_uri(uri));
@@ -208,7 +217,14 @@ impl RequestGroupMan {
         if group.options().pause {
             group.pause()?;
         }
-        let group = Arc::new(std::sync::RwLock::new(group));
+        Ok(Arc::new(std::sync::RwLock::new(group)))
+    }
+
+    /// Put a group of `new_group` into the reserved queue.
+    /// Returns `Err` if the GID already exists.
+    pub fn add_prepared_group(&self, group: Arc<std::sync::RwLock<RequestGroup>>) -> Result<()> {
+        let _lifecycle = self.lifecycle_guard();
+        let gid = group.recover().gid();
         if !self.register_group(Arc::clone(&group)) {
             return Err(crate::error::Aria2Error::DownloadFailed(format!(
                 "GID {} already exists",

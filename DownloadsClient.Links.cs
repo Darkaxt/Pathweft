@@ -235,7 +235,7 @@ internal sealed partial class DownloadsClient
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
                     FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again"),
-                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True));
+                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: Str(j, "chooses")));
             }
             Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
                 ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];
@@ -331,6 +331,10 @@ internal sealed partial class DownloadsClient
             if (known.WithAccount.Contains(gid)) i = i with { WithAccount = true };
             list.Add(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i);
         }
+        // CHO-6: the engine starts it once the other download of that torrent has ended.
+        var running = list.Where(i => i.Status == "active" && !string.IsNullOrEmpty(i.InfoHash)).Select(i => i.InfoHash).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (int n = 0; n < list.Count; n++)
+            if (list[n] is { Status: "waiting", ModuleNote.Length: 0, InfoHash.Length: > 0 } i && running.Contains(i.InfoHash)) list[n] = i with { ModuleNote = "Another download of this torrent is running" };
         list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
         return (list, error);
     }
@@ -395,15 +399,42 @@ internal sealed partial class DownloadsClient
         return (Str(r, "id"), Str(r, "folder"));
     }
 
-    /// Everything paused or failed. What could not be started, with its name.
-    internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
+    internal const string ChooseFirst = "Its files are still to be chosen";
+    internal static bool WaitsForChoice(DownloadItem i) => i.Chooses != null;
+    /// CHO-2: what resuming several downloads left alone.
+    internal static string StillWait(int torrents) => torrents == 1 ? "1 torrent still waits: choose its files first." : $"{torrents} torrents still wait: choose their files first.";
+
+    /// CHO-2: several downloads that were named, resumed together. The service leaves those alone whose files are still to be chosen: Left has their
+    /// ids, Waiting the number of their torrents. Now: the new id of a failed one that was added again.
+    internal sealed record ResumedMany((string Id, string Error)[] Errors, string[] Left, int Waiting, Dictionary<string, string> Now);
+    internal async Task<ResumedMany> ResumeManyAsync(string[] ids, CancellationToken cancel = default)
     {
-        return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
+        if (ids.Length == 0) return new([], [], 0, []);
+        var told = await CallLinksAsync("pathweft.resume", new { ids }, true, cancel);
+        return new([.. told.GetProperty("errors").EnumerateArray().Select(e => (Str(e, "id"), Str(e, "message")))], [.. told.GetProperty("left").EnumerateArray().Select(e => e.GetString())],
+            (int)ParseLong(told, "waiting"), told.GetProperty("ids").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal));
     }
 
-    /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.
-    internal async Task<bool> ForceStartAsync(string gid, CancellationToken cancel = default) =>
-        (await CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel)).GetProperty("started").GetBoolean();
+    internal const string WaitingUnread = "Everything that could be was started; whether torrents still wait for a choice of their files could not be read.";
+
+    /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
+    internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
+    {
+        var told = await CallLinksAsync("pathweft.resume", new { }, true, cancel);
+        // null: it could not be read (#781).
+        bool unread = told.TryGetProperty("waiting", out var number) && number.ValueKind == JsonValueKind.Null;
+        int waiting = unread ? 0 : (int)ParseLong(told, "waiting");
+        string left = unread ? WaitingUnread : waiting > 0 ? StillWait(waiting) : null;
+        return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. left != null ? new[] { left } : []];
+    }
+
+    /// DL-48: by speed, one more start for this download without pausing another. Not started, with nothing changed, while the engine starts them by
+    /// number. Left, with nothing changed: its files are still to be chosen. whole: the user started this one row that he saw waiting for that (#766).
+    internal async Task<(bool Started, bool Left)> ForceStartAsync(string gid, bool whole = false, CancellationToken cancel = default)
+    {
+        var told = await CallLinksAsync("pathweft.forceStart", new { id = gid, whole }, true, cancel);
+        return (told.GetProperty("started").GetBoolean(), told.GetProperty("left").GetBoolean());
+    }
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

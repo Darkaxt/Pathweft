@@ -166,6 +166,34 @@ impl super::RequestGroup {
         *guard = Some(ctx);
     }
 
+    /// Apply `select-file` directly to the live `DownloadContext` without cloning it.
+    pub fn apply_select_file_to_context(&self, select_file: Option<&str>) -> Result<(), String> {
+        let Some(context) = self.get_download_context() else {
+            return Ok(());
+        };
+        let trimmed = select_file.map(str::trim).filter(|s| !s.is_empty());
+        let ranges = match trimmed {
+            None => Vec::new(),
+            Some(spec) => {
+                let max_index = i64::try_from(usize::MAX).unwrap_or(i64::MAX);
+                crate::config::parse_integer_segments(spec, 1, max_index)?
+                    .into_iter()
+                    .map(|range| {
+                        let start = usize::try_from(*range.start()).map_err(|_| {
+                            "select-file index does not fit the current platform".to_string()
+                        })?;
+                        let end = usize::try_from(*range.end()).map_err(|_| {
+                            "select-file index does not fit the current platform".to_string()
+                        })?;
+                        Ok(start..=end)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+            }
+        };
+        context.apply_file_filter_ranges(&ranges);
+        Ok(())
+    }
+
     // ── URI Lifecycle Delegation ────────────────────────────────────────
     // These methods delegate to FileEntry via DownloadContext when available,
     // falling back to the initial URI list when context is not yet set.
