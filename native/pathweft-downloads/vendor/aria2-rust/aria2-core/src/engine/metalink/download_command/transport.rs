@@ -369,18 +369,14 @@ mod tests {
         options.dir = Some(dir.path().to_string_lossy().into_owned());
         options.use_head = false;
         let uri = format!("http://{addr}/payload.bin");
-        let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
-            GroupId::new(8801),
-            vec![uri.clone()],
-            options.clone(),
-        )));
         let cmd = MetalinkDownloadCommand::new(
-            Arc::clone(&group),
+            GroupId::new(8801),
             b"<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"></metalink>",
             &options,
             None,
         )
         .expect("create metalink command");
+        let group = Arc::clone(&cmd.group);
         let task = tokio::spawn(async move { cmd.download_source_to_path(&uri, &output_path).await });
 
         tokio::time::timeout(Duration::from_secs(2), sent_rx)

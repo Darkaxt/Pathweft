@@ -466,7 +466,7 @@ mod tests {
 
         let mut opts = DownloadOptions::default();
         opts.dir = Some(dir.path().to_string_lossy().into_owned());
-        opts.follow_metalink = Some(FollowMode::Default);
+        opts.follow_metalink = None;
         let group = RequestGroup::new(
             GroupId::new(8691),
             vec!["http://example.test/list.meta4".to_string()],
