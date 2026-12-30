@@ -244,11 +244,11 @@ internal sealed partial class PerformancePanel
         detailsOptionsRoot.Content = stack;
     }
 
-    async Task RefreshDetailsOptionsTabAsync(string gid, string key, long seq)
+    async Task RefreshDetailsOptionsTabAsync(string gid, string line, long seq)
     {
         if (string.Equals(detailsOptionsGid, gid, StringComparison.Ordinal)) return;
         var opts = await DownloadsClientInstance.GetOptionsAsync(gid);
-        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
+        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, line, StringComparison.Ordinal)) return;
 
         detailsOptionsGid = gid;
         optLoaded.Clear();

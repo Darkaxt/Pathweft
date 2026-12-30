@@ -16,6 +16,7 @@ internal static partial class DownloadsVerification
         WriteMultiFileTorrent(torrent, $"http://127.0.0.1:{FreePort()}/announce", "once", [("a.bin", 16384), ("b.bin", 32768), ("c.bin", 16384)]);
         var me = new ProgramCaller(client, outDir);
         string gid = null;
+        string[] before = [.. (await client.ListAllAsync() ?? []).Select(i => i.Gid)];
         try
         {
             me.Rights(r => r with { All = true });
@@ -33,7 +34,8 @@ internal static partial class DownloadsVerification
         finally
         {
             me.Remove();
-            if (gid != null) await client.RemoveAndDeleteAsync(gid, true);
+            // Also a second one of the torrent, which a failed check leaves: it would hold a place in the queue of the checks that follow.
+            foreach (var left in (await client.ListAllAsync() ?? []).Where(i => !before.Contains(i.Gid)).ToArray()) await client.RemoveAndDeleteAsync(left.Gid, true);
             File.Delete(torrent);
         }
     }

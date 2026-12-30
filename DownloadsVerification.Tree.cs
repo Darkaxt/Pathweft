@@ -37,6 +37,7 @@ internal static partial class DownloadsVerification
         try
         {
             await CheckTreePageAsync(Path.Combine(scratch, "page"), check);
+            await TreePictureAsync(Path.Combine(scratch, "picture"), check);
             await CheckTreeAddBoxAsync(Path.Combine(scratch, "box"), check);
             await CheckTreeUnpackAsync(Path.Combine(scratch, "unpack"), check);
         }
@@ -284,11 +285,12 @@ internal static partial class DownloadsVerification
         OfWhole(TreeGid + "#5");
         string then = Ticked();
         string[] ofDownload = OfWhole(TreeGid);
+        string plain = (string)Line("Move up").Header;
         bool gone = Line("Priority").Visibility == Visibility.Collapsed;
         OfWhole(TreeGid, TreeGid + "#5");
         gone &= Line("Priority").Visibility == Visibility.Collapsed;
         check(offered && gone && first == "High,Normal*,Low" && then == "High*,Normal,Low" && string.Join(", ", calls) == $"priority {TreeGid}#5 high", $"TORR-06 the Priority menu has three levels with a tick at the present one, and is for files only: {first}; {then}; {string.Join(", ", calls)} (offered {offered}, gone {gone})");
-        check(ofFile.Length == 6 && ofFile.Contains("Limit speed… of the whole torrent") && ofFile.Contains("Move up of the whole torrent\tAlt+Up") && ofDownload.Length == 0 && (string)Line("Move up").Header == "Move up\tAlt+Up",
+        check(ofFile.Length == 6 && ofFile.Contains("Limit speed… of the whole torrent") && ofFile.Contains("Move up of the whole torrent\tAlt+Up") && ofDownload.Length == 0 && plain == "Move up\tAlt+Up",
             "TORR-06 the menu names what is of the whole torrent while a file is selected, and only then: " + string.Join(", ", ofFile));
     }
 
