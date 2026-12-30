@@ -88,8 +88,8 @@ impl DownloadCommand {
                     None => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
                         message: format!("HTTP {status_code} redirect without Location header"),
                     }),
-                    Some(loc) => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
-                        message: format!("Failed to resolve redirect URL '{loc}'"),
+                    Some(_loc) => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                        message: "Failed to resolve redirect URL".to_string(),
                     }),
                 }
             } else if status_code == 304 {

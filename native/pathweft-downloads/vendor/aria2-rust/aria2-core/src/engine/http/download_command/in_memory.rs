@@ -80,7 +80,7 @@ impl DownloadCommand {
                 })?;
             let next_url = current_url.join(location).map_err(|error| {
                 Aria2Error::Recoverable(crate::error::RecoverableError::HttpProtocolError {
-                    message: format!("failed to resolve redirect URL '{location}': {error}"),
+                    message: format!("failed to resolve redirect URL: {error}"),
                 })
             })?;
             self.group.recover_mut().add_redirect_uri(next_url.as_str());

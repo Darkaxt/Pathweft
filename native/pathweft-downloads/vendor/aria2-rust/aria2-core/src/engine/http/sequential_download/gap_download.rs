@@ -484,7 +484,7 @@ impl SequentialDownloader {
                 })?;
             let target_url = current_url.join(location).map_err(|error| {
                 Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
-                    message: format!("failed to resolve redirect URL '{location}': {error}"),
+                    message: format!("failed to resolve redirect URL: {error}"),
                 })
             })?;
             tracing::info!(

@@ -279,9 +279,7 @@ impl SequentialDownloader {
                         Err(error) => {
                             return Some(Err(Aria2Error::Recoverable(
                                 RecoverableError::HttpProtocolError {
-                                    message: format!(
-                                        "Failed to resolve redirect URL '{location}': {error}"
-                                    ),
+                                    message: format!("Failed to resolve redirect URL: {error}"),
                                 },
                             )));
                         }

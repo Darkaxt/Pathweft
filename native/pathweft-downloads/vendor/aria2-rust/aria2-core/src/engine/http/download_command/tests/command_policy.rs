@@ -740,3 +740,50 @@ async fn stop_interrupts_silent_initial_response_headers_without_fresh_request()
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn malformed_redirect_error_omits_rejected_location() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let server = tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let response = "HTTP/1.1 302 Found\r\nLocation: http://[::1:secret-token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut options = DownloadOptions::default();
+    options.dir = dir.path().to_path_buf();
+    options.use_head = false;
+    options.max_tries = 1;
+    let uri = format!("http://{addr}/redir.bin");
+    let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+        GroupId::new(8791),
+        vec![uri.clone()],
+        options.clone(),
+    )));
+    let mut command =
+        DownloadCommand::new_with_group(Arc::clone(&group), &uri, &options, None, None)
+            .expect("create command");
+
+    let err = command
+        .execute()
+        .await
+        .expect_err("malformed redirect must fail");
+    let text = err.to_string();
+    assert!(
+        text.contains("redirect"),
+        "must preserve redirect failure category, got: {text}"
+    );
+    assert!(
+        !text.contains("secret-token"),
+        "must omit rejected redirect target from error, got: {text}"
+    );
+    server.abort();
+}
