@@ -687,7 +687,7 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
 fn stopped_rows_without_snapshot_follow_force_save_and_save_not_found() {
     let mut force_opts = DownloadOptions::default();
     force_opts.force_save = true;
-    let mut finished_group = RequestGroup::new(
+    let finished_group = RequestGroup::new(
         GroupId::new(8811),
         vec!["https://example.test/done.bin".to_string()],
         force_opts,

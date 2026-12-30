@@ -372,6 +372,17 @@ impl DownloadResult {
         }
     }
 
+    /// Return raw torrent bytes retained on this stopped result when readable (#824).
+    #[cfg(feature = "bittorrent")]
+    pub fn bt_metadata_bytes(&self) -> Option<&[u8]> {
+        match self.bt_metadata_data.as_ref() {
+            Some(crate::session::bt_metadata_store::SavedBtMetadata::Here(meta)) => {
+                Some(meta.as_slice())
+            }
+            _ => None,
+        }
+    }
+
     /// Return the declared output name captured from the group when it stopped.
     pub fn output_name(&self) -> Option<&str> {
         self.output_name.as_deref()

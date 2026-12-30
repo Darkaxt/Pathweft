@@ -345,7 +345,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
         use super::super::MetalinkDownloadCommand;
-        use crate::request::request_group::{DownloadOptions, GroupId, HaltReason, RequestGroup};
+        use crate::request::request_group::{DownloadOptions, GroupId, HaltReason};
         use crate::util::rwlock_ext::RwLockRecover;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

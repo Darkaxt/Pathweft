@@ -106,18 +106,16 @@ impl CoreRpcBackend {
         let (reused_meta, extra_web_seeds) = reuse_from
             .as_deref()
             .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
-            .and_then(|result| match result.bt_metadata_to_save() {
-                Some(aria2_core::session::bt_metadata_store::SavedBtMetadata::Here(meta)) => {
-                    let seeds: Vec<String> = result
-                        .files
-                        .iter()
-                        .flat_map(|f| f.uris.iter())
-                        .map(|u| u.uri.clone())
-                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                        .collect();
-                    Some((meta.as_slice().to_vec(), seeds))
-                }
-                _ => None,
+            .and_then(|result| {
+                let bytes = result.bt_metadata_bytes()?.to_vec();
+                let seeds: Vec<String> = result
+                    .files
+                    .iter()
+                    .flat_map(|f| f.uris.iter())
+                    .map(|u| u.uri.clone())
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    .collect();
+                Some((bytes, seeds))
             })
             .map_or((None, Vec::new()), |(m, s)| (Some(m), s));
         #[cfg(not(feature = "bittorrent"))]
