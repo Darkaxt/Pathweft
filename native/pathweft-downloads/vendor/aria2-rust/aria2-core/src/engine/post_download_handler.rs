@@ -263,7 +263,10 @@ pub fn extract_download_info(group: &RequestGroup) -> CompletedDownloadInfo {
 
     let (content_type, file_path, base_uri, in_memory_download, in_memory_data) =
         if let Some(dctx) = group.download_context.recover().as_ref() {
-            let fp = dctx.first_file_path().map(|s| s.to_string());
+            let fp = dctx
+                .first_file_path()
+                .map(|s| s.to_string())
+                .or_else(|| group.resolved_output_path());
 
             // Get base URI from the first file entry's spent URIs.
             // C++: getBaseUri() checks spentUris.back() then remainingUris.front().
@@ -287,7 +290,7 @@ pub fn extract_download_info(group: &RequestGroup) -> CompletedDownloadInfo {
         } else {
             (
                 group.content_type(),
-                None,
+                group.resolved_output_path(),
                 initial_source_uri.map(|uri| uri.to_string()),
                 group.is_in_memory_download(),
                 group.in_memory_data(),
@@ -447,5 +450,57 @@ mod tests {
         let handlers: Vec<&dyn PostDownloadHandler> = vec![&fail];
         let result = run_post_download_processing(&info, &handlers);
         assert!(result.is_empty());
+    }
+
+    #[test]
+    fn extract_download_info_falls_back_to_resolved_output_path_for_disk_following() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let metalink_path = dir.path().join("list.meta4");
+        let meta4 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="payload.bin">
+    <url>http://example.test/payload.bin</url>
+  </file>
+</metalink>"#;
+        std::fs::write(&metalink_path, meta4).expect("write meta4");
+
+        let mut opts = RequestGroupOptions::default();
+        opts.dir = dir.path().to_path_buf();
+        opts.follow_metalink = crate::config::types::FollowMode::True;
+        let group = RequestGroup::with_options(
+            GroupId::new(8691),
+            vec!["http://example.test/list.meta4".to_string()],
+            opts.clone(),
+        );
+        group.set_resolved_output_path(metalink_path.to_string_lossy().into_owned());
+
+        let info = extract_download_info(&group);
+        assert_eq!(
+            info.file_path.as_deref(),
+            Some(metalink_path.to_string_lossy().as_ref())
+        );
+
+        #[cfg(feature = "metalink")]
+        {
+            let handlers = build_handler_chain(&info);
+            let refs: Vec<&dyn PostDownloadHandler> = handlers.iter().map(|h| h.as_ref()).collect();
+            let children = run_post_download_processing(&info, &refs);
+            assert_eq!(children.len(), 1, "disk-mode metalink must produce a child");
+        }
+
+        // Disabled following must produce no child even with resolved_output_path.
+        let mut disabled_opts = opts;
+        disabled_opts.follow_metalink = crate::config::types::FollowMode::False;
+        let disabled_group = RequestGroup::with_options(
+            GroupId::new(8692),
+            vec!["http://example.test/list.meta4".to_string()],
+            disabled_opts,
+        );
+        disabled_group.set_resolved_output_path(metalink_path.to_string_lossy().into_owned());
+        let disabled_info = extract_download_info(&disabled_group);
+        let handlers = build_handler_chain(&disabled_info);
+        let refs: Vec<&dyn PostDownloadHandler> = handlers.iter().map(|h| h.as_ref()).collect();
+        let children = run_post_download_processing(&disabled_info, &refs);
+        assert!(children.is_empty(), "disabled following must not produce a child");
     }
 }
