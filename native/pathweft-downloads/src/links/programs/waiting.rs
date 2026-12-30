@@ -117,12 +117,22 @@ impl Submission {
     }
 
     pub(super) fn waits_now(&self, i: &Item, live: Option<&Live>) -> bool {
-        live.is_some_and(|l| l.state == "paused" && self.waits_still(i, l))
+        live.is_some_and(|l| (l.state == "paused" || self.stands_by(i)) && self.waits_still(i, l))
     }
 
     /// This row stands for all files of a torrent, which are still to be chosen.
     pub(super) fn holds_place(&self, i: &Item) -> bool {
-        i.file == 0 && !i.alone && i.state == State::Open && in_engine(&i.id) && self.waits_for_choice(i)
+        self.row_for_all(i) && self.waits_for_choice(i)
+    }
+
+    /// The same, also when they are chosen as soon as the description is there.
+    pub(super) fn row_for_all(&self, i: &Item) -> bool {
+        i.file == 0 && !i.alone && i.state == State::Open && in_engine(&i.id) && self.parts.get(i.part).is_some_and(|p| p.choose && (!p.names || p.later))
+    }
+
+    /// It is to have files of a download that others have too; what that does now says nothing about it.
+    pub(super) fn stands_by(&self, i: &Item) -> bool {
+        i.file == 0 && !i.alone && self.parts.get(i.part).is_some_and(|p| p.joined && p.choose)
     }
 
     /// The same, also before its names are read, after a failure, and as a job of TorBox: whether its number means one of the files is not known.
@@ -167,7 +177,7 @@ impl Submission {
     fn has_all_rows(&self, part: usize) -> bool {
         let mut of = self.items.iter().filter(|i| i.part == part);
         let Some(first) = of.clone().next() else { return false };
-        self.parts[part].choose && !self.parts[part].names && of.all(|i| i.file > 0 && !i.alone && i.place.is_empty() && i.state == State::Open && in_engine(&i.id) && i.id == first.id)
+        self.parts[part].choose && !self.parts[part].names && of.all(|i| i.file > 0 && !i.alone && i.place.is_empty() && i.state == State::Open && in_engine(&i.id) && gid_of(&i.id) == gid_of(&first.id))
     }
 }
 
@@ -246,7 +256,7 @@ impl Book {
             let i = &s.items[at];
             let live = lives.get(&i.id);
             let paused = live.is_some_and(|l| l.state == "paused");
-            let unread = paused && inside.is_none() && s.holds_place(i);
+            let unread = (paused || s.stands_by(i)) && inside.is_none() && s.holds_place(i);
             let state = match i.state {
                 State::Uncertain if self.adding.as_deref() == Some(&s.id) => "waiting",
                 State::Uncertain => "uncertain",
@@ -255,7 +265,8 @@ impl Book {
                 State::Failed => "failed",
                 State::Open if unread => "waiting",
                 State::Open if s.waits_now(i, live) => "choose_files",
-                State::Open => live.map_or("waiting", |l| l.state),
+                State::Open if s.stands_by(i) => "waiting",
+                State::Open => live.map_or("waiting", |l| i.state_in(l)),
             };
             states.push(state);
             let error = if state == "waiting" { "" } else { &i.error };
@@ -266,14 +277,16 @@ impl Book {
             if let Some(p) = s.parts.get(i.part) {
                 told["source"] = json!(p.source);
                 told["file"] = json!((i.file > 0).then_some(i.file));
-                told["torbox"] = json!(live.map(|l| l.torbox));
-                told["download"] = json!(text(&i.id));
+                told["torbox"] = json!(live.and_then(|l| l.torbox).or(i.torbox));
+                told["download"] = json!(text(gid_of(&i.id)));
+                told["torrent_path"] = json!(i.path_inside());
             }
             if let Some((file, name, size)) = inside {
                 // The row has the path of the first file.
                 let folder = self.files_of(s, i).and_then(|l| l.first()).and_then(|(_, first, _)| i.path.strip_suffix(&first.replace('/', "\\")));
                 (told["file"], told["name"], told["size"], told["done"]) = (json!(file), json!(name), json!((*size > 0).then_some(size)), json!(0));
                 told["path"] = json!(folder.map(|f| format!("{f}{}", name.replace('/', "\\"))));
+                told["torrent_path"] = json!(name);
             }
             told
         }).collect();
@@ -283,23 +296,23 @@ impl Book {
 
     /// The torrents in the engine that a submission still wants to choose from, also one it has paused itself: that is no reason to fetch all files.
     fn awaited(&self) -> BTreeSet<String> {
-        let waits = |s: &Submission, i: &Item| !i.alone && i.place.is_empty() && matches!(i.state, State::Open | State::Failed) && in_engine(&i.id) && s.parts.get(i.part).is_some_and(|p| p.choose);
-        self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i))).map(|i| i.id.clone()).collect()
+        let waits = |s: &Submission, i: &Item| !i.alone && i.place.is_empty() && matches!(i.state, State::Open | State::Failed) && in_engine(&i.id) && s.parts.get(i.part).is_some_and(|p| p.choose && !p.joined);
+        self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i))).map(|i| gid_of(&i.id).to_string()).collect()
     }
 
     fn holds_place_of(&self, gid: &str) -> bool {
-        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.holds_place(i)))
+        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.holds_place(i) && !s.stands_by(i)))
     }
 
     /// What is to be chosen from when this download waits: its link list, or itself.
     fn chosen_from(&self, gid: &str) -> String {
-        let list = self.submissions.iter().find_map(|s| s.items.iter().find(|i| i.id == gid && !i.place.is_empty() && s.waits_for_choice(i)).map(|i| lists::mark(&s.id, i.part)));
+        let list = self.submissions.iter().find_map(|s| s.items.iter().find(|i| gid_of(&i.id) == gid && !i.place.is_empty() && s.waits_for_choice(i)).map(|i| lists::mark(&s.id, i.part)));
         list.unwrap_or_else(|| gid.into())
     }
 
     /// The link lists to choose from that the engine was not told of, as those of 1.1.297, with their downloads.
     fn lists_not_held(&self) -> Vec<(String, usize, HashSet<String>)> {
-        let of = |s: &Submission, n: usize| -> HashSet<String> { s.items.iter().filter(|i| i.part == n && !i.place.is_empty() && i.state == State::Open && in_engine(&i.id)).map(|i| i.id.clone()).collect() };
+        let of = |s: &Submission, n: usize| -> HashSet<String> { s.items.iter().filter(|i| i.part == n && !i.place.is_empty() && i.state == State::Open && in_engine(&i.id)).map(|i| gid_of(&i.id).to_string()).collect() };
         let open = |p: &lists::Part| p.choose && !p.held && p.hand == Hand::Done;
         self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| open(p)).map(move |(n, _)| (s.id.clone(), n, of(s, n)))).filter(|(.., ids)| !ids.is_empty()).collect()
     }
@@ -338,7 +351,7 @@ impl Book {
                     if !std::mem::take(&mut first) {
                         return false;
                     }
-                    (i.number, i.file, i.size, i.done) = (from, 0, 0, 0);
+                    (i.number, i.file, i.size, i.done, i.id) = (from, 0, 0, 0, gid_of(&i.id).to_string());
                     i.name.clear();
                     i.path.clear();
                     true
@@ -392,7 +405,7 @@ impl Book {
     /// One that waited runs: somebody started it by hand. The next round looks at it.
     pub(super) fn notice(&mut self, lives: &HashMap<String, Live>) {
         for s in &mut self.submissions {
-            let parts: Vec<usize> = s.items.iter().filter(|i| s.holds_place(i) && lives.get(&i.id).is_some_and(|l| l.state != "paused")).map(|i| i.part).collect();
+            let parts: Vec<usize> = s.items.iter().filter(|i| s.holds_place(i) && !s.stands_by(i) && lives.get(&i.id).is_some_and(|l| l.state != "paused")).map(|i| i.part).collect();
             for part in parts {
                 s.parts[part].started = true;
             }
@@ -407,6 +420,9 @@ impl Book {
         if !p.choose {
             return (true, false);
         }
+        if p.joined {
+            return (false, std::mem::take(&mut p.names));
+        }
         let held = d["status"] == "paused";
         if p.names {
             p.names = !held;
@@ -414,6 +430,11 @@ impl Book {
         }
         if held || settling || d["pathweftChoose"] == "true" || !["active", "waiting", "complete"].contains(&d["status"].as_str().unwrap_or("")) {
             return (false, false);
+        }
+        // Somebody chose some of its files for himself.
+        if d["pathweftFiles"]["selectedCount"].as_u64().is_some_and(|n| d["pathweftFiles"]["count"].as_u64() != Some(n)) {
+            p.joined = true;
+            return (false, true);
         }
         // It was started by hand, with all of its files.
         (p.choose, p.names) = (false, true);

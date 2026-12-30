@@ -2,6 +2,7 @@
 //! becomes of the job is written down with it. When TorBox cannot be reached it starts here only if the submission may do that.
 
 use super::choices::NOT_CHOSEN;
+use super::joined::NONE_OF_THEM;
 use super::lists::{Hand, Part};
 use super::waiting::in_engine;
 use super::*;
@@ -77,7 +78,7 @@ impl Book {
                 if s.items[first].file > 0 {
                     for i in s.items.iter_mut().filter(|i| i.id == p.from) {
                         match p.files.iter().find(|f| f.wanted == i.name) {
-                            Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
+                            Some(f) => (i.id, i.state, i.size, i.alone, i.torbox, i.inside) = (f.id.clone(), State::Open, f.size, true, Some(true), i.name.clone()),
                             None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
                         }
                     }
@@ -86,8 +87,13 @@ impl Book {
                 // Its files were not known before: the first takes the row that is there, the others follow at the end.
                 let one = s.items[first].clone();
                 let mut given = s.given();
+                // The numbers that a magnet names are those of its files; a link to a page is no torrent.
+                let named = s.parts.get(one.part).map(|p| p.wanted.clone()).unwrap_or_default();
+                let torrent = one.url.starts_with("magnet:");
                 for (n, f) in p.files.iter().enumerate() {
-                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
+                    let file = named.get(n).copied().unwrap_or(if several { n + 1 } else { 0 });
+                    let inside = if torrent { f.shown.clone() } else { String::new() };
+                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file, alone: file > 0, torbox: Some(true), inside, missing: None, ..one.clone() };
                     s.put((n == 0).then_some(first), i, &mut given);
                 }
                 if let Some(part) = s.parts.get_mut(one.part) {
@@ -143,7 +149,7 @@ impl Book {
 
     /// The links whose files are not known yet, with the download that finds them.
     fn unnamed(&self) -> Vec<(String, usize, String)> {
-        let of = |s: &Submission, n: usize| s.items.iter().find(|i| i.part == n && i.state == State::Open && !i.id.is_empty() && !i.id.starts_with("job-")).map(|i| (s.id.clone(), n, i.id.clone()));
+        let of = |s: &Submission, n: usize| s.items.iter().find(|i| i.part == n && i.state == State::Open && !i.id.is_empty() && !i.id.starts_with("job-")).map(|i| (s.id.clone(), n, gid_of(&i.id).to_string()));
         self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| (p.names || p.started) && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
     }
 }
@@ -155,7 +161,12 @@ pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
     }
     let dir = PathBuf::from(d["dir"].as_str().unwrap_or(""));
     let root = d["bittorrent"]["info"]["name"].as_str().unwrap_or("");
+    // One that lies at a place of its own is known by its number only.
+    let told: HashMap<&str, &str> = d["pathweftFiles"]["selected"].as_array().into_iter().flatten().filter_map(|f| Some((f["index"].as_str()?, f["name"].as_str().filter(|n| !n.is_empty())?))).collect();
     full::inside(d).into_iter().map(|f| {
+        if let Some(name) = told.get(f.index.to_string().as_str()) {
+            return (f.index, name.replace('\\', "/"), f.size);
+        }
         let path = Path::new(&f.path);
         let inside = path.strip_prefix(&dir).unwrap_or(path);
         // A torrent of one file is that file; one of several has a folder of its name.
@@ -174,7 +185,7 @@ impl Links {
         let s = self.store();
         let mut b = self.programs.book();
         let mut changed = false;
-        for j in &s.jobs {
+        for j in s.jobs.iter().chain(s.through.rows(&s.jobs).map(|(j, _)| j)) {
             if let Some(a) = &j.asked {
                 changed |= b.claim(&a.mark, &j.id);
             }
@@ -187,7 +198,8 @@ impl Links {
 
     pub(super) fn has_job(&self, id: &str, part: usize) -> bool {
         let mark = lists::mark(id, part);
-        self.store().jobs.iter().any(|j| j.asked.as_ref().is_some_and(|a| a.mark == mark))
+        let s = self.store();
+        s.jobs.iter().chain(s.through.rows(&s.jobs).map(|(j, _)| j)).any(|j| j.asked.as_ref().is_some_and(|a| a.mark == mark))
     }
 
     /// PROG-15: a magnet's files get their rows as soon as the engine has its description.
@@ -203,6 +215,10 @@ impl Links {
             if !waiting::described(d) {
                 continue;
             }
+            if self.programs.book().part(&id, part).is_some_and(|(p, _)| p.later) {
+                self.choose_late(&id, part, &gid).await;
+                continue;
+            }
             // CHO-5: one that waits for a choice keeps its one row.
             let (rows, new) = self.programs.book().described(&id, part, &gid, d);
             changed |= new;
@@ -216,11 +232,22 @@ impl Links {
                     Err(_) => continue,
                 }
             }
-            let files = named(&row);
+            let mut files = named(&row);
             if !files.is_empty() {
                 // Not written down, they have no names yet, and the next round goes on.
                 drop(self.programs.commit(|b| {
-                    b.name(&id, part, &files);
+                    let mut missing = b.part(&id, part).map(|(p, _)| p.wanted.clone()).unwrap_or_default();
+                    if !missing.is_empty() {
+                        files.retain(|(n, ..)| missing.contains(n));
+                        missing.retain(|n| files.iter().all(|(file, ..)| file != n));
+                    }
+                    if files.is_empty() {
+                        b.refuse(&id, part, NONE_OF_THEM);
+                    } else {
+                        b.name(&id, part, &files);
+                        b.no_such(&id, part, &missing);
+                        b.number_files();
+                    }
                     true
                 }));
             }
@@ -289,17 +316,24 @@ impl Links {
             let plan = Plan { plain: job.plain, options: job.options.clone(), start: job.start.clone(), choose: a.choose, ..Default::default() };
             self.give_list(id, part, &f, &numbers, &job.dir, &plan, true).await;
         }
-        let (hand, refused, rows) = {
+        let (hand, refused, own) = {
             let mut b = self.programs.book();
             let Some((p, items)) = b.marked(&a.mark) else { return };
-            (p.hand, items.iter().find(|i| i.id == job.id && i.state == State::Failed).map(|i| i.error.clone()), items.iter().map(|i| i.id.clone()).collect::<HashSet<_>>())
+            (p.hand, items.iter().find(|i| i.id == job.id && i.state == State::Failed).map(|i| i.error.clone()), !p.joined)
         };
         if let Some(error) = refused {
             self.edit(&job.id, |j| j.fail(error));
         } else if hand != Hand::Asked && self.drop_job(job) && !job.paused {
             // It was paused while the engine took it.
-            for gid in rows.iter().filter(|gid| !gid.is_empty() && !gid.starts_with("job-")) {
-                let _ = self.engine_does("aria2.pause", gid).await;
+            let rows: Vec<(usize, Item)> = self.programs.book().submissions.iter().filter(|s| s.id == id).flat_map(|s| s.items.iter().cloned().enumerate()).filter(|(_, i)| i.part == part && in_engine(&i.id)).collect();
+            if own {
+                for gid in rows.iter().map(|(_, i)| gid_of(&i.id)).collect::<HashSet<_>>() {
+                    let _ = self.engine_does("aria2.pause", gid).await;
+                }
+            } else {
+                // Others go on with their files.
+                self.change_parts(id, "pause", false, rows.iter().map(|(at, i)| (*at, i)).collect()).await;
+                let _ = self.programs.commit(|b| b.part(id, part).map(|(p, _)| p.paused = true).is_some()).is_ok();
             }
         }
         let _ = self.save();
@@ -308,10 +342,14 @@ impl Links {
     /// What was done to it is written down elsewhere; its kept torrent file goes too. Tells whether it was paused at the end.
     pub(in crate::links) fn drop_job(&self, job: &Job) -> bool {
         let mut paused = false;
-        self.store().jobs.retain(|j| {
+        let mut s = self.store();
+        // Others who waited for the same torrent at TorBox go on by themselves.
+        s.no_longer_first(&job.id);
+        s.jobs.retain(|j| {
             paused |= j.id == job.id && j.paused;
             j.id != job.id
         });
+        drop(s);
         if let Work::Torrent { path } = &job.work {
             let _ = std::fs::remove_file(path);
         }
@@ -337,7 +375,7 @@ impl Links {
             }
             let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part).collect();
             // One torrent in the engine has all of its files, also those that were not taken before.
-            let whole = items.first().filter(|f| (f.file > 0 || s.holds_place(f)) && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
+            let whole = items.first().filter(|f| (f.file > 0 || s.holds_place(f)) && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| gid_of(&f.id).to_string());
             let whole = match whole {
                 Some(gid) => Some((self.rpc.tell_status(&gid).await?, gid)),
                 None => None,
@@ -402,12 +440,12 @@ impl Links {
                 }
             }
             // Several of its files can be one download.
-            let on: HashSet<&str> = wanted.iter().filter(|_| held).map(|(_, i)| i.id.as_str()).collect();
+            let on: HashSet<&str> = wanted.iter().filter(|_| held).map(|(_, i)| gid_of(&i.id)).collect();
             for gid in on {
                 self.go_on(gid).await?;
             }
             // Added paused, the chosen ones stay so, and no longer for the choice.
-            let off: HashSet<&str> = wanted.iter().filter(|(_, i)| !held && in_engine(&i.id)).map(|(_, i)| i.id.as_str()).collect();
+            let off: HashSet<&str> = wanted.iter().filter(|(_, i)| !held && in_engine(&i.id)).map(|(_, i)| gid_of(&i.id)).collect();
             for gid in off {
                 self.waits_no_more(gid).await??;
             }

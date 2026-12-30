@@ -105,7 +105,8 @@ internal sealed partial class DownloadProgramsCommand
         var behind = reached.Downloads.Where(d => touched.Contains(d.Number)).ToArray();
         // As the list decides it: several submissions of one program are its own.
         var own = reached.Own.ToHashSet();
-        foreach (var d in behind.Where(d => !own.Contains(d.Id)).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number]));
+        // Options and a place are the whole download's, also of a file that is its own.
+        foreach (var d in behind.Where(d => !own.Contains(d.Id) && !(d.Apart && ask.Kind != "change")).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number]));
         if (ask.Queue == null && !ask.StartNow) return rows;
         var ids = behind.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
         // A choice in this same request ends the wait of what it chooses in, and of nothing else.
@@ -282,8 +283,11 @@ internal sealed partial class DownloadProgramsCommand
             int[] of = [.. d.Select(x => x.Number)];
             if (d.First() is { Shared: var shared, Whole: var whole } && (shared || !whole))
             {
-                only.AddRange(of);
-                foreach (int n in of) Keep(At(n), shared ? UsedToo : "other files of the same download stay");
+                // A file of a torrent that is this submission's alone goes by itself.
+                int[] alone = [.. d.Where(x => x.Apart).Select(x => x.Number)], rest = [.. of.Except(alone)];
+                if (alone.Length > 0) await DeleteAloneAsync(alone);
+                only.AddRange(rest);
+                foreach (int n in rest) Keep(At(n), shared ? UsedToo : "other files of the same download stay");
                 continue;
             }
             try
@@ -302,6 +306,18 @@ internal sealed partial class DownloadProgramsCommand
         var told = Told(Taken(await client.ProgramStatusAsync(ask.Submission)) with { Errors = failures.List });
         (told["deleted"], told["kept"]) = (deleted, kept);
         return told;
+
+        async Task DeleteAloneAsync(int[] of)
+        {
+            try
+            {
+                var errors = (Taken(await client.ProgramChangeAsync(ask.Submission, "delete", of)).Errors as JsonArray ?? []).OfType<JsonObject>().ToArray();
+                failures.AddAll(new JsonArray([.. errors.Select(e => e.DeepClone())]));
+                foreach (int n in of.Except(errors.Select(e => (int)e["number"])))
+                    if (At(n) is { } path) { if (System.IO.File.Exists(path)) Keep(path, "it could not be deleted"); else deleted.Add(path); }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { failures.Add(of, ex.Message); }
+        }
     }
 
     static readonly string[] Places = ["top", "up", "down", "bottom"];

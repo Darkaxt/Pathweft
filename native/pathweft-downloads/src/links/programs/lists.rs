@@ -52,6 +52,24 @@ pub(super) struct Part {
     /// The number of file 1 when it stands apart from the others: two magnets of an earlier version. `from` is no number of this link then.
     #[serde(default, skip_serializing_if = "none")]
     pub(super) head: usize,
+    /// By what its download is known when the engine lets it join another one and drops its mark (joined.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hashes: Vec<String>,
+    /// The files that a magnet names, numbered from 1; none for all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) wanted: Vec<usize>,
+    /// Its folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) dir: String,
+    /// Its files are known but for their places: they are chosen as soon as the description is there.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) later: bool,
+    /// Its download was there before, or others came to it: what that does now says nothing about this link.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) joined: bool,
+    /// The download is still to be told the places of its files.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) place_due: bool,
     /// Its downloads were let go in this run; a pause since then stays one while that is written down.
     #[serde(skip)]
     pub(super) released: bool,
@@ -150,7 +168,7 @@ impl Book {
         for i in items {
             match of(i.file) {
                 Some(r) => {
-                    (i.id, i.state) = (r.id.clone(), State::Open);
+                    (i.id, i.state, i.torbox) = (r.id.clone(), State::Open, Some(false));
                     i.error.clear();
                 }
                 None => (i.state, i.error) = (State::Failed, NOT_ADDED.into()),
@@ -160,9 +178,9 @@ impl Book {
         true
     }
 
-    fn refuse(&mut self, id: &str, part: usize, why: &str) {
+    pub(super) fn refuse(&mut self, id: &str, part: usize, why: &str) {
         let Some((p, items)) = self.part(id, part) else { return };
-        p.hand = Hand::Done;
+        (p.hand, p.later) = (Hand::Done, false);
         for i in items {
             (i.state, i.error) = (State::Failed, why.into());
         }
@@ -183,13 +201,22 @@ impl Links {
             Kind::Magnet => (false, None),
             _ => return,
         };
+        let joining = match self.before_the_add(id, part, f, chosen, dir, plan).await {
+            Ok(j) => j,
+            Err(e) => {
+                self.programs.book().refuse(id, part, &format!("Nothing was added: {e}"));
+                let _ = self.programs.save();
+                return;
+            }
+        };
+        let later = self.programs.book().part(id, part).is_some_and(|(p, _)| p.later);
         let mut o = super::super::options(dir, plan.plain);
         merge_plan_options(&mut o, &plan.options, Vec::new(), false);
         o.insert("pause".into(), json!("true"));
         o.insert("pathweft-mark".into(), json!(mark(id, part)));
         if bytes.is_none() {
             // The owner's setting for magnets is for his own; a program says what it wants.
-            o.insert("pause-metadata".into(), json!(plan.choose.to_string()));
+            o.insert("pause-metadata".into(), json!((plan.choose || later).to_string()));
         } else if plan.choose {
             // Its files are known already: it waits for the choice from the moment it is there, before its row is written down here (#766). Of a
             // link list each download waits (#794).
@@ -201,9 +228,21 @@ impl Links {
         if !chosen.is_empty() {
             o.insert("select-file".into(), json!(chosen.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
         }
-        let added = match bytes {
-            Some(b) => self.rpc.add_file(metalink, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
-            None => self.rpc.add_uri(&[f.url.clone()], &o).await,
+        if let Some(places) = joining.as_ref().and_then(|j| j.places.as_ref()) {
+            o.insert("pathweft-file-places".into(), json!(places));
+        }
+        let url = joining.map_or_else(|| f.url.clone(), |j| j.url);
+        let mut again = true;
+        let added = loop {
+            let added = match bytes {
+                Some(b) => self.rpc.add_file(metalink, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
+                None => self.rpc.add_uri(&[url.clone()], &o).await,
+            };
+            match added {
+                // The download it was to join ended that moment: now it is a new one.
+                Err(CallError::Rejected(e)) if e.contains("is just finished") && std::mem::take(&mut again) => tokio::time::sleep(Duration::from_millis(500)).await,
+                added => break added,
+            }
         };
         match added {
             Err(CallError::Rejected(e)) => {
@@ -211,29 +250,43 @@ impl Links {
                 let _ = self.programs.save();
             }
             // Its rows tell what came of it, also when the answer was lost.
-            Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false).await,
+            Ok(gid) => self.let_in_as(id, part, false, Some(&gid)).await,
+            Err(CallError::Uncertain(_)) => self.let_in(id, part, false).await,
         }
     }
 
-    /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
     pub(super) async fn let_in(&self, id: &str, part: usize, last: bool) {
+        self.let_in_as(id, part, last, None).await;
+    }
+
+    /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round. `answer`: the id that the
+    /// engine gave.
+    async fn let_in_as(&self, id: &str, part: usize, last: bool, answer: Option<&str>) {
         // What the engine holds only in its memory would be gone after a cut, while the submission says that it is there.
         if self.rpc.save_session().await.is_err() {
             return;
         }
         let Ok(all) = self.everything().await else { return };
         let mark = mark(id, part);
-        let rows = {
+        let there = {
             let s = self.store();
             let rows = marked(&all, &mark, |gid| s.replaced.contains(gid));
             let mut b = self.programs.book();
-            if b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked) && !b.take_over(id, part, &rows, last) {
+            let asked = b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked);
+            if asked && !rows.is_empty() && !b.take_over(id, part, &rows, last) {
                 return;
             }
-            rows
+            (!asked || !rows.is_empty()).then_some(rows)
+        };
+        let rows = match there {
+            Some(rows) => rows,
+            None if self.take_joined(id, part, &all, answer).await => return,
+            None if !self.programs.book().take_over(id, part, &[], last) => return,
+            None => Vec::new(),
         };
         let done = self.programs.commit(|b| {
             b.shorten();
+            b.number_files();
             true
         }).is_ok();
         if !done {
@@ -296,6 +349,7 @@ impl Links {
             }
             self.let_in(&id, part, !p.here).await;
         }
+        self.finish_joined().await;
         self.name_files().await;
         // What the engine does not take now it is told in the next round, and at the latest before everything is started.
         let _ = self.hold_lists().await;
@@ -363,7 +417,7 @@ mod tests {
         let id = b.begin(o, &[f]);
         let s = b.submissions.iter_mut().find(|s| s.id == id).unwrap();
         let one = s.items[0].clone();
-        s.items = [1, 3].map(|n| Item { file: n, ..one.clone() }).into();
+        s.items = [1, 3].map(|n| Item { file: n, place: format!("D:\\Out\\{n}.bin"), ..one.clone() }).into();
         s.parts = vec![Part { hand: Hand::Asked, here, ..Default::default() }];
         s.id = "sub-x".into();
         b.adding = None;

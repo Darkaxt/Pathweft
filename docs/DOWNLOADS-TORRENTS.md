@@ -22,17 +22,19 @@ It continues [DOWNLOADS.md](DOWNLOADS.md) (DL-24) and [DOWNLOADS-PROGRAMS.md](DO
 | TORR-10 | **TorBox.** The same torrent goes to TorBox once; its files are fetched from there one by one under the same row. |
 | TORR-11 | **What is there already is joined.** At the first start with this version, downloads of the same info hash become one: chosen files, places, submissions, paused or not, and what was fetched so far. Nothing already downloaded is fetched again; what cannot be joined is kept as it was and named in the log by its number only. A list that was joined can be read again after a restart in the middle of it. |
 | TORR-12 | **Restart, retry, restore.** Choice and places survive a restart, a lost answer and a repeated request. "Again" on a removed or finished file of a torrent that is in the list joins it. |
+| TORR-13 | **Way and path stay known.** In a full submission each file keeps whether it came through TorBox and its path inside the torrent as `find` gave it, also when it is complete, after a restart and when the engine has forgotten the download, on both ways and also for a torrent of one file or a name that was changed because another file had it. |
+| TORR-14 | **A magnet can name its files.** `so=` in a magnet (BEP 53, counted from 0) starts with exactly these files and waits for no choice, from every way in. A choice given beside the link wins. When the torrent is in the list, just these files are added. |
 
 ## Where it applies
 
 | Way in or sibling | Requirement |
 | --- | --- |
 | Add box, New submenu of a folder, dropped and pasted links, .torrent opened from a folder, Click'n'Load | TORR-01 to 04, 07 |
-| `--downloads` of programs, agents' `download_add`, `download_pause`, `download_resume`, `download_remove`, `downloads_list`, `download_status` | TORR-01, 02, 06 to 08 |
+| `--downloads` of programs, agents' `download_add`, `download_pause`, `download_resume`, `download_remove`, `downloads_list`, `download_status` | TORR-01, 02, 06 to 08, 13, 14 |
 | The engine's own port, for programs that speak aria2 | TORR-01, 02: an add of a known torrent answers with that download's id |
 | Link lists (metalink) with torrents, addresses that lead to a torrent | TORR-01 |
 | Page, Details, review windows, notices, taskbar panel and the count on the card | TORR-04 to 06, 09 |
-| TorBox | TORR-10 |
+| TorBox | TORR-10, 13, 14. TorBox numbers files in its own list: when these numbers do not run from 0 without a gap, a magnet with `so=` fails there and says why, instead of fetching another file |
 | Unpacking, folders by type, "Clear finished", finished list | TORR-07, 09 |
 | Saved list, restart, first start with this version | TORR-11, 12 |
 | Link lists without torrents, files of a Mega folder | not applicable: each file is a download of its own with its own address; there is no shared download to join |

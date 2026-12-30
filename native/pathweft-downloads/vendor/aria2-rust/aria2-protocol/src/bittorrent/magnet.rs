@@ -28,6 +28,36 @@ pub fn is_marked_private(uri: &str) -> bool {
         && uri[8..].split('&').any(|part| part == PRIVATE_MARK)
 }
 
+/// Pathweft: no torrent has more files; a longer list is no choice of files.
+const MOST_FILES: usize = 1_000_000;
+
+/// Pathweft (#732): the files that a magnet names in `so=` (BEP 53), sorted and numbered from 1 as in `select-file`. None: it names none, or
+/// not in a way that can be read, and then it means all of them.
+pub fn files_in_link(uri: &str) -> Option<Vec<usize>> {
+    let uri = uri.trim();
+    if !uri.get(..8)?.eq_ignore_ascii_case("magnet:?") {
+        return None;
+    }
+    let mut files = std::collections::BTreeSet::new();
+    for pair in uri[8..].split('&') {
+        let Some((_, value)) = pair
+            .split_once('=')
+            .filter(|(key, _)| key.eq_ignore_ascii_case("so"))
+        else {
+            continue;
+        };
+        for part in MagnetLink::url_decode(value).split(',') {
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            let (from, to): (usize, usize) = (from.trim().parse().ok()?, to.trim().parse().ok()?);
+            if from > to || to >= MOST_FILES {
+                return None;
+            }
+            files.extend(from + 1..=to + 1);
+        }
+    }
+    (!files.is_empty()).then(|| files.into_iter().collect())
+}
+
 impl MagnetLink {
     pub fn parse(uri: &str) -> Result<Self, String> {
         let uri = uri.trim();
@@ -198,6 +228,21 @@ mod tests {
         assert_eq!(ml.display_name, Some("Ubuntu 22.04".to_string()));
         assert_eq!(ml.trackers.len(), 1);
         assert!(ml.info_hash_v2.is_none());
+    }
+
+    #[test]
+    fn a_magnet_names_its_files() {
+        let of = |so: &str| {
+            files_in_link(&format!(
+                "magnet:?xt=urn:btih:3b245e04703a1ec5c91cef3f2295ee88ab63c50d{so}&dn=Set"
+            ))
+        };
+        assert_eq!(of("&so=0,2,4-6"), Some(vec![1, 3, 5, 6, 7]));
+        assert_eq!(of("&SO=2%2C0"), Some(vec![1, 3]));
+        for none in ["", "&so=", "&so=a", "&so=3-1", "&so=1,,2", "&so=0-4000000000"] {
+            assert_eq!(of(none), None, "{none}");
+        }
+        assert_eq!(files_in_link("https://a.example/?so=1"), None);
     }
 
     #[test]

@@ -43,7 +43,6 @@ mod hand_over_tests;
 mod session_file;
 mod shared;
 mod torbox;
-mod torbox_sets;
 mod torrent_add;
 mod torrent_copies;
 mod torrent_files;
@@ -337,6 +336,9 @@ struct Store {
     /// What the engine does not know of the files of torrents (torrent_files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     torrents: Vec<torrent_files::Kept>,
+    /// Torrents that were asked of TorBox more than once, and which of its files belong together (torbox/same.rs).
+    #[serde(default, skip_serializing_if = "torbox::Kept::is_empty")]
+    through: torbox::Kept,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,

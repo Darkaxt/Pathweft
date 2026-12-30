@@ -1,6 +1,7 @@
 //! Submissions of links that were looked at before (docs/DOWNLOADS-PARITY.md, Contract 2 to 4): each link by its source, of a torrent or a
 //! link list the files that were chosen, and only on the routes the submission may take.
 
+use super::joined::{named_by, with_files};
 use super::lists::{Hand, Part, check_list};
 use super::*;
 use crate::links::Asked;
@@ -45,6 +46,10 @@ pub(super) struct Inside {
     pub(super) size: u64,
     pub(super) done: u64,
     pub(super) chosen: bool,
+    pub(super) paused: bool,
+    pub(super) error: String,
+    /// Why its copy at another place could not be made.
+    pub(super) copy_error: String,
 }
 
 /// What a download has of one file of a submission.
@@ -57,9 +62,6 @@ pub(super) struct Own {
 }
 
 pub(super) fn inside(d: &Value) -> Vec<Inside> {
-    if !d["pathweftMark"].is_string() {
-        return Vec::new();
-    }
     let number = |v: &Value| v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
     if let Some(files) = d["files"].as_array() {
         return files.iter().map(|f| Inside {
@@ -68,6 +70,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             size: number(&f["length"]),
             done: number(&f["completedLength"]),
             chosen: f["selected"] == "true",
+            ..Default::default()
         }).collect();
     }
     if let Some(selected) = d["pathweftFiles"]["selected"].as_array() {
@@ -77,6 +80,9 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             size: number(&f["length"]),
             done: number(&f["completedLength"]),
             chosen: true,
+            paused: f["paused"] == true || f["paused"] == "true",
+            error: f["error"].as_str().unwrap_or("").into(),
+            ..Default::default()
         }).collect();
     }
     let first = &d["pathweftFiles"]["first"];
@@ -87,6 +93,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             size: number(&first["length"]),
             done: number(&first["completedLength"]),
             chosen: true,
+            ..Default::default()
         }];
     }
     Vec::new()
@@ -95,9 +102,12 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
 impl Item {
     /// This file among those of the download. A torrent in a link list does not tell its own before its description is there.
     pub(super) fn own<'a>(&self, has: &'a Seen) -> Option<&'a Inside> {
+        if let Some(n) = index_of(&self.id) {
+            return has.files.iter().find(|f| f.index == n);
+        }
         match has.holds {
             0 => has.files.iter().find(|f| f.index == self.file),
-            1 => has.files.first(),
+            1 => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or(has.files.first()),
             _ => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)),
         }
     }
@@ -111,7 +121,13 @@ impl Item {
             return (Own { name: String::new(), path: has.path.clone(), size: has.size, done: has.done }, false);
         }
         match self.own(has) {
-            Some(f) => (Own { name: String::new(), path: f.path.clone(), size: f.size, done: f.done }, f.size > 0 && f.done >= f.size),
+            Some(f) => {
+                let path = if self.at.is_empty() { f.path.clone() } else { self.at.clone() };
+                // An empty file is there once it is on the disk. One that was asked for at another place is there when its copy is.
+                let done = f.done >= f.size && (f.size > 0 || index_of(&self.id).is_some() && Path::new(&path).is_file());
+                let placed = self.at.is_empty() || files::same_place(&f.path, &self.at) || whole(&self.at, f.size);
+                (Own { name: String::new(), path, size: f.size, done: f.done }, done && placed)
+            }
             None => {
                 let path = if !self.path.is_empty() {
                     self.path.clone()
@@ -148,7 +164,6 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
         // The server opens these before; one that is still a link would start unseen.
         Kind::Direct if !plain && crate::resolver::opened::starts_more(f) => Some(("not_added", format!("{} could not be opened.", name()))),
-        Kind::Magnet if !t.files.is_empty() => Some(("not_in_list", format!("The files of {} are not known yet; ask for choose_files and pick them then.", name()))),
         _ if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
         _ => None,
     }
@@ -165,7 +180,7 @@ pub fn gone(f: &Found) -> Option<String> {
 }
 
 /// Whether a list of file numbers as the engine writes it ("1,3-5") has this one.
-fn has_number(list: &str, n: usize) -> bool {
+pub(super) fn has_number(list: &str, n: usize) -> bool {
     list.split(',').any(|p| match p.trim().split_once('-') {
         Some((from, to)) => from.parse().unwrap_or(1) <= n && n <= to.parse().unwrap_or(usize::MAX),
         None => p.trim().parse() == Ok(n),
@@ -189,6 +204,10 @@ impl Links {
         let scope = if routes.torbox { self.scope(true).await } else { crate::resolver::TorBoxScope::default() };
         for t in &mut takes {
             crate::links::torbox::settle_torbox(&mut t.found, &scope);
+            // The files of a magnet go with it on every way: its list is not known yet.
+            if t.found.kind == Kind::Magnet && !t.files.is_empty() {
+                t.found.url = with_files(&t.found.url, &std::mem::take(&mut t.files));
+            }
         }
         // The numbers that were given are checked before any of them is left out.
         let foreign = |t: &Take| t.files.iter().copied().find(|n| t.found.files.iter().all(|f| f.index != *n)).filter(|_| !t.found.files.is_empty());
@@ -198,7 +217,7 @@ impl Links {
         // Without a choice all files are taken and wait for one, if that was asked for.
         let choose = std::mem::take(&mut plan.choose);
         let held: Vec<bool> = takes.iter_mut().map(|t| {
-            let waits = choose && t.files.is_empty() && (t.found.kind == Kind::Magnet || !t.found.files.is_empty());
+            let waits = choose && t.files.is_empty() && (t.found.kind == Kind::Magnet && named_by(&t.found).is_empty() || !t.found.files.is_empty());
             if waits {
                 t.files = t.found.files.iter().map(|f| f.index).collect();
             }
@@ -245,7 +264,7 @@ impl Links {
             let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
             let given = (list || magnet) && !routes.through_torbox(&t.found);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", from: 0, count: 0, head: 0, here: true, released: false, started: false });
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", here: true, wanted: named_by(&t.found), ..Default::default() });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -307,6 +326,9 @@ impl Links {
 
     /// Takes one file out. A download that has more of the submission's files goes on without it.
     pub(super) async fn cancel_file(&self, id: &str, at: usize, i: &Item, stays: bool) -> Result<(), String> {
+        if let Some(n) = index_of(&i.id) {
+            return self.let_go_numbers(id, gid_of(&i.id), &[n], false).await.map(|_| ());
+        }
         if !stays {
             return self.cancel_one(&i.id).await;
         }
@@ -329,7 +351,7 @@ mod tests {
     use super::*;
 
     fn torrent(state: &'static str, holds: usize, files: &[(&str, u64, u64)]) -> Seen {
-        let files = files.iter().enumerate().map(|(n, (path, size, done))| Inside { index: n + 1, path: path.to_string(), size: *size, done: *done, chosen: true }).collect();
+        let files = files.iter().enumerate().map(|(n, (path, size, done))| Inside { index: n + 1, path: path.to_string(), size: *size, done: *done, chosen: true, ..Default::default() }).collect();
         Seen { live: Live { state, ..Default::default() }, path: r"D:\Out\t".into(), size: 30, done: 14, holds, files, ..Default::default() }
     }
 

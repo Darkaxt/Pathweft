@@ -220,6 +220,10 @@ impl CoreRpcBackend {
             .remove("pathweft-reuse-metadata")
             .and_then(|v| v.as_str().map(str::to_string));
         let chosen = self.chosen_gid(options.remove("gid"))?;
+        #[cfg(feature = "bittorrent")]
+        if reuse_from.is_none() {
+            Self::choose_as_the_link(&uris, &mut options);
+        }
         let (download_options, snapshot) = self.merged_task_options(options).await?;
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
         #[cfg(feature = "bittorrent")]
@@ -289,6 +293,26 @@ impl CoreRpcBackend {
             response,
             vec![BackendEvent::DownloadStart(gid_hex)],
         ))
+    }
+
+    /// Pathweft #732: a magnet that names its files (`so=`, BEP 53) starts with these and waits for no choice. One that is given beside the link wins.
+    #[cfg(feature = "bittorrent")]
+    fn choose_as_the_link(uris: &[String], options: &mut HashMap<String, serde_json::Value>) {
+        let given = options.get("select-file").is_some_and(|v| v.as_str() != Some(""));
+        let files = uris
+            .iter()
+            .find_map(|uri| aria2_protocol::bittorrent::magnet::files_in_link(uri));
+        if let Some(files) = files.filter(|_| !given) {
+            let list: Vec<String> = files
+                .chunk_by(|a, b| a + 1 == *b)
+                .map(|run| match run {
+                    [one] => one.to_string(),
+                    _ => format!("{}-{}", run[0], run[run.len() - 1]),
+                })
+                .collect();
+            options.insert("select-file".to_string(), list.join(",").into());
+            options.insert("pause-metadata".to_string(), "false".into());
+        }
     }
 
     /// Pathweft DL-24: whether the caller wants this torrent or link list to wait for a choice of files. It speaks of this one

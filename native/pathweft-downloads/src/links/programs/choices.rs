@@ -3,6 +3,7 @@
 //! and the files read as chosen or cancelled only once the engine has it in its session. A cut or a lost answer in between leaves the note, and
 //! the next round carries it out.
 
+use super::joined::root_of;
 use super::lists::Hand;
 use super::routes::{named, whose};
 use super::*;
@@ -22,6 +23,12 @@ pub(super) struct Choice {
     says: Vec<Says>,
     /// It only waited for its files. Every pause takes this back before the engine is told.
     start: bool,
+    /// Others have the download too: only the files of the one that chose change (TORR-08).
+    #[serde(default, skip_serializing_if = "no")]
+    apart: bool,
+    /// The folder of a torrent of several files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) root: Option<String>,
 }
 
 /// What a submission says once the engine has the choice: its files by their places.
@@ -54,6 +61,15 @@ impl Choice {
         }
     }
 
+    pub(super) fn numbers(&self) -> Vec<usize> {
+        self.list.split(',').filter_map(|n| n.parse().ok()).collect()
+    }
+
+    /// The name of a file that is new to this submission.
+    pub(super) fn name_of(&self, id: &str, file: usize) -> Option<&str> {
+        self.says.iter().find(|s| s.id == id)?.new.iter().find(|(n, ..)| *n == file).map(|(_, name, _)| name.as_str())
+    }
+
     pub(super) fn and_start(mut self, start: bool) -> Self {
         self.start = start;
         self
@@ -78,14 +94,17 @@ impl Book {
         let wanted: HashSet<usize> = files.iter().copied().collect();
         let row = from_engine(d);
         // One that let go of the download altogether stays out of it.
-        let in_it = |i: &Item| i.id == gid && i.file > 0 && !i.alone && (i.state != State::Cancelled || i.error == NOT_CHOSEN);
-        let unchosen = |s: &Submission| s.items.iter().any(|i| i.id == gid && s.holds_place(i));
-        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it) || unchosen(s)).collect();
-        let only = of.len() == 1 && !of[0].items.iter().any(|i| i.id == gid && i.shared);
+        let in_it = |i: &Item| gid_of(&i.id) == gid && i.file > 0 && !i.alone && (i.state != State::Cancelled || i.error == NOT_CHOSEN);
+        let unchosen = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.row_for_all(i));
+        // One that joined a download whose files are chosen makes its own choice.
+        let follows = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.holds_place(i) && (!s.stands_by(i) || d["pathweftChoose"] == "true"));
+        let apart = row.holds == 0 && by.is_some_and(|id| self.goes_apart(gid, id));
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || !apart && (s.items.iter().any(in_it) || follows(s))).collect();
+        let only = of.len() == 1 && !of[0].items.iter().any(|i| gid_of(&i.id) == gid && i.shared);
         let says = of.iter().map(|s| {
             let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new(), count: 0 };
             let mut has = HashSet::new();
-            for (at, i) in s.items.iter().enumerate().filter(|(_, i)| i.id == gid && i.file > 0 && !i.alone) {
+            for (at, i) in s.items.iter().enumerate().filter(|(_, i)| gid_of(&i.id) == gid && i.file > 0 && !i.alone) {
                 let Some(n) = i.own(&row).map(|f| f.index) else { continue };
                 has.insert(n);
                 match (wanted.contains(&n), i.state) {
@@ -103,14 +122,20 @@ impl Book {
             says
         }).collect();
         let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false }
+        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false, apart, root: root_of(d) }
+    }
+
+    /// Somebody else has this download too, or it was there before this submission came.
+    fn goes_apart(&self, gid: &str, id: &str) -> bool {
+        let joined = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.parts.get(i.part).is_some_and(|p| p.joined));
+        self.shares_gid(gid, id) || self.submissions.iter().any(|s| s.id == id && joined(s))
     }
 
     /// Their download has another id now; a file that was left out of it can be chosen again.
     pub(super) fn follow_choices(&mut self, old: &str, new: &str) {
         self.choices.iter_mut().filter(|c| c.gid == old).for_each(|c| c.gid = new.into());
-        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == old && i.file > 0 && !i.alone && i.state == State::Cancelled) {
-            i.id = new.into();
+        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| gid_of(&i.id) == old && i.file > 0 && !i.alone && i.state == State::Cancelled) {
+            i.id = index_of(&i.id).map_or_else(|| new.to_string(), |n| file_id(new, n));
         }
     }
 
@@ -131,17 +156,18 @@ impl Book {
         let c = self.choices.remove(at);
         for says in c.says {
             let Some(s) = self.submissions.iter_mut().find(|s| s.id == says.id) else { continue };
-            let Some(one) = s.items.iter().find(|i| i.id == c.gid).cloned() else { continue };
+            let Some(one) = s.items.iter().find(|i| gid_of(&i.id) == c.gid).cloned() else { continue };
             // The row that stood for all files becomes the first that was chosen; the places of the others stay. Cancelled meanwhile, it stays so.
-            let mut place = s.items.iter().position(|i| i.id == c.gid && s.holds_place(i));
+            let mut place = s.items.iter().position(|i| gid_of(&i.id) == c.gid && s.row_for_all(i));
             let gone = one.file == 0 && place.is_none();
-            let has: HashSet<usize> = s.items.iter().filter(|i| i.id == c.gid).map(|i| i.file).collect();
+            let has: HashSet<usize> = s.items.iter().filter(|i| gid_of(&i.id) == c.gid).map(|i| i.file).collect();
+            let part = s.parts.get(one.part).cloned().unwrap_or_default();
             // One that failed has its message, also when it is tried again; and who takes a file out does not choose.
-            let first = |i: &Item| i.id == c.gid && i.file > 0 && i.state == State::Open && i.error.is_empty() && s.parts.get(i.part).is_some_and(|p| p.choose);
+            let first = |i: &Item| gid_of(&i.id) == c.gid && i.file > 0 && i.state == State::Open && i.error.is_empty() && s.parts.get(i.part).is_some_and(|p| p.choose);
             let never: Vec<usize> = says.off.iter().copied().filter(|at| says.gone.is_empty() && s.items.get(*at).is_some_and(first)).collect();
-            for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| i.id == c.gid && i.state != State::Complete) {
+            for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| gid_of(&i.id) == c.gid && i.state != State::Complete) {
                 if says.on.contains(&at) {
-                    (i.state, i.missing) = (State::Open, None);
+                    (i.state, i.missing, i.paused) = (State::Open, None, c.apart && part.paused);
                     i.error.clear();
                 } else if says.off.contains(&at) {
                     (i.state, i.error) = (State::Cancelled, NOT_CHOSEN.into());
@@ -155,16 +181,20 @@ impl Book {
             }
             let mut given = s.given();
             for (file, name, size) in says.new.into_iter().filter(|(file, ..)| !gone && !has.contains(file)) {
-                let new = Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() };
+                let at = part.place(c.root.as_deref(), &name);
+                let new = Item { id: c.gid.clone(), name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, at, paused: c.apart && part.paused, paused_at: None, torbox: Some(false), ..one.clone() };
                 s.put(place.take(), new, &mut given);
             }
-            for i in s.items.iter().filter(|i| i.id == c.gid) {
+            for i in s.items.iter().filter(|i| gid_of(&i.id) == c.gid) {
                 // The other downloads of a link list still wait.
-                let more = !i.place.is_empty() && s.items.iter().any(|o| o.part == i.part && o.id != c.gid && o.state == State::Open);
+                let more = !i.place.is_empty() && s.items.iter().any(|o| o.part == i.part && gid_of(&o.id) != c.gid && o.state == State::Open);
                 if let Some(p) = s.parts.get_mut(i.part).filter(|_| !more) {
-                    p.choose = false;
+                    (p.choose, p.names, p.later) = (false, p.names && !p.later, false);
+                    // Chosen by itself it was told the places of its files with the choice.
+                    p.place_due |= p.joined && !c.apart;
                 }
             }
+            s.number_files();
             self.drop_unchosen(&says.id, &never);
         }
     }
@@ -172,7 +202,8 @@ impl Book {
     /// A submission has this download, of which `d` is the engine's row, and waits for its files to be chosen, not paused on purpose.
     fn waits(&self, gid: &str, d: &Value) -> bool {
         let live = from_engine(d).live;
-        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.waits_still(i, &live) && s.parts.get(i.part).is_some_and(|p| !p.paused)))
+        let here = |s: &Submission, i: &Item| gid_of(&i.id) == gid && (!s.stands_by(i) || d["pathweftChoose"] == "true");
+        self.submissions.iter().any(|s| s.items.iter().any(|i| here(s, i) && s.waits_still(i, &live) && s.parts.get(i.part).is_some_and(|p| !p.paused)))
     }
 
     /// The link that brought this download is still on its way into the engine, or its files have no names yet.
@@ -244,7 +275,16 @@ impl Links {
 
     async fn settle_choice(&self, key: &str) -> Result<(), String> {
         let Some(c) = self.chosen_now(key) else { return Ok(()) };
-        match self.select(&c.gid, &c.list, c.start).await {
+        if c.apart && let Err(e) = self.choose_apart(&c).await {
+            // Asked for again nothing is added twice, so nothing is left open.
+            let _ = self.programs.commit(|b| {
+                b.choices.retain(|now| now.key != key);
+                b.shorten();
+                true
+            }).is_ok();
+            return Err(e);
+        }
+        match if c.apart { Ok(()) } else { self.select(&c.gid, &c.list, c.start).await } {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
@@ -262,7 +302,7 @@ impl Links {
             }
             Err(CallError::Uncertain(_)) => return Err(LATER.into()),
         }
-        let went = self.let_go(key).await?;
+        let went = if c.apart { Ok(()) } else { self.let_go(key).await? };
         if self.rpc.save_session().await.is_err() {
             return Err(LATER.into());
         }
@@ -280,6 +320,31 @@ impl Links {
             }
         }
         went
+    }
+
+    /// The choice of one of several that share a download: its files are added, and those it leaves go when nobody else wants them.
+    async fn choose_apart(&self, c: &Choice) -> Result<(), String> {
+        let Some(says) = c.says.first() else { return Ok(()) };
+        let undecided = self.rpc.tell_status(&c.gid).await?["pathweftChoose"] == "true";
+        if undecided {
+            drop(self.programs.commit(|b| b.wait_apart(&c.gid, &says.id))?);
+        }
+        let (wants, left, stop) = {
+            let b = self.programs.book();
+            let Some(s) = b.submissions.iter().find(|s| s.id == says.id) else { return Ok(()) };
+            let left: Vec<usize> = says.off.iter().chain(&says.gone).filter_map(|at| index_of(&s.items.get(*at)?.id)).collect();
+            let part = s.items.iter().find(|i| gid_of(&i.id) == c.gid).and_then(|i| s.parts.get(i.part));
+            (b.wants(c, &says.id), left, part.is_some_and(|p| p.paused))
+        };
+        if undecided && stop {
+            // The widening below would let it go for a moment.
+            self.select(&c.gid, &c.list, false).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        }
+        let gid = self.want_files(&c.gid, &wants).await?.gid;
+        if !left.is_empty() {
+            self.let_go_numbers(&says.id, &gid, &left, false).await?;
+        }
+        self.run_or_stop(&says.id, &gid, &c.numbers(), stop).await
     }
 
     /// The choices that a cut or a lost answer left half way.
@@ -522,7 +587,7 @@ mod tests {
         assert_eq!((t.lock().unwrap().list.as_str(), states(&l)), ("1,2", vec![(1, State::Open), (2, State::Open), (3, State::Cancelled)]));
         // Under another id the files that were left out are still its own.
         l.programs.book().follow("t", "u");
-        assert!(l.programs.book().submissions[0].items.iter().all(|i| i.id == "u"));
+        assert!(l.programs.book().submissions[0].items.iter().all(|i| i.id == format!("u#{}", i.file)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
