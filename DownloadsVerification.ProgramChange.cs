@@ -350,6 +350,40 @@ internal static partial class DownloadsVerification
             await client.TorBoxSitesAsync();
             check(grantExit != 0 && grantPass == 1 && Of(grantSay, "state") == "refused" && Of(grantSay, "reason") == "not_added" && !string.IsNullOrEmpty(grantKey) && grantSay["submission"] == null,
                 $"#872 plain route_changed with grant returns not_added with key once and no submission: {grantRaw}");
+            // #874: changing only a listed program's TorBox right while its outside-folder review is open refreshes the review (plain and full).
+            string outside874 = Path.Combine(profile, "outside-874");
+            Directory.CreateDirectory(outside874);
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            foreach (bool fullMode in new[] { false, true })
+            {
+                list.SetRights(me.Id, r => r with { TorBox = false });
+                int rPass = 0; bool rFirst = false, rSecond = false;
+                DownloadChangeWindow.ShownForVerification = async w =>
+                {
+                    rPass++;
+                    bool hasTb = w.RowsForVerification.Any(r => r.Contains("Through TorBox", StringComparison.Ordinal));
+                    if (rPass == 1)
+                    {
+                        rFirst = hasTb;
+                        list.SetRights(me.Id, r => r with { TorBox = true });
+                    }
+                    else rSecond = hasTb;
+                    await w.ApplyForVerification();
+                };
+                var rReq = new JsonObject
+                {
+                    ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Changer", ["key"] = key },
+                    ["key"] = fullMode ? "right-874-full" : "right-874-plain", ["folder"] = outside874,
+                    ["links"] = new JsonArray("https://www.mediafire.com/file/right874/fresh.bin/file"),
+                };
+                if (fullMode) rReq["full"] = true;
+                var (rExit, rRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(rReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                check(rExit == 0 && rPass == 2 && !rFirst && rSecond,
+                    $"#874 changing listed program TorBox right during open review refreshes review (full={fullMode}): pass={rPass} first={rFirst} second={rSecond} {rRaw}");
+            }
+            web.MediaFireOnTorBox = false;
+            await client.TorBoxSitesAsync();
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });
