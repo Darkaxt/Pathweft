@@ -139,6 +139,8 @@ pub struct Asked {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Parted {
     from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<String>,
     choose: bool,
     files: Vec<PartedFile>,
 }

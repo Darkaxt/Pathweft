@@ -43,46 +43,72 @@ impl Book {
 
     /// A cut between the job and its number in the submission: the job names the submission itself. True when something changed.
     fn claim(&mut self, mark: &str, job: &str) -> bool {
-        let Some((_, items)) = self.marked(mark) else { return false };
-        let lost: Vec<_> = items.into_iter().filter(|i| i.id.is_empty() && i.state == State::Uncertain).collect();
-        let any = !lost.is_empty();
-        for i in lost {
-            (i.id, i.state) = (job.into(), State::Open);
-            i.error.clear();
+        if let Some((_, items)) = self.marked(mark) {
+            let lost: Vec<_> = items.into_iter().filter(|i| i.id.is_empty() && i.state == State::Uncertain).collect();
+            let any = !lost.is_empty();
+            for i in lost {
+                (i.id, i.state) = (job.into(), State::Open);
+                i.error.clear();
+            }
+            return any;
         }
-        any
+        // Plain submission: no parts, mark index is the item index.
+        if let Some((id, idx)) = whose(mark) {
+            if let Some(i) = self.submissions.iter_mut().find(|s| s.id == id && s.parts.is_empty()).and_then(|s| s.items.get_mut(idx)) {
+                if i.id.is_empty() && i.state == State::Uncertain {
+                    (i.id, i.state) = (job.into(), State::Open);
+                    i.error.clear();
+                    return true;
+                }
+            }
+        }
+        false
     }
 
-    /// A job of TorBox became one download for each of its files.
-    pub(super) fn parted(&mut self, p: &Parted) {
+    /// A job of TorBox became one download for each of its files. Returns true when a submission took it.
+    pub(super) fn parted(&mut self, p: &Parted) -> bool {
         let several = p.files.len() > 1 || p.choose;
-        let mut matched = false;
-        for s in &mut self.submissions {
-            let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
-            matched = true;
-            if s.items[first].file > 0 {
-                for i in s.items.iter_mut().filter(|i| i.id == p.from) {
-                    match p.files.iter().find(|f| f.wanted == i.name) {
-                        Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
-                        None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
+        let apply = |submissions: &mut Vec<Submission>| {
+            let mut matched = false;
+            for s in submissions.iter_mut() {
+                let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
+                matched = true;
+                if s.items[first].file > 0 {
+                    for i in s.items.iter_mut().filter(|i| i.id == p.from) {
+                        match p.files.iter().find(|f| f.wanted == i.name) {
+                            Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
+                            None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
+                        }
                     }
+                    continue;
                 }
-                continue;
+                // Its files were not known before: the first takes the row that is there, the others follow at the end.
+                let one = s.items[first].clone();
+                let mut given = s.given();
+                for (n, f) in p.files.iter().enumerate() {
+                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
+                    s.put((n == 0).then_some(first), i, &mut given);
+                }
+                if let Some(part) = s.parts.get_mut(one.part) {
+                    part.names = false;
+                }
             }
-            // Its files were not known before: the first takes the row that is there, the others follow at the end.
-            let one = s.items[first].clone();
-            let mut given = s.given();
-            for (n, f) in p.files.iter().enumerate() {
-                let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
-                s.put((n == 0).then_some(first), i, &mut given);
-            }
-            if let Some(part) = s.parts.get_mut(one.part) {
-                part.names = false;
+            matched
+        };
+        if apply(&mut self.submissions) {
+            return true;
+        }
+        if self.adding.is_none() {
+            if let Some(mark) = &p.mark {
+                if self.claim(mark, &p.from) && apply(&mut self.submissions) {
+                    return true;
+                }
             }
         }
-        if !matched && self.adding.is_some() {
+        if self.adding.is_some() {
             self.pending_parted.push(p.clone());
         }
+        false
     }
 
     pub(super) fn replay_parted(&mut self, id: &str, parted: &[Parted], moves: &[(String, String)], now: &mut HashSet<String>) {

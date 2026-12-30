@@ -456,17 +456,16 @@ impl Links {
             *s = before;
             return Err(e);
         }
-        self.programs.book().parted(&parted);
-        self.save_renamed(s);
+        if self.programs.book().parted(&parted) { self.save_renamed(s); }
         Ok(())
     }
 
     /// The ids of a submission's files are known. Between two changes of an id, never during one: it is told of the one before, and the
     /// next one finds the file (#489).
     fn program_added(&self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
-        let _lists = self.store();
+        let mut s = self.store();
         self.programs.book().added(id, ids, errors);
-        let _ = self.programs.save();
+        if self.programs.save().is_ok() { self.save_renamed(&mut s); }
     }
 
     fn save_renamed(&self, s: &mut Store) {

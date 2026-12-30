@@ -267,6 +267,7 @@ impl Links {
         }).collect();
         let parted = (job.asked.is_some() || self.programs.knows(&job.id)).then(|| Parted {
             from: job.id.clone(),
+            mark: job.asked.as_ref().map(|a| a.mark.clone()),
             choose: waits,
             files: chosen.iter().zip(&files).enumerate().map(|(n, (f, j))| PartedFile { id: j.id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size }).collect(),
         });

@@ -37,30 +37,39 @@ async fn plain_torbox_split_updates_submission_and_controls() {
 }
 
 #[tokio::test]
-async fn plain_torbox_split_survives_restart_between_split_and_completion() {
-    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+async fn plain_torbox_split_survives_restart_after_and_during_registration() {
+    let rpc = mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await;
+    let (l, dir) = test_links(rpc.clone());
     l.enable_test_torbox("both", &["pixeldrain.com"]);
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
-    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-2".into(), fingerprint: "fp-859-2".into(), folder: dir.clone() };
-    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
-    let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
-    let orig_job = l.store().jobs[0].clone();
-    // Simulate crash right after links.json saved s.parted, before programs.json got the new id.
-    let parted = super::super::Parted {
-        from: orig_job.id.clone(),
-        choose: false,
-        files: vec![super::super::PartedFile { id: "job-child".into(), wanted: String::new(), shown: "file.bin".into(), size: 100 }],
-    };
-    {
-        let mut s = l.store();
-        s.parted.push(parted);
-        s.jobs[0].id = "job-child".into();
-    }
-    l.follow_renamed();
-    let st = l.program_status(&sub_id).await.unwrap();
-    assert_eq!(st["submission"]["state"], "waiting");
-    assert_eq!(st["submission"]["files"][0]["name"], "file.bin");
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-r1".into(), fingerprint: "fp-859-r1".into(), folder: dir.clone() };
+    let added = Arc::clone(&l).program_add(o, vec![Some(f.clone())], true).await.unwrap();
+    let sub1 = added["submission"]["id"].as_str().unwrap().to_string();
+    let orig1 = l.store().jobs[0].clone();
+    l.split(&orig1, Section::Webdl, &entry(7, vec![tb_file(1, "after.bin", 100)]));
+    // Reopen Links on the same folder after finished registration + real split.
+    let reopened1 = Links::new(rpc.clone(), Arc::new(std::sync::RwLock::new(crate::net::Clients::default())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Arc::new(aria2_core::request::request_group_man::StartPermits::new(2)), &dir, Default::default()).unwrap();
+    let st1 = reopened1.program_status(&sub1).await.unwrap();
+    assert_eq!(st1["submission"]["state"], "waiting");
+    assert_eq!(st1["submission"]["files"][0]["name"], "after.bin");
+
+    // Now simulate a crash BEFORE program_added finishes: begin + save + add + real split while adding.is_some().
+    let o2 = Order { program: "p1".into(), name: "Example".into(), key: "k-859-r2".into(), fingerprint: "fp-859-r2".into(), folder: dir.clone() };
+    let sub2 = l.programs.book().begin(o2, &[f.clone()]);
+    l.programs.save().unwrap();
+    let mut plan = Plan { dir: Some(dir.clone()), plain: true, start: "now".into(), by_program: true, torbox: true, ..Default::default() };
+    plan.asked.insert(0, super::super::Asked { mark: lists::mark(&sub2, 0), upload: false, choose: false });
+    l.add(vec![(0, Some(f))], plan).await;
+    let orig2 = l.store().jobs.iter().find(|j| j.asked.as_ref().is_some_and(|a| a.mark == lists::mark(&sub2, 0))).unwrap().clone();
+    l.split(&orig2, Section::Webdl, &entry(9, vec![tb_file(1, "mid.bin", 200)]));
+    // s.parted must STILL be on disk because no submission took it before program_added!
+    assert!(!l.store().parted.is_empty());
+    // Restart on the same folder without ever calling program_added.
+    let reopened2 = Links::new(rpc, Arc::new(std::sync::RwLock::new(crate::net::Clients::default())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Arc::new(aria2_core::request::request_group_man::StartPermits::new(2)), &dir, Default::default()).unwrap();
+    let st2 = reopened2.program_status(&sub2).await.unwrap();
+    assert_eq!(st2["submission"]["state"], "waiting");
+    assert_eq!(st2["submission"]["files"][0]["name"], "mid.bin");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -73,10 +82,11 @@ async fn plain_torbox_split_before_registration_is_replayed() {
     let sub_id = l.programs.book().begin(o, &[f]);
     let parted = super::super::Parted {
         from: "job-orig".into(),
+        mark: Some(lists::mark(&sub_id, 0)),
         choose: false,
         files: vec![super::super::PartedFile { id: "job-after".into(), wanted: String::new(), shown: "done.bin".into(), size: 50 }],
     };
-    l.programs.book().parted(&parted);
+    assert!(!l.programs.book().parted(&parted));
     l.program_added(&sub_id, &[(0, "job-orig".into())], &[]);
     let st = l.programs.told(&sub_id, &HashMap::new());
     assert_eq!(st["submission"]["files"][0]["name"], "done.bin");
