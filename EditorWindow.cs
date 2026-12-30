@@ -62,7 +62,8 @@ public sealed class EditorWindow : Window
     {
         public string Path;
         public string Encoding;          // utf8, utf8bom, utf16le, utf16be, legacy — see Decode
-        public bool Dirty;
+        public bool Dirty;               // as the page last told
+        public (int Version, string Encoding) Saved; // what the last write held, of the page's text
         public DateTime KnownWrite;      // the file's stamp when we last read or wrote it
         public FileSystemWatcher Watcher;
         public bool Saving; public int Saves; // our own write: its change events are not another program's
@@ -89,6 +90,7 @@ public sealed class EditorWindow : Window
         ApplyWebBackground();
         SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(this);
         Loaded += async (_, _) => await Start();
+        Application.Current.SessionEnding += SignOut;
     }
 
     /// <summary>Opens a file in the editor window, as a new tab or by switching to its tab.</summary>
@@ -243,13 +245,31 @@ public sealed class EditorWindow : Window
     }
     /// 0: save, 1: don't save, 2: cancel. Answers in place of the question.
     internal static Func<int> LeaveForVerification;
-    /// Types at the cursor, and waits until the window knows of it.
-    internal static async Task TypeForVerification(string text)
+    /// Comes before a write. False: the write fails.
+    internal static Func<string,Task<bool>> WriteForVerification;
+    internal static bool SignOutForVerification{set=>signingOut=value;}
+    internal static string TitleForVerification=>instance?.Title;
+    internal static bool DirtyForVerification=>instance.docs.Values.Any(d=>d.Dirty);
+    /// Types at the cursor. The text the shown tab has then: the page may not have taken it.
+    internal static async Task<string> TypeForVerification(string text)
     {
-        await instance.appearanceReady.Task;await instance.documentReady.Task;
-        await instance.web.CoreWebView2.ExecuteScriptAsync($"monaco.editor.getEditors()[0].trigger('check','type',{{text:{JsonSerializer.Serialize(text)}}})");
-        for(int i=0;i<100&&!instance.docs.Values.Any(d=>d.Dirty);i++)await Task.Delay(50);
+        var editor=instance;
+        await editor.appearanceReady.Task;await editor.documentReady.Task;
+        string got=JsonSerializer.Deserialize<string>(await editor.web.CoreWebView2.ExecuteScriptAsync($"(()=>{{const e=monaco.editor.getEditors()[0];e.trigger('check','type',{{text:{JsonSerializer.Serialize(text)}}});return e.getModel().getValue();}})()"));
+        await Task.Delay(100); // the window hears of it
+        return got;
     }
+    static int Shown=>instance.docs.Single(d=>instance.Title.StartsWith(Path.GetFileName(d.Value.Path)+" ")).Key;
+    /// As Ctrl+S.
+    internal static async Task<Task<bool>> SaveForVerification()
+    {
+        var (editor,id)=(instance,Shown);
+        var t=JsonNode.Parse(await editor.web.CoreWebView2.ExecuteScriptAsync("dirtyTexts()"))!.AsArray().Single(x=>(int)x!["id"]==id);
+        return editor.SaveTab(id,(string)t["text"],(string)t["encoding"],(int)t["version"]);
+    }
+    /// As the x of the shown tab.
+    internal static Task CloseTabForVerification()=>instance.CloseDirtyTab(Shown);
+    internal static void CloseWindowForVerification()=>instance.Close();
     internal static async Task CloseForVerification()
     {
         var editor=instance;var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -467,7 +487,7 @@ public sealed class EditorWindow : Window
     async Task<bool> SaveAfter(Task<bool> previous,int id, string text, string encoding, int version)
     {
         await previous;
-        var d = docs[id];
+        if (!docs.TryGetValue(id, out var d)) return true; // its tab was closed meanwhile, with its own question
         d.Saving = true; d.Saves++;
         try
         {
@@ -476,7 +496,7 @@ public sealed class EditorWindow : Window
         }
         finally { d.Saving = false; }
         d.Encoding = encoding;
-        d.Dirty = false;
+        d.Saved = (version, encoding); // Dirty is the page's to tell: it may have been edited since (#921)
         Post(new JsonObject { ["type"] = "saved", ["id"] = id, ["version"] = version, ["encoding"] = encoding });
         return true;
     }
@@ -486,6 +506,9 @@ public sealed class EditorWindow : Window
     // (hosts, anything under Program Files) uses the approved helper's atomic save.
     async Task<bool> Write(string path, byte[] bytes)
     {
+#if DEBUG
+        if (WriteForVerification != null && !await WriteForVerification(path)) return false;
+#endif
         var (final, error) = await BrowsedPath.Soon(() => Swap(path, bytes)); // CORE-50
         path = final;
         if (error == null) return true;
@@ -546,18 +569,60 @@ public sealed class EditorWindow : Window
         Post(new JsonObject { ["type"] = "reloaded", ["id"] = id, ["text"] = text, ["encoding"] = encoding });
     }
 
+    sealed record Unsaved(int Id, string Text, string Encoding, int Version);
+    int holds; // a tab and the window can be closing at the same time
+
+    /// #921: the page takes no edits from here to ReleaseAsync, so what is asked about, saved and closed is one and the same text.
+    /// Tells what is unsaved; null when the page does not answer any more.
+    async Task<List<Unsaved>> HoldAsync()
+    {
+        holds++;
+        List<Unsaved> held;
+        try
+        {
+            held = [.. JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("hold()"))!.AsArray()
+                .Select(t => new Unsaved((int)t!["id"], (string)t["text"], (string)t["encoding"], (int)t["version"]))];
+        }
+        catch (Exception ex) when (PageGone(ex)) { return null; }
+        await saving; // one that was under way, which may have written just this
+        return [.. held.Where(t => docs.TryGetValue(t.Id, out var d) && d.Saved != (t.Version, t.Encoding))];
+    }
+
+    async Task ReleaseAsync()
+    {
+        if (--holds > 0 || gone) return;
+        try { await web.CoreWebView2.ExecuteScriptAsync("release()"); }
+        catch (Exception ex) when (PageGone(ex)) { }
+    }
+
+    static bool PageGone(Exception ex) => ex is InvalidOperationException or System.Runtime.InteropServices.COMException or JsonException;
+
+    /// 0: save, 1: don't save, anything else: cancel.
+    int Ask(string question, string detail, string save)
+    {
+#if DEBUG
+        if (LeaveForVerification != null) return LeaveForVerification();
+#endif
+        return PromptDialog.Choose(this, question, detail, save, "Don't save", "Cancel");
+    }
+
     async Task CloseDirtyTab(int id)
     {
-        await saving;
-        var answer = PromptDialog.Choose(this, $"Save changes to {Path.GetFileName(docs[id].Path)}?",
-            "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
-        if (answer is 2 or -1) return;
-        if (answer == 0)
+        try
         {
-            var t = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync($"textOf({id})"))!;
-            if (!await SaveTab(id, (string)t["text"], (string)t["encoding"], -1)) return;
+            var held = await HoldAsync();
+            if (!docs.TryGetValue(id, out var d)) return;
+            var unsaved = held?.FirstOrDefault(t => t.Id == id);
+            if (held == null || unsaved != null)
+            {
+                int answer = Ask($"Save changes to {Path.GetFileName(d.Path)}?", "Your changes are lost if you don't save them.", "Save");
+                if (answer is not (0 or 1)) return;
+                if (answer == 0 && (held == null || !await SaveTab(id, unsaved.Text, unsaved.Encoding, unsaved.Version))) return;
+            }
+            await web.CoreWebView2.ExecuteScriptAsync($"closeHeld({id})");
         }
-        Post(new JsonObject { ["type"] = "close", ["id"] = id });
+        catch (Exception ex) when (PageGone(ex)) { }
+        finally { await ReleaseAsync(); }
     }
 
     // ---- window close: one question for every unsaved tab, then the session is remembered ----
@@ -566,10 +631,18 @@ public sealed class EditorWindow : Window
         base.OnClosing(e);
         if (closing || !ready) return;
         e.Cancel = true;
-        if (asking is not { Task.IsCompleted: false }) _ = CloseAll(); // else its question is open
+        if (asking is not { Task.IsCompleted: false })_ = CloseAll(); // else its question is open
+        if (!signingOut) return;
+        // Windows closes this window whatever Cancel says: only waiting here lets the question and the save come to their end.
+        var wait = new System.Windows.Threading.DispatcherFrame();
+        _ = asking.Task.ContinueWith(_ => wait.Continue = false, TaskScheduler.Default);
+        System.Windows.Threading.Dispatcher.PushFrame(wait);
+        e.Cancel = !closing;
     }
 
     TaskCompletionSource asking;
+    static bool signingOut;
+    static void SignOut(object sender, SessionEndingCancelEventArgs e) => signingOut = true;
 
     /// #911: Quit ends the editor too, with its question. False: it stays, as that was cancelled or a file could not be saved.
     internal static async Task<bool> EndAsync()
@@ -590,37 +663,36 @@ public sealed class EditorWindow : Window
 
     async Task AskAndClose()
     {
-        await saving;
-        var dirty = docs.Where(d => d.Value.Dirty).ToList();
-        if (dirty.Count > 0)
-        {
-            var names = string.Join("\n", dirty.Select(d => Path.GetFileName(d.Value.Path)));
-            int answer;
-#if DEBUG
-            if (LeaveForVerification != null) answer = LeaveForVerification();
-            else
-#endif
-            answer = PromptDialog.Choose(this, $"Save changes to {(dirty.Count == 1 ? "this file" : $"these {dirty.Count} files")}?",
-                names, dirty.Count == 1 ? "Save" : "Save all", "Don't save", "Cancel");
-            if (answer is 2 or -1) return;
-            if (answer == 0)
-                foreach (var t in JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("dirtyTexts()"))!.AsArray())
-                    if (!await SaveTab((int)t!["id"], (string)t["text"], (string)t["encoding"], -1)) return;
-        }
         try
         {
-            var session = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("sessionState()"));
-            SaveState(settings: null, session: restoring ? null : session); // tabs still being read are not lost
+            var held = await HoldAsync();
+            var dirty = held?.Select(t => docs[t.Id].Path).ToList() ?? docs.Values.Where(d => d.Dirty).Select(d => d.Path).ToList();
+            if (dirty.Count > 0)
+            {
+                int answer = Ask($"Save changes to {(dirty.Count == 1 ? "this file" : $"these {dirty.Count} files")}?",
+                    string.Join("\n", dirty.Select(Path.GetFileName)), dirty.Count == 1 ? "Save" : "Save all");
+                if (answer is not (0 or 1) || answer == 0 && held == null) return;
+                if (answer == 0)
+                    foreach (var t in held)
+                        if (!await SaveTab(t.Id, t.Text, t.Encoding, t.Version)) return;
+            }
+            try
+            {
+                var session = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("sessionState()"));
+                SaveState(settings: null, session: restoring ? null : session); // tabs still being read are not lost
+            }
+            catch (Exception ex) when (PageGone(ex)) { } // a page that crashed must not keep Pathweft from ending
+            closing = true;
+            if (!signingOut) Close(); // else OnClosing waits for this
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or JsonException) { } // a page that crashed must not keep Pathweft from ending
-        closing = true;
-        Close();
+        finally { if (!closing) await ReleaseAsync(); }
     }
 
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
         gone = true;
+        Application.Current.SessionEnding -= SignOut;
         foreach (var d in docs.Values) d.Watcher?.Dispose();
         web.Dispose();
         instance = null;

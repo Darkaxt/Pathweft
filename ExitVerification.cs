@@ -117,6 +117,7 @@ public partial class MainWindow
             drafts.DiscardScreen();
 
             await VerifyExitWithEditor911(root, check, Until, () => last);
+            await VerifyEditorEdits921(root, check, Until, () => last);
             await VerifyExitForHelper912(check, Hold, Until, () => last);
         }
         finally
@@ -124,7 +125,7 @@ public partial class MainWindow
             work?.TrySetResult();
             Closing -= Stay;
             drafts.DiscardScreen();
-            LeaveForVerification = null; EditorWindow.LeaveForVerification = null; ShutdownForVerification = null;
+            LeaveForVerification = null; EditorWindow.LeaveForVerification = null; EditorWindow.WriteForVerification = null; EditorWindow.SignOutForVerification = false; ShutdownForVerification = null;
             (tray, driveRefreshWork, endPatience) = (trayBefore, driveBefore, patience);
             ResumeForVerification();
         }
@@ -150,6 +151,101 @@ public partial class MainWindow
         check(await until(() => closed() > before) && asked == 2 && !EditorWindow.HasOpenWindow && File.ReadAllText(file) == "typed before",
             $"#911 Save there saves, ends the editor and then Pathweft (asked {asked}, closed {closed() - before})");
         ResumeForVerification();
+    }
+
+    /// #921: what is typed while a file is being written is on the disk afterwards, or the editor is still open with it; or the page did not take it.
+    async Task VerifyEditorEdits921(string root, Action<bool, string> check, Func<Func<bool>, Task<bool>> until, Func<int> closed)
+    {
+        string one = Path.Combine(root, "exit-921-one.txt"), two = Path.Combine(root, "exit-921-two.txt");
+        int asked = 0, answer = 0;
+        EditorWindow.LeaveForVerification = () => { asked++; return answer; };
+        async Task Shown(string file)
+        {
+            EditorWindow.Open(file);
+            await until(() => EditorWindow.TitleForVerification?.StartsWith(Path.GetFileName(file) + " ") == true);
+        }
+        async Task Fresh(string file) { File.WriteAllText(file, "start"); await Shown(file); await EditorWindow.TypeForVerification("first "); asked = 0; }
+        // the write of this file waits until it is let go
+        (Func<bool> Reached, TaskCompletionSource<bool> Go) Hold(string file)
+        {
+            bool reached = false;
+            var go = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            EditorWindow.WriteForVerification = path => { if (path != file) return Task.FromResult(true); reached = true; return go.Task; };
+            return (() => reached, go);
+        }
+        bool Kept(string file, string text) => EditorWindow.HasOpenWindow || File.ReadAllText(file) == text;
+        async Task<bool> Ended(int before) { bool ended = await until(() => closed() > before); ResumeForVerification(); return ended; }
+
+        await Fresh(one);
+        var write = Hold(one);
+        int before = closed();
+        Quit();
+        await until(write.Reached);
+        string text = await EditorWindow.TypeForVerification("late ");
+        write.Go.SetResult(true);
+        check(await Ended(before) && Kept(one, text) && File.ReadAllText(one).Contains("first "), $"#921 an edit typed while Quit saves does not disappear (the page has \"{text}\", the disk \"{File.ReadAllText(one)}\")");
+
+        await Fresh(one);
+        write = Hold(one);
+        var saving = await EditorWindow.SaveForVerification();
+        await until(write.Reached);
+        text = await EditorWindow.TypeForVerification("late ");
+        before = closed();
+        Quit();
+        await Task.Delay(300);
+        write.Go.SetResult(true);
+        check(await Ended(before) && text.Contains("late ") && Kept(one, text), $"#921 an edit typed during a save that was under way before Quit is saved too (the page has \"{text}\", the disk \"{File.ReadAllText(one)}\")");
+
+        await Fresh(one);
+        write = Hold(one);
+        saving = await EditorWindow.SaveForVerification();
+        await until(write.Reached);
+        await EditorWindow.TypeForVerification("late ");
+        write.Go.SetResult(true);
+        await saving;
+        bool dirty = EditorWindow.DirtyForVerification;
+        await Task.Delay(300);
+        check(dirty && EditorWindow.DirtyForVerification, "#921 after Ctrl+S the window still knows of an edit typed during the write");
+
+        answer = 2; asked = 0;
+        Quit();
+        await until(() => asked == 1 && leaving == null);
+        text = await EditorWindow.TypeForVerification("canceled ");
+        check(EditorWindow.HasOpenWindow && text.Contains("canceled "), "#921 after Cancel the editor takes edits again");
+        answer = 0; asked = 0;
+        EditorWindow.WriteForVerification = _ => Task.FromResult(false);
+        Quit();
+        await until(() => asked == 1 && leaving == null);
+        text = await EditorWindow.TypeForVerification("failed ");
+        check(EditorWindow.HasOpenWindow && text.Contains("failed "), "#921 after a save that failed or was refused the editor takes edits again");
+
+        // two tabs: the first is on the disk already when it is edited
+        await Fresh(two);
+        write = Hold(two);
+        before = closed();
+        Quit();
+        await until(write.Reached);
+        await Shown(one);
+        text = await EditorWindow.TypeForVerification("between ");
+        write.Go.SetResult(true);
+        check(await Ended(before) && Kept(one, text) && File.ReadAllText(two) == "first start", $"#921 an edit in a tab that was saved first, while the next one is written, does not disappear (the page has \"{text}\", the disk \"{File.ReadAllText(one)}\")");
+
+        await Fresh(one);
+        write = Hold(one);
+        var tab = EditorWindow.CloseTabForVerification();
+        await until(write.Reached);
+        text = await EditorWindow.TypeForVerification("late ");
+        write.Go.SetResult(true);
+        await tab;
+        await Task.Delay(300);
+        check(File.ReadAllText(one) == text, $"#921 an edit typed while a tab that is being closed is saved does not disappear (the page had \"{text}\", the disk \"{File.ReadAllText(one)}\")");
+        EditorWindow.WriteForVerification = null;
+
+        await Fresh(one);
+        EditorWindow.SignOutForVerification = true;
+        EditorWindow.CloseWindowForVerification();
+        check(asked == 1 && !EditorWindow.HasOpenWindow && File.ReadAllText(one) == "first start", "#921 at sign-out the window waits for its question and the save");
+        EditorWindow.SignOutForVerification = false;
     }
 
     async Task VerifyExitForHelper912(Action<bool, string> check, Func<TaskCompletionSource> hold, Func<Func<bool>, Task<bool>> until, Func<int> closed)
