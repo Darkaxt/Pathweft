@@ -172,7 +172,10 @@ pub fn preserved_download_options(
 ) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     for (k, v) in old_opts {
-        if matches!(k.as_str(), "gid" | "pause" | "pathweft-choose")
+        if matches!(
+            k.as_str(),
+            "gid" | "pause" | "pathweft-choose" | "pathweft-reuse-metadata"
+        )
             || k.ends_with("-passwd")
             || k.contains("proxy")
             || v.is_null()
@@ -236,4 +239,30 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Str
         return Err(format!("failed to replace {}: {e}", path.display()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserved_download_options_drops_internal_options() {
+        let mut old = BTreeMap::new();
+        old.insert("gid".into(), Value::String("0000000000000001".into()));
+        old.insert("pause".into(), Value::String("true".into()));
+        old.insert("pathweft-choose".into(), Value::String("true".into()));
+        old.insert(
+            "pathweft-reuse-metadata".into(),
+            Value::String("0000000000000002".into()),
+        );
+        old.insert("dir".into(), Value::String("/downloads".into()));
+        let global = BTreeMap::new();
+
+        let kept = preserved_download_options(&old, &global);
+        assert!(!kept.contains_key("gid"));
+        assert!(!kept.contains_key("pause"));
+        assert!(!kept.contains_key("pathweft-choose"));
+        assert!(!kept.contains_key("pathweft-reuse-metadata"));
+        assert_eq!(kept.get("dir").and_then(Value::as_str), Some("/downloads"));
+    }
 }
