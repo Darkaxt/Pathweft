@@ -187,6 +187,9 @@ impl Links {
         if bytes.is_none() {
             // The owner's setting for magnets is for his own; a program says what it wants.
             o.insert("pause-metadata".into(), json!(plan.choose.to_string()));
+        } else if plan.choose && !metalink {
+            // Its files are known already: it waits for the choice from the moment it is there, before its row is written down here (#766).
+            o.insert("pathweft-choose".into(), json!("true"));
         }
         if metalink && !upload {
             o.insert("pathweft-no-torrents".into(), json!("true"));
