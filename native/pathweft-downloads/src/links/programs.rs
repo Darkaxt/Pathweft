@@ -17,6 +17,7 @@ mod choices;
 mod full;
 mod lists;
 mod routes;
+#[cfg(test)] mod torbox_tests;
 mod touch;
 mod waiting;
 pub use full::{Go, Routes, Take, gone, shown_name};
@@ -114,8 +115,8 @@ struct Book {
     /// The submission being added this moment, and the ids that changed meanwhile.
     #[serde(skip)]
     adding: Option<String>,
-    #[serde(skip)]
-    moves: Vec<(String, String)>,
+    #[serde(skip)] moves: Vec<(String, String)>,
+    #[serde(skip)] pending_parted: Vec<super::Parted>,
     /// The files of torrents that wait for a choice, as they were read last.
     #[serde(skip)]
     shown: waiting::Shown,
@@ -231,6 +232,7 @@ impl Book {
         self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts });
         self.adding = Some(id.clone());
         self.moves.clear();
+        self.pending_parted.clear();
         id
     }
 
@@ -249,7 +251,7 @@ impl Book {
     }
 
     fn added(&mut self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
-        let moves = std::mem::take(&mut self.moves);
+        let (moves, parted) = (std::mem::take(&mut self.moves), std::mem::take(&mut self.pending_parted));
         self.adding = None;
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
         let mut now = HashSet::new();
@@ -265,6 +267,7 @@ impl Book {
             i.state = if *uncertain { State::Uncertain } else { State::Failed };
             i.error = message.clone();
         }
+        self.replay_parted(id, &parted, &moves, &mut now);
         for id in now {
             self.keep_owner(&id);
         }
@@ -603,7 +606,7 @@ impl Links {
         if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_)) && !(torbox && f.kind == Kind::TorBoxOnly)) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
         }
-        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, torbox, ..Default::default() };
+        let mut plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, torbox, ..Default::default() };
         let id = self.programs.book().begin(o, &files);
         if let Err(e) = self.programs.save() {
             let mut b = self.programs.book();
@@ -611,6 +614,7 @@ impl Links {
             b.adding = None;
             return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
         }
+        if torbox { plan.asked = (0..files.len()).map(|n| (n, super::Asked { mark: lists::mark(&id, n), upload: false, choose: false })).collect(); }
         let mut number = 0;
         let numbered = links.into_iter().map(|f| {
             // A mirror has no number: what it answers belongs to its file.

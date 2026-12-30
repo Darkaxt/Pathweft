@@ -56,8 +56,10 @@ impl Book {
     /// A job of TorBox became one download for each of its files.
     pub(super) fn parted(&mut self, p: &Parted) {
         let several = p.files.len() > 1 || p.choose;
+        let mut matched = false;
         for s in &mut self.submissions {
             let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
+            matched = true;
             if s.items[first].file > 0 {
                 for i in s.items.iter_mut().filter(|i| i.id == p.from) {
                     match p.files.iter().find(|f| f.wanted == i.name) {
@@ -76,6 +78,24 @@ impl Book {
             }
             if let Some(part) = s.parts.get_mut(one.part) {
                 part.names = false;
+            }
+        }
+        if !matched && self.adding.is_some() {
+            self.pending_parted.push(p.clone());
+        }
+    }
+
+    pub(super) fn replay_parted(&mut self, id: &str, parted: &[Parted], moves: &[(String, String)], now: &mut HashSet<String>) {
+        for p in parted {
+            self.parted(p);
+        }
+        if parted.is_empty() || moves.is_empty() {
+            return;
+        }
+        if let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) {
+            for i in &mut s.items {
+                i.id = moves.iter().fold(i.id.clone(), |at, (old, new)| if *old == at { new.clone() } else { at });
+                now.insert(i.id.clone());
             }
         }
     }

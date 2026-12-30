@@ -265,7 +265,7 @@ impl Links {
                 paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             }
         }).collect();
-        let parted = job.asked.is_some().then(|| Parted {
+        let parted = (job.asked.is_some() || self.programs.knows(&job.id)).then(|| Parted {
             from: job.id.clone(),
             choose: waits,
             files: chosen.iter().zip(&files).enumerate().map(|(n, (f, j))| PartedFile { id: j.id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size }).collect(),
@@ -501,7 +501,7 @@ mod tests {
         let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
         assert!(added["refused"].is_null());
         let job = l.store().jobs[0].clone();
-        assert!(job.asked.is_none());
+        assert!(job.asked.is_some());
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Daily limit".into() }).await;
         let j = &l.store().jobs[0];
         assert!(matches!(j.work, Work::File { source: Source::Host { .. } }) && j.step == Step::Waiting && j.note == "TorBox: Daily limit");

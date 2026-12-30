@@ -1,0 +1,101 @@
+use super::*;
+use crate::links::replacement::tests::{mock_rpc, test_links};
+use crate::torbox::{Entry, File as TbFile, Section};
+
+fn entry(id: u64, files: Vec<TbFile>) -> Entry {
+    Entry { id, hash: String::new(), name: "pack".into(), size: files.iter().map(|f| f.size).sum(), progress: 1.0, speed: 0, ready: true, state: "ready".into(), error: None, source: None, files }
+}
+
+fn tb_file(id: u64, name: &str, size: u64) -> TbFile {
+    TbFile { id, name: name.into(), folder: Vec::new(), size, infected: false }
+}
+
+#[tokio::test]
+async fn plain_torbox_split_updates_submission_and_controls() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut f = Found::default();
+    (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-1".into(), fingerprint: "fp-859-1".into(), folder: dir.clone() };
+    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+    let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
+    let orig_job = l.store().jobs[0].clone();
+    assert!(orig_job.asked.is_some());
+    l.split(&orig_job, Section::Webdl, &entry(7, vec![tb_file(1, "file.bin", 100)]));
+    let new_id = l.store().jobs[0].id.clone();
+    assert_ne!(new_id, orig_job.id);
+    let paused = l.program_change(&sub_id, "pause", &[]).await.unwrap();
+    assert_eq!(paused["submission"]["state"], "paused");
+    assert!(l.store().jobs[0].paused);
+    let resumed = l.program_change(&sub_id, "resume", &[]).await.unwrap();
+    assert_eq!(resumed["submission"]["state"], "waiting");
+    assert!(!l.store().jobs[0].paused);
+    let cancelled = l.program_change(&sub_id, "cancel", &[]).await.unwrap();
+    assert_eq!(cancelled["submission"]["state"], "cancelled");
+    assert!(l.store().jobs.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn plain_torbox_split_survives_restart_between_split_and_completion() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut f = Found::default();
+    (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-2".into(), fingerprint: "fp-859-2".into(), folder: dir.clone() };
+    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+    let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
+    let orig_job = l.store().jobs[0].clone();
+    // Simulate crash right after links.json saved s.parted, before programs.json got the new id.
+    let parted = super::super::Parted {
+        from: orig_job.id.clone(),
+        choose: false,
+        files: vec![super::super::PartedFile { id: "job-child".into(), wanted: String::new(), shown: "file.bin".into(), size: 100 }],
+    };
+    {
+        let mut s = l.store();
+        s.parted.push(parted);
+        s.jobs[0].id = "job-child".into();
+    }
+    l.follow_renamed();
+    let st = l.program_status(&sub_id).await.unwrap();
+    assert_eq!(st["submission"]["state"], "waiting");
+    assert_eq!(st["submission"]["files"][0]["name"], "file.bin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn plain_torbox_split_before_registration_is_replayed() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut f = Found::default();
+    (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-3".into(), fingerprint: "fp-859-3".into(), folder: dir.clone() };
+    let sub_id = l.programs.book().begin(o, &[f]);
+    let parted = super::super::Parted {
+        from: "job-orig".into(),
+        choose: false,
+        files: vec![super::super::PartedFile { id: "job-after".into(), wanted: String::new(), shown: "done.bin".into(), size: 50 }],
+    };
+    l.programs.book().parted(&parted);
+    l.program_added(&sub_id, &[(0, "job-orig".into())], &[]);
+    let st = l.programs.told(&sub_id, &HashMap::new());
+    assert_eq!(st["submission"]["files"][0]["name"], "done.bin");
+    assert_eq!(l.programs.book().submissions.iter().find(|s| s.id == sub_id).unwrap().items[0].id, "job-after");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn plain_torbox_split_into_two_files() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut f = Found::default();
+    (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-4".into(), fingerprint: "fp-859-4".into(), folder: dir.clone() };
+    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+    let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
+    let orig_job = l.store().jobs[0].clone();
+    l.split(&orig_job, Section::Webdl, &entry(8, vec![tb_file(1, "a.bin", 10), tb_file(2, "b.bin", 20)]));
+    let st = l.program_status(&sub_id).await.unwrap();
+    let files = st["submission"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"], "a.bin");
+    assert_eq!(files[1]["name"], "b.bin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
