@@ -85,6 +85,7 @@ async fn ftp_proxy_publishes_live_download_speed_while_running() {
     let second_chunk = vec![b'B'; 16 * 1024];
     let third_chunk = vec![b'C'; 16 * 1024];
     let total_len = first_chunk.len() + second_chunk.len() + third_chunk.len();
+    let (counted_tx, counted_rx) = tokio::sync::oneshot::channel::<()>();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -108,6 +109,8 @@ async fn ftp_proxy_publishes_live_download_speed_while_running() {
                 .unwrap();
             stream.write_all(&first_chunk).await.unwrap();
             stream.flush().await.unwrap();
+            // The client measures from its own start, which can be later than that of this side.
+            counted_rx.await.unwrap();
             tokio::time::sleep(
                 crate::util::received_speed::MIN_SPEED_SAMPLE + Duration::from_millis(50),
             )
@@ -137,23 +140,23 @@ async fn ftp_proxy_publishes_live_download_speed_while_running() {
             .unwrap();
 
     let command_task = tokio::spawn(async move { command.execute().await });
-    let target_before_finish = (first_chunk.len() + second_chunk.len()) as u64;
+    let first_length = first_chunk.len() as u64;
     tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if group.recover().completed_length() >= target_before_finish {
-                break;
-            }
+        while group.recover().completed_length() < first_length {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("FTP proxy did not receive its second payload chunk");
-
-    let live_snapshot = group.recover().status_snapshot();
-    assert!(
-        live_snapshot.download_speed > 0,
-        "FTP proxy transfer must publish a live download speed before completion"
-    );
+    .expect("FTP proxy did not receive its first payload chunk");
+    counted_tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while group.recover().status_snapshot().download_speed == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("FTP proxy transfer must publish a live download speed before completion");
+    assert!(group.recover().completed_length() < total_len as u64);
 
     let _ = release_tx.send(());
     tokio::time::timeout(Duration::from_secs(5), command_task)

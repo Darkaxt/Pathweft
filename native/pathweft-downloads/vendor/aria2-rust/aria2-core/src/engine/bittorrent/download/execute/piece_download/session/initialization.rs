@@ -152,54 +152,13 @@ impl<'a> PieceDownloadSession<'a> {
         // parsed piece-layer map is only an input to its construction, so
         // release that second representation before entering the long-lived
         // scheduling loop.
-        let piece_layers = std::mem::take(&mut meta.piece_layers);
-        let sha1_hashes = std::mem::take(&mut meta.info.pieces);
-        let has_v1_piece_hashes = !sha1_hashes.is_empty();
-        let v2_files = std::mem::take(&mut meta.info.v2_files);
-        let mut piece_manager = if meta.info.meta_version == Some(2) {
-            let files = v2_files
-                .as_deref()
-                .unwrap_or_default()
-                .iter()
-                .map(|file| {
-                    let hashes = file.pieces_root.map_or_else(Vec::new, |root| {
-                        piece_layers.get(&root).cloned().unwrap_or_else(|| {
-                            if file.length <= piece_length as u64 {
-                                vec![root]
-                            } else {
-                                Vec::new()
-                            }
-                        })
-                    });
-                    (file.length, hashes)
-                })
-                .collect();
-            if sha1_hashes.is_empty() {
-                crate::engine::bittorrent::piece::PieceManager::new_v2(
-                    num_pieces,
-                    piece_length,
-                    total_size,
-                    files,
-                )
-            } else {
-                crate::engine::bittorrent::piece::PieceManager::new_hybrid_owned(
-                    num_pieces,
-                    piece_length,
-                    total_size,
-                    sha1_hashes,
-                    files,
-                )
-            }
-        } else {
-            crate::engine::bittorrent::piece::PieceManager::new_owned(
-                num_pieces,
-                piece_length,
-                total_size,
-                sha1_hashes,
-            )
-        };
-        drop(piece_layers);
-        drop(v2_files);
+        let has_v1_piece_hashes = !meta.info.pieces.is_empty();
+        let mut piece_manager = super::super::super::start_check::take_piece_manager(
+            meta,
+            num_pieces,
+            piece_length,
+            total_size,
+        );
 
         let mut piece_picker = PiecePicker::new(num_pieces);
         let piece_selector_config = configure_piece_selection(

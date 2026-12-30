@@ -34,6 +34,8 @@ pub struct MultiFileLayout {
     total_size: u64,
     piece_space_size: u64,
     is_single_file: bool,
+    /// Files that are not chosen; pieces of a chosen one can still write into them.
+    left_out: std::collections::HashSet<usize>,
 }
 
 impl MultiFileLayout {
@@ -102,6 +104,7 @@ impl MultiFileLayout {
                 total_size,
                 piece_space_size: total_size,
                 is_single_file: true,
+                left_out: Default::default(),
             })
         } else if let Some(ref files) = info.files {
             if files.is_empty() {
@@ -188,6 +191,7 @@ impl MultiFileLayout {
                 total_size: computed_total_size,
                 piece_space_size: running_offset,
                 is_single_file: false,
+                left_out: Default::default(),
             })
         } else if let Some(ref files) = info.v2_files {
             if files.is_empty() {
@@ -229,6 +233,7 @@ impl MultiFileLayout {
                 total_size: computed_total_size,
                 piece_space_size: running_offset,
                 is_single_file: false,
+                left_out: Default::default(),
             })
         } else {
             Err("InfoDict has neither length nor files field".to_string())
@@ -288,6 +293,18 @@ impl MultiFileLayout {
         }
 
         None
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn leave_out(&mut self, paths: &std::collections::HashSet<&Path>) {
+        self.left_out = (0..self.files.len())
+            .filter(|&index| paths.contains(self.files[index].absolute_path.as_path()))
+            .collect();
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn is_left_out(&self, file_index: usize) -> bool {
+        self.left_out.contains(&file_index)
     }
 
     pub fn file_absolute_path(&self, file_index: usize) -> Option<&Path> {

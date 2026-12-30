@@ -16,6 +16,8 @@ pub mod multi_file_allocation_iterator;
 pub(crate) mod open_file_budget;
 pub mod positioned_disk_writer;
 pub mod resume_helper;
+#[cfg(all(windows, feature = "bittorrent"))]
+pub(crate) mod sparse_file;
 
 // BatchedDiskWriter sits in filesystem/ (not engine/) because it implements
 // the SeekableDiskWriter trait and is a first-class disk writer strategy.

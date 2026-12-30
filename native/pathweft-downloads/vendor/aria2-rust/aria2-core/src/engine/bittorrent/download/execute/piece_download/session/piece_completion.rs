@@ -175,6 +175,10 @@ impl PieceDownloadSession<'_> {
         let Some(web_seed_manager) = self.web_seed_manager.as_deref() else {
             return Ok(false);
         };
+        // The addresses can change while the torrent runs, so they are looked up for each piece.
+        if !web_seed_manager.has_complete_sources_for_piece(piece_index as u32, piece_data_length) {
+            return Ok(false);
+        }
 
         tracing::info!(
             "[BT] Piece {} failed from peers, trying web seeds...",
@@ -349,10 +353,7 @@ impl PieceDownloadSession<'_> {
                     .group
                     .recover()
                     .set_last_error(DownloadResultCode::NetworkProblem, &failure_message);
-                tracing::warn!(
-                    "[BT] {} (peers and web seeds); waiting for discovery",
-                    failure_message
-                );
+                tracing::warn!("[BT] {}; waiting for discovery", failure_message);
                 // Advertised availability does not prove that a peer can or will
                 // transfer the piece. Keep the task alive so tracker, DHT, PEX,
                 // incoming peers, and later unchoke events can make progress.

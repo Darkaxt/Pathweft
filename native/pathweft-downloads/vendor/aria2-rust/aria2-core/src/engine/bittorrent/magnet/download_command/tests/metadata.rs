@@ -95,6 +95,7 @@ fn saved_metadata_is_loaded_only_when_info_hash_matches() {
 
 #[tokio::test]
 async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() {
+    let gid = GroupId::new(82_701);
     let temp_dir = tempfile::tempdir().expect("temporary metadata directory");
     let torrent = build_test_torrent();
     let info_hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&torrent)
@@ -113,13 +114,16 @@ async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() 
         ..DownloadOptions::default()
     };
     let mut command =
-        MagnetDownloadCommand::new(GroupId::new(3), &magnet, &options, temp_dir.path().to_str())
+        MagnetDownloadCommand::new(gid, &magnet, &options, temp_dir.path().to_str())
             .expect("magnet command should be constructible");
     let saved_path = command.saved_metadata_path(&info_hash);
     std::fs::write(&saved_path, &torrent).expect("write saved torrent metadata");
 
-    let listener = Arc::new(MetadataEventListener::new());
+    let listener = Arc::new(MetadataEventListener::new(gid));
     DownloadEventHooks::shared().add_listener(listener.clone());
+    // Another test ends its download at the same time.
+    let other = MetadataResolvedEvent::new(GroupId::new(82_703), Vec::new());
+    DownloadEventHooks::shared().notify_metadata_resolved(other);
 
     command
         .execute()
@@ -137,7 +141,7 @@ async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() 
     );
     assert_eq!(
         listener.events.lock().unwrap().as_slice(),
-        [MetadataResolvedEvent::new(GroupId::new(3), Vec::new())]
+        [MetadataResolvedEvent::new(gid, Vec::new())]
     );
     listener
         .alive
@@ -166,7 +170,7 @@ async fn a_magnet_waits_for_the_choice_of_files() {
         ..DownloadOptions::default()
     };
     let mut command =
-        MagnetDownloadCommand::new(GroupId::new(3), &magnet, &options, temp_dir.path().to_str())
+        MagnetDownloadCommand::new(GroupId::new(82_702), &magnet, &options, temp_dir.path().to_str())
             .expect("magnet command should be constructible");
     std::fs::write(command.saved_metadata_path(&info_hash), &torrent)
         .expect("write saved torrent metadata");
@@ -177,7 +181,7 @@ async fn a_magnet_waits_for_the_choice_of_files() {
     assert_eq!(command.status(), CommandStatus::Completed);
     {
         let group = command.group();
-        assert_eq!(group.gid(), GroupId::new(3));
+        assert_eq!(group.gid(), GroupId::new(82_702));
         assert_eq!(group.status(), DownloadStatus::Paused);
         assert!(group.is_pause_requested());
         assert!(group.waits_for_choice());

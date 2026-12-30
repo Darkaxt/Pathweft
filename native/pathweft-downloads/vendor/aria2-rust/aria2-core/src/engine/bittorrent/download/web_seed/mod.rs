@@ -24,5 +24,6 @@ mod tests;
 
 pub use client::WebSeedClient;
 pub use manager::WebSeedManager;
+pub(crate) use manager::web_seeds_of;
 pub use stats::WebSeedStats;
 pub use url_parser::{parse_url_list, parse_url_list_from_bytes};

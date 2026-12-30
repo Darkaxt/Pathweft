@@ -67,6 +67,16 @@ impl PieceDownloadSession<'_> {
             );
         }
 
+        self.update_dht_discovery(peer_dials, peer_dial_config)
+            .await;
+    }
+
+    /// Dial what a finished DHT lookup found, or start the next lookup when it is due.
+    pub(super) async fn update_dht_discovery(
+        &mut self,
+        peer_dials: &mut PeerDialQueue,
+        peer_dial_config: &PeerDialConfig,
+    ) {
         self.command.update_tracker_peer_state(self.swarm.len());
         self.command.dht_periodic_lookup.set_peer_limits(
             self.command.bt_runtime.min_peers(),

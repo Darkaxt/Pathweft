@@ -98,6 +98,8 @@
     <Compile Remove="native\**\*.cs" />
     <Compile Include="tests\Dependency117Checks.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests\UpdateProgressObserver.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- Shared Windows HID and SetupAPI declarations used by CoolerFirmwareIsp and LampArrayDevice. -->
+    <Compile Include="native\pathweft-hardware\HidNative.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-23: the thermals scenario checks the hardware service's choice of a part's reading. -->
     <Compile Include="native\pathweft-hardware\PartSensors.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-57: and its STORAGE_BUS_TYPE mapping for drive shapes. -->

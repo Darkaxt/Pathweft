@@ -74,6 +74,49 @@ async fn dht_discovery_registers_engine_for_rpc_status() {
     command.shutdown().await;
 }
 
+/// #828: the payload goes on with its tracker when DHT cannot be set up, and says why when it has no other source.
+#[tokio::test]
+async fn wrong_dht_options_end_only_a_torrent_without_another_source() {
+    use crate::engine::bittorrent::dht::config::DhtEngineOptions;
+    use crate::engine::bittorrent::registry::BtRegistry;
+
+    let torrent = build_test_torrent();
+    let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&torrent).unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tracker = format!("http://{}/announce", closed.local_addr().unwrap());
+    drop(closed);
+    for trackers in [None, Some(vec![tracker])] {
+        let options = DownloadOptions {
+            enable_dht: true,
+            enable_dht6: false,
+            enable_public_trackers: false,
+            bt_enable_lpd: false,
+            bt_exclude_tracker: Some(vec!["*".to_string()]),
+            bt_tracker: trackers.clone(),
+            ..DownloadOptions::default()
+        };
+        let mut command =
+            BtDownloadCommand::new(GroupId::new(828), &torrent, &options, None).unwrap();
+        let mut registry = BtRegistry::new();
+        registry.set_global_dht_options(Arc::new(DhtEngineOptions {
+            dht_listen_addr: Some("::1".into()),
+            ..DhtEngineOptions::default()
+        }));
+        command.set_bt_registry(Arc::new(std::sync::RwLock::new(registry)));
+        let found = command
+            .discover_peers(&meta, meta.total_size(), &meta.network_info_hash())
+            .await;
+        match trackers {
+            Some(_) => assert!(found.expect("the tracker is left").is_empty()),
+            None => {
+                let error = found.unwrap_err().to_string();
+                assert!(error.contains("DHT listen address"), "{error}");
+            }
+        }
+        command.shutdown().await;
+    }
+}
+
 #[test]
 fn tracker_exclusions_and_user_trackers_follow_announce_policy() {
     let tiers = prepare_tracker_tiers(

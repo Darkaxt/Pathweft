@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::bittorrent::dht::starter::DhtStarter;
 
 #[test]
 fn magnet_metadata_discovery_uses_embedded_and_configured_trackers() {
@@ -36,21 +37,6 @@ fn tracker_peer_addresses_accept_ipv4_and_ipv6() {
         Some("[2001:db8::10]:6881".parse().unwrap())
     );
     assert!(tracker_peer_socket_addr("not-an-ip", 6881).is_none());
-}
-
-#[test]
-fn tracker_peer_collection_deduplicates_and_bounds_results() {
-    let mut discovered = Vec::new();
-    let peers = (0..(MAX_MAGNET_TRACKER_PEERS + 5))
-        .map(|offset| SocketAddr::from(([192, 0, 2, 1], 10_000 + offset as u16)))
-        .collect();
-
-    append_unique_tracker_peers(&mut discovered, peers);
-    assert_eq!(discovered.len(), MAX_MAGNET_TRACKER_PEERS);
-
-    let duplicate = discovered[0];
-    append_unique_tracker_peers(&mut discovered, vec![duplicate]);
-    assert_eq!(discovered.len(), MAX_MAGNET_TRACKER_PEERS);
 }
 
 /// Start a real DhtEngine on an ephemeral port for testing.
@@ -296,4 +282,76 @@ async fn handed_off_bt_success_shuts_down_and_persists_owned_dht_engine() {
         aria2_protocol::bittorrent::dht::engine::DhtEngineState::ShuttingDown
     );
     assert!(dht_path.is_file(), "owned DHT state should be persisted");
+}
+
+/// #828: either family can be the one whose listen address is of the wrong kind.
+#[tokio::test]
+async fn a_dht_family_that_cannot_be_set_up_leaves_the_other_alone() {
+    use crate::engine::bittorrent::dht::config::DhtEngineOptions;
+    use crate::engine::bittorrent::registry::BtRegistry;
+    use aria2_protocol::bittorrent::dht::engine::{DhtEngine, DhtEngineConfig};
+
+    let cmd = make_test_command();
+    let options = DownloadOptions {
+        enable_dht: true,
+        enable_dht6: true,
+        ..DownloadOptions::default()
+    };
+    for ipv6_works in [false, true] {
+        let engine = DhtEngine::start(DhtEngineConfig {
+            listen_addr: ipv6_works.then_some(std::net::Ipv6Addr::LOCALHOST.into()),
+            ..DhtEngineConfig::local()
+        })
+        .await
+        .expect("a local DHT node");
+        let mut wrong = DhtEngineOptions::default();
+        if ipv6_works {
+            wrong.dht_listen_addr = Some("::1".into());
+        } else {
+            wrong.dht_listen_addr6 = Some("127.0.0.1".into());
+        }
+        let mut registry = BtRegistry::new();
+        registry.set_global_dht_options(Arc::new(wrong));
+        registry.set_global_dht_engine(Arc::clone(&engine));
+        let registry = Arc::new(std::sync::RwLock::new(registry));
+        let starter = DhtStarter {
+            gid: 828,
+            registry: Some(&registry),
+            outbound_network_policy: &cmd.outbound_network_policy,
+            dns_cache: &cmd.dns_cache,
+            options: &options,
+        };
+        let mut engines = crate::engine::bittorrent::dht::engine_set::DhtEngineSet::default();
+        starter.start(&mut engines).await.expect("one family works");
+        assert_eq!(
+            (engines.ipv4().is_some(), engines.ipv6().is_some()),
+            (!ipv6_works, ipv6_works)
+        );
+        engine.shutdown_async().await;
+    }
+}
+
+/// #828: the reason is told when nothing else is left to ask.
+#[tokio::test]
+async fn a_magnet_without_trackers_says_why_dht_cannot_be_used() {
+    use crate::engine::bittorrent::dht::config::DhtEngineOptions;
+    use crate::engine::bittorrent::registry::BtRegistry;
+
+    let mut registry = BtRegistry::new();
+    registry.set_global_dht_options(Arc::new(DhtEngineOptions {
+        dht_listen_addr: Some("::1".into()),
+        ..DhtEngineOptions::default()
+    }));
+    let options = DownloadOptions {
+        enable_dht: true,
+        enable_dht6: false,
+        ..DownloadOptions::default()
+    };
+    let gid = GroupId::new(828);
+    let mut cmd = MagnetDownloadCommand::new(gid, TEST_MAGNET_URI, &options, None).unwrap();
+    cmd.set_bt_registry(Arc::new(std::sync::RwLock::new(registry)));
+    cmd.group.recover_mut().start().unwrap();
+    let magnet = aria2_protocol::bittorrent::magnet::MagnetLink::parse(TEST_MAGNET_URI).unwrap();
+    let error = cmd.fetch_magnet_metadata(&magnet).await.unwrap_err();
+    assert!(error.to_string().contains("DHT listen address"), "{error}");
 }

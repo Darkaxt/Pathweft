@@ -186,13 +186,14 @@ pub(crate) fn build_download_context_from_meta(
 /// caller after `addTorrent`, even when the task is paused. Keeping this
 /// preparation separate from command construction gives RPC and library
 /// callers the same observable file metadata without starting network work.
+/// The parsed description is returned for `RequestGroup::set_parsed_bt_metadata`.
 pub fn prepare_group_metadata(
     group: std::sync::Arc<std::sync::RwLock<RequestGroup>>,
     torrent_bytes: &[u8],
     options: &DownloadOptions,
     output_dir: Option<&str>,
     additional_web_seeds: &[String],
-) -> Result<()> {
+) -> Result<aria2_protocol::bittorrent::torrent::parser::TorrentMeta> {
     let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(torrent_bytes)
         .map_err(|error| Aria2Error::BittorrentParse(format!("Torrent parse failed: {error}")))?;
     let dir = output_dir
@@ -216,7 +217,7 @@ pub fn prepare_group_metadata(
     );
     group.set_total_length(meta.total_size());
     group.set_download_context(std::sync::Arc::new(context));
-    Ok(())
+    Ok(meta)
 }
 
 /// Apply Metalink-selected paths and mirrors to a parsed torrent context.
@@ -356,8 +357,8 @@ mod tests {
         apply_file_mapping, apply_file_mappings, file_web_seed_urls, normalized_announce_list,
         normalized_web_seed_list,
     };
-    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::download::file_entry::FileEntry;
+    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::request::request_group::BtFileMapping;
 
     #[test]
@@ -430,7 +431,10 @@ mod tests {
             requested(&["b.bin", "pack/b.bin"]).unwrap(),
             to(&[(0, "b.bin"), (1, "pack/b.bin")])
         );
-        assert_eq!(requested(&["pack/c.bin"]).unwrap(), to(&[(2, "pack/c.bin")]));
+        assert_eq!(
+            requested(&["pack/c.bin"]).unwrap(),
+            to(&[(2, "pack/c.bin")])
+        );
         assert!(requested(&["pack/d.bin"]).is_err());
     }
 

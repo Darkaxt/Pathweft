@@ -34,28 +34,32 @@ impl PeerGeneration {
     /// The returned scheduler borrows only command handles; ending it never
     /// shuts down the peer connections.
     pub(crate) fn from_swarm(swarm: &PeerSwarm, piece_indices: &[u32]) -> Self {
-        let generation = RequestGeneration::allocate();
-        let mut senders = HashMap::with_capacity(swarm.len());
-        for actor in swarm.iter().filter(|actor| !actor.dead) {
-            let control = actor.handle();
-            let mut began_all_pieces = true;
-            for &piece_index in piece_indices {
-                if control.begin_generation(generation, piece_index).is_err() {
-                    began_all_pieces = false;
-                    break;
-                }
-            }
-            if began_all_pieces {
-                senders.insert(actor.actor_id, control);
-            }
-        }
-
-        Self {
-            senders,
-            generation,
+        let mut workers = Self {
+            senders: HashMap::with_capacity(swarm.len()),
+            generation: RequestGeneration::allocate(),
             active_pieces: piece_indices.iter().copied().collect(),
             availability_changed_actor_ids: HashSet::new(),
             pex_peers: Vec::new(),
+        };
+        workers.add_joined(swarm.iter().filter(|actor| !actor.dead));
+        workers
+    }
+
+    /// Let peers take part in the generation that is running.
+    pub(crate) fn add_joined<'a>(
+        &mut self,
+        actors: impl Iterator<Item = &'a super::super::peer_registry::PeerActorEntry>,
+    ) {
+        for actor in actors {
+            let control = actor.handle();
+            let began_all_pieces = self.active_pieces.iter().all(|&piece_index| {
+                control
+                    .begin_generation(self.generation, piece_index)
+                    .is_ok()
+            });
+            if began_all_pieces {
+                self.senders.insert(actor.actor_id, control);
+            }
         }
     }
 

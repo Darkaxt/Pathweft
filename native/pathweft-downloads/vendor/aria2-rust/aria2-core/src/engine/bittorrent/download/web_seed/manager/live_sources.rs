@@ -9,6 +9,17 @@ use super::super::client::WebSeedClient;
 use super::super::uri_state::UriProbeAdmission;
 use super::WebSeedManager;
 
+/// The first file of a torrent also lists the address of its download, `bt:` or `magnet:`. No web server is behind that.
+pub(crate) fn web_seeds_of(entry: &crate::download::file_entry::FileEntry) -> Vec<String> {
+    let mut uris = entry.uris();
+    uris.retain(|uri| {
+        uri.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
+    });
+    uris
+}
+
 impl WebSeedManager {
     pub(super) async fn request_live_piece(
         &self,
@@ -37,7 +48,15 @@ impl WebSeedManager {
                 .filter_map(|(index, entry)| {
                     let start = piece_start.max(entry.offset());
                     let end = piece_end.min(entry.last_offset());
-                    (start < end).then(|| (first + index, start, end, entry.offset(), entry.uris()))
+                    (start < end).then(|| {
+                        (
+                            first + index,
+                            start,
+                            end,
+                            entry.offset(),
+                            web_seeds_of(entry),
+                        )
+                    })
                 })
                 .collect::<Vec<_>>();
             (uri_generation, context, file_ranges)

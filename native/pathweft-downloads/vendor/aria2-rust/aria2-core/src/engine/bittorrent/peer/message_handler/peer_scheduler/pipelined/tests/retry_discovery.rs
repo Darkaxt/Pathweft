@@ -248,3 +248,77 @@ async fn failed_endgame_piece_preserves_tracker_and_pex_discovery() {
     swarm.shutdown_all().await;
     remote.await.unwrap();
 }
+
+/// A request that was dropped in the middle leaves no mark: the only peer is asked again at once (#823).
+#[tokio::test]
+async fn a_dropped_endgame_piece_asks_the_same_peer_again() {
+    let info_hash = [0x65u8; 20];
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (asked, was_asked) = tokio::sync::oneshot::channel();
+    let remote = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut hello = [0u8; 68];
+        stream.read_exact(&mut hello).await.unwrap();
+        let mut start = Handshake::new(&info_hash, &[0x67; 20]).to_bytes().to_vec();
+        start.extend(serialize(&BtMessage::Bitfield { data: vec![0x80] }));
+        start.extend(serialize(&BtMessage::Unchoke));
+        stream.write_all(&start).await.unwrap();
+        while read_frame(&mut stream).await.first() != Some(&6) {}
+        asked.send(()).unwrap();
+        while read_frame(&mut stream).await.first() != Some(&6) {}
+        let block = BtMessage::Piece {
+            index: 0,
+            begin: 0,
+            data: vec![0x68; 16].into(),
+        };
+        stream.write_all(&serialize(&block)).await.unwrap();
+        let _ = stream.read(&mut [0u8; 1]).await;
+    });
+    let mut connection = BtPeerConn::connect_plain_with_policy(
+        &PeerAddr::new("127.0.0.1", address.port()),
+        &info_hash,
+        None,
+        &[0x66; 20],
+        Duration::from_secs(5),
+        false,
+        &crate::network::OutboundNetworkPolicy::direct(),
+    )
+    .await
+    .unwrap();
+    connection.allocate_session_resource(16, 1, 16);
+    let provider: Arc<dyn PieceDataProvider> = Arc::new(InMemoryPieceProvider::new(16, 1));
+    let mut swarm = crate::engine::bittorrent::peer::message_handler::PeerSwarm::new(16);
+    assert!(swarm.spawn_peer(connection, None, provider).is_ok());
+
+    let mut endgame = EndgameState::new();
+    endgame.enter_endgame();
+    let minute = Duration::from_secs(60);
+    tokio::select! {
+        _ = download_piece_blocks_endgame(
+            &mut swarm, 0, 16, 1, &mut endgame, minute, 1, None, &[], None,
+        ) => panic!("nothing was sent yet"),
+        asked = was_asked => asked.unwrap(),
+    }
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        download_piece_blocks_endgame(
+            &mut swarm,
+            0,
+            16,
+            1,
+            &mut endgame,
+            minute,
+            1,
+            None,
+            &[],
+            None,
+        ),
+    )
+    .await
+    .expect("the peer is not asked again")
+    .unwrap();
+    assert_eq!(result.piece.unwrap().data, vec![0x68; 16]);
+    swarm.shutdown_all().await;
+    remote.await.unwrap();
+}

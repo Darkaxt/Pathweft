@@ -27,9 +27,11 @@ impl BtDownloadCommand {
                 .unwrap_or_else(|| vec![self.output_path.clone()])
         };
 
+        #[cfg(windows)]
+        let _nothing_is_released = super::reserved_space::nothing_is_released();
         match crate::engine::active_output_registry::global_registry().reserve_exact_paths(paths) {
             Ok(reservation) => {
-                self.output_path_reservation = Some(reservation);
+                self.output_path_reservation = Some(Arc::new(reservation));
                 Ok(())
             }
             Err(_) => {
