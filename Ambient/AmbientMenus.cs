@@ -40,10 +40,15 @@ internal static class AmbientMenus
         items.Add(new("Turn off for a time", Children: spans));
     }
 
-    internal static AmbientMenuEntry[] Lights(AmbientState state, Action<Func<AmbientClient, Task>> run, Action end)
+    internal static AmbientMenuEntry[] Lights(AmbientState state, Action<Func<AmbientClient, Task>> run, Action end, Action openPage = null)
     {
         if (state == null) return [];
         List<AmbientMenuEntry> items = [];
+        if (openPage != null)
+        {
+            items.Add(new("Open the Lights page", openPage));
+            items.Add(Sep());
+        }
         if (!state.Settings.Yes("enabled", true)) items.Add(new("Turn on", () => run(c => c.SaveOutputAsync("enabled", true))));
         else AddPause(items, "lighting", state.Screen.Lights, run);
         if (end != null)

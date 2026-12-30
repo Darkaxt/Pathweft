@@ -280,7 +280,7 @@ internal sealed partial class AmbientSettings : ContentControl
 
     void BuildNightRows(AmbientLight[] lights)
     {
-        foreach (string id in nightIds) { controls.Remove("night:" + id); controls.Remove("follow:" + id); }
+        foreach (string id in nightIds) { controls.Remove("night:" + id); controls.Remove("night:" + id + ".value"); controls.Remove("follow:" + id); }
         bindings.RemoveAll(b => b.Key.StartsWith("night:", StringComparison.Ordinal) || b.Key.StartsWith("follow:", StringComparison.Ordinal));
         nightRows.Children.Clear();
         nightIds = lights.Select(l => l.Id).ToArray();
@@ -289,15 +289,42 @@ internal sealed partial class AmbientSettings : ContentControl
             string id = light.Id;
             AmbientLight Now(AmbientState s) => s.Levels.Lights.FirstOrDefault(l => l.Id == id) ?? light;
             double Shown(AmbientState s) => Now(s).Night ?? s.Screen.Settings.At("NightConfiguration").Number("Brightness", 0.85) * 100;
-            var line = new DockPanel { Margin = new(0, 4, 0, 0) };
-            nightRows.Children.Add(line);
-            var follow = Check(line, "follow:" + id, "Follows the screen", s => Now(s).Night == null, on => { int start = (int)Math.Round(Shown(State)); Send("follow:" + id, c => c.NightLevelAsync(id, on ? null : start)); });
-            DockPanel.SetDock(follow, Dock.Right);
-            line.Children.Add(new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
-            var row = Range(nightRows, "night:" + id, "Level at night", 0, 100, 1, Percent, Shown, null, live: (c, v) => c.NightLevelAsync(id, (int)v));
-            AutomationProperties.SetName(controls["follow:" + id], light.Name + ": follow the screen at night");
-            AutomationProperties.SetName(controls["night:" + id], light.Name + ": level at night");
-            bindings.Add(("night:" + id, s => row.IsEnabled = Now(s).Night != null));
+            var row = new Grid { Margin = new(0, 2, 0, 2) };
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var name = new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
+            var follow = new CheckBox { Content = "Follows screen", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 0) };
+            Bind("follow:" + id, follow, light.Name + ": follow the screen at night", s => follow.IsChecked = Now(s).Night == null);
+            follow.Click += (_, _) => { int start = (int)Math.Round(Shown(State)); Send("follow:" + id, c => c.NightLevelAsync(id, follow.IsChecked == true ? null : start)); };
+            var slider = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true, SmallChange = 1, LargeChange = 5, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+            var value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
+            AutomationProperties.SetName(value, light.Name + ": level at night: value");
+            controls["night:" + id + ".value"] = value;
+            Bind("night:" + id, slider, light.Name + ": level at night", s => { if (!slider.IsMouseCaptureWithin) { double v = Shown(s); slider.Value = v; if (!value.IsKeyboardFocused) value.Text = Percent(v); } });
+            double? held = null;
+            slider.ValueChanged += (_, _) =>
+            {
+                if (filling) return;
+                double v = Math.Round(slider.Value, 2);
+                value.Text = Percent(v);
+                if (slider.IsMouseCaptureWithin) held = v;
+                else Later("night:" + id, c => c.NightLevelAsync(id, (int)v));
+            };
+            slider.LostMouseCapture += (_, _) => { if (held is { } v) { held = null; Send("night:" + id, c => c.NightLevelAsync(id, (int)v)); } };
+            void Typed()
+            {
+                string text = value.Text.Trim();
+                if (text != Percent(slider.Value) && Amount(text) is { } typed) slider.Value = Math.Clamp(typed, 0, 100);
+                value.Text = Percent(slider.Value);
+            }
+            value.LostKeyboardFocus += (_, _) => Typed();
+            value.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
+            var levelBox = new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, AmbientSteps.Beside(value, light.Name + ": level at night", slider, Typed) } };
+            bindings.Add(("night:" + id, s => levelBox.IsEnabled = Now(s).Night != null));
+            Grid.SetColumn(name, 0); Grid.SetColumn(follow, 1); Grid.SetColumn(levelBox, 2);
+            row.Children.Add(name); row.Children.Add(follow); row.Children.Add(levelBox);
+            nightRows.Children.Add(row);
         }
     }
 

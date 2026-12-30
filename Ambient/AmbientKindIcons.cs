@@ -15,11 +15,14 @@ internal static class AmbientKindIcons
     internal static string Key(AmbientLight light, AmbientDevice device)
     {
         bool Called(params string[] words) => words.Any(w => light.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
+        bool Model(string code) => light.Name.Contains(code, StringComparison.OrdinalIgnoreCase)
+            || light.Id.Contains(code, StringComparison.OrdinalIgnoreCase)
+            || device?.Info?.Model?.Contains(code, StringComparison.OrdinalIgnoreCase) == true;
         string told = light.Kind is { Length: > 0 } ? light.Kind : light.Leds?.Kind;
         if (device is { Shared: true } || told == "laptop" || Called("laptop")) return "laptop";
         if (device?.Kind is "keyboard" or "mouse") return device.Kind;
-        if (told is "desk-strip" or "desk_strip") return "desk-strip";
-        if (told is "light-bars" or "light_bars" or "bars") return "light-bars";
+        if (Model("H8048") || told is "light-bars" or "light_bars" or "bars") return "light-bars";
+        if (Model("MAGRGB") || told is "desk-strip" or "desk_strip") return "desk-strip";
         if (told is "keyboard" or "mouse" or "strip" or "lamp") return told;
         if (Called("keyboard")) return "keyboard";
         if (Called("mouse")) return "mouse";

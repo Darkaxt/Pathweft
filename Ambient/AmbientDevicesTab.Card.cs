@@ -69,7 +69,7 @@ internal sealed partial class AmbientDevicesTab
         SetDock(card.Sign, Dock.Left); SetDock(card.Follows, Dock.Right);
         title.Children.Add(card.Sign); title.Children.Add(card.Follows); title.Children.Add(card.Name);
         var commands = new WrapPanel { Margin = new(-10, 0, 0, 0) }; // their words begin where the lines above do
-        foreach (var button in new[] { card.Map, card.Hardware, card.Effect, card.Keyboard, card.Identify, card.Keep, card.SetUp, card.Details }) commands.Children.Add(button);
+        foreach (var button in new[] { card.Map, card.Hardware, card.Effect, card.Keyboard, card.Identify, card.Keep, card.SetUp }) commands.Children.Add(button);
         card.Root = new Border { Margin = new(0, 0, 10, 10), Child = new StackPanel { Children = { title, card.State, card.Groups, commands, card.Facts, card.Parts, card.Note } } };
         card.Root.SetResourceReference(StyleProperty, "AuxiliaryCard");
         AutomationProperties.SetName(card.Root, name);
@@ -267,11 +267,11 @@ internal sealed partial class AmbientDevicesTab
         Shown(card.Parts, lines.Count > 0 && card.Facts.Visibility == Visibility.Visible);
     }
 
-    internal (string Label, string Value)[] FactsOf(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups)
+    internal (string Label, string Value)[] FactsOf(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups, int leds = 0, string stateText = null)
     {
         static string Many(int n) => n == 0 ? null : n.ToString(System.Globalization.CultureInfo.CurrentCulture);
         string about = old?.About ?? info?.About, held = card.Mapped && old != null && AmbientDriverWindow.Has(old) ? "Fixed while it is in the light map" : null;
-        return [.. new[] { ("Maker", info?.Maker), ("Model", info?.Model), ("Description", about), ("Firmware", info?.Firmware), ("Serial number", info?.Serial), ("Connection", info?.Connection), ("Groups", Many(groups.Length)), ("Zones", Many(old?.Zones.Length ?? 0)), ("Size and options", held) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2))];
+        return [.. new[] { ("State", stateText), ("LEDs", Many(leds)), ("Maker", info?.Maker), ("Model", info?.Model), ("Description", about), ("Firmware", info?.Firmware), ("Serial number", info?.Serial), ("Connection", info?.Connection), ("Groups", Many(groups.Length)), ("Zones", Many(old?.Zones.Length ?? 0)), ("Size and options", held) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2))];
     }
 
     /// Read-only boxes, so that each can be marked and copied; made anew only when something else is said, which keeps what is marked.

@@ -128,6 +128,7 @@ public partial class MainWindow
         var sliders = All<Slider>().Where(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true).ToArray();
         check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
         check(AmbientKindIcons.Picture("keyboard") != null && AmbientKindIcons.Picture("mouse") != null && AmbientKindIcons.Picture("laptop") != null && AmbientKindIcons.Picture("strip") != null && AmbientKindIcons.Picture("light-bars") != null && AmbientKindIcons.Picture("desk-strip") != null && AmbientKindIcons.Picture("lamp") == null, "AMB-30 kind pictures load for the six kinds and lamp falls back to sign");
+        check(AmbientKindIcons.Key(new("H8048", "Room bars", true, 100, null) { Kind = "strip" }, null) == "light-bars" && AmbientKindIcons.Key(new("MAGRGB", "Desk edge", true, 100, null) { Kind = "strip" }, null) == "desk-strip", "AMB-30 H8048 and MAGRGB are told apart from plain strip");
         Picture("quick-ambient-lights");
         check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "80%") && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Ambient lights: ", StringComparison.Ordinal)), "AMB-48 the levels are in percent, and the heading says how the lights are");
         Click(Named("Keyboard: to 0 or back"));
@@ -210,6 +211,38 @@ public partial class MainWindow
         check(await Becomes(() => panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().FirstOrDefault(s => AutomationProperties.GetName(s) == "All lights level")?.Value == 80), "AMB-30 and the open choices become those of the program that runs now");
         AmbientClient.UseForVerification(() => null);
         check(await Becomes(() => panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid), "AMB-30 when no light program is left, its open choices close");
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        await Laid();
+
+        // Issue #783 part B: 7 connected lights with long names (20+ chars) and 3 connected lights
+        using var seven = new FakeLightProgram();
+        seven.MakeOwn(7);
+        string[] longNames = [
+            "Mechanical Keyboard Main", "Gaming Wireless Mouse Pro", "Laptop Built-in Keyboard",
+            "Monitor Backlight Strip A", "Monitor Light Bars H8048", "Desk Edge Strip MAGRGB Pro", "Corner Floor Ambient Lamp"
+        ];
+        seven.Change(s =>
+        {
+            var devs = (JsonArray)s["intensity"]["devices"];
+            var lightsArr = (JsonArray)s["lights"];
+            for (int i = 0; i < 7; i++) { devs[i]["name"] = longNames[i]; devs[i]["online"] = true; if (i < lightsArr.Count) lightsArr[i]["online"] = true; }
+        });
+        AmbientClient.UseForVerification(() => seven.Endpoint);
+        await Laid();
+        await Open("Ambient lights");
+        var sv7 = (ScrollViewer)panel.BodyForVerification;
+        check(All<Slider>().Count(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true) == 8 && sv7.ScrollableHeight <= 1, $"AMB-30 quick controls shows all 7 long-named lights without scrolling: scrollable={sv7.ScrollableHeight:0}");
+        Picture("quick-ambient-7");
+        await Back();
+        seven.Change(s =>
+        {
+            var devs = (JsonArray)s["intensity"]["devices"];
+            for (int i = 3; i < 7; i++) devs[i]["online"] = false;
+        });
+        await Laid();
+        await Open("Ambient lights");
+        Picture("quick-ambient-3");
+        await Back();
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
     }

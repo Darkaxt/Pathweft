@@ -89,3 +89,7 @@ The bridge, application and replacement shared libraries are not signature-locke
 .NET runtime source/licenses: https://github.com/dotnet/runtime/tree/v10.0.14
 Windows Desktop source/licenses: https://github.com/dotnet/wpf/tree/v10.0.14
 WebView2 terms: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4314.35
+
+## Light kind miniatures
+
+- **Source**: Generated device miniatures from `Darkaxt/OpenRGB-Ambient` (`61e5113`, `assets/office/devices/*.png`), resized to 192 px and stored by kind under `Ambient/kinds/`.

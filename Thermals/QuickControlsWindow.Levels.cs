@@ -52,14 +52,14 @@ internal sealed partial class QuickControlsWindow
         FrameworkElement badge = null;
         if (AmbientKindIcons.Picture(level.KindKey) is { } picture)
         {
-            var img = new Image { Source = picture, Width = 24, Height = 24, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = level.Sign?.Kind ?? level.Label };
+            var img = new Image { Source = picture, Width = 32, Height = 32, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = level.Sign?.Kind ?? level.Label };
             System.Windows.Media.RenderOptions.SetBitmapScalingMode(img, System.Windows.Media.BitmapScalingMode.HighQuality);
             AutomationProperties.SetName(img, level.Sign?.Kind ?? level.Label);
             badge = img;
         }
         else if (level.Sign is { } sign)
         {
-            var glyph = Icon(sign.Glyph, 14); glyph.Width = 24; glyph.Margin = new Thickness(0, 0, 6, 0); glyph.ToolTip = sign.Kind;
+            var glyph = Icon(sign.Glyph, 16); glyph.Width = 32; glyph.Margin = new Thickness(0, 0, 6, 0); glyph.ToolTip = sign.Kind;
             AutomationProperties.SetName(glyph, sign.Kind);
             badge = glyph;
         }

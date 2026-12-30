@@ -67,16 +67,17 @@ namespace FileExplorer.Ambient
             var device = state.Device(id);
             var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == id) : null;
             var groups = card.Mapped ? Groups(id) : [];
-            var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups);
+            int leds = card.Mapped ? Leds(id) : old?.LedNames.Length ?? 0;
+            var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
             LightEffectPart[] parts = state is { Own: true } ? device is { Online: true, Effects: true } ? await OwnPartsAsync(program, card) : []
                 : old != null && HasEffects(old) ? (await OldPartsAsync(program, card)).Parts : [];
             var dialogs = new List<(string Part, Window Dialog)>
             {
-                ("Device", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 0)),
+                ("Device", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 0, totalLeds: leds)),
             };
-            if (parts.Length > 0) dialogs.Add(("Effect", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 1)));
-            if (old?.Zones.Length > 0 || groups.Length > 0) dialogs.Add(("Zones", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 2)));
-            if (old != null && AmbientDriverWindow.Has(old)) dialogs.Add(("Driver", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 3)));
+            if (parts.Length > 0) dialogs.Add(("Effect", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 1, totalLeds: leds)));
+            if (old?.Zones.Length > 0 || groups.Length > 0) dialogs.Add(("Zones", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 2, totalLeds: leds)));
+            if (old != null && AmbientDriverWindow.Has(old)) dialogs.Add(("Driver", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 3, totalLeds: leds)));
             return [.. dialogs];
         }
     }

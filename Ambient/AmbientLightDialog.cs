@@ -18,6 +18,7 @@ internal sealed class AmbientLightDialog : Window
     readonly AmbientClient client;
     readonly bool mapped;
     readonly JsonNode[] groups;
+    readonly int totalLeds;
     readonly Button[] tabButtons = new Button[4];
     readonly UIElement[] tabViews = new UIElement[4];
     readonly StackPanel zonesPanel = new(), driverPanel = new();
@@ -40,14 +41,14 @@ internal sealed class AmbientLightDialog : Window
         AmbientOldLight old,
         JsonNode[] groups,
         bool mapped,
-        int initialTab = 0)
+        int initialTab = 0,
+        int totalLeds = 0)
     {
-        (this.client, this.old, this.groups, this.mapped) = (client, old, groups ?? [], mapped);
+        (this.client, this.old, this.groups, this.mapped, this.totalLeds) = (client, old, groups ?? [], mapped, totalLeds);
         Owner = owner;
         Title = title;
-        Width = effectParts is { Length: > 0 } && effectParts.Any(p => p.Kinds.Any(k => k.Leds > 0)) ? 500 : 460;
-        SizeToContent = SizeToContent.Height;
-        MaxHeight = 760;
+        Width = 500;
+        Height = 520;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
@@ -165,7 +166,11 @@ internal sealed class AmbientLightDialog : Window
         }
         if (lines.Count == 0)
             foreach (var group in groups)
-                lines.Add([group.Text("name") ?? "", "Group", (group.Whole("first", 0) + 1).ToString(CultureInfo.CurrentCulture), group.Whole("count", 0).ToString(CultureInfo.CurrentCulture), ""]);
+            {
+                long count = group.Whole("count", 0);
+                if (count == 0 && groups.Length == 1 && totalLeds > 0) count = totalLeds;
+                lines.Add([group.Text("name") ?? "", "Group", (group.Whole("first", 0) + 1).ToString(CultureInfo.CurrentCulture), count.ToString(CultureInfo.CurrentCulture), ""]);
+            }
 
         if (lines.Count > 0) zonesPanel.Children.Add(BuildPartsTable(lines));
         if (old != null)

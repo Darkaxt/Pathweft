@@ -58,21 +58,46 @@ internal static class AmbientTray
         if (known == null && !ended && !Thermals.ThermalsSettings.Read().Ambient) return;
         if (known is { } state)
         {
-            var lights = new ToolStripMenuItem("Lights");
-            lights.Click += (_, _) => openPage();
-            AmbientMenus.FillForms(lights.DropDownItems, AmbientMenus.Lights(state, change => _ = ChangeAsync(state.At, change), () => _ = TurnAsync(false)));
-            menu.Items.Add(lights);
-            var screen = new ToolStripMenuItem("Warm screen");
-            AmbientMenus.FillForms(screen.DropDownItems, AmbientMenus.Screen(state, change => _ = ChangeAsync(state.At, change)));
-            menu.Items.Add(screen);
-            var awake = new ToolStripMenuItem("Keep awake");
-            AmbientMenus.FillForms(awake.DropDownItems, AmbientMenus.Awake(state, change => _ = ChangeAsync(state.At, change), () => AskAwake(state)));
-            menu.Items.Add(awake);
-            menu.Items.Add(AmbientEnd.End, null, (_, _) => _ = TurnAsync(false));
+            AddSubmenus(menu, state, openPage);
             return;
         }
-        menu.Items.Add("Lights", null, (_, _) => openPage());
-        menu.Items.Add(ended ? AmbientEnd.Start : AmbientEnd.End, null, (_, _) => _ = TurnAsync(ended));
+        if (ended)
+        {
+            menu.Items.Add("Lights", null, (_, _) => openPage());
+            menu.Items.Add(AmbientEnd.Start, null, (_, _) => _ = TurnAsync(true));
+            return;
+        }
+        // State has not been read yet: add placeholder items and fill the submenus as soon as it arrives.
+        var openItem = menu.Items.Add("Lights", null, (_, _) => openPage());
+        var endItem = menu.Items.Add(AmbientEnd.End, null, (_, _) => _ = TurnAsync(false));
+        _ = LookAsync(() =>
+        {
+            if (known is not { } now || menu.IsDisposed) return;
+            void Replace()
+            {
+                if (menu.IsDisposed) return;
+                int at = menu.Items.IndexOf(openItem);
+                if (at < 0) return;
+                menu.Items.Remove(openItem);
+                menu.Items.Remove(endItem);
+                AddSubmenus(menu, now, openPage, at);
+            }
+            if (menu.IsHandleCreated && menu.InvokeRequired) menu.BeginInvoke(Replace);
+            else Replace();
+        });
+    }
+
+    static void AddSubmenus(ContextMenuStrip menu, AmbientState state, Action openPage, int insertAt = -1)
+    {
+        var lights = new ToolStripMenuItem("Lights");
+        AmbientMenus.FillForms(lights.DropDownItems, AmbientMenus.Lights(state, change => _ = ChangeAsync(state.At, change), () => _ = TurnAsync(false), openPage));
+        var screen = new ToolStripMenuItem("Warm screen");
+        AmbientMenus.FillForms(screen.DropDownItems, AmbientMenus.Screen(state, change => _ = ChangeAsync(state.At, change)));
+        var awake = new ToolStripMenuItem("Keep awake");
+        AmbientMenus.FillForms(awake.DropDownItems, AmbientMenus.Awake(state, change => _ = ChangeAsync(state.At, change), () => AskAwake(state)));
+        ToolStripItem[] added = [lights, screen, awake];
+        if (insertAt < 0 || insertAt >= menu.Items.Count) menu.Items.AddRange(added);
+        else for (int i = 0; i < added.Length; i++) menu.Items.Insert(insertAt + i, added[i]);
     }
 
     static async Task ChangeAsync(AmbientEndpoint at, Func<AmbientClient, Task> change)

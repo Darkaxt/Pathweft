@@ -310,7 +310,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         var device = state.Device(card.Id);
         var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
         var groups = card.Mapped ? Groups(card.Id) : [];
-        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups);
+        int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
         LightEffectPart[] parts = [];
         AmbientOldLight[] targets = [];
         try
@@ -319,7 +320,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             else if (state is { Own: false } && old != null && HasEffects(old) && !Refuses) (targets, parts) = await OldPartsAsync(program, card);
         }
         catch (InvalidOperationException) { } // Device, Zones and Driver still open even when effects cannot be read
-        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab);
+        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab, leds);
 #if DEBUG
         if (HardwareDialogForVerification != null) { HardwareDialogForVerification(dialog); return; }
 #endif
@@ -344,8 +345,9 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         var device = state.Device(card.Id);
         var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
         var groups = card.Mapped ? Groups(card.Id) : [];
-        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups);
-        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, first, said, program, old, groups, card.Mapped, initialTab: 1);
+        int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, first, said, program, old, groups, card.Mapped, initialTab: 1, totalLeds: leds);
         return dialog.ShowDialog() == true ? dialog.ChosenEffect : null;
     }
 
