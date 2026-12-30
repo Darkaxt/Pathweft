@@ -643,7 +643,13 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
             let proceed = Arc::clone(&proceed);
             let path = path.clone();
             async move {
-                let cancel = group.recover().allocation_cancel_token();
+                let (cancel, notify) = {
+                    let g = group.recover();
+                    (
+                        g.allocation_cancel_token(),
+                        Arc::clone(&g.lifecycle_notify),
+                    )
+                };
                 entered.notify_one();
                 proceed.notified().await;
                 enqueue_path_with_cancel(
@@ -654,6 +660,7 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
                     false,
                     gid.value(),
                     cancel,
+                    Some(notify),
                 )
                 .await
             }
@@ -685,7 +692,13 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
         if mode == "pause" {
             ctx.group_man.unpause_group(gid).unwrap();
             group.recover_mut().start().unwrap();
-            let fresh_cancel = group.recover().allocation_cancel_token();
+            let (fresh_cancel, notify) = {
+                let g = group.recover();
+                (
+                    g.allocation_cancel_token(),
+                    Arc::clone(&g.lifecycle_notify),
+                )
+            };
             let new_path = temp.path().join("after_resume.bin");
             enqueue_path_with_cancel(
                 &man,
@@ -695,6 +708,7 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
                 false,
                 gid.value(),
                 fresh_cancel,
+                Some(notify),
             )
             .await
             .expect("allocation after resume succeeds");
@@ -702,7 +716,7 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
         }
     }
 
-    // A reservation queued behind another one ends when the group is paused by pause_all.
+    // A reservation queued behind another one returns at once on pause_all without any external cancel_gid.
     let local_man = Arc::new(tokio::sync::RwLock::new(FileAllocationMan::new()));
     let ctx = test_ctx(false);
     let blocker_gid = ctx
@@ -720,18 +734,16 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
         )
         .unwrap();
     ctx.group_man.fill_from_reserver();
-    let blocker_cancel = ctx
-        .group_man
-        .find_group(blocker_gid)
-        .unwrap()
-        .recover()
-        .allocation_cancel_token();
-    let queued_cancel = ctx
-        .group_man
-        .find_group(queued_gid)
-        .unwrap()
-        .recover()
-        .allocation_cancel_token();
+    let (blocker_cancel, blocker_notify) = {
+        let g = ctx.group_man.find_group(blocker_gid).unwrap();
+        let g = g.recover();
+        (g.allocation_cancel_token(), Arc::clone(&g.lifecycle_notify))
+    };
+    let (queued_cancel, queued_notify) = {
+        let g = ctx.group_man.find_group(queued_gid).unwrap();
+        let g = g.recover();
+        (g.allocation_cancel_token(), Arc::clone(&g.lifecycle_notify))
+    };
 
     let _blocker_task = tokio::spawn({
         let man = Arc::clone(&local_man);
@@ -745,6 +757,7 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
                 false,
                 blocker_gid.value(),
                 blocker_cancel,
+                Some(blocker_notify),
             )
             .await;
         }
@@ -761,6 +774,7 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
                 false,
                 queued_gid.value(),
                 queued_cancel,
+                Some(queued_notify),
             )
             .await
         }
@@ -774,7 +788,56 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
     .expect("queued entry enters queue");
 
     ctx.group_man.pause_all();
-    local_man.write().await.cancel_gid(queued_gid.value());
-    assert!(queued_task.await.expect("join").is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), queued_task)
+            .await
+            .expect("pause_all must wake queued waiter without external cancel_gid")
+            .expect("join")
+            .is_err()
+    );
     local_man.write().await.cancel_all();
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn bt_command_paused_between_construction_and_execute_stays_paused_without_allocation() {
+    use crate::engine::bittorrent::download::command::BtDownloadCommand;
+    use crate::engine::command::Command;
+
+    let mut torrent = b"d4:infod6:lengthi16384e4:name8:race.bin12:piece lengthi16384e6:pieces20:".to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let ctx = test_ctx(false);
+    let options = DownloadOptions {
+        dir: Some(temp.path().to_string_lossy().into_owned()),
+        file_allocation: "prealloc".to_string(),
+        ..DownloadOptions::default()
+    };
+    let gid = ctx
+        .group_man
+        .add_group(vec!["bt://0000000000000935".to_string()], options.clone())
+        .unwrap();
+    let promoted = ctx.group_man.fill_from_reserver();
+    assert_eq!(promoted.len(), 1);
+    let group = Arc::clone(&promoted[0]);
+
+    let mut cmd = BtDownloadCommand::new_with_group_and_mappings(
+        Arc::clone(&group),
+        &torrent,
+        &options,
+        options.dir.as_deref(),
+        &[],
+    )
+    .expect("construct BT command");
+
+    // pause_all arrives between command construction and execute().
+    ctx.group_man.pause_all();
+    assert_eq!(group.recover().status(), DownloadStatus::Paused);
+
+    let err = cmd.execute().await.expect_err("paused command must not start");
+    assert!(err.to_string().contains("paused"));
+    assert_eq!(group.recover().status(), DownloadStatus::Paused);
+    assert!(!temp.path().join("race.bin").exists());
 }
