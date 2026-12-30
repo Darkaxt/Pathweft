@@ -12,7 +12,7 @@ internal sealed record DownloadStatusDetail(
     string ErrorCode, string ErrorMessage, bool IsTorrent,
     string Bitfield, long PieceLength, int NumPieces, int CompletedPieces,
     string InfoHash, int NumSeeders, bool Seeder, string Comment, string FirstUri,
-    string[] AnnounceUrls = null);
+    string[] AnnounceUrls = null, bool Private = false);
 
 internal sealed record DownloadFileEntry(
     int Index, string Path, long Length, long CompletedLength, bool Selected, string FirstUri)
@@ -54,16 +54,15 @@ internal sealed partial class DownloadsClient
         bool seeder = string.Equals(Str(el, "seeder"), "true", StringComparison.OrdinalIgnoreCase);
         string comment = "";
         var trackers = new List<string>();
-        if (el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object)
-        {
-            comment = Str(bt, "comment") ?? "";
-            if (bt.TryGetProperty("announceList", out var al) && al.ValueKind == JsonValueKind.Array)
-                foreach (var tier in al.EnumerateArray())
-                    if (tier.ValueKind == JsonValueKind.Array)
-                        foreach (var tr in tier.EnumerateArray())
-                            if (tr.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tr.GetString()))
-                                trackers.Add(tr.GetString());
-        }
+        if (el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object) comment = Str(bt, "comment") ?? "";
+        // #863: the torrent's own, also before its files are listed. A service from before that tells them with its files.
+        if (!el.TryGetProperty("pathweftTrackers", out var tiers) && bt.ValueKind == JsonValueKind.Object) bt.TryGetProperty("announceList", out tiers);
+        if (tiers.ValueKind == JsonValueKind.Array)
+            foreach (var tier in tiers.EnumerateArray())
+                if (tier.ValueKind == JsonValueKind.Array)
+                    foreach (var tr in tier.EnumerateArray())
+                        if (tr.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tr.GetString()))
+                            trackers.Add(tr.GetString());
         string firstUri = "";
         if (el.TryGetProperty("files", out var fl) && fl.ValueKind == JsonValueKind.Array)
         {
@@ -82,7 +81,7 @@ internal sealed partial class DownloadsClient
             item.DownloadSpeed, item.UploadSpeed, (int)ParseLong(el, "connections"),
             item.ErrorCode, item.ErrorMessage, item.IsTorrent,
             bitfield, pieceLength, numPieces, Math.Max(0, completedPieces),
-            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray());
+            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray(), Str(el, "pathweftPrivate") == "true");
     }
 
     internal async Task<DownloadFileEntry[]> GetFilesAsync(string gid, CancellationToken cancel = default)

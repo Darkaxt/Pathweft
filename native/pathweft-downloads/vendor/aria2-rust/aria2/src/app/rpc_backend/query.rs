@@ -91,6 +91,15 @@ impl CoreRpcBackend {
         // Pathweft DL-24.
         info.pathweft_choose = group.waits_for_choice().then(|| "true".to_string());
 
+        // Pathweft (#841).
+        info.pathweft_private = group.is_private_torrent().then(|| "true".to_string());
+
+        // Pathweft (#863).
+        #[cfg(feature = "bittorrent")]
+        {
+            info.pathweft_trackers = Some(group.own_trackers()).filter(|tiers| !tiers.is_empty());
+        }
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -194,6 +203,12 @@ impl CoreRpcBackend {
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
         info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
+        info.pathweft_private = result.attrs.get("pathweftPrivate").cloned();
+        #[cfg(feature = "bittorrent")]
+        {
+            info.pathweft_trackers =
+                Some(result.own_trackers.clone()).filter(|tiers| !tiers.is_empty());
+        }
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(
@@ -388,13 +403,17 @@ impl CoreRpcBackend {
     pub(super) async fn get_option(&self, gid: String) -> Result<BackendResult, BackendError> {
         let gid = self.parse_gid(&gid)?.to_hex_string();
         if let Some(group) = self.group_man.group_by_hex(&gid) {
-            let (snapshot, runtime, pending) = {
+            let (snapshot, runtime) = {
                 let group = group.recover();
-                (group.effective_option_snapshot(), group.runtime_options(), group.pending_options())
-            };
-            if let Some(mut options) = snapshot {
                 // Pathweft DL-26: what it starts again with counts already.
-                options.extend(pending);
+                let snapshot = group.effective_option_snapshot().map(|mut options| {
+                    options.extend(group.pending_options());
+                    group.tell_own_trackers_only(&mut options);
+                    options
+                });
+                (snapshot, group.runtime_options())
+            };
+            if let Some(options) = snapshot {
                 return Ok(BackendResult::response(BackendResponse::Options(options)));
             }
             if !runtime.is_empty() {

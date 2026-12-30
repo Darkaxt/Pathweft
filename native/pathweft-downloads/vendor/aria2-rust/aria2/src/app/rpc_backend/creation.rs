@@ -195,6 +195,8 @@ impl CoreRpcBackend {
             let waits = Self::waits_for_choice(&mut options)?;
             let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
             Self::set_choice(waits, &mut download_options, &mut snapshot);
+            // The name of the list, not of its files. In its place each web file has its own.
+            let named = snapshot.remove("out").is_some();
             let converter =
                 aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup::new();
             let mut gids = std::iter::from_fn(|| Some(self.group_man.next_available_gid()));
@@ -205,7 +207,14 @@ impl CoreRpcBackend {
             let mut start_gids = Vec::new();
             for group in expansion.resource_groups {
                 let gid = group.recover().gid();
-                group.recover_mut().set_option_snapshot(snapshot.clone());
+                {
+                    let mut group = group.recover_mut();
+                    let mut own = snapshot.clone();
+                    if let Some(name) = group.output_name().filter(|_| named) {
+                        own.insert("out".into(), name.into());
+                    }
+                    group.set_option_snapshot(own);
+                }
                 let wake_group = Arc::clone(&group);
                 self.group_man.add_group_arc(group);
                 self.send(EngineCommand::AddDownload { group: wake_group })?;

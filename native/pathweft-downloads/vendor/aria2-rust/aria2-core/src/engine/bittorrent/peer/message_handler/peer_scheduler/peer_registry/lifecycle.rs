@@ -352,6 +352,12 @@ impl PeerSwarm {
         removed
     }
 
+    /// Close the connections of dead peers at once, without waiting for their actors.
+    pub(crate) fn drop_dead(&mut self) {
+        self.actors.retain(|actor| !actor.dead);
+        self.rebuild_index();
+    }
+
     pub(crate) async fn shutdown_all(&mut self) {
         // Shutdown is terminal for this registry. Closing both ends first
         // unblocks actors awaiting bounded event delivery and prevents new

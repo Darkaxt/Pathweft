@@ -18,6 +18,8 @@ use tokio::sync::watch;
 
 #[path = "parts_tests.rs"]
 mod parts;
+#[path = "private_tests.rs"]
+mod private;
 
 const FOLDER: &str = "FFFFffff";
 /// So much of a file comes before a slow site waits.
@@ -255,9 +257,17 @@ struct Service {
 
 impl Service {
     async fn start(dir: &Scratch, site: &Site, connections: u32) -> Self {
+        Self::start_with(dir, site, connections, Default::default()).await
+    }
+
+    async fn start_with(dir: &Scratch, site: &Site, connections: u32, mut engine: std::collections::BTreeMap<String, String>) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, ..Default::default() };
-        let port = crate::pick_free_loopback_port().unwrap();
+        let at_once = engine.remove("max-concurrent-downloads").map(|n| n.parse().unwrap());
+        let mut settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, engine, ..Default::default() };
+        settings.max_concurrent = at_once.unwrap_or(settings.max_concurrent);
+        // It is free until the engine takes it. Two tests that were given the same one would share an engine.
+        static GIVEN: Mutex<std::collections::BTreeSet<u16>> = Mutex::new(std::collections::BTreeSet::new());
+        let port = std::iter::repeat_with(|| crate::pick_free_loopback_port().unwrap()).find(|port| GIVEN.lock().unwrap().insert(*port)).unwrap();
         // The log file is one for the whole process, which other tests need.
         let argv = settings.build_aria2_argv(port, "s", &dir.0, None, &Default::default(), true).into_iter().filter(|a| !a.starts_with("--log"));
         let cli = aria2::app::cli::CliArgs::try_parse_from(argv).unwrap();

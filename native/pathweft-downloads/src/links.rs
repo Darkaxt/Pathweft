@@ -21,6 +21,7 @@ use tokio::sync::{Notify, oneshot, watch};
 use url::Url;
 
 mod accounts;
+pub(crate) use torbox::settle_torbox;
 mod add;
 mod bad_output;
 mod damaged;
@@ -139,6 +140,8 @@ pub struct Asked {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Parted {
     from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<String>,
     choose: bool,
     files: Vec<PartedFile>,
 }
@@ -373,6 +376,8 @@ pub struct Links {
     permits: Arc<aria2_core::request::request_group_man::StartPermits>,
     wake: Notify,
     admit_wake: Notify,
+    #[cfg(test)]
+    test_torbox: Mutex<Option<TorBox>>,
 }
 
 fn now() -> u64 {
@@ -424,7 +429,7 @@ impl Links {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
         let accounts = accounts::Accounts::new(downloads_dir, Arc::clone(&settings));
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox: Mutex::default() };
         if migrated {
             let _ = links.save();
         }
@@ -484,8 +489,27 @@ impl Links {
     }
 
     pub fn torbox_account(&self) -> Option<TorBox> {
+        #[cfg(test)]
+        if let Some(t) = self.test_torbox.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Some(t);
+        }
         let key = crate::win::read_credential(&OVERRIDES.credential).filter(|k| !k.trim().is_empty())?;
         Some(TorBox::new(Arc::new(RealWeb::new(self.clients(), None)), key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_torbox_account(&self, account: TorBox, use_for: &str) {
+        *self.test_torbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(account);
+        let mut s = self.settings.write().unwrap();
+        s.torbox.enabled = true;
+        s.torbox.for_what = use_for.into();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enable_test_torbox(&self, use_for: &str, domains: &[&str]) {
+        self.set_test_torbox_account(TorBox::new(Arc::new(RealWeb::new(self.clients(), None)), "test-key".into()), use_for);
+        let hosters: Vec<Hoster> = domains.iter().map(|d| Hoster { name: (*d).into(), domains: vec![(*d).into()], up: true, stream: false, ..Default::default() }).collect();
+        *self.hosters.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), hosters));
     }
 
     pub fn sites(&self) -> Vec<crate::settings::SiteSignIn> {
@@ -569,7 +593,7 @@ impl Links {
         self.scope_with(account, self.torbox()).await
     }
 
-    async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
+    pub(crate) async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
         let s = self.settings().torbox;
         let Some(torbox) = torbox else { return TorBoxScope::default() };
         let mut scope = TorBoxScope { torrents: s.torrents(), ..Default::default() };

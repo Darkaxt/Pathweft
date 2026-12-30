@@ -48,7 +48,7 @@ pub(super) async fn announce_initial_primary(
         };
         tracing::info!(
             peers = result.peers.len(),
-            tracker = %result.tracker_url,
+            tracker = %crate::session::session_entry::uri_for_log(&result.tracker_url),
             event = ?result.event,
             interval_secs = result.interval.as_secs(),
             "Initial BitTorrent tracker announce completed"

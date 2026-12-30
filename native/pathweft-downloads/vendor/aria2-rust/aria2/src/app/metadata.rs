@@ -184,6 +184,10 @@ fn torrent_magnet_uri(
             }
         }
     }
+    if torrent.is_private() {
+        uri.push('&');
+        uri.push_str(aria2_protocol::bittorrent::magnet::PRIVATE_MARK);
+    }
     uri
 }
 
@@ -252,6 +256,25 @@ mod tests {
         assert!(output.contains("Info Hash:"));
         assert!(output.contains("Files:"));
         assert!(output.contains("test.bin"));
+    }
+
+    #[cfg(feature = "bittorrent")]
+    #[test]
+    fn the_magnet_of_a_private_torrent_says_so() {
+        for (more, private) in [("", false), ("7:privatei1e", true)] {
+            let data = format!(
+                "d8:announce14:http://tracker4:infod6:lengthi4e4:name8:test.bin12:piece lengthi4e6:pieces20:12345678901234567890{more}ee"
+            );
+            let torrent =
+                aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(data.as_bytes())
+                    .expect("test torrent should parse");
+            let uri = super::torrent_magnet_uri(&torrent);
+            assert_eq!(
+                aria2_protocol::bittorrent::magnet::is_marked_private(&uri),
+                private,
+                "{uri}"
+            );
+        }
     }
 
     #[cfg(feature = "bittorrent")]

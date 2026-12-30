@@ -62,3 +62,6 @@ mod completions;
 mod lifecycle;
 #[path = "maintenance.rs"]
 mod maintenance;
+#[cfg(all(feature = "bittorrent", feature = "metalink"))]
+#[path = "torrent_time_limit.rs"]
+mod torrent_time_limit;

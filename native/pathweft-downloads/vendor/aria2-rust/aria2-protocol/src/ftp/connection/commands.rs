@@ -107,7 +107,7 @@ impl FtpConnection {
         debug!("Sending QUIT command");
         self.send_command("QUIT").await?;
         let resp = self.read_response().await?;
-        info!("FTP disconnected: {}", resp.message);
+        info!("FTP disconnected: {}", resp.code);
         Ok(())
     }
 
@@ -142,12 +142,12 @@ impl FtpConnection {
                     );
                 } else {
                     warn!(
-                        "ABOR completion response unusual after 426: {} {}",
-                        completion.code, completion.message
+                        "ABOR completion response unusual after 426: {}",
+                        completion.code
                     );
                 }
             }
-            _ => warn!("ABOR response unusual: {} {}", resp.code, resp.message),
+            _ => warn!("ABOR response unusual: {}", resp.code),
         }
         Ok(())
     }

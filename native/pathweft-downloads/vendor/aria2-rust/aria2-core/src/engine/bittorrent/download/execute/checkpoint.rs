@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use tracing::warn;
 
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::persistence::progress_info_file::BtProgress;
+use crate::engine::bittorrent::torrent::file_layout::MultiFileLayout;
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::disk_writer::SeekableDiskWriter;
 use crate::util::rwlock_ext::RwLockRecover;
@@ -102,6 +104,69 @@ pub(super) fn initial_bt_progress(
     (command_completed_length, checkpoint_completed_length)
 }
 
+/// Sync what was written, without the whole command: a piece that is on its way holds other parts of it.
+pub(super) async fn sync_payload(
+    writer: &mut Box<dyn SeekableDiskWriter>,
+    layout: Option<&MultiFileLayout>,
+    dirty_files: &mut HashSet<usize>,
+) -> Result<()> {
+    if layout.is_some_and(MultiFileLayout::is_multi_file) {
+        sync_dirty_files(layout, dirty_files).await
+    } else {
+        writer.sync_all().await.map_err(|error| {
+            Aria2Error::FileIo(format!(
+                "Failed to durably sync BitTorrent checkpoint payload: {error}"
+            ))
+        })
+    }
+}
+
+async fn sync_dirty_files(
+    layout: Option<&MultiFileLayout>,
+    dirty_files: &mut HashSet<usize>,
+) -> Result<()> {
+    let Some(layout) = layout.filter(|layout| layout.is_multi_file()) else {
+        return Ok(());
+    };
+
+    let mut file_indices = dirty_files.iter().copied().collect::<Vec<_>>();
+    file_indices.sort_unstable();
+    for file_index in file_indices {
+        let file_path = layout
+            .file_absolute_path(file_index)
+            .ok_or_else(|| {
+                Aria2Error::FileIo(format!("Invalid dirty BitTorrent file index {file_index}"))
+            })?
+            .to_path_buf();
+        let mut file_writer =
+            crate::filesystem::positioned_disk_writer::PositionedDiskWriter::new(&file_path, None);
+        file_writer.open().await.map_err(|error| {
+            Aria2Error::FileIo(format!(
+                "Failed to open dirty BitTorrent file {} for sync: {error}",
+                file_path.display()
+            ))
+        })?;
+        let sync_result = file_writer.sync_all().await;
+        let close_result = file_writer
+            .close_without_sync("BT checkpoint file close")
+            .await;
+        sync_result.map_err(|error| {
+            Aria2Error::FileIo(format!(
+                "Failed to durably sync dirty BitTorrent file {}: {error}",
+                file_path.display()
+            ))
+        })?;
+        close_result.map_err(|error| {
+            Aria2Error::FileIo(format!(
+                "Failed to close dirty BitTorrent file {} after sync: {error}",
+                file_path.display()
+            ))
+        })?;
+    }
+    dirty_files.clear();
+    Ok(())
+}
+
 impl BtDownloadCommand {
     pub(super) async fn write_multi_file_piece_and_track(
         &mut self,
@@ -149,74 +214,22 @@ impl BtDownloadCommand {
 
     pub(super) async fn sync_checkpoint_payload(
         &mut self,
-        writer: &mut Box<dyn crate::filesystem::disk_writer::SeekableDiskWriter>,
+        writer: &mut Box<dyn SeekableDiskWriter>,
     ) -> Result<()> {
-        if self
-            .multi_file_layout
-            .as_ref()
-            .is_some_and(|layout| layout.is_multi_file())
-        {
-            self.sync_dirty_multi_file_payload().await
-        } else {
-            writer.sync_all().await.map_err(|error| {
-                Aria2Error::FileIo(format!(
-                    "Failed to durably sync BitTorrent checkpoint payload: {error}"
-                ))
-            })
-        }
+        sync_payload(
+            writer,
+            self.multi_file_layout.as_ref(),
+            &mut self.dirty_multi_file_indices,
+        )
+        .await
     }
 
     pub(super) async fn sync_dirty_multi_file_payload(&mut self) -> Result<()> {
-        let Some(layout) = self
-            .multi_file_layout
-            .as_ref()
-            .filter(|layout| layout.is_multi_file())
-        else {
-            return Ok(());
-        };
-
-        let mut file_indices = self
-            .dirty_multi_file_indices
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
-        file_indices.sort_unstable();
-        for file_index in file_indices {
-            let file_path = layout
-                .file_absolute_path(file_index)
-                .ok_or_else(|| {
-                    Aria2Error::FileIo(format!("Invalid dirty BitTorrent file index {file_index}"))
-                })?
-                .to_path_buf();
-            let mut file_writer =
-                crate::filesystem::positioned_disk_writer::PositionedDiskWriter::new(
-                    &file_path, None,
-                );
-            file_writer.open().await.map_err(|error| {
-                Aria2Error::FileIo(format!(
-                    "Failed to open dirty BitTorrent file {} for sync: {error}",
-                    file_path.display()
-                ))
-            })?;
-            let sync_result = file_writer.sync_all().await;
-            let close_result = file_writer
-                .close_without_sync("BT checkpoint file close")
-                .await;
-            sync_result.map_err(|error| {
-                Aria2Error::FileIo(format!(
-                    "Failed to durably sync dirty BitTorrent file {}: {error}",
-                    file_path.display()
-                ))
-            })?;
-            close_result.map_err(|error| {
-                Aria2Error::FileIo(format!(
-                    "Failed to close dirty BitTorrent file {} after sync: {error}",
-                    file_path.display()
-                ))
-            })?;
-        }
-        self.dirty_multi_file_indices.clear();
-        Ok(())
+        sync_dirty_files(
+            self.multi_file_layout.as_ref(),
+            &mut self.dirty_multi_file_indices,
+        )
+        .await
     }
 
     pub(super) async fn persist_checkpoint_after_piece(

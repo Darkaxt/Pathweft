@@ -71,6 +71,14 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
         group.unread_bt_metadata().is_some() && !fetches_a_file
     }
 
+    /// `timeout` is the socket limit of web and FTP downloads. A torrent waits for peers; only `bt-stop-timeout` ends it.
+    fn inactivity_timeout(
+        &self,
+        _group: &crate::request::request_group::RequestGroup,
+    ) -> Option<std::time::Duration> {
+        None
+    }
+
     async fn create(
         &self,
         request: ProtocolCommandRequest,

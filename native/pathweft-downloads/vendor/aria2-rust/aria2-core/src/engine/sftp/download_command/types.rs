@@ -134,10 +134,8 @@ impl SftpDownloadCommand {
         }
 
         info!(
-            "[SFTP-CMD] Created download command for {}:{} -> {}",
-            parsed.host,
-            parsed.port,
-            path.display(),
+            "[SFTP-CMD] Created download command for {}:{}",
+            parsed.host, parsed.port,
         );
 
         Ok(Self {

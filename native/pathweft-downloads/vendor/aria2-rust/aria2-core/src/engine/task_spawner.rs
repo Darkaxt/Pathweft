@@ -107,7 +107,7 @@ pub(crate) fn spawn_download_task(
                 failed_task_result(Aria2Error::Recoverable(recoverable), connection_context)
             }
             Err(e) => {
-                warn!(gid = gid.value(), error = %e, "Download task failed");
+                warn!(gid = gid.value(), error = %e.kind(), "Download task failed");
                 failed_task_result(e, connection_context)
             }
         };
@@ -172,6 +172,9 @@ async fn create_command_for_uri(
         .await
 }
 
+#[cfg(all(test, feature = "sftp"))]
+mod sftp_log_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,7 +182,9 @@ mod tests {
     use crate::network::OutboundNetworkPolicy;
     use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 
-    fn dependencies(dns_cache: Arc<tokio::sync::Mutex<DnsCache>>) -> CommandDependencies {
+    pub(super) fn dependencies(
+        dns_cache: Arc<tokio::sync::Mutex<DnsCache>>,
+    ) -> CommandDependencies {
         CommandDependencies {
             services: ProtocolServices {
                 dns_cache,

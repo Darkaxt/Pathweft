@@ -528,7 +528,7 @@ impl ByparrModule {
                 (gid.to_string(), format!("Byparr retry failed: {e}"), None)
             }
             Err(CallError::Uncertain(e)) => {
-                tracing::warn!("Byparr retry outcome unknown: {e}");
+                tracing::warn!("Byparr retry outcome unknown: {}", aria2_core::session::session_entry::text_for_log(&e));
                 (gid.to_string(), UNKNOWN_NOTE.to_string(), None)
             }
         };

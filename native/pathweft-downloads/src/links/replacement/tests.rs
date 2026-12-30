@@ -52,8 +52,31 @@ fn recent_moved_drops_old_entries_but_keeps_open_moving_intents() {
     assert_eq!(m.get("inflight").and_then(Value::as_str), Some("next"));
 }
 
-pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+/// The body of one whole request, however many pieces it comes in. None when it ends early or is longer than any test sends.
+async fn request_body(stream: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    const MOST: usize = 1 << 20;
+    let (mut got, mut piece) = (Vec::new(), [0u8; 8192]);
+    while got.len() <= MOST {
+        if let Some(start) = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4) {
+            let head = String::from_utf8_lossy(&got[..start]);
+            let stated = head.lines().filter_map(|line| line.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+            let end = start + stated.map_or(Some(0), |(_, length)| length.trim().parse().ok()).filter(|length| *length <= MOST)?;
+            if got.len() >= end {
+                return Some(got[start..end].to_vec());
+            }
+        }
+        match stream.read(&mut piece).await {
+            Ok(n) if n > 0 => got.extend(&piece[..n]),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// An engine that answers with what `handler` gives, and its port.
+async fn mock_server(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> u16 {
+    use tokio::io::AsyncWriteExt;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let handler = Arc::new(handler);
@@ -61,13 +84,10 @@ pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value +
         while let Ok((mut stream, _)) = listener.accept().await {
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                let Ok(n) = stream.read(&mut buf).await else { return };
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
-                let v: Value = serde_json::from_str(body).unwrap_or_default();
-                let method = v["method"].as_str().unwrap_or("");
-                let reply = handler(method, &v["params"]);
+                let Some(body) = request_body(&mut stream).await else { return };
+                let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+                // A handler may wait. On a thread of the runtime it would hold up the next connection too (#846).
+                let reply = tokio::task::spawn_blocking(move || handler(v["method"].as_str().unwrap_or(""), &v["params"])).await.unwrap();
                 let payload = serde_json::to_string(&reply).unwrap();
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -78,8 +98,32 @@ pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value +
             });
         }
     });
+    port
+}
+
+pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    RpcClient::new(port, "s").unwrap()
+    RpcClient::new(mock_server(handler).await, "s").unwrap()
+}
+
+/// #846: cut in the headers, between them and the body, and in the body.
+#[tokio::test]
+async fn the_simulated_engine_waits_for_the_whole_request() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let port = mock_server(|method, params| json!({ "method": method, "params": params })).await;
+    let body = json!({ "method": "aria2.tellStatus", "params": ["s", "b"] }).to_string();
+    let head = format!("POST /jsonrpc HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len());
+    let request = format!("{head}{body}");
+    for cut in [10, head.len(), head.len() + 5] {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut answer = String::new();
+        stream.write_all(&request.as_bytes()[..cut]).await.unwrap();
+        let early = tokio::time::timeout(std::time::Duration::from_millis(50), stream.read_to_string(&mut answer)).await;
+        assert!(early.is_err(), "answered after {cut} bytes");
+        stream.write_all(&request.as_bytes()[cut..]).await.unwrap();
+        stream.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer.split_once("\r\n\r\n").unwrap().1, body, "cut after {cut} bytes");
+    }
 }
 
 pub(in crate::links) fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
@@ -316,4 +360,51 @@ async fn a_failed_save_keeps_the_intent_and_the_marker() {
     links.drop_result("old2").await;
     assert!(links.store().replaced.contains("old2"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #816: a torrent that ended for want of data starts again as the same torrent in the same folder, by Resume and by Resume all.
+#[tokio::test]
+async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
+    const HASH: &str = "00112233445566778899aabbccddeeff00112233";
+    // #841: what looks for peers elsewhere than at the torrent's trackers.
+    let lookups = ["enable-dht", "enable-dht6", "enable-peer-exchange", "bt-enable-lpd"];
+    // #863: the last ones waited for their turn when they ended, so their files are not listed.
+    for (all, private, listed) in [(false, false, true), (true, false, true), (false, true, true), (true, true, true), (false, true, false), (true, true, false), (false, false, false)] {
+        let added = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&added);
+        let rpc = mock_rpc(move |method, params| {
+            let mut row = json!({ "gid": "old", "status": "error", "errorCode": "2", "errorMessage": "Download timed out", "dir": "D:/Out", "infoHash": HASH,
+                "totalLength": "8", "completedLength": "4", "pathweftTrackers": [["http://t.example/announce"]],
+                "files": [{ "index": "1", "path": "D:/Out/Set/1.bin", "length": "8", "completedLength": "4", "selected": "true", "uris": [] }] });
+            if private {
+                row["pathweftPrivate"] = json!("true");
+            }
+            if listed {
+                row["bittorrent"] = json!({ "announceList": [["http://t.example/announce"]], "info": { "name": "Set" } });
+            }
+            let result = match method {
+                "aria2.tellStatus" if params[1] == "old" => row,
+                "aria2.tellStopped" if params[1] == 0 => json!([row]),
+                "aria2.tellStopped" | "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                "aria2.getOption" => json!({ "dir": "D:/Out" }),
+                "aria2.getGlobalOption" => json!({ "dir": "D:/Else" }),
+                "aria2.addUri" => {
+                    log.lock().unwrap().push((params[1][0].clone(), params[2]["dir"].clone(), lookups.map(|name| params[2][name].clone())));
+                    params[2]["gid"].clone()
+                }
+                _ => json!("OK"),
+            };
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
+        }).await;
+        let (links, dir) = test_links(rpc);
+        if all {
+            assert_eq!(links.resume_all().await.unwrap().0, Vec::<String>::new());
+        } else {
+            assert_ne!(links.resume("old").await.unwrap(), "old");
+        }
+        let magnet = format!("magnet:?xt=urn:btih:{HASH}{}&tr=http%3A%2F%2Ft.example%2Fannounce{}", if listed { "&dn=Set" } else { "" }, if private { "&x.private=1" } else { "" });
+        let set = if private { json!("false") } else { json!(null) };
+        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"), lookups.map(|_| set.clone()))], "all: {all}, private: {private}, listed: {listed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

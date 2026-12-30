@@ -54,7 +54,9 @@ impl RequestGroup {
         &self,
         data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
     ) {
-        *self.bt_metadata_data.recover_mut() = Some(data.into());
+        let data = data.into();
+        self.learn_from(data.as_slice());
+        *self.bt_metadata_data.recover_mut() = Some(data);
         *self.saved_bt_metadata.recover_mut() = None;
     }
 
@@ -63,7 +65,50 @@ impl RequestGroup {
         &self,
         saved: crate::session::bt_metadata_store::SavedBtMetadata,
     ) {
+        if let crate::session::bt_metadata_store::SavedBtMetadata::Here(data) = &saved {
+            self.learn_from(data.as_slice());
+        }
         *self.saved_bt_metadata.recover_mut() = Some(saved);
+    }
+
+    /// Pathweft (#854, #863): the files of a description may be listed much later, or never. A damaged one says nothing.
+    #[cfg(feature = "bittorrent")]
+    fn learn_from(&self, description: &[u8]) {
+        use crate::engine::bittorrent::download::command::normalized_announce_list;
+        use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
+        let Ok(torrent) = TorrentMeta::parse(description) else {
+            return;
+        };
+        if torrent.is_private() {
+            self.note_private();
+        }
+        *self.described_trackers.recover_mut() =
+            normalized_announce_list(&torrent.announce_list, &torrent.announce);
+    }
+
+    /// Pathweft (#863): the torrent's own trackers by tier: those of its description, else those of the magnet it was added
+    /// with. Neither the trackers of the settings nor its other addresses are among them.
+    #[cfg(feature = "bittorrent")]
+    pub fn own_trackers(&self) -> Vec<Vec<String>> {
+        let listed = self.get_download_context().and_then(|context| {
+            context
+                .get_attribute(crate::download::ContextAttributeType::BitTorrent)
+                .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>())
+                .map(|torrent| torrent.announce_list.clone())
+        });
+        let described = listed.filter(|tiers| !tiers.is_empty()).unwrap_or_else(|| {
+            let described = self.described_trackers.recover();
+            described.clone()
+        });
+        if !described.is_empty() {
+            return described;
+        }
+        self.uris
+            .iter()
+            .filter_map(|uri| aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri).ok())
+            .flat_map(|magnet| magnet.trackers)
+            .map(|tracker| vec![tracker])
+            .collect()
     }
 
     /// Session and reference of a description whose file could not be read at the start.

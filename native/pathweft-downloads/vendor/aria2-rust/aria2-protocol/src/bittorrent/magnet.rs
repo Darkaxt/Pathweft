@@ -17,6 +17,17 @@ pub struct MagnetLink {
     pub ws: Vec<String>,
 }
 
+/// Pathweft (#841): the part of a magnet that says that its torrent is private. A magnet made of a known torrent has
+/// it, as nobody else can tell before the description is here.
+pub const PRIVATE_MARK: &str = "x.private=1";
+
+/// Whether this address is a magnet with that mark.
+pub fn is_marked_private(uri: &str) -> bool {
+    uri.get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("magnet:?"))
+        && uri[8..].split('&').any(|part| part == PRIVATE_MARK)
+}
+
 impl MagnetLink {
     pub fn parse(uri: &str) -> Result<Self, String> {
         let uri = uri.trim();

@@ -44,39 +44,84 @@ impl Book {
 
     /// A cut between the job and its number in the submission: the job names the submission itself. True when something changed.
     fn claim(&mut self, mark: &str, job: &str) -> bool {
-        let Some((_, items)) = self.marked(mark) else { return false };
-        let lost: Vec<_> = items.into_iter().filter(|i| i.id.is_empty() && i.state == State::Uncertain).collect();
-        let any = !lost.is_empty();
-        for i in lost {
-            (i.id, i.state) = (job.into(), State::Open);
-            i.error.clear();
+        if let Some((_, items)) = self.marked(mark) {
+            let lost: Vec<_> = items.into_iter().filter(|i| i.id.is_empty() && i.state == State::Uncertain).collect();
+            let any = !lost.is_empty();
+            for i in lost {
+                (i.id, i.state) = (job.into(), State::Open);
+                i.error.clear();
+            }
+            return any;
         }
-        any
+        // Plain submission: no parts, mark index is the item index.
+        if let Some((id, idx)) = whose(mark) {
+            if let Some(i) = self.submissions.iter_mut().find(|s| s.id == id && s.parts.is_empty()).and_then(|s| s.items.get_mut(idx)) {
+                if i.id.is_empty() && i.state == State::Uncertain {
+                    (i.id, i.state) = (job.into(), State::Open);
+                    i.error.clear();
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// A job of TorBox became one download for each of its files.
     pub(super) fn parted(&mut self, p: &Parted) {
         let several = p.files.len() > 1 || p.choose;
-        for s in &mut self.submissions {
-            let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
-            if s.items[first].file > 0 {
-                for i in s.items.iter_mut().filter(|i| i.id == p.from) {
-                    match p.files.iter().find(|f| f.wanted == i.name) {
-                        Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
-                        None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
+        let apply = |submissions: &mut Vec<Submission>| {
+            let mut matched = false;
+            for s in submissions.iter_mut() {
+                let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
+                matched = true;
+                if s.items[first].file > 0 {
+                    for i in s.items.iter_mut().filter(|i| i.id == p.from) {
+                        match p.files.iter().find(|f| f.wanted == i.name) {
+                            Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
+                            None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
+                        }
                     }
+                    continue;
                 }
-                continue;
+                // Its files were not known before: the first takes the row that is there, the others follow at the end.
+                let one = s.items[first].clone();
+                let mut given = s.given();
+                for (n, f) in p.files.iter().enumerate() {
+                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
+                    s.put((n == 0).then_some(first), i, &mut given);
+                }
+                if let Some(part) = s.parts.get_mut(one.part) {
+                    part.names = false;
+                }
             }
-            // Its files were not known before: the first takes the row that is there, the others follow at the end.
-            let one = s.items[first].clone();
-            let mut given = s.given();
-            for (n, f) in p.files.iter().enumerate() {
-                let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
-                s.put((n == 0).then_some(first), i, &mut given);
+            matched
+        };
+        if apply(&mut self.submissions) {
+            return;
+        }
+        if self.adding.is_none() {
+            if let Some(mark) = &p.mark {
+                if self.claim(mark, &p.from) && apply(&mut self.submissions) {
+                    return;
+                }
             }
-            if let Some(part) = s.parts.get_mut(one.part) {
-                part.names = false;
+        }
+        if self.adding.is_some() {
+            self.pending_parted.push(p.clone());
+        }
+    }
+
+    pub(super) fn replay_parted(&mut self, id: &str, parted: &[Parted], moves: &[(String, String)], now: &mut HashSet<String>) {
+        for p in parted {
+            self.parted(p);
+        }
+        if parted.is_empty() || moves.is_empty() {
+            return;
+        }
+        if let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) {
+            for i in &mut s.items {
+                i.id = moves.iter().fold(i.id.clone(), |at, (old, new)| if *old == at { new.clone() } else { at });
+                now.insert(i.id.clone());
             }
         }
     }
@@ -451,7 +496,7 @@ mod tests {
         // The files were not known: each gets a row, once.
         let mut b = book(vec![item(0, "m")], Part { names: true, choose: true, ..Default::default() });
         b.claim("sub-x:0", "job-1");
-        let p = Parted { from: "job-1".into(), choose: true, files: vec![file("job-a", "", "a.bin"), file("job-b", "", "sub/b.bin")] };
+        let p = Parted { from: "job-1".into(), mark: None, choose: true, files: vec![file("job-a", "", "a.bin"), file("job-b", "", "sub/b.bin")] };
         b.parted(&p);
         b.parted(&p);
         assert_eq!(rows(&b), [("job-a", "a.bin", 1, State::Open), ("job-b", "sub/b.bin", 2, State::Open)]);
@@ -460,7 +505,7 @@ mod tests {
         // Chosen ones keep their numbers.
         let mut b = book(vec![item(2, "x.bin"), item(5, "sub/y.bin")], Part::default());
         b.claim("sub-x:0", "job-1");
-        b.parted(&Parted { from: "job-1".into(), choose: false, files: vec![file("job-y", "sub/y.bin", "y.bin")] });
+        b.parted(&Parted { from: "job-1".into(), mark: None, choose: false, files: vec![file("job-y", "sub/y.bin", "y.bin")] });
         assert_eq!(rows(&b), [("job-1", "x.bin", 2, State::Failed), ("job-y", "sub/y.bin", 5, State::Open)]);
     }
 
@@ -489,24 +534,25 @@ mod tests {
             noted.lock().unwrap().push(method.to_string());
             json!({ "jsonrpc": "2.0", "id": "pathweft", "result": if method.starts_with("aria2.tell") { json!([]) } else { json!("g") } })
         }).await);
+        l.enable_test_torbox("both", &[]);
         let mut f = Found::default();
         (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
         f.torbox = true;
         let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
         let take = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
-        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), Go::Add(None, None)).await.unwrap();
         assert_eq!(none["refused"], "needs_upload");
         let through = Routes { torbox: true, ..Default::default() };
         let told = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Look).await.unwrap();
         assert_eq!((&told["folders"], &told["torbox"]), (&json!([dir.clone()]), &json!(["s"])));
-        let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]))).await.unwrap();
+        let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]), None)).await.unwrap();
         assert_eq!((&other["refused"], l.store().jobs.len()), (&json!("folder_changed"), 0));
         // A number the torrent does not have, beside one that it has: nothing is left out in silence.
         let mut t = Found::default();
         (t.kind, t.torbox, t.name) = (Kind::Torrent(b"t".to_vec()), true, Some("Set".into()));
         t.files = vec![LinkFile { index: 1, path: "a.bin".into(), size: 4 }];
-        let none = l.clone().submission_add(o.clone(), vec![Take { source: "s".into(), found: t, files: vec![1, 9] }], plan.clone(), through, Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), vec![Take { source: "s".into(), found: t, files: vec![1, 9] }], plan.clone(), through, Go::Add(None, None)).await.unwrap();
         assert_eq!((&none["refused"], l.store().jobs.len()), (&json!("not_in_list"), 0));
         // An address that is gone beside a good one: neither is added.
         let direct = |state| {
@@ -515,9 +561,9 @@ mod tests {
             Take { source: "s".into(), found: f, files: Vec::new() }
         };
         use crate::resolver::State as Look;
-        let none = l.clone().submission_add(o.clone(), vec![direct(Look::Unknown), direct(Look::Offline)], plan.clone(), through, Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), vec![direct(Look::Unknown), direct(Look::Offline)], plan.clone(), through, Go::Add(None, None)).await.unwrap();
         assert_eq!((&none["refused"], l.programs.book().submissions.len()), (&json!("links_gone"), 0));
-        let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]))).await.unwrap();
+        let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]), Some(vec!["s".into()]))).await.unwrap();
         assert_eq!((&r["submission"]["state"], &r["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
         let mut job = l.store().jobs[0].clone();
         assert!(job.asked.as_ref().is_some_and(|a| !a.upload));

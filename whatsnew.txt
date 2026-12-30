@@ -1,6 +1,22 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.300 | 2026-12-30 | Torrents keep their folder after a restart
+- **A torrent from a .torrent address** could lose its folder when the PC restarted before it was complete, and its files then went into a folder of the downloads service. It now goes on in the folder you chose.
+- **The log of the downloads service** names the site instead of the whole download or tracker address, as an address can contain your key. For FTP and SFTP files it no longer holds their paths.
+
+## 1.1.299 | 2026-12-30 | Programs use TorBox by themselves
+- **Downloads of other programs** go through your TorBox account without the program asking for it, when TorBox is on and you gave the program the TorBox right. It works for torrents, magnet links and file hosts, as when you add them yourself.
+- **When TorBox refuses something,** it is downloaded on this PC instead. A torrent only does so when the program may also upload.
+- **Private torrents** stay marked as private after a restart, also in a link you copy.
+
+## 1.1.298 | 2026-12-30 | Torrents wait for peers instead of failing
+- **"Download timed out" on a torrent:** a torrent that got nothing for 60 seconds ended as an error, also right after the PC woke up. That limit is meant for web downloads. A torrent now waits until somebody sends again.
+- **Torrents with a single file** could be damaged: the end of the file was first written over an earlier part. New downloads are right, and unfinished ones are checked and repaired when they go on. If a file you finished with an earlier version doesn't open, download it again. Torrents with several files are not affected.
+- **Magnet links** go on looking for somebody who has the files, instead of ending with "No peers found".
+- **The last part of a torrent** from a slow source finishes now. Each save of the downloads list used to cancel it.
+- **Torrents that already failed this way** go on with Resume or Resume all. The parts already checked are kept.
+
 ## 1.1.297 | 2026-12-30 | The saved downloads list is small again
 - **Less writing to your drive:** with many downloads out of one large torrent, the downloads service wrote hundreds of megabytes several times a minute. The torrent's description is now saved once, and the list itself stays small.
 - **Torrents that wait for a choice of files** no longer start whole: not with Resume all, not after a restart. Programs now see the files to choose from. Space is reserved for the chosen files only, and Pause stops it at once.

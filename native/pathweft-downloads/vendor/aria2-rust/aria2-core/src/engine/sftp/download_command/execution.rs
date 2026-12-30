@@ -154,10 +154,7 @@ impl SftpDownloadCommand {
             Err(error) => return Err(error),
         };
 
-        info!(
-            "[SFTP-CMD] SSH connected: {}@{}:{}",
-            self.username, self.host, self.port
-        );
+        info!("[SFTP-CMD] SSH connected: {}:{}", self.host, self.port);
 
         // -----------------------------------------------------------------
         // Phase 2: SFTP Session Initialization
@@ -388,7 +385,7 @@ impl SftpDownloadCommand {
                     if let Err(error) = &result {
                         error!(
                             offset = self.completed_bytes,
-                            %error,
+                            error = %error.kind(),
                             "SFTP read failed"
                         );
                     }
@@ -430,7 +427,7 @@ impl SftpDownloadCommand {
                 committer.commit_chunk(data.as_slice()).await
             };
             if let Err(error) = write_result {
-                error!("[SFTP-CMD] Disk write error: {}", error);
+                error!("[SFTP-CMD] Disk write error: {}", error.kind());
                 let _ = remote_reader.close().await;
                 self.finalize_partial_writer(&mut writer).await;
                 let _ = conn.disconnect().await;
@@ -452,7 +449,7 @@ impl SftpDownloadCommand {
 
         // Close remote file handle
         if let Err(e) = remote_reader.close().await {
-            warn!("[SFTP-CMD] Warning closing remote file: {}", e);
+            warn!("[SFTP-CMD] Warning closing remote file: {}", e.kind());
         }
 
         // Finalize disk writer (flush, sync, etc.). Completion is not valid
@@ -524,7 +521,7 @@ impl SftpDownloadCommand {
 
         // Disconnect SSH session
         if let Err(e) = conn.disconnect().await {
-            warn!("[SFTP-CMD] Warning during SSH disconnect: {}", e);
+            warn!("[SFTP-CMD] Warning during SSH disconnect: {}", e.kind());
         }
 
         self.complete_checkpoint().await;
@@ -545,8 +542,9 @@ impl SftpDownloadCommand {
         }
 
         info!(
-            "[SFTP-CMD] Download complete: {} ({} bytes, {:.1} KB/s)",
-            self.output_path.display(),
+            "[SFTP-CMD] Download complete: {}:{} ({} bytes, {:.1} KB/s)",
+            self.host,
+            self.port,
             self.completed_bytes,
             final_speed as f64 / 1024.0
         );
@@ -575,17 +573,13 @@ impl SftpDownloadCommand {
             self.group.recover_mut().complete()?;
             self.complete_checkpoint().await;
             info!(
-                path = %self.output_path.display(),
                 size = total_length,
                 "SFTP target already matches remote size and checksum"
             );
             return Ok(true);
         }
 
-        warn!(
-            path = %self.output_path.display(),
-            "SFTP target checksum mismatch; restarting from byte zero"
-        );
+        warn!("SFTP target checksum mismatch; restarting from byte zero");
         self.completed_bytes = 0;
         if let Some(checkpoint) = self.checkpoint.as_mut() {
             checkpoint.update(0, true).await;

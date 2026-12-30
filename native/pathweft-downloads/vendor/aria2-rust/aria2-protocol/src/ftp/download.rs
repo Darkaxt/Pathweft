@@ -536,8 +536,8 @@ impl<'a> FtpDownload<'a> {
     }
 
     async fn abort_after_transfer_error(&mut self, error: String) -> String {
-        if let Err(abort_error) = self.conn.abor().await {
-            warn!(%abort_error, "Failed to synchronize FTP control session after transfer error");
+        if self.conn.abor().await.is_err() {
+            warn!("Failed to synchronize FTP control session after transfer error");
         }
         error
     }

@@ -384,8 +384,8 @@ impl SequentialDownloader {
                 tracing::info!(
                     status_code,
                     redirect_count,
-                    from = %current_uri,
-                    to = %target_url,
+                    from = %crate::session::session_entry::uri_for_log(&current_uri),
+                    to = %crate::session::session_entry::uri_for_log(&target_url),
                     "HTTP redirect"
                 );
 
@@ -442,8 +442,8 @@ impl SequentialDownloader {
                             tracing::info!(
                                 status_code,
                                 redirect_count,
-                                from = %current_uri,
-                                to = %target_url,
+                                from = %crate::session::session_entry::uri_for_log(&current_uri),
+                                to = %crate::session::session_entry::uri_for_log(&target_url),
                                 "HTTP redirect after authentication"
                             );
                             {

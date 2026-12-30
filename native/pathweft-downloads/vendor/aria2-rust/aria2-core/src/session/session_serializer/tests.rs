@@ -57,6 +57,56 @@ fn test_generated_child_groups_are_not_saved() {
     assert!(group_to_entry(&child.recover()).is_none());
 }
 
+/// Pathweft (#868): what the engine makes of a torrent or a metalink has no options as given. It is saved the same after it stopped.
+#[test]
+fn a_download_without_given_options_is_saved_the_same_after_it_stopped() {
+    let options = DownloadOptions {
+        dir: Some("/chosen".to_string()),
+        out: Some("name.bin".to_string()),
+        select_file: Some("1,3".to_string()),
+        max_download_limit: Some(1024),
+        max_upload_limit: Some(2048),
+        seed_time: Some(5.0),
+        seed_ratio: Some(1.5),
+        ..DownloadOptions::default()
+    };
+    let address = "http://example.com/file.bin".to_string();
+    let group = RequestGroup::new(GroupId::new(7), vec![address.clone()], options);
+    group.set_output_name("list.bin");
+    group.note_private();
+    *group.metalink_checksum.recover_mut() = Some("sha-256=00".to_string());
+
+    let running = group_to_entry(&group).expect("a waiting download is saved").options;
+    let mut result = group.create_download_result();
+    result.files = vec![ResultFile {
+        index: 1,
+        path: "file.bin".to_string(),
+        length: 9,
+        completed_length: 0,
+        selected: true,
+        uris: vec![UriEntry {
+            uri: address,
+            status: "used".to_string(),
+        }],
+    }];
+    let stopped = download_result_to_entry(&result).expect("a stopped download is saved").options;
+
+    assert_eq!(running, stopped);
+    for (name, value) in [
+        ("dir", "/chosen"),
+        ("out", "name.bin"),
+        ("select-file", "1,3"),
+        ("aria2-rust-output-name", "list.bin"),
+        ("checksum", "sha-256=00"),
+        ("aria2-rust-private", "true"),
+    ] {
+        assert_eq!(stopped.get(name).map(String::as_str), Some(value), "{name}");
+    }
+    for name in ["max-download-limit", "max-upload-limit", "seed-time", "seed-ratio"] {
+        assert!(stopped.contains_key(name), "{name}: {stopped:?}");
+    }
+}
+
 #[test]
 fn test_group_session_entry_preserves_size_option_snapshots() {
     let group = std::sync::Arc::new(std::sync::RwLock::new(RequestGroup::new(

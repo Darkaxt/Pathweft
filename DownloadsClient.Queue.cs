@@ -83,17 +83,27 @@ internal sealed partial class DownloadsClient
     /// DL-26: what Copy link and Add again use, for the owner alone: a torrent's magnet with its trackers, else the address it is loaded from.
     internal static string LinkOf(DownloadStatusDetail detail)
     {
-        if (detail is not { IsTorrent: true, InfoHash.Length: > 0 }) return detail?.FirstUri is { Length: > 0 } address ? address : null;
+        bool magnet = detail?.FirstUri?.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase) == true;
+        // #854: of a torrent that has not started only the hash is known. Its address is a tracker's, or the magnet it was added with, which
+        // names the trackers but may not say that the torrent is private.
+        if (detail is not { InfoHash.Length: > 0 } || (!detail.IsTorrent && magnet))
+        {
+            if (detail?.FirstUri is not { Length: > 0 } address) return null;
+            return magnet && detail.Private && !address[8..].Split('&').Contains(PrivateMark) ? address + "&" + PrivateMark : address;
+        }
         return MagnetOf(detail) + string.Concat((detail.AnnounceUrls ?? []).Select(t => "&tr=" + Uri.EscapeDataString(t)));
     }
 
+    /// #841: a private torrent's magnet says so, and the service then asks nobody but its own trackers for peers.
     static string MagnetOf(DownloadStatusDetail detail) =>
-        "magnet:?xt=urn:btih:" + detail.InfoHash + (string.IsNullOrEmpty(detail.Name) ? "" : "&dn=" + Uri.EscapeDataString(detail.Name));
+        "magnet:?xt=urn:btih:" + detail.InfoHash + (string.IsNullOrEmpty(detail.Name) ? "" : "&dn=" + Uri.EscapeDataString(detail.Name)) + (detail.Private ? "&" + PrivateMark : "");
+
+    const string PrivateMark = "x.private=1";
 
     /// Contract 8 of docs/DOWNLOADS-PARITY.md, for a program: the page a download came from, without what opens it, or a magnet of hash and name.
     internal static (string Link, string Why) LinkToGive(DownloadStatusDetail detail, DownloadSource from)
     {
-        if (detail is { IsTorrent: true, InfoHash.Length: > 0 }) return (MagnetOf(detail), null);
+        if (detail is { InfoHash.Length: > 0 }) return (MagnetOf(detail), null);
         if (from is not { Link.Length: > 0 }) return (null, "Pathweft does not know the page it came from.");
         // A query may hold a signature or a sign-in; which one is not known, so none is given.
         return !Uri.TryCreate(from.Link, UriKind.Absolute, out var u) || u.Query.Length > 1 ? (null, "Its address may hold what opens the file; `find` with `again` looks it up once more.")

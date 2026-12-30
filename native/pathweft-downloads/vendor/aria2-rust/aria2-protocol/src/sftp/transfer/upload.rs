@@ -51,11 +51,7 @@ impl<'a> SftpTransfer<'a> {
             return Err(TransferError::Cancelled);
         }
 
-        info!(
-            "[SFTP] Upload start: {} -> {}",
-            local_path.display(),
-            remote_path
-        );
+        info!("[SFTP] Upload start");
 
         // Get local file size
         let metadata = match tokio::fs::metadata(local_path).await {
@@ -165,7 +161,8 @@ impl<'a> SftpTransfer<'a> {
                 Ok(0) => {
                     if let Err(close_error) = remote_file.close().await {
                         warn!(
-                            "[SFTP] Error closing remote file after early local EOF: {close_error}"
+                            "[SFTP] Error closing remote file after early local EOF: {}",
+                            close_error.kind()
                         );
                     }
                     return Err(TransferError::local(
@@ -183,7 +180,8 @@ impl<'a> SftpTransfer<'a> {
                 Err(error) => {
                     if let Err(close_error) = remote_file.close().await {
                         warn!(
-                            "[SFTP] Error closing remote file after local read failure: {close_error}"
+                            "[SFTP] Error closing remote file after local read failure: {}",
+                            close_error.kind()
                         );
                     }
                     return Err(TransferError::local(
@@ -196,7 +194,10 @@ impl<'a> SftpTransfer<'a> {
 
             if let Err(e) = remote_file.write_at(transferred, &buf[..n]).await {
                 if let Err(close_error) = remote_file.close().await {
-                    warn!("[SFTP] Error closing remote file after write failure: {close_error}");
+                    warn!(
+                        "[SFTP] Error closing remote file after write failure: {}",
+                        close_error.kind()
+                    );
                 }
                 return Err(TransferError::remote(
                     format!("write at offset={transferred}, len={n}"),
@@ -285,7 +286,10 @@ impl<'a> SftpTransfer<'a> {
             }
 
             if let Err(error) = self.ops.set_stat_patch(remote_path, &attrs).await {
-                warn!("[SFTP] Failed to preserve remote file metadata: {}", error);
+                warn!(
+                    "[SFTP] Failed to preserve remote file metadata: {}",
+                    error.kind()
+                );
             }
         }
 

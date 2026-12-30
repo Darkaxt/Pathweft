@@ -36,6 +36,14 @@ internal static partial class DownloadsVerification
         Directory.CreateDirectory(outDir);
         string url = $"http://127.0.0.1:{fixturePort}/fixture.bin";
 
+        // #854: a torrent that has not listed its files: added as a magnet, or followed, when its address is a tracker's.
+        string Copied(string address, bool isPrivate, string infoHash = "", params string[] trackers) =>
+            DownloadsClient.LinkOf(new DownloadStatusDetail("1", "f.bin", "complete", "", 0, 0, 0, 0, 0, 0, "", "", false, "", 0, 0, 0, infoHash, 0, false, "", address, trackers, isPrivate));
+        string hash = new string('a', 40), plain = $"magnet:?xt=urn:btih:{hash}&tr=x", marked = plain + "&x.private=1", named = $"magnet:?xt=urn:btih:{hash}&dn=f.bin";
+        check(Copied(plain, true) == marked && Copied(marked, true) == marked && Copied(plain, false) == plain && Copied(plain, true, hash) == marked
+            && Copied(url, true, hash, "http://t/a", "http://u/b") == named + "&x.private=1&tr=http%3A%2F%2Ft%2Fa&tr=http%3A%2F%2Fu%2Fb" && Copied(url, false, hash, "http://t/a") == named + "&tr=http%3A%2F%2Ft%2Fa" && Copied(url, false) == url,
+            "DL-26 the copied magnet of a private torrent says that it is private, that of a public one does not, and both name their trackers (#863)");
+
         // --- DL-26: checksum length recognition, custom file name, header, right & wrong checksum ---
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(fixtureBytes));
         string md5 = Convert.ToHexStringLower(MD5.HashData(fixtureBytes));
@@ -162,12 +170,23 @@ internal static partial class DownloadsVerification
             "DL-26 speed limit and sequential piece order applied while torrent runs");
         if (tGid != null)
         {
-            await panel.RefreshDownloadsAsync();
-            var tRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == tGid);
+            // While it starts again the list may be without it, or not whole and then left as last read.
+            DownloadRow tRow = null;
+            bool rowFound = await WaitUntilAsync(async () =>
+            {
+                await panel.RefreshDownloadsAsync();
+                tRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == tGid);
+                return tRow != null;
+            }, TimeSpan.FromSeconds(8));
             panel.DownloadsListForVerification.SelectedItem = tRow;
             panel.OpenDetailsForVerification();
             panel.SelectDetailsTabForVerification(0);
-            await panel.RefreshDownloadDetailsAsync();
+            // Until then the Overview shows the download selected before.
+            bool sourceShown = rowFound && await WaitUntilAsync(async () =>
+            {
+                await panel.RefreshDownloadDetailsAsync();
+                return (await client.GetStatusDetailAsync(tGid))?.InfoHash is { Length: > 0 } itsHash && panel.OverviewSourceForVerification.Contains(itsHash, StringComparison.OrdinalIgnoreCase);
+            }, TimeSpan.FromSeconds(8));
             string shownMagnet = panel.OverviewSourceForVerification;
             panel.SelectDetailsTabForVerification(4); // Trackers tab
             // Opening the tab reads the trackers too, and only the newest of overlapping reads fills the table.
@@ -182,7 +201,7 @@ internal static partial class DownloadsVerification
             check(shownMagnet.StartsWith("Direct · magnet:?", StringComparison.Ordinal) && !shownMagnet.Contains("pass", StringComparison.Ordinal)
                 && trackerRows.Length > 0 && trackerRows.All(tr => !tr.Uri.Contains("pass", StringComparison.Ordinal))
                 && fallbackRow.Name == "https://host.example/",
-                $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: {shownMagnet}; trackers {trackerRows.Length}; name {fallbackRow.Name}");
+                $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: row found: {(rowFound ? "yes" : "no")}; its source shown: {(sourceShown ? "yes" : "no")}; {shownMagnet}; trackers {trackerRows.Length}; name {fallbackRow.Name}");
             await client.RemoveAndDeleteAsync(tGid, deleteFiles: false);
         }
 

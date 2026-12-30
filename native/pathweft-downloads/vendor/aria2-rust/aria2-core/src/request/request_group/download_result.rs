@@ -98,6 +98,10 @@ pub struct DownloadResult {
     /// is adapter-facing state, not part of the serialized result payload.
     #[serde(skip)]
     option_snapshot: Option<std::collections::HashMap<String, serde_json::Value>>,
+    /// Pathweft (#868): what the session keeps of the options of a download without such a snapshot, as one that the engine
+    /// made of a torrent or a metalink: its folder with them.
+    #[serde(skip)]
+    options_without_snapshot: Option<std::collections::HashMap<String, String>>,
 
     // ── Progress ────────────────────────────────────────────────────────
     /// Total length of the download in bytes.
@@ -145,6 +149,9 @@ pub struct DownloadResult {
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
     torrent_uris: Vec<String>,
+    /// Pathweft (#863): the torrent's own trackers by tier. They stay out of what is written of a result, as one may hold a key.
+    #[serde(skip)]
+    pub own_trackers: Vec<Vec<String>>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -173,6 +180,7 @@ impl DownloadResult {
             code,
             message,
             option_snapshot: None,
+            options_without_snapshot: None,
             total_length: 0,
             completed_length: 0,
             upload_length: 0,
@@ -192,6 +200,7 @@ impl DownloadResult {
             bt_metadata_data: None,
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
+            own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -209,6 +218,19 @@ impl DownloadResult {
     /// Return the option state captured when the request became terminal.
     pub fn option_snapshot(&self) -> Option<&std::collections::HashMap<String, serde_json::Value>> {
         self.option_snapshot.as_ref()
+    }
+
+    pub(crate) fn set_options_without_snapshot(
+        &mut self,
+        options: std::collections::HashMap<String, String>,
+    ) {
+        self.options_without_snapshot = Some(options);
+    }
+
+    pub(crate) fn options_without_snapshot(
+        &self,
+    ) -> Option<&std::collections::HashMap<String, String>> {
+        self.options_without_snapshot.as_ref()
     }
 
     /// The description it was stopped with, for the session.
@@ -232,6 +254,7 @@ impl DownloadResult {
             code: DownloadResultCode::Finished,
             message: String::from("OK"),
             option_snapshot: None,
+            options_without_snapshot: None,
             total_length: 0,
             completed_length: 0,
             upload_length: 0,
@@ -251,6 +274,7 @@ impl DownloadResult {
             bt_metadata_data: None,
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
+            own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -341,9 +365,14 @@ impl DownloadResult {
         if let Some(size) = group.options().pathweft_size {
             self.attrs.insert("pathweftSize".into(), size.to_string());
         }
+        // Pathweft (#841).
+        if group.is_private_torrent() {
+            self.attrs.insert("pathweftPrivate".into(), "true".into());
+        }
 
         #[cfg(feature = "bittorrent")]
         {
+            self.own_trackers = group.own_trackers();
             self.bt_metadata = group.get_download_context().and_then(|context| {
                 context
                     .get_attribute(ContextAttributeType::BitTorrent)

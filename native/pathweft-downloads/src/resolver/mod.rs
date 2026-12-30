@@ -105,6 +105,8 @@ pub struct Found {
     pub limit_until: Option<u64>,
     /// Files inside a torrent or metalink (DL-24).
     pub files: Vec<LinkFile>,
+    /// True when this address was named directly by the request (not extracted from a page).
+    pub explicit: bool,
     order: Vec<u32>,
 }
 
@@ -146,7 +148,7 @@ impl Item {
         Item { url: url.into(), order, explicit: false, listing: None, name_known: false, depth: self.depth + 1, ..self.clone() }
     }
     fn found(&self) -> Found {
-        Found { url: self.url.clone(), package: self.package.clone(), folder: self.folder.clone(), referer: self.referer.clone(), order: self.order.clone(), ..Default::default() }
+        Found { url: self.url.clone(), package: self.package.clone(), folder: self.folder.clone(), referer: self.referer.clone(), explicit: self.explicit, order: self.order.clone(), ..Default::default() }
     }
     fn unknown(&self, detail: impl Into<String>) -> Outcome {
         Outcome::one(Found { name: text::name_of(&self.url), detail: Some(detail.into()), no_file: true, ..self.found() })
@@ -214,11 +216,11 @@ pub struct TorBoxScope {
 }
 
 impl TorBoxScope {
-    fn has(&self, url: &Url) -> bool {
+    pub fn has(&self, url: &Url) -> bool {
         Self::among(&self.domains, url)
     }
 
-    fn has_stream(&self, url: &Url) -> bool {
+    pub fn has_stream(&self, url: &Url) -> bool {
         Self::among(&self.streams, url)
     }
 
@@ -238,14 +240,15 @@ struct Crawl {
 
 impl Crawl {
     async fn look(&self, item: Item) -> Outcome {
-        let stream = (item.explicit && Url::parse(&item.url).is_ok_and(|u| self.torbox.has_stream(&u)))
-            .then(|| Found { kind: Kind::TorBoxOnly, name: text::name_of(&item.url), torbox: true, ..item.found() });
-        let out = self.open(item).await;
-        match (stream, out.found.as_slice()) {
-            // Nothing Pathweft can fetch itself: TorBox knows the site.
-            (Some(s), [f]) if out.next.is_empty() && f.kind == Kind::Direct && f.state == State::Unknown && f.detail.as_deref() != Some("Sign-in saved") => Outcome::one(s),
-            _ => out,
+        let mut out = self.open(item).await;
+        if out.next.is_empty() {
+            if let [f] = out.found.as_mut_slice() {
+                if f.kind == Kind::Direct {
+                    crate::links::settle_torbox(f, &self.torbox);
+                }
+            }
         }
+        out
     }
 
     async fn open(&self, item: Item) -> Outcome {

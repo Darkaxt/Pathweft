@@ -173,14 +173,18 @@ impl MetalinkDownloadCommand {
                         "Metalink download done: {} ({} bytes from {})",
                         resolved_output_path.display(),
                         self.completed_bytes,
-                        url_entry.url
+                        crate::session::session_entry::uri_for_log(&url_entry.url)
                     );
                     self.completed = true;
                     global_registry().release(&resolved_output_path).await;
                     return Ok(());
                 }
                 Err(e) => {
-                    warn!("Mirror download failed {}: {}", url_entry.url, e);
+                    warn!(
+                        "Mirror download failed {}: {}",
+                        crate::session::session_entry::uri_for_log(&url_entry.url),
+                        e.kind()
+                    );
                     if self.lifecycle_error().is_some() {
                         global_registry().release(&resolved_output_path).await;
                         return Err(e);

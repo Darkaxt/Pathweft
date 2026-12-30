@@ -238,6 +238,10 @@ impl<'a> PieceDownloadSession<'a> {
             piece_picker.set_allowed_pieces(&allowed_pieces);
         }
 
+        let touched = command.pieces_old_saves_touched(piece_length, total_size, num_pieces);
+        let damaged = command
+            .pieces_old_saves_damaged(touched.clone(), &piece_manager, verified_piece_indices)
+            .await?;
         if !command.check_integrity
             && let Some(bitfield) = command
                 .checkpoint
@@ -248,6 +252,7 @@ impl<'a> PieceDownloadSession<'a> {
                 if bitfield
                     .get(index / 8)
                     .is_some_and(|byte| byte & (1 << (7 - index % 8)) != 0)
+                    && !damaged.contains(&(index as u32))
                 {
                     piece_picker.mark_completed(index as u32);
                     piece_manager.mark_piece_complete(index as u32);
@@ -280,7 +285,7 @@ impl<'a> PieceDownloadSession<'a> {
         }
 
         for &index in verified_piece_indices {
-            if index < num_pieces as usize {
+            if index < num_pieces as usize && !damaged.contains(&(index as u32)) {
                 piece_picker.mark_completed(index as u32);
                 piece_manager.mark_piece_complete(index as u32);
             }
@@ -460,18 +465,7 @@ impl<'a> PieceDownloadSession<'a> {
             let group = command.group.recover();
             super::super::sync_peer_snapshots_with_swarm(&group, swarm);
         }
-        let in_flight_pieces = command
-            .checkpoint
-            .as_ref()
-            .map(|checkpoint| {
-                checkpoint
-                    .in_flight_pieces()
-                    .iter()
-                    .cloned()
-                    .map(|piece| (piece.index, piece))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let in_flight_pieces = command.saved_blocks(touched, num_pieces);
 
         Ok(Self {
             command,

@@ -390,7 +390,10 @@ impl BtAnnounce {
 
         // Log warning if present
         if let Some(ref msg) = response.warning_message {
-            warn!("[BT] Tracker warning: {}", msg);
+            warn!(
+                "[BT] Tracker warning: {}",
+                crate::session::session_entry::text_for_log(msg)
+            );
         }
 
         // Store tracker_id from response for subsequent announces

@@ -321,8 +321,8 @@ impl SshConnection {
                 })?;
 
             info!(
-                "[SFTP] SSH handshake complete (russh): {} (key_check={})",
-                target, options_arc.host_key_mode
+                "[SFTP] SSH handshake complete (russh): {}:{} (key_check={})",
+                options_arc.host, options_arc.port, options_arc.host_key_mode
             );
 
             // Step 3: Authenticate under the same connection deadline.
@@ -337,7 +337,10 @@ impl SshConnection {
                 timeout_secs: timeout.as_secs(),
             })??;
 
-        info!("[SFTP] SSH authenticated successfully: {}", target);
+        info!(
+            "[SFTP] SSH authenticated successfully: {}:{}",
+            options_arc.host, options_arc.port
+        );
 
         Ok(Self {
             handle,
@@ -479,7 +482,10 @@ impl SshConnection {
         debug!("[SFTP] Disconnecting SSH (russh): {}", target);
         // russh handles cleanup when the handle is dropped
         drop(self.handle);
-        info!("[SFTP] SSH disconnected: {}", target);
+        info!(
+            "[SFTP] SSH disconnected: {}:{}",
+            self.options.host, self.options.port
+        );
         Ok(())
     }
 }

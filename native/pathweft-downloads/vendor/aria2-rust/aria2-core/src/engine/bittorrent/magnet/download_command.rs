@@ -29,6 +29,8 @@ pub struct MagnetDownloadCommand {
     local_peer_id: [u8; 20],
     #[cfg(feature = "bittorrent")]
     initial_peer_swarm: Option<crate::engine::bittorrent::peer::message_handler::PeerSwarm>,
+    /// The peers that are asked for the description now; held here so that a stop can close them.
+    metadata_swarm: Option<crate::engine::bittorrent::magnet::metadata_swarm::MetadataPeerSwarm>,
     dht_engines: DhtEngineSet,
     /// Process-wide rate limiter from `DownloadEngine::global_limiter`.
     /// Carried through to the internally-created `BtDownloadCommand`.
@@ -104,6 +106,7 @@ impl MagnetDownloadCommand {
         group: Arc<std::sync::RwLock<RequestGroup>>,
         output_dir: Option<&str>,
     ) -> Result<Self> {
+        group.recover_mut().keep_to_own_trackers();
         let (magnet_uri, options) = {
             let g = group.recover();
             let uri = g.uris().first().cloned().ok_or_else(|| {
@@ -162,6 +165,7 @@ impl MagnetDownloadCommand {
             ),
             #[cfg(feature = "bittorrent")]
             initial_peer_swarm: None,
+            metadata_swarm: None,
             dht_engines: DhtEngineSet::default(),
             global_limiter: None,
             outbound_network_policy: Arc::new(crate::network::OutboundNetworkPolicy::direct()),
@@ -252,6 +256,8 @@ impl MagnetDownloadCommand {
                 .is_private();
 
         if is_private {
+            // Pathweft (#854): a download of the description alone ends without listing its files.
+            self.group.recover().note_private();
             info!("Private torrent detected after metadata exchange: shutting down DHT (BEP 0027)");
             self.shutdown_dht_engine().await;
             // shutdown_dht_engine empties this family-scoped set, so the
@@ -280,6 +286,7 @@ fn sanitize_magnet_display_name(name: &str) -> Option<String> {
 #[async_trait]
 impl Command for MagnetDownloadCommand {
     async fn shutdown(&mut self) {
+        self.close_metadata_swarm().await;
         #[cfg(feature = "bittorrent")]
         if let Some(mut swarm) = self.initial_peer_swarm.take() {
             swarm.shutdown_all().await;
@@ -423,11 +430,14 @@ impl Command for MagnetDownloadCommand {
         }
 
         use crate::engine::bittorrent::download::command::BtDownloadCommand;
-        let gid = self.group.recover().gid();
+        let (gid, options) = {
+            let group = self.group.recover();
+            (group.gid(), group.options_arc())
+        };
         let mut bt_cmd = BtDownloadCommand::new_with_group_and_mappings_with_policy(
             Arc::clone(&self.group),
             &torrent_bytes,
-            self.group.recover().options(),
+            &options,
             self.output_path.parent().and_then(|p| p.to_str()),
             &[],
             &self.outbound_network_policy,

@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -209,24 +210,151 @@ internal static partial class DownloadsVerification
             check(Of(outside.Say, "state") == "needs_owner" && Of(dry.Say, "review") == "false" && inside.Exit == 0 && placed && inside.Say["submission"]!.AsObject()["folder"] == null,
                 $"PROG-16 without a folder that of the settings holds, and it needs no review only inside the program's own: {outside.Say.ToJsonString()} {dry.Say.ToJsonString()} {inside.Say.ToJsonString()}");
 
-            // --- PROG-14, PROG-17: TorBox ---
+            // --- PROG-14, PROG-17, #856, #860: TorBox (cold site list first) ---
             RemoteCredentials.Write(web.Credential, "TorBox", TestKey);
             client.UpdateSettings(s => (s.TorBox.Enabled, s.TorBox.Use, s.MaxConcurrent) = (true, "both", 5));
             await Task.Delay(2500);
+            // #860: cold service, unlisted full submit of a host link names TorBox in review; declined adds nothing, approved completes.
+            Close();
+            var coldDeclineReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "ColdUnlisted" }, ["key"] = "cold-decline", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/cold-decline.bin") };
+            var (_, coldDeclineRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(coldDeclineReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var coldDeclineSay = JsonNode.Parse(coldDeclineRaw)!.AsObject();
+            string coldDeclineRows = Rows();
+            Apply();
+            var coldApproveReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "ColdUnlisted" }, ["key"] = "cold-approve", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/cold-approve.bin") };
+            var (coldApproveExit, coldApproveRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(coldApproveReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var coldApproveSay = JsonNode.Parse(coldApproveRaw)!.AsObject();
+            string coldApproveId = Id(coldApproveSay);
+            (int Exit, JsonObject Say) coldEnd = default;
+            bool coldCame = coldApproveExit == 0 && await WaitUntilAsync(async () =>
+            {
+                var stReq = new JsonObject { ["protocol"] = 1, ["request"] = "status", ["full"] = true, ["submission"] = coldApproveId };
+                var (ex, raw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(stReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                coldEnd = (ex, JsonNode.Parse(raw)!.AsObject());
+                return State(coldEnd.Say) == "complete";
+            }, TimeSpan.FromSeconds(60));
+            check(Of(coldDeclineSay, "state") == "declined" && coldDeclineRows.Contains("Through TorBox, with your account", StringComparison.Ordinal)
+                && coldApproveExit == 0 && coldCame && File.Exists((string)coldEnd.Say["submission"]!["files"]![0]!["path"]),
+                $"#860 cold unlisted full submit discovers TorBox host, declined adds nothing, approved completes: {coldDeclineRaw} | {coldDeclineRows} | {coldApproveRaw}");
             string magnet = "magnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film";
             var quiet = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
             var untold = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = true, ["review"] = "never" });
             var unsent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = true, ["review"] = "never" });
             list.SetRights(me.Id, r => r with { TorBox = true });
+            var autoFind = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
+            var noTbFind = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = false });
+            var noTbSent = await Ask("submit", new() { ["key"] = "film-no-tb", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = false, ["review"] = "never" });
             var told = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = true });
-            check(quiet.Exit == 0 && quiet.Say["links"]![0]!["torbox_ready"] == null && Of(untold.Say, "state") == "needs_owner" && Of(unsent.Say, "state") == "needs_owner" && (bool?)told.Say["links"]?[0]?["torbox_ready"] == true,
-                $"PROG-14, PROG-17 the account is asked only with the word and the right for it: {quiet.Say["links"]?.ToJsonString()} {untold.Say.ToJsonString()} {told.Say["links"]?.ToJsonString()}");
-            var sent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = true });
+            check(quiet.Exit == 0 && quiet.Say["links"]![0]!["torbox_ready"] == null && Of(untold.Say, "state") == "needs_owner" && Of(unsent.Say, "state") == "needs_owner"
+                && (bool?)autoFind.Say["links"]?[0]?["torbox_ready"] == true && noTbFind.Exit == 0 && noTbFind.Say["links"]![0]!["torbox_ready"] == null && Of(noTbSent.Say, "state") == "needs_owner"
+                && (bool?)told.Say["links"]?[0]?["torbox_ready"] == true,
+                $"TBX-1..3 omitted torbox follows the right, false disables it, true without right asks: {quiet.Say["links"]?.ToJsonString()} {autoFind.Say["links"]?.ToJsonString()} {noTbFind.Say["links"]?.ToJsonString()}");
+            var sent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet) });
             string film = Id(sent.Say);
             (int Exit, JsonObject Say) end = default;
             bool came = await WaitUntilAsync(async () => State((end = await Ask("status", new() { ["submission"] = film })).Say) == "complete", TimeSpan.FromSeconds(60));
             check(sent.Exit == 0 && came && end.Say["submission"]!["files"]!.AsArray().Count == 2 && end.Say["submission"]!["files"]!.AsArray().All(f => File.Exists((string)f["path"])),
-                "PROG-17 a magnet comes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
+                "TBX-1 a magnet without torbox goes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
+            // TBX-4: plain submit of a file host link through TorBox: status as job, pause, resume, status as file, cancel, unchanged plain format.
+            async Task<(int Exit, JsonObject Say)> Plain(JsonObject body)
+            {
+                body["protocol"] = 1;
+                body["program"] = new JsonObject { ["name"] = "Changer", ["key"] = key };
+                var (ex, raw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(body.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                return (ex, JsonNode.Parse(raw)!.AsObject());
+            }
+            static bool PlainShape(JsonObject say) => say["submission"]?["files"] is JsonArray arr && arr.Count > 0 && arr.All(f => f["source"] == null && f["torbox"] == null && f["download"] == null);
+            var plainSub = await Plain(new() { ["request"] = "submit", ["key"] = "plain-tbx-1", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/plain-tbx.bin") });
+            string plainId = Id(plainSub.Say);
+            var plainPaused = await Plain(new() { ["request"] = "pause", ["submission"] = plainId });
+            var plainJobStatus = await Plain(new() { ["request"] = "status", ["submission"] = plainId });
+            var plainResumed = await Plain(new() { ["request"] = "resume", ["submission"] = plainId });
+            (int Exit, JsonObject Say) plainEnd = default;
+            bool plainDone = await WaitUntilAsync(async () => State((plainEnd = await Plain(new() { ["request"] = "status", ["submission"] = plainId })).Say) == "complete", TimeSpan.FromSeconds(60));
+            var plainSub2 = await Plain(new() { ["request"] = "submit", ["key"] = "plain-tbx-2", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/plain-tbx-cancel.bin") });
+            var plainCancelled = await Plain(new() { ["request"] = "cancel", ["submission"] = Id(plainSub2.Say) });
+            check(plainSub.Exit == 0 && PlainShape(plainSub.Say) && plainPaused.Exit == 0 && State(plainJobStatus.Say) == "paused" && PlainShape(plainJobStatus.Say)
+                && plainResumed.Exit == 0 && plainDone && PlainShape(plainEnd.Say) && File.Exists((string)plainEnd.Say["submission"]!["files"]![0]!["path"])
+                && plainCancelled.Exit == 0 && State(plainCancelled.Say) == "cancelled" && PlainShape(plainCancelled.Say),
+                $"TBX-4 plain submit/status/pause/resume/cancel through TorBox keeps plain format: {plainSub.Say.ToJsonString()} {plainEnd.Say?.ToJsonString()}");
+            // #861: unlisted plain and full submit of a page resolving to a magnet make no TorBox hash lookup before review.
+            int lookupsBefore = web.CacheLookups;
+            var plainMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-plain-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")), ["review"] = "never" };
+            var (pmExit, pmRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(plainMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            Close();
+            var fullMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-full-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")) };
+            await command.AnswerAsync(Encoding.UTF8.GetBytes(fullMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            check(pmExit != 0 && web.CacheLookups == lookupsBefore, $"#861 unlisted plain and full submit never query TorBox hashes before review: lookups {lookupsBefore} -> {web.CacheLookups} ({pmRaw})");
+            // TBX-7: unlisted submit with omitted torbox follows the setting and names TorBox in the review.
+            Close();
+            var unlistedReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-tbx", ["folder"] = outDir, ["links"] = new JsonArray(magnet) };
+            await command.AnswerAsync(Encoding.UTF8.GetBytes(unlistedReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            check(Rows().Contains("Through TorBox, with your account", StringComparison.Ordinal), "TBX-7 unlisted submit names TorBox in review: " + Rows());
+            // #862: kept find session follows current Use TorBox for setting at submit (both -> hosters -> both).
+            var keptFind = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
+            string keptSession = (string)keptFind.Say["session"], keptSource = (string)keptFind.Say["links"]![0]!["source"];
+            client.UpdateSettings(s => s.TorBox.Use = "hosters");
+            await Task.Delay(2500);
+            var keptOff = await Ask("submit", new() { ["key"] = "kept-862-off", ["folder"] = outDir, ["session"] = keptSession, ["take"] = new JsonArray(new JsonObject { ["source"] = keptSource }), ["review"] = "never" });
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            var keptOn = await Ask("submit", new() { ["key"] = "kept-862-on", ["folder"] = outDir, ["session"] = keptSession, ["take"] = new JsonArray(new JsonObject { ["source"] = keptSource }), ["review"] = "never" });
+            check(Of(keptOff.Say, "state") == "needs_owner" && keptOn.Exit == 0,
+                $"#862 kept session obeys current Use TorBox for at submit: off={keptOff.Say.ToJsonString()} on={keptOn.Say.ToJsonString()}");
+            // #862: plain unlisted submit whose Use TorBox for changes while review is open re-shows review without TorBox and adds once.
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            int guardPass = 0; bool firstHadTb = false, secondHadTb = false;
+            DownloadChangeWindow.ShownForVerification = async w =>
+            {
+                guardPass++;
+                bool hasTb = w.RowsForVerification.Any(r => r.Contains("Through TorBox", StringComparison.Ordinal));
+                if (guardPass == 1)
+                {
+                    firstHadTb = hasTb;
+                    client.UpdateSettings(s => s.TorBox.Use = "torrents");
+                    await Task.Delay(2500);
+                }
+                else secondHadTb = hasTb;
+                await w.ApplyForVerification();
+            };
+            var guardReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "plain-guard-862", ["folder"] = outDir, ["links"] = new JsonArray("https://www.mediafire.com/file/guardkey/fresh.bin/file") };
+            var (guardExit, guardRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(guardReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var guardSay = JsonNode.Parse(guardRaw)!.AsObject();
+            web.MediaFireOnTorBox = false;
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            await client.TorBoxSitesAsync();
+            check(guardExit == 0 && guardPass == 2 && firstHadTb && !secondHadTb && PlainShape(guardSay),
+                $"#862 plain submit route_changed re-shows review without TorBox and adds once: pass={guardPass} first={firstHadTb} second={secondHadTb} {guardRaw}");
+            // #872: plain unlisted submit with Allow ticked when route changes returns not_added with the one-time grant and queues nothing.
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            int grantPass = 0;
+            DownloadChangeWindow.ShownForVerification = async w =>
+            {
+                grantPass++;
+                w.AllowForVerification();
+                client.UpdateSettings(s => s.TorBox.Use = "torrents");
+                await Task.Delay(2500);
+                await w.ApplyForVerification();
+            };
+            var grantReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "StrangerGrant" }, ["key"] = "plain-grant-872", ["folder"] = outDir, ["links"] = new JsonArray("https://www.mediafire.com/file/grantkey/fresh.bin/file") };
+            var (grantExit, grantRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(grantReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var grantSay = JsonNode.Parse(grantRaw)!.AsObject();
+            string grantKey = (string)grantSay["program"]?["key"];
+            if (grantKey != null && list.ByKey(grantKey) is { } granted) list.Remove(granted.Id);
+            web.MediaFireOnTorBox = false;
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            await client.TorBoxSitesAsync();
+            check(grantExit != 0 && grantPass == 1 && Of(grantSay, "state") == "refused" && Of(grantSay, "reason") == "not_added" && !string.IsNullOrEmpty(grantKey) && grantSay["submission"] == null,
+                $"#872 plain route_changed with grant returns not_added with key once and no submission: {grantRaw}");
+            // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
+            var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
+            var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });
+            check(repFirst.Exit == 0 && repAgain.Exit == 0 && (bool?)repAgain.Say["repeated"] == true && Id(repAgain.Say) == Id(repFirst.Say),
+                $"#856 repeated key with omitted torbox matches prior hash: {repFirst.Say.ToJsonString()} {repAgain.Say.ToJsonString()}");
 
             // --- #634: starting several at once by number ---
             foreach (var i in await Mine()) await client.RemoveAndDeleteAsync(i.Gid, true);

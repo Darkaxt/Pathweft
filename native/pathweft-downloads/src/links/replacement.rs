@@ -465,22 +465,7 @@ impl Links {
             return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;
         }
 
-        let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            let mut magnet = format!("magnet:?xt=urn:btih:{info_hash}");
-            if let Some(name) = status["bittorrent"]["info"]["name"].as_str().filter(|s| !s.is_empty()) {
-                let encoded = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
-                magnet.push_str(&format!("&dn={encoded}"));
-            }
-            if let Some(tiers) = status["bittorrent"]["announceList"].as_array() {
-                for tier in tiers {
-                    for tr in tier.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                        if !tr.is_empty() {
-                            let encoded = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect::<String>();
-                            magnet.push_str(&format!("&tr={encoded}"));
-                        }
-                    }
-                }
-            }
+        let uris: Vec<String> = if let Some(magnet) = super::shared::magnet_of(&status) {
             // Preserve file selection from status if not already in options.
             if !o.contains_key("select-file") {
                 if let Some(files) = status["files"].as_array() {
@@ -500,7 +485,7 @@ impl Links {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|u| u["uri"].as_str().map(str::to_string))
+                .filter_map(|u| u["uri"].as_str().map(|uri| super::shared::address_of(&status, uri)))
                 .collect();
             if list.is_empty() {
                 return Err("This download has no address to try again".into());

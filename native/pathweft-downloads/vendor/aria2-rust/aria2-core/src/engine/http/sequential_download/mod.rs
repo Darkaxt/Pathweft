@@ -406,12 +406,16 @@ impl SingleWorkAdapter for SequentialWorkAdapter<'_> {
     fn retry_wait(&self, attempt: u32, error: &Aria2Error) -> Option<std::time::Duration> {
         match &self.operation {
             SequentialWork::Full { .. } => {
-                tracing::warn!("Sequential download attempt #{} failed: {}", attempt, error)
+                tracing::warn!(
+                    "Sequential download attempt #{} failed: {}",
+                    attempt,
+                    crate::session::session_entry::text_for_log(error)
+                )
             }
             SequentialWork::Gaps { .. } => tracing::warn!(
                 "Sequential download with gaps attempt #{} failed: {}",
                 attempt,
-                error
+                crate::session::session_entry::text_for_log(error)
             ),
         }
         let retryable =

@@ -5,6 +5,7 @@
 //! own construction of their command implementations.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -16,6 +17,7 @@ use crate::error::{Aria2Error, FatalError, Result};
 use crate::network::OutboundNetworkPolicy;
 use crate::rate_limiter::RateLimiter;
 use crate::request::request_group::{DownloadOptions, RequestGroup};
+use crate::util::rwlock_ext::RwLockRecover;
 
 /// Per-task protocol input selected by the engine.
 pub(crate) struct ProtocolCommandRequest {
@@ -38,6 +40,11 @@ pub(crate) trait ProtocolCommandAdapter: Send + Sync {
     /// Whether this adapter owns this task input. Earlier adapters have
     /// priority, so metadata-only formats can claim tasks before URI schemes.
     fn supports(&self, request: &ProtocolCommandRequest) -> bool;
+
+    /// How long the engine lets a download of this kind go without data.
+    fn inactivity_timeout(&self, group: &RequestGroup) -> Option<Duration> {
+        group.timeout()
+    }
 
     async fn create(
         &self,
@@ -174,6 +181,24 @@ impl ProtocolAdapterRegistry {
         Self::new(adapters)
     }
 
+    /// The engine's limit without data for this group, as the adapter that runs it has it.
+    pub(crate) fn inactivity_timeout(
+        &self,
+        group: &Arc<std::sync::RwLock<RequestGroup>>,
+    ) -> Option<Duration> {
+        let (first_uri, options) = {
+            let group = group.recover();
+            (group.uris().first()?.to_string(), group.options_arc())
+        };
+        let request = ProtocolCommandRequest {
+            group: Arc::clone(group),
+            first_uri,
+            options,
+        };
+        let adapter = self.adapters.iter().find(|a| a.supports(&request))?;
+        adapter.inactivity_timeout(&group.recover())
+    }
+
     pub(crate) async fn create(
         &self,
         request: ProtocolCommandRequest,
@@ -202,7 +227,6 @@ mod tests {
     use super::*;
     use crate::engine::command::CommandStatus;
     use crate::request::request_group::GroupId;
-    use crate::util::rwlock_ext::RwLockRecover;
 
     #[test]
     fn sftp_scheme_match_is_case_insensitive_and_requires_a_scheme_boundary() {

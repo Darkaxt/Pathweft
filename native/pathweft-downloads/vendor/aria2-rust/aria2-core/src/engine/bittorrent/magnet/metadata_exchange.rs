@@ -7,8 +7,9 @@ use tracing::warn;
 
 use aria2_protocol::bittorrent::message::extension::MAX_UT_METADATA_SIZE;
 
-use crate::engine::bittorrent::dht::engine_set::DhtEngineSet;
-use crate::engine::bittorrent::magnet::metadata_swarm::MetadataPeerSwarm;
+use crate::engine::bittorrent::magnet::metadata_swarm::{
+    MetadataDialer, MetadataPeerSwarm, MetadataSource,
+};
 use crate::network::OutboundNetworkPolicy;
 use crate::request::request_group::{BtPeerSource, DownloadOptions};
 
@@ -141,28 +142,19 @@ impl MetadataExchangeSession {
         }
 
         let mut bootstrap = MetadataPeerSwarm::new(self.config);
-        let peer_sources = peers
-            .iter()
-            .take(self.config.max_peers_to_try)
-            .copied()
-            .map(|endpoint| (endpoint, BtPeerSource::Unknown))
-            .collect::<Vec<_>>();
         let options = DownloadOptions::default();
-        let peer_id = aria2_protocol::bittorrent::peer::id::generate_peer_id();
-        let result = async {
-            bootstrap
-                .add_peers(
-                    &peer_sources,
-                    info_hash,
-                    peer_id,
-                    &options,
-                    &DhtEngineSet::default(),
-                    Arc::clone(&self.outbound_network_policy),
-                )
-                .await?;
-            bootstrap.fetch_metadata().await
-        }
-        .await;
+        let dialer = MetadataDialer {
+            info_hash: *info_hash,
+            local_peer_id: aria2_protocol::bittorrent::peer::id::generate_peer_id(),
+            options: &options,
+            outbound_network_policy: &self.outbound_network_policy,
+        };
+        let source = MetadataSource {
+            kind: BtPeerSource::Unknown,
+            number: 0,
+        };
+        bootstrap.ask(source, peers.iter().copied(), &dialer);
+        let result = bootstrap.fetch_metadata(|_| true).await;
         bootstrap.shutdown().await;
         result
     }

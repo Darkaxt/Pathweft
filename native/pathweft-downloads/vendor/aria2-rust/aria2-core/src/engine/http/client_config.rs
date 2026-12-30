@@ -230,7 +230,7 @@ pub(super) fn build_download_clients(
     let multi_ip_session_count = multi_ip_client_count(options, multi_ip_targets.len());
     let range_clients = if multi_ip_session_count > 1 {
         info!(
-            uri = %uri,
+            uri = %crate::session::session_entry::uri_for_log(uri),
             addresses = multi_ip_session_count,
             "Using multiple resolved IPs for concurrent HTTP ranges"
         );

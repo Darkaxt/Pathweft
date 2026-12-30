@@ -27,8 +27,8 @@ pub fn handle_basic_challenge(
 
     if !activated {
         warn!(
-            "Cannot activate BasicCred for {}:{}{} — no credentials found",
-            host, port, path
+            "Cannot activate BasicCred for {}:{} — no credentials found",
+            host, port
         );
         return AuthChallengeResult::NoCredentials {
             status_code: if is_proxy { 407 } else { 401 },
@@ -57,7 +57,7 @@ pub fn handle_basic_challenge(
     match auth_config {
         Some(ac) => {
             let auth_header = basic_auth(ac.user(), ac.password());
-            info!("Resolved Basic auth for {}:{}{}", host, port, path);
+            info!("Resolved Basic auth for {}:{}", host, port);
 
             if is_proxy {
                 // For proxy auth, the header name is Proxy-Authorization,
@@ -75,8 +75,8 @@ pub fn handle_basic_challenge(
         }
         None => {
             warn!(
-                "BasicCred activated but resolve returned no credentials for {}:{}{}",
-                host, port, path
+                "BasicCred activated but resolve returned no credentials for {}:{}",
+                host, port
             );
             AuthChallengeResult::NoCredentials {
                 status_code: if is_proxy { 407 } else { 401 },

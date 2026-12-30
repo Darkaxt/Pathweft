@@ -54,6 +54,22 @@ impl SshError {
         matches!(self, Self::AuthFailed { .. })
     }
 
+    /// What went wrong, for the log: without the words of the server.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ConnectTimeout { .. } => "TCP connect timed out",
+            Self::ConnectFailed { .. } => "TCP connection failed",
+            Self::Handshake { .. } => "SSH handshake failed",
+            Self::AuthFailed { .. } => "Authentication failed",
+            Self::NoCredentials { .. } => "No authentication credentials available",
+            Self::SessionInit { .. } => "SSH session initialization failed",
+            Self::SubsystemInit { .. } => "SFTP subsystem initialization failed",
+            Self::Config { .. } => "Configuration error",
+            Self::Protocol { .. } => "Protocol error",
+            Self::ConnectionLost { .. } => "Connection lost",
+        }
+    }
+
     /// Map this SSH error to a user-friendly message suitable for display.
     pub fn user_message(&self) -> String {
         match self {

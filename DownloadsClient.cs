@@ -527,7 +527,7 @@ internal sealed partial class DownloadsClient
         "downloadSpeed", "uploadSpeed", "dir", "errorCode", "errorMessage",
         "bittorrent", "stopping", "seeder", "pathweftFiles", "pathweftChoose",
         "pathweftMark", "pathweftSize", "writtenFile", "infoHash",
-        "followedBy", "following", "belongsTo"
+        "followedBy", "following", "belongsTo", "pathweftPrivate"
     ];
 
     static bool MissingFileInfo(JsonElement arr)
@@ -789,8 +789,10 @@ internal sealed partial class DownloadsClient
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
         bool choose = Str(el, "pathweftChoose") == "true";
         if (string.IsNullOrEmpty(note) && choose) note = "Choose files";
+        // #863: of a torrent that has not started the address is a tracker's, which may hold the user's key.
+        bool ofTorrent = isTorrent || Str(el, "infoHash") is { Length: > 0 } || Str(el, "pathweftPrivate") == "true";
         return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
-            From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
+            From: ofTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
             SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"), Chooses: choose ? gid : null);
     }
 

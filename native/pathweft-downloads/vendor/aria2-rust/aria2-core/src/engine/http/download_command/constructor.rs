@@ -207,7 +207,11 @@ impl DownloadCommand {
             &outbound_network_policy,
         )?;
 
-        info!("DownloadCommand created: {} -> {}", uri, path.display());
+        info!(
+            "DownloadCommand created: {} -> {}",
+            crate::session::session_entry::uri_for_log(uri),
+            path.display()
+        );
 
         let cookie_file = options.cookie_file.clone();
         let cookie_storage = CookieStorage::shared();
@@ -331,7 +335,7 @@ impl DownloadCommand {
         let request_policy = options.http_request_policy();
         info!(
             "DownloadCommand created (shared client): {} -> {}",
-            uri,
+            crate::session::session_entry::uri_for_log(uri),
             path.display()
         );
 

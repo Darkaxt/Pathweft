@@ -720,7 +720,7 @@ async fn a_number_means_nothing_before_the_files_of_a_magnet_are_known() {
         let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), choose: true, ..Default::default() };
         let take = vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
-        let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None)).await.unwrap();
+        let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None, None)).await.unwrap();
         let id = v["submission"]["id"].as_str().unwrap().to_string();
         assert_eq!((status(&e, "t"), l.programs.book().submissions[0].parts[0].names), ("active", true), "it fetches its description");
         {

@@ -65,20 +65,20 @@ internal sealed partial class DownloadsClient
     internal async Task<ProgramAnswer> ProgramFindAsync(ProgramOrder order, CancellationToken cancel = default) =>
         Submission(await CallLinksAsync("pathweft.programFind", Args(order), false, cancel));
 
-    internal async Task<ProgramAnswer> ProgramAddAsync(ProgramOrder order, string resolveId, int[] links, CancellationToken cancel = default)
+    internal async Task<ProgramAnswer> ProgramAddAsync(ProgramOrder order, string resolveId, int[] links, bool torbox = false, CancellationToken cancel = default, int[] torboxLinks = null)
     {
-        var answer = Submission(await CallLinksAsync("pathweft.programAdd", Args(order, resolveId, links), true, cancel));
+        var answer = Submission(await CallLinksAsync("pathweft.programAdd", new { program = order.Program, name = order.Name, key = order.Key, fingerprint = order.Fingerprint, folder = order.Folder, id = resolveId, links, torbox, torbox_links = torboxLinks }, true, cancel));
         DownloadProgressWatcher.NotifyChanged();
         return answer;
     }
 
     /// PROG-15: links and files chosen from a finished list. Without folders it only says why it would be refused, or which folders and what of
     /// TorBox it comes to; with them it is added, unless the folders have become others.
-    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, string[] folders = null, bool keep = false, CancellationToken cancel = default)
+    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, string[] folders = null, bool keep = false, CancellationToken cancel = default, string[] torboxSources = null)
     {
         bool check = folders == null;
         var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
-            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, keep }, !check, cancel));
+            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, torbox_sources = torboxSources, keep }, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

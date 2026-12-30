@@ -63,6 +63,7 @@ internal static partial class DownloadsVerification
             await Task.Delay(2500); // the service takes changed settings within 2 s
             await ListRowsAsync(client, me, outDir, fixturePort, check);
             await ListAddressesAsync(client, web, me, outDir, check);
+            await ListTrackersAsync(client, me, check);
             await ListAgentAsync(client, web, me, outDir, check);
             await ListCaptchaAsync(client, web, me, outDir, check);
             await ListBrowserLinksAsync(client, web, me, check);
@@ -201,7 +202,7 @@ internal static partial class DownloadsVerification
     {
         const string Mark = "made-up-mark-7731";
         string open = web.At("/files/list-signed.bin"), signed = open + "?sig=" + Mark, gone = web.At("/gone/list-gone.bin"), hash = "magnet:?xt=urn:btih:" + MagnetHash;
-        var find = await me.Ask("find", new() { ["links"] = new JsonArray(signed, hash + "&dn=Fixture+film&tr=" + Uri.EscapeDataString($"http://127.0.0.1/{Mark}/announce")) });
+        var find = await me.Ask("find", new() { ["links"] = new JsonArray(signed, hash + "&dn=Fixture+film&tr=" + Uri.EscapeDataString($"http://127.0.0.1/{Mark}/announce") + "&x.private=1") });
         var refused = await me.Ask("submit", new() { ["key"] = "signed-1", ["folder"] = outDir, ["links"] = new JsonArray(signed, gone + "?sig=" + Mark) });
         var sent = await me.Ask("submit", new() { ["key"] = "signed-2", ["folder"] = outDir, ["links"] = new JsonArray(signed), ["start"] = "paused" });
         string id = (string)sent.Say["submission"]?["id"], gid = null;
@@ -222,7 +223,59 @@ internal static partial class DownloadsVerification
         check(all.All(a => !a.Text.Contains(Mark, StringComparison.Ordinal)) && found.Length == 2 && found.Contains(open) && found.Any(u => u.StartsWith(hash, StringComparison.OrdinalIgnoreCase)) && refused.Of("reason") == "links_gone" && Urls(refused.Say["links"]).SequenceEqual([gone])
             && new[] { sent, status, cancel }.All(a => a.Exit == 0 && Urls(a.Say["submission"]?["files"]).SequenceEqual([open])) && details.List("downloads").Count == 1 && again.Exit == 0 && Urls(again.Say["links"]).SequenceEqual([open]),
             $"Contract 8 no full answer holds the query of an address or a magnet's tracker: {string.Join(" ", all.Select(a => Limit(a.Text, 500)))}");
+        check(found.Any(u => u.StartsWith(hash, StringComparison.OrdinalIgnoreCase) && u.EndsWith("&x.private=1", StringComparison.Ordinal)) && find.Text.Contains("x.private=1", StringComparison.Ordinal) && !find.Text.Contains("announce", StringComparison.Ordinal),
+            $"Contract 8 a private torrent's magnet still says that it is private, without its tracker: {Limit(find.Text, 600)}");
         check(works && before.Exit == 0 && Urls(before.Say["files"]).SequenceEqual([signed]), $"Contract 1, Contract 8 the download itself keeps its whole address, and so does an answer from before full requests: {works} {Limit(before.Text, 300)}");
+    }
+
+    /// #863: torrents that have not started: followed, so that their address is their tracker's; the last also with a description that cannot be read.
+    static async Task ListTrackersAsync(DownloadsClient client, ProgramCaller me, Action<bool, string> check)
+    {
+        const string Mark = "made-up-key-8642", Address = $"http://127.0.0.1/{Mark}/announce";
+        string hash = new('c', 40);
+        JsonObject Waiting(string gid, bool isPrivate, bool known)
+        {
+            var row = new JsonObject
+            {
+                ["gid"] = gid, ["status"] = "waiting", ["dir"] = @"D:\Out", ["totalLength"] = "0", ["completedLength"] = "0",
+                ["files"] = new JsonArray(new JsonObject { ["index"] = "1", ["path"] = @"D:\Out\" + gid + ".bin", ["length"] = "0", ["completedLength"] = "0", ["selected"] = "true", ["uris"] = new JsonArray(new JsonObject { ["uri"] = Address, ["status"] = "waiting" }) }),
+            };
+            if (known) (row["infoHash"], row["pathweftTrackers"]) = (hash, new JsonArray(new JsonArray(Address)));
+            if (isPrivate) row["pathweftPrivate"] = "true";
+            return row;
+        }
+        var rows = new[] { Waiting("00000000000000c1", true, true), Waiting("00000000000000c2", false, true), Waiting("00000000000000c3", true, false) };
+        me.Rights(r => r with { All = true });
+        client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
+        {
+            "aria2.tellWaiting" => args[0] is 0 ? JsonSerializer.SerializeToElement(rows) : JsonSerializer.SerializeToElement(Array.Empty<string>()),
+            "aria2.tellStatus" => rows.FirstOrDefault(r => (string)r["gid"] == (string)args[0]) is { } row ? JsonSerializer.SerializeToElement(row) : (JsonElement?)null,
+            "aria2.tellActive" or "aria2.tellStopped" or "aria2.getFiles" => JsonSerializer.SerializeToElement(Array.Empty<string>()),
+            _ => null,
+        });
+        // The real service still names the downloads of the parts before. This engine does not have them, so the list would not be whole and `details` would refuse.
+        var usual = client.ResolverOverrideForVerification;
+        client.ResolverOverrideForVerification = (method, _) => Task.FromResult(JsonSerializer.SerializeToElement(method switch
+        {
+            "pathweft.jobs" => new JsonObject { ["jobs"] = new JsonArray(), ["notes"] = new JsonObject(), ["sources"] = new JsonObject() },
+            "pathweft.state" or "pathweft.unresolved" => new JsonObject(),
+            _ => (JsonNode)new JsonArray(),
+        }));
+        Said list, details;
+        string[] copied;
+        try
+        {
+            list = await me.Ask("list");
+            details = await me.Ask("details", new() { ["downloads"] = new JsonArray([.. rows.Select(r => (JsonNode)(string)r["gid"])]) });
+            copied = await Task.WhenAll(rows.Take(2).Select(async r => DownloadsClient.LinkOf(await client.GetStatusDetailAsync((string)r["gid"]))));
+        }
+        finally { client.RpcReadOverrideForVerification = null; client.ResolverOverrideForVerification = usual; me.Rights(r => r with { All = false }); }
+        string[] links = [.. details.List("downloads").Select(d => (string)d["link"])];
+        check(list.List("downloads").Count == 3 && links.Length == 3 && links[0] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c1.bin&x.private=1" && links[1] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c2.bin" && links[2] == null
+            && !list.Text.Contains(Mark, StringComparison.Ordinal) && !details.Text.Contains(Mark, StringComparison.Ordinal),
+            $"Contract 8 no answer holds the tracker of a torrent that has not started: {Limit(list.Text, 900)} {Limit(details.Text, 1500)}");
+        check(copied.All(link => link.EndsWith("&tr=" + Uri.EscapeDataString(Address), StringComparison.Ordinal)) && copied[0].Contains("&x.private=1", StringComparison.Ordinal),
+            "DL-26 the link the owner copies of it names its tracker: " + string.Join(" ", copied));
     }
 
     /// PROG-28: an agent has the same requests; it reads freely and changes nothing without the owner.

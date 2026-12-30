@@ -246,7 +246,7 @@ impl HttpSegmentRequestExecutor {
                 if crate::engine::http::concurrent_download::is_capacity_limited_error(&error) {
                     tracing::warn!(
                         client_index,
-                        %error,
+                        error = %crate::session::session_entry::text_for_log(&error),
                         "HTTP/2 session warmup hit server connection capacity"
                     );
                     session_capacity_error = Some(error);

@@ -10,6 +10,8 @@ use crate::error::{Aria2Error, Result};
 use crate::util::rwlock_ext::RwLockRecover;
 use tracing::info;
 
+use super::super::super::checkpoint::sync_payload;
+use super::lifecycle::{save_snapshot, sync_failed};
 use super::piece_storage::{MultiFileWriteLimits, stage_received_block};
 use super::{PieceDownloadSession, PieceLoopAction};
 
@@ -87,6 +89,7 @@ impl PieceDownloadSession<'_> {
             process_budget: self.command.open_file_budget.clone(),
         };
         let request_timeout = self.request_timeout;
+        let nominal_length = self.piece_length;
         let endgame_active = self.endgame_state.is_endgame_active();
         let swarm_len = self.swarm.len();
 
@@ -108,6 +111,10 @@ impl PieceDownloadSession<'_> {
             let layout = self.command.multi_file_layout.as_ref();
             let in_flight = &mut self.in_flight_pieces;
             let dirty_multi_file_indices = &mut self.command.dirty_multi_file_indices;
+            let checkpoint = &mut self.command.checkpoint;
+            let completed_bitfield = &self.completed_bitfield;
+            let completed_bytes = self.command.completed_bytes;
+            let group = &self.command.group;
             let swarm = &mut self.swarm;
             let choking_algo = &mut self.command.choking_algo;
             let endgame_state = &mut self.endgame_state;
@@ -167,6 +174,7 @@ impl PieceDownloadSession<'_> {
                             stage_received_block(
                                 writer,
                                 layout,
+                                nominal_length,
                                 &piece_lengths,
                                 in_flight,
                                 dirty_multi_file_indices,
@@ -175,7 +183,26 @@ impl PieceDownloadSession<'_> {
                             ).await?;
                         }
                     }
-                    _ = &mut lifecycle_wait => break None,
+                    _ = &mut lifecycle_wait => {
+                        lifecycle_wait.set(lifecycle_notify.notified());
+                        lifecycle_wait.as_mut().enable();
+                        if group.recover().must_stop() {
+                            break None;
+                        }
+                        if group.recover().is_save_control_file_requested() {
+                            sync_payload(writer, layout, dirty_multi_file_indices)
+                                .await
+                                .map_err(sync_failed)?;
+                            save_snapshot(
+                                checkpoint.as_mut(),
+                                completed_bitfield,
+                                completed_bytes,
+                                in_flight,
+                                group,
+                            )
+                            .await?;
+                        }
+                    }
                     _ = &mut dht_wait => {
                         tracing::debug!(piece_index, "DHT lookup completed during piece download; yielding to peer discovery");
                         break None;
@@ -186,6 +213,7 @@ impl PieceDownloadSession<'_> {
                 stage_received_block(
                     writer,
                     layout,
+                    nominal_length,
                     &piece_lengths,
                     in_flight,
                     dirty_multi_file_indices,
@@ -285,11 +313,16 @@ impl PieceDownloadSession<'_> {
         dht_wait.as_mut().enable();
         let (block_sender, mut block_receiver) = tokio::sync::mpsc::channel(64);
         let request_timeout = self.request_timeout;
+        let nominal_length = self.piece_length;
         let batch_result = {
             let writer = &mut self.writer;
             let layout = self.command.multi_file_layout.as_ref();
             let in_flight = &mut self.in_flight_pieces;
             let dirty_multi_file_indices = &mut self.command.dirty_multi_file_indices;
+            let checkpoint = &mut self.command.checkpoint;
+            let completed_bitfield = &self.completed_bitfield;
+            let completed_bytes = self.command.completed_bytes;
+            let group = &self.command.group;
             let swarm = &mut self.swarm;
             let choking_algo = &mut self.command.choking_algo;
             let batch_download = download_piece_blocks_batch(
@@ -309,6 +342,7 @@ impl PieceDownloadSession<'_> {
                             stage_received_block(
                                 writer,
                                 layout,
+                                nominal_length,
                                 &piece_lengths,
                                 in_flight,
                                 dirty_multi_file_indices,
@@ -317,7 +351,26 @@ impl PieceDownloadSession<'_> {
                             ).await?;
                         }
                     }
-                    _ = &mut lifecycle_wait => break None,
+                    _ = &mut lifecycle_wait => {
+                        lifecycle_wait.set(lifecycle_notify.notified());
+                        lifecycle_wait.as_mut().enable();
+                        if group.recover().must_stop() {
+                            break None;
+                        }
+                        if group.recover().is_save_control_file_requested() {
+                            sync_payload(writer, layout, dirty_multi_file_indices)
+                                .await
+                                .map_err(sync_failed)?;
+                            save_snapshot(
+                                checkpoint.as_mut(),
+                                completed_bitfield,
+                                completed_bytes,
+                                in_flight,
+                                group,
+                            )
+                            .await?;
+                        }
+                    }
                     _ = &mut dht_wait => {
                         tracing::debug!(pieces = piece_indices.len(), "DHT lookup completed during piece batch; yielding to peer discovery");
                         break None;
@@ -328,6 +381,7 @@ impl PieceDownloadSession<'_> {
                 stage_received_block(
                     writer,
                     layout,
+                    nominal_length,
                     &piece_lengths,
                     in_flight,
                     dirty_multi_file_indices,

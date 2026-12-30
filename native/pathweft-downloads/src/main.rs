@@ -343,7 +343,7 @@ fn spawn_settings_reconciler(
                     }
                     if opts == engine_applied {
                         if let Err(e) = proxy.follow(&rpc, &opts).await {
-                            tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}");
+                            tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {}", aria2_core::session::session_entry::text_for_log(&e));
                         }
                         continue;
                     }
@@ -357,7 +357,7 @@ fn spawn_settings_reconciler(
                             // The engine may have taken it anyway: forget what it last accepted,
                             // so the next tick applies the current options again (#228).
                             engine_applied.clear();
-                            tracing::warn!("settings apply failed, retried in 2 s: {e}");
+                            tracing::warn!("settings apply failed, retried in 2 s: {}", aria2_core::session::session_entry::text_for_log(&e));
                         }
                     }
                 }

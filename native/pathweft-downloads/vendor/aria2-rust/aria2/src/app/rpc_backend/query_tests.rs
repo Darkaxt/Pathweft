@@ -905,3 +905,67 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
     assert_eq!(g_payload.recover().status(), DownloadStatus::Paused);
     assert!(g_payload.recover().waits_for_choice());
 }
+
+/// #841: known from the description or from the magnet that was made of it, also when the description is lost later.
+#[cfg(feature = "bittorrent")]
+#[test]
+fn a_private_torrent_is_told_and_saved_as_one() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+    use std::sync::{Arc, RwLock};
+
+    const LOOKUPS: [&str; 4] = [
+        "enable-dht",
+        "enable-dht6",
+        "enable-peer-exchange",
+        "bt-enable-lpd",
+    ];
+    let magnet = "magnet:?xt=urn:btih:abc123def45678901234567890abcdef12345678";
+    let marked = format!("{magnet}&x.private=1");
+    for (uri, described, private) in [
+        ("bt://1", Some("7:privatei1e"), true),
+        ("bt://1", Some(""), false),
+        (magnet, None, false),
+        (marked.as_str(), None, true),
+    ] {
+        let options = DownloadOptions {
+            enable_dht6: true,
+            bt_enable_lpd: true,
+            ..DownloadOptions::default()
+        };
+        let mut group = RequestGroup::new(GroupId::new(7), vec![uri.to_string()], options.clone());
+        group.set_option_snapshot(LOOKUPS.map(|name| (name.to_string(), "true".into())).into());
+        let group = Arc::new(RwLock::new(group));
+        if let Some(more) = described {
+            let hash = "h".repeat(20);
+            let torrent = format!(
+                "d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:{hash}{more}ee"
+            );
+            prepare_group_metadata(Arc::clone(&group), torrent.as_bytes(), &options, None, &[])
+                .unwrap();
+        }
+        let group = group.read().unwrap();
+        let told = private.then_some("true");
+        let live = CoreRpcBackend::status_from_group(&group, "7");
+        assert_eq!(live.pathweft_private.as_deref(), told, "{uri}");
+        let result = group.create_download_result();
+        let ended = CoreRpcBackend::status_from_result_mode(&result, StatusFileMode::full());
+        assert_eq!(ended.pathweft_private.as_deref(), told, "{uri}");
+
+        let (typed, snapshot) = group.options_to_save();
+        let typed = [
+            typed.enable_dht,
+            typed.enable_dht6,
+            typed.enable_peer_exchange,
+            typed.bt_enable_lpd,
+        ];
+        assert_eq!(typed, [!private; 4], "{uri}");
+        let value = serde_json::json!((!private).to_string());
+        for options in [&snapshot.unwrap(), result.option_snapshot().unwrap()] {
+            assert!(
+                LOOKUPS.iter().all(|name| options[*name] == value),
+                "{uri}: {options:?}"
+            );
+        }
+    }
+}

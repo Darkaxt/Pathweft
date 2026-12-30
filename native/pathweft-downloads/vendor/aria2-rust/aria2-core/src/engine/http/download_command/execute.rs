@@ -281,7 +281,7 @@ impl DownloadCommand {
             info!(
                 supports_range,
                 total_length,
-                final_url = %effective_uri,
+                final_url = %crate::session::session_entry::uri_for_log(&effective_uri),
                 http_version = ?probe.version,
                 "HTTP range capability probe completed"
             );

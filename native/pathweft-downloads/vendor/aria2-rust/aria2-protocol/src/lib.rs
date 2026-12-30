@@ -55,6 +55,7 @@ pub mod hls;
 pub mod http;
 pub mod identity;
 pub mod proxy;
+pub mod reply_code;
 pub mod socks;
 pub mod uri;
 

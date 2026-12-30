@@ -219,12 +219,21 @@ async fn public_magnet_prefers_an_existing_global_dht_engine_at_handoff() {
         .expect("BT registry should be writable")
         .set_global_dht_engine(std::sync::Arc::clone(&global_engine));
     cmd.set_bt_registry(std::sync::Arc::clone(&registry));
-    cmd.ensure_dht_engines(&DownloadOptions {
+    let options = DownloadOptions {
         enable_dht: true,
         ..DownloadOptions::default()
-    })
-    .await
-    .expect("magnet should attach to the existing family engine");
+    };
+    let starter = DhtStarter {
+        gid: 1,
+        registry: Some(&registry),
+        outbound_network_policy: &cmd.outbound_network_policy,
+        dns_cache: &cmd.dns_cache,
+        options: &options,
+    };
+    starter
+        .start(&mut cmd.dht_engines)
+        .await
+        .expect("magnet should attach to the existing family engine");
     assert!(
         cmd.dht_engines
             .ipv4()

@@ -115,7 +115,7 @@ impl SftpDownloadCommand {
         match writer.finalize().await {
             Ok(_) => self.flush_checkpoint().await,
             Err(error) => tracing::warn!(
-                %error,
+                error = %error.kind(),
                 "SFTP output was not durably finalized; retaining the previous checkpoint"
             ),
         }

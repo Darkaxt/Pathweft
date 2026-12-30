@@ -9,7 +9,7 @@ use crate::request::request_group::{
     DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, RequestGroup,
 };
 use crate::session::bt_metadata_store::{
-    BT_METADATA_REF_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
+    BT_METADATA_REF_KEY, BT_PRIVATE_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
     torrents_dir_for_session, write_metadata_file,
 };
 use crate::util::rwlock_ext::RwLockRecover;
@@ -65,6 +65,23 @@ fn insert_description(entry: &mut SessionEntry, meta: &BtMetadata) {
     let _ = (entry, meta);
 }
 
+/// What a session keeps of the options of a download, whether it is saved while it runs or after it stopped.
+pub(crate) fn options_to_map(group: &RequestGroup) -> HashMap<String, String> {
+    let (typed, snapshot) = group.options_to_save();
+    let mut options = download_options_to_map_with_snapshot(&typed, snapshot.as_ref());
+    if group.is_private_torrent() {
+        options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
+    }
+    if let Some(output_name) = group.output_name() {
+        options.insert("aria2-rust-output-name".to_string(), output_name);
+    }
+    // Pathweft PROG-15: restored, a metalink's file is a plain download; its checksum goes on with it.
+    if let Some(checksum) = group.metalink_checksum.recover().clone() {
+        options.entry("checksum".to_string()).or_insert(checksum);
+    }
+    options
+}
+
 fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
     // aria2 does not persist generated child groups. They are recreated by
     // the parent metadata handler after restart, so persisting them would
@@ -102,8 +119,7 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
                 return None;
             }
 
-            let (typed, snapshot) = group.options_to_save();
-            let mut options = download_options_to_map_with_snapshot(&typed, snapshot.as_ref());
+            let mut options = options_to_map(group);
 
             #[cfg(feature = "bittorrent")]
             let bt_dependency = group.bt_dependency_descriptor();
@@ -132,13 +148,6 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
                 }
                 gid = metadata_gid.value();
                 uris = vec![info.uri().to_string()];
-            }
-            if let Some(output_name) = group.output_name() {
-                options.insert("aria2-rust-output-name".to_string(), output_name);
-            }
-            // Pathweft PROG-15: restored, a metalink's file is a plain download; its checksum goes on with it.
-            if let Some(checksum) = group.metalink_checksum.recover().clone() {
-                options.entry("checksum".to_string()).or_insert(checksum);
             }
 
             #[cfg(feature = "bittorrent")]
@@ -272,7 +281,7 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
         return None;
     }
 
-    let options = result
+    let mut options = result
         .option_snapshot()
         .map(|snapshot| {
             let values = snapshot
@@ -287,7 +296,11 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
                 Some(snapshot),
             )
         })
+        .or_else(|| result.options_without_snapshot().cloned())
         .unwrap_or_default();
+    if result.attrs.contains_key("pathweftPrivate") {
+        options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
+    }
 
     #[cfg(feature = "bittorrent")]
     let saved = result.bt_metadata_to_save().cloned();

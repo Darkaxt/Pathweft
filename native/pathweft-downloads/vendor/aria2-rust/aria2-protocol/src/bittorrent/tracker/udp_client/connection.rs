@@ -370,9 +370,8 @@ impl UdpTrackerClient {
                 self.pending.push_back(req);
             }
             Some(UdpAction::Error) => {
-                let msg_len = (data.len() - 8).min(256);
-                let msg = String::from_utf8_lossy(&data[8..8 + msg_len]);
-                warn!("Tracker error from {}: {}", from, msg);
+                // Its text is not logged: it can hold an address with the user's key.
+                warn!("Tracker error from {}", from);
                 if req.is_connect {
                     self.fail_connection_requests(*from, UdpError::TrackerError);
                 } else {

@@ -229,11 +229,11 @@ impl SingleWorkAdapter for MetalinkPayloadWork<'_> {
         }
         let wait = self.retry_policy.compute_wait(attempt).unwrap_or_default();
         warn!(
-            url = %self.url,
+            url = %crate::session::session_entry::uri_for_log(&self.url),
             attempt = attempt.saturating_add(1),
             max_attempts = self.retry_policy.max_tries(),
             ?wait,
-            error = %error,
+            error = %error.kind(),
             "Metalink mirror failed, retrying"
         );
         Some(wait)

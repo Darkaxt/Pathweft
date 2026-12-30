@@ -1,21 +1,32 @@
 //! Resolve magnet metadata from exact sources, trackers, DHT, and BEP 9 peers.
 
+use super::discovery::{DhtSearch, DhtStarter};
 use super::{MAX_MAGNET_METADATA_PEERS_PER_SOURCE, MagnetDownloadCommand};
 use crate::engine::bittorrent::magnet::metadata_exchange::MetadataExchangeConfig;
-use crate::engine::bittorrent::magnet::metadata_swarm::MetadataPeerSwarm;
+use crate::engine::bittorrent::magnet::metadata_swarm::{
+    MetadataDialer, MetadataPeerSwarm, MetadataSource,
+};
+use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::engine::http::client_config::{ProxyTarget, add_reqwest_proxy};
 use crate::error::{Aria2Error, RecoverableError, Result};
 use crate::http::client_identity::ClientTlsConfig;
-use crate::request::request_group::DownloadOptions;
+use crate::request::request_group::{
+    BtPeerSource, DownloadOptions, DownloadResultCode, HaltReason, RequestGroup,
+};
 use crate::util::rwlock_ext::RwLockRecover;
+use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::proxy::{ProxyProtocol, ProxyUrl};
-use std::sync::Arc;
+use futures::stream::{FuturesUnordered, StreamExt};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tracing::{info, warn};
+
 impl MagnetDownloadCommand {
     fn metadata_exchange_config(options: &DownloadOptions) -> MetadataExchangeConfig {
         MetadataExchangeConfig {
-            max_peers_to_try: MAX_MAGNET_METADATA_PEERS_PER_SOURCE * 2,
+            max_peers_to_try: MAX_MAGNET_METADATA_PEERS_PER_SOURCE,
             connect_timeout: Duration::from_secs(options.peer_connection_timeout.max(1)),
             request_timeout: Duration::from_secs(options.bt_request_timeout.max(1)),
             ..MetadataExchangeConfig::default()
@@ -67,14 +78,14 @@ impl MagnetDownloadCommand {
                 let path = match url.to_file_path() {
                     Ok(path) => path,
                     Err(()) => {
-                        warn!(source = %source, "Magnet exact-source file URL has no local path");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), "Magnet exact-source file URL has no local path");
                         continue;
                     }
                 };
                 match tokio::fs::read(&path).await {
                     Ok(body) => body,
                     Err(error) => {
-                        warn!(source = %source, path = %path.display(), %error, "Magnet exact-source file read failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), path = %path.display(), %error, "Magnet exact-source file read failed");
                         continue;
                     }
                 }
@@ -86,13 +97,13 @@ impl MagnetDownloadCommand {
                 {
                     Ok(response) => response,
                     Err(error) => {
-                        warn!(source = %source, %error, "Magnet exact-source request failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), error = %crate::session::session_entry::text_for_log(&error), "Magnet exact-source request failed");
                         continue;
                     }
                 };
                 if !response.status().is_success() {
                     warn!(
-                        source = %source,
+                        source = %crate::session::session_entry::uri_for_log(&source),
                         status = %response.status(),
                         "Magnet exact-source request returned an error status"
                     );
@@ -102,18 +113,18 @@ impl MagnetDownloadCommand {
                 match response.bytes().await {
                     Ok(body) => body.to_vec(),
                     Err(error) => {
-                        warn!(source = %source, %error, "Magnet exact-source response read failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), error = %crate::session::session_entry::text_for_log(&error), "Magnet exact-source response read failed");
                         continue;
                     }
                 }
             };
             match Self::metadata_matches_magnet(magnet, &body) {
                 Ok(()) => {
-                    info!(source = %source, bytes = body.len(), "Loaded magnet metadata from exact source");
+                    info!(source = %crate::session::session_entry::uri_for_log(&source), bytes = body.len(), "Loaded magnet metadata from exact source");
                     return Some(body);
                 }
                 Err(error) => {
-                    warn!(source = %source, %error, "Ignoring exact-source metadata with mismatched info-hash");
+                    warn!(source = %crate::session::session_entry::uri_for_log(&source), %error, "Ignoring exact-source metadata with mismatched info-hash");
                 }
             }
         }
@@ -265,21 +276,26 @@ impl MagnetDownloadCommand {
             .map_err(|error| error.to_string())
     }
 
-    /// Add web seeds from the magnet URI to the resolved torrent metadata.
-    ///
-    /// `ws` is a root-level torrent field, so adding it does not change the
-    /// info dictionary or its v1/v2 info-hash. Keeping it in the resolved
-    /// metadata lets the existing BitTorrent context and web-seed manager
-    /// consume it without introducing a second magnet-only configuration
-    /// path.
-    pub(super) async fn fetch_magnet_metadata(
-        &mut self,
-        magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
-    ) -> Result<Vec<u8>> {
-        let (enable_dht, options) = {
-            let group = self.group.recover();
-            (group.options().enable_dht, group.options().clone())
+    /// Look for the description until it is there, as aria2 does (#816). Only a stop ends it, `bt-stop-timeout`, or a
+    /// magnet that has nowhere to look.
+    pub(super) async fn fetch_magnet_metadata(&mut self, magnet: &MagnetLink) -> Result<Vec<u8>> {
+        let group = Arc::clone(&self.group);
+        let result = tokio::select! {
+            result = self.look_for_metadata(magnet) => result,
+            stopped = stopped(&group) => Err(stopped),
         };
+        self.close_metadata_swarm().await;
+        result
+    }
+
+    pub(super) async fn close_metadata_swarm(&mut self) {
+        if let Some(mut swarm) = self.metadata_swarm.take() {
+            swarm.shutdown().await;
+        }
+    }
+
+    async fn look_for_metadata(&mut self, magnet: &MagnetLink) -> Result<Vec<u8>> {
+        let options = self.group.recover().options().clone();
 
         // `xs` points to complete torrent metadata. Try it before starting
         // DHT so a magnet with a working exact source does not pay the DHT
@@ -288,107 +304,144 @@ impl MagnetDownloadCommand {
             return Ok(metadata);
         }
 
-        let mut metadata_swarm = MetadataPeerSwarm::new(Self::metadata_exchange_config(&options));
+        let metadata = self.ask_for_metadata(magnet, &options).await?;
+        self.initial_peer_swarm = self
+            .metadata_swarm
+            .take()
+            .map(MetadataPeerSwarm::into_swarm);
+        Ok(metadata)
+    }
 
-        // Magnet links commonly carry tracker URLs, and tracker discovery is
-        // available even when DHT bootstrap is blocked by NAT or a firewall.
-        // Try those peers first so a working tracker does not wait for a DHT
-        // lookup that may never produce a result.
-        let tracker_peers = self.discover_magnet_tracker_peers(magnet, &options).await;
-        let mut last_error = None;
-        if !tracker_peers.is_empty() {
-            let peers = tracker_peers
-                .iter()
-                .take(MAX_MAGNET_METADATA_PEERS_PER_SOURCE)
-                .copied()
-                .map(|endpoint| {
-                    (
-                        endpoint,
-                        crate::request::request_group::BtPeerSource::Tracker,
-                    )
-                })
-                .collect::<Vec<_>>();
-            match metadata_swarm
-                .add_peers(
-                    &peers,
-                    &magnet.info_hash,
-                    self.local_peer_id,
-                    &options,
-                    &self.dht_engines,
-                    Arc::clone(&self.outbound_network_policy),
-                )
-                .await
-            {
-                Ok(count) => info!(count, "Magnet: tracker peers admitted to metadata swarm"),
-                Err(error) => warn!(%error, "Magnet: tracker peers could not join metadata swarm"),
-            }
-            match metadata_swarm.fetch_metadata().await {
-                Ok(metadata) => {
-                    self.initial_peer_swarm = Some(metadata_swarm.into_swarm());
-                    return Ok(metadata);
-                }
-                Err(error) => {
-                    warn!(
-                        "Magnet: metadata fetch from tracker peers failed: {}",
-                        error
-                    );
-                    last_error = Some(error.to_string());
-                }
-            }
+    /// Every tracker and DHT keep to their own time, and the peers they name join those that are being asked: none of
+    /// them waits for another (#818, #819).
+    async fn ask_for_metadata(
+        &mut self,
+        magnet: &MagnetLink,
+        options: &DownloadOptions,
+    ) -> Result<Vec<u8>> {
+        let peer_id = self.local_peer_id;
+        let gid = self.group.recover().gid().value();
+        let mut trackers = self
+            .magnet_tracker_announcers(magnet, options)
+            .into_iter()
+            .enumerate()
+            .map(|(number, announcer)| ask_tracker(number, announcer, magnet, peer_id))
+            .collect::<FuturesUnordered<_>>();
+        let swarm =
+            self.metadata_swarm
+                .insert(MetadataPeerSwarm::new(Self::metadata_exchange_config(
+                    options,
+                )));
+        let mut lookups = FuturesUnordered::new();
+        if options.enable_dht || options.enable_dht6 {
+            let starter = DhtStarter {
+                gid,
+                registry: self.bt_registry.as_ref(),
+                outbound_network_policy: &self.outbound_network_policy,
+                dns_cache: &self.dns_cache,
+                options,
+            };
+            let search = DhtSearch::new(&mut self.dht_engines, starter);
+            lookups.push(search.next(magnet.info_hash));
         }
-
-        if enable_dht || options.enable_dht6 {
-            self.ensure_dht_engines(&options).await?;
-        }
-        let dht_peers = if !self.dht_engines.is_empty() {
-            self.discover_magnet_peers(&self.dht_engines, &magnet.info_hash)
-                .await
-        } else {
-            warn!("Magnet: DHT disabled and tracker discovery returned no usable peers");
-            Vec::new()
+        let dialer = MetadataDialer {
+            info_hash: magnet.info_hash,
+            local_peer_id: peer_id,
+            options,
+            outbound_network_policy: &self.outbound_network_policy,
         };
-
-        if !dht_peers.is_empty() {
-            let peers = dht_peers
-                .iter()
-                .take(MAX_MAGNET_METADATA_PEERS_PER_SOURCE)
-                .copied()
-                .map(|endpoint| (endpoint, crate::request::request_group::BtPeerSource::Dht))
-                .collect::<Vec<_>>();
-            match metadata_swarm
-                .add_peers(
-                    &peers,
-                    &magnet.info_hash,
-                    self.local_peer_id,
-                    &options,
-                    &self.dht_engines,
-                    Arc::clone(&self.outbound_network_policy),
-                )
-                .await
-            {
-                Ok(count) => info!(count, "Magnet: DHT peers admitted to metadata swarm"),
-                Err(error) => {
-                    warn!(%error, "Magnet: DHT peers could not join metadata swarm");
-                }
+        let matches = |metadata: &[u8]| {
+            aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
+                metadata,
+                &magnet.trackers,
+            )
+            .and_then(|torrent| Self::metadata_matches_magnet(magnet, &torrent))
+            .is_ok()
+        };
+        // When each peer was asked last.
+        let mut asked = HashMap::new();
+        let mut turn = 0u64;
+        loop {
+            if trackers.is_empty() && lookups.is_empty() && swarm.is_idle() {
+                return Err(Aria2Error::Recoverable(
+                    RecoverableError::TemporaryNetworkFailure {
+                        message: "No peers found via trackers or DHT".to_string(),
+                    },
+                ));
             }
-            match metadata_swarm.fetch_metadata().await {
-                Ok(metadata) => {
-                    self.initial_peer_swarm = Some(metadata_swarm.into_swarm());
-                    return Ok(metadata);
+            let (kind, number, mut peers) = tokio::select! {
+                Some((number, announcer, peers)) = trackers.next(), if !trackers.is_empty() => {
+                    if announcer.next_default_announce_delay().is_some() {
+                        trackers.push(ask_tracker(number, announcer, magnet, peer_id));
+                    }
+                    (BtPeerSource::Tracker, number, peers)
                 }
-                Err(error) => last_error = Some(error.to_string()),
+                Some((search, found)) = lookups.next(), if !lookups.is_empty() => match found {
+                    Ok(peers) => {
+                        swarm.set_dht_engines(search.engines.clone());
+                        lookups.push(search.next(magnet.info_hash));
+                        (BtPeerSource::Dht, 0, peers)
+                    }
+                    // The options for DHT are wrong: that is no reason to give up the trackers.
+                    Err(error) if trackers.is_empty() && swarm.is_idle() => return Err(error),
+                    Err(error) => {
+                        warn!(%error, "Magnet: DHT cannot be used");
+                        continue;
+                    }
+                },
+                found = swarm.step(&matches) => match found {
+                    Ok(Some(metadata)) => return Ok(metadata),
+                    Ok(None) => continue,
+                    Err(error) => return Err(Aria2Error::DownloadFailed(error.to_string())),
+                },
+            };
+            // Of a long list only some are asked at a time: those that were not asked for the longest time.
+            peers.sort_by_key(|peer| asked.get(peer).copied());
+            let dialed = swarm.ask(MetadataSource { kind, number }, peers, &dialer);
+            info!(count = dialed.len(), source = ?kind, "Magnet: asking more peers for the description");
+            turn += 1;
+            asked.extend(dialed.into_iter().map(|peer| (peer, turn)));
+        }
+    }
+}
+
+async fn ask_tracker(
+    number: usize,
+    announcer: TrackerAnnouncer,
+    magnet: &MagnetLink,
+    peer_id: [u8; 20],
+) -> (usize, TrackerAnnouncer, Vec<SocketAddr>) {
+    let (announcer, peers) =
+        MagnetDownloadCommand::next_tracker_answer(announcer, magnet, peer_id).await;
+    (number, announcer, peers)
+}
+
+/// Wait until the download has to end; `bt-stop-timeout` counts from the start of the search.
+async fn stopped(group: &RwLock<RequestGroup>) -> Aria2Error {
+    let started = tokio::time::Instant::now();
+    let notifier = group.recover().lifecycle_notifier();
+    loop {
+        let changed = notifier.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let limit = {
+            let group = group.recover();
+            if group.must_stop() {
+                // With this message a pause that was taken back meanwhile puts the download in the queue again.
+                return Aria2Error::DownloadFailed("Download paused".into());
+            }
+            group.options().bt_stop_timeout.filter(|limit| *limit > 0)
+        };
+        let limit = limit.map(|limit| started + Duration::from_secs(limit));
+        tokio::select! {
+            _ = &mut changed => {}
+            _ = tokio::time::sleep_until(limit.unwrap_or(started)), if limit.is_some() => {
+                let group = group.recover();
+                group.request_force_halt(HaltReason::Timeout);
+                group.set_last_error(DownloadResultCode::TimeOut, "Download timed out");
+                return Aria2Error::DownloadFailed("Download timed out".into());
             }
         }
-
-        metadata_swarm.shutdown().await;
-
-        let message = last_error.map_or_else(
-            || "No peers found via trackers or DHT".to_string(),
-            |error| format!("Metadata fetch failed after tracker and DHT discovery: {error}"),
-        );
-        Err(Aria2Error::Recoverable(
-            RecoverableError::TemporaryNetworkFailure { message },
-        ))
     }
 }
 
@@ -410,7 +463,7 @@ mod tests {
         assert_eq!(config.request_timeout, Duration::from_secs(47));
         assert_eq!(
             config.max_peers_to_try,
-            MAX_MAGNET_METADATA_PEERS_PER_SOURCE * 2
+            MAX_MAGNET_METADATA_PEERS_PER_SOURCE
         );
     }
 
