@@ -351,7 +351,7 @@ internal sealed partial class LaptopView : ContentControl
         (syncBrightnessBox.Parent as Panel)?.Children.Remove(syncBrightnessBox);
         if (facts.Brightness) rows.Children.Add(syncBrightnessBox);
         var off = new Button { Content = "Turn off displays", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 0), ToolTip = "Every display goes dark until you move the mouse or press a key" };
-        off.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        off.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(off, "Turn off displays");
         // After the click ends, so letting the mouse button go does not turn them on again.
         off.Click += async (_, _) => { await Task.Delay(500); DisplayActions.TurnOff(); };

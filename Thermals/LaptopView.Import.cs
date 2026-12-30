@@ -32,7 +32,7 @@ internal sealed partial class LaptopView
     static Button Action(string name, Action run)
     {
         var b = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 4) };
-        b.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        b.SetResourceReference(StyleProperty, "Tab");
         b.Click += (_, _) => run();
         return b;
     }

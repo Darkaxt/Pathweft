@@ -356,6 +356,7 @@ public partial class MainWindow
             bool sentBrightness = await UntilTrue(() => Task.FromResult(sentRequests.Any(r => r.Contains("\"brightness\":65"))), 2000);
             check(view.StatusNowForVerification?.Devices.Length == 1 && sentBrightness,
                 "LN-16: LampsView loads device status, map, effects, and sends debounced lamps_set");
+            check(SettingsWindow.UnlikeButtonsForVerification(view) is { Length: 0 }, "#896 the Lights page's buttons look like the others in Settings: " + string.Join(", ", SettingsWindow.UnlikeButtonsForVerification(view)));
 
             await view.PollNowForVerification();
             Settings.NativeTheme = true; Settings.NativeMode = "dark"; ApplyAppearance();

@@ -51,7 +51,7 @@ internal sealed partial class LaptopView
         tools.Children.Add(presetBox);
         foreach (var b in new[] { apply, save, undo, add, rename, copy, remove, importToolkit })
         {
-            b.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            b.SetResourceReference(StyleProperty, "Tab");
             b.Margin = new(0, 0, 8, 6);
             AutomationProperties.SetName(b, (string)b.Content);
             tools.Children.Add(b);
@@ -71,7 +71,7 @@ internal sealed partial class LaptopView
         AutomationProperties.SetName(fullSpeed, "Fans at full speed");
         fullSpeed.Click += (_, _) => { fanTable.IsEnabled = fullSpeed.IsChecked != true; Edit(); };
         fanTable.Changed += Edit;
-        resetFans.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        resetFans.SetResourceReference(StyleProperty, "Tab");
         resetFans.Margin = new(0, 6, 8, 4);
         AutomationProperties.SetName(resetFans, "Reset fan table to default");
         resetFans.Click += (_, _) =>

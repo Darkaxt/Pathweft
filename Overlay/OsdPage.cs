@@ -165,7 +165,7 @@ internal sealed class OsdPage
         addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         addRow.Children.Add(addCombo);
         var addBtn = new Button { Content = "Add", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0) };
-        addBtn.SetResourceReference(FrameworkElement.StyleProperty, "Ghost");
+        addBtn.SetResourceReference(FrameworkElement.StyleProperty, "Tab");
         addBtn.Click += (_, _) =>
         {
             if (addCombo.SelectedItem is not ComboBoxItem { Tag: string id }) return;

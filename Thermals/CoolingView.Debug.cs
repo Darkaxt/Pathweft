@@ -46,7 +46,7 @@ internal sealed partial class CoolingView
         foreach (var (hex, label) in CoolerClient.DebugReadPresets)
         {
             var btn = new Button { Content = label, Margin = new(0, 2, 6, 2) };
-            btn.SetResourceReference(StyleProperty, "Ghost");
+            btn.SetResourceReference(StyleProperty, settingsPage ? "Tab" : "Ghost");
             AutomationProperties.SetName(btn, "Debug preset " + label);
             string h = hex;
             btn.Click += (_, _) => _ = SendDebugCommandAsync(h, confirmed: false);

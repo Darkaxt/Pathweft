@@ -599,6 +599,8 @@ public partial class MainWindow
                     && coolerView.EnableForVerification.Parent is FrameworkElement { Parent: CoolingView switchOwner } && ReferenceEquals(switchOwner, coolerView)
                     && cooling is { SettingsPageForVerification: false, ShowsLowerForVerification: false, ShowsCurveForVerification: true, ImportShownForVerification: false } && cooling.SettingsLinkForVerification != null,
                     "THERM-34 Settings, Thermals, Cooler shows the view's own switch (audit issue 113: it follows the service like the tab's), Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information; the Cooling tab keeps the switch, the mode and the curve with Cooler settings, without them");
+                check(SettingsWindow.UnlikeButtonsForVerification(coolerView) is { Length: 0 } && SettingsWindow.UnlikeButtonsForVerification(cooling) is { Length: > 0 },
+                    "#896 the cooler's buttons look like the others in Settings, and in the Thermals view as they did: " + string.Join(", ", SettingsWindow.UnlikeButtonsForVerification(coolerView)));
                 CaptureNetwork("thermals-settings", settings.Content as FrameworkElement);
                 var jump = Choice("A jump of");
                 jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
