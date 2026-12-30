@@ -121,7 +121,15 @@ internal sealed partial class AmbientPage
     /// AMB-43: until a time, or a date with one.
     void AskAwake(AmbientEndpoint at)
     {
-        if (State?.Awake is { } awake && AmbientWhen.Ask(Window.GetWindow(this), awake) is { } until) _ = RunAsync(c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()), at);
+        if (State?.Awake is { } awake) AmbientWhen.Ask(Window.GetWindow(this), awake, until => AwakeUntilAsync(until, at));
+    }
+
+    /// A refusal goes to the window that asked.
+    async Task AwakeUntilAsync(DateTime until, AmbientEndpoint at)
+    {
+        busy++; changes++;
+        try { await AmbientWhen.KeepAsync(To(at), until); refused = null; }
+        finally { busy--; changes++; _ = RefreshAsync(); }
     }
 
     void ShowOnMap(string light, string group)

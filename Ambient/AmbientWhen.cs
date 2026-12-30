@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace FileExplorer.Ambient;
 
@@ -126,25 +127,42 @@ internal sealed class AmbientWhen : StackPanel
     /// Answers in place of the window.
     internal static Func<AmbientAwake, DateTime?> AskForVerification;
     /// Is given the window's field, its button and its line for a refusal, instead of showing them.
-    internal static Action<AmbientWhen, Action, Func<string>> DialogForVerification;
+    internal static Func<AmbientWhen, Func<Task>, Func<string>, Task> DialogForVerification;
+
+    /// Waits as an open window does.
+    static void Wait(Task until)
+    {
+        var frame = new DispatcherFrame();
+        until.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+        Dispatcher.PushFrame(frame);
+        until.GetAwaiter().GetResult();
+    }
     internal string DayForVerification => (string)day.Content;
     internal TextBox TimeForVerification => time;
     internal Button[] DaysForVerification(DateTime of) { page = First(of); ShowMonth(); return [.. days.Children.OfType<Button>()]; }
     internal void StepForVerification(int by) => Step(by);
 #endif
 
-    /// Null: it was not asked for after all. A time that cannot be is said, and can be corrected.
-    internal static DateTime? Ask(Window owner, AmbientAwake awake)
+    internal static Task KeepAsync(AmbientClient client, DateTime until) => client.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds());
+
+    /// take: hands the time to the light program; an InvalidOperationException is its refusal. False: it was not asked for after all.
+    /// A time that cannot be, or is refused, is said, and can be corrected.
+    internal static bool Ask(Window owner, AmbientAwake awake, Func<DateTime, Task> take)
     {
+        bool taken = false;
+        async Task Take(DateTime at) { await take(at); taken = true; }
 #if DEBUG
-        if (AskForVerification != null) return AskForVerification(awake);
+        if (AskForVerification != null)
+        {
+            if (AskForVerification(awake) is { } at) Wait(Take(at));
+            return taken;
+        }
 #endif
-        DateTime? answer = null;
-        var window = Build(owner, awake, out var field, at => answer = at);
-        if (window == null) return answer; // a check has answered
+        var window = Build(owner, awake, out var field, Take);
+        if (window == null) return taken; // a check has answered
         window.Loaded += (_, _) => { field.time.Focus(); field.time.SelectAll(); };
         window.ShowDialog();
-        return answer;
+        return taken;
     }
 
     /// The month of the chosen day, as the calendar shows it.
@@ -158,8 +176,8 @@ internal sealed class AmbientWhen : StackPanel
         return card;
     }
 
-    /// The window that asks. take: is given what was chosen.
-    internal static Window Build(Window owner, AmbientAwake awake, out AmbientWhen asked, Action<DateTime> take = null)
+    /// The window that asks. It stays open until take has accepted what was chosen.
+    internal static Window Build(Window owner, AmbientAwake awake, out AmbientWhen asked, Func<DateTime, Task> take = null)
     {
         var field = asked = new AmbientWhen(Start(awake));
         var said = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
@@ -170,16 +188,28 @@ internal sealed class AmbientWhen : StackPanel
             WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, FontFamily = new("Segoe UI Variable Text, Segoe UI"), FontSize = 12,
         };
         window.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
-        void Take()
+        Button cancel = Command("Cancel", "Cancel", window.Close), ok = null;
+        bool sending = false, closed = false;
+        window.Closed += (_, _) => closed = true;
+        void Say(string why) => (said.Text, said.Visibility) = (why ?? "", why == null ? Visibility.Collapsed : Visibility.Visible);
+        async Task TakeAsync()
         {
+            if (sending) return;
             var answer = field.Read(out string why);
-            (said.Text, said.Visibility) = (why ?? "", why == null ? Visibility.Collapsed : Visibility.Visible);
+            Say(why);
             if (answer is not { } at) return;
-            take?.Invoke(at);
-            window.Close();
+            sending = true;
+            field.IsEnabled = ok.IsEnabled = false;
+            try { if (take != null) await take(at); }
+            catch (InvalidOperationException error) { why = error.Message; }
+            finally { sending = false; field.IsEnabled = ok.IsEnabled = true; }
+            if (closed) return; // Cancel while it was on its way
+            if (why == null) { window.Close(); return; }
+            Say(why);
+            field.time.Focus();
         }
-        field.Entered += Take;
-        Button cancel = Command("Cancel", "Cancel", window.Close), ok = Command("Keep awake", "Keep awake", Take);
+        field.Entered += () => _ = TakeAsync();
+        ok = Command("Keep awake", "Keep awake", () => _ = TakeAsync());
         cancel.IsCancel = true; ok.Tag = "on"; ok.Margin = new(6, 0, 0, 0);
         var root = new Grid
         {
@@ -200,7 +230,7 @@ internal sealed class AmbientWhen : StackPanel
         window.Content = root;
 #if DEBUG
         HiddenTrialPresentation.Prepare(window);
-        if (DialogForVerification != null) { DialogForVerification(field, Take, () => said.Text); return null; }
+        if (DialogForVerification != null) { Wait(DialogForVerification(field, TakeAsync, () => said.Text)); return null; }
 #endif
         AuxiliaryWindows.Prepare(window, root);
         window.SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(window);

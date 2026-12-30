@@ -127,7 +127,7 @@ public partial class MainWindow
         await Open("Ambient lights");
         var sliders = All<Slider>().Where(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true).ToArray();
         check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
-        check(AmbientKindIcons.Picture("keyboard") != null && AmbientKindIcons.Picture("mouse") != null && AmbientKindIcons.Picture("laptop") != null && AmbientKindIcons.Picture("strip") != null && AmbientKindIcons.Picture("light-bars") != null && AmbientKindIcons.Picture("desk-strip") != null && AmbientKindIcons.Picture("lamp") == null, "AMB-30 kind pictures load for the six kinds and lamp falls back to sign");
+        check(AmbientKindIcons.Picture("keyboard") != null && AmbientKindIcons.Picture("mouse") != null && AmbientKindIcons.Picture("laptop") != null && AmbientKindIcons.Picture("strip") != null && AmbientKindIcons.Picture("light-bars") != null && AmbientKindIcons.Picture("desk-strip") != null && AmbientKindIcons.Picture("lamp") != null, "AMB-30 kind pictures load for the seven kinds");
         check(AmbientKindIcons.Key(new("H8048", "Room bars", true, 100, null) { Kind = "strip" }, null) == "light-bars" && AmbientKindIcons.Key(new("MAGRGB", "Desk edge", true, 100, null) { Kind = "strip" }, null) == "desk-strip", "AMB-30 H8048 and MAGRGB are told apart from plain strip");
         Picture("quick-ambient-lights");
         check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "80%") && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Ambient lights: ", StringComparison.Ordinal)), "AMB-48 the levels are in percent, and the heading says how the lights are");
@@ -226,6 +226,8 @@ public partial class MainWindow
         var body = (ScrollViewer)panel.BodyForVerification;
         check(All<Slider>().Count(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true) == 8 && body.ScrollableHeight <= 1, $"AMB-48 seven lights with their full names are seen without scrolling: {body.ScrollableHeight:0}");
         Picture("quick-ambient-7");
+        string[] drawn = [.. All<Image>().Where(i => i.IsVisible && i.ActualWidth == 32).Select(AutomationProperties.GetName)];
+        check(drawn.Length == 7, "AMB-48 all seven lights are drawn with a picture, the lamp too: " + string.Join(", ", drawn));
         await Back();
         desk.MakeDesk();
         await Laid();
@@ -233,7 +235,18 @@ public partial class MainWindow
         Picture("quick-ambient-3");
         await Back();
 
-        // the OpenRGB program calls them all strips, and a laptop a keyboard
+        await VerifyAmbientLongNames(panel, desk, Laid, () => Open("Ambient lights"), check);
+        Picture("quick-ambient-long");
+        await Back();
+
+        await VerifyAmbientOldKinds(tile, Laid, check);
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        await Laid();
+    }
+
+    /// The OpenRGB program calls them all strips, and a laptop a keyboard.
+    static async Task VerifyAmbientOldKinds(Func<string, QuickControlTile> tile, Func<Task> laid, Action<bool, string> check)
+    {
         using var older = new FakeLightProgram();
         older.Change(s =>
         {
@@ -246,11 +259,33 @@ public partial class MainWindow
                 lights.Add((JsonNode)new JsonObject { ["id"] = id, ["name"] = name, ["online"] = true, ["value"] = 50, ["kind"] = kind });
         });
         AmbientClient.UseForVerification(() => older.Endpoint);
-        await Laid();
-        kinds = string.Join(" ", tile("ambient.lights").Levels.Skip(1).Select(l => l.KindKey));
+        await laid();
+        string kinds = string.Join(" ", tile("ambient.lights").Levels.Skip(1).Select(l => l.KindKey));
         check(kinds == "light-bars light-bars desk-strip desk-strip strip laptop laptop keyboard mouse", "AMB-30 AMB-48 light bars, a desk strip and a laptop are known by the id or the name the OpenRGB program gives them, and other keyboards stay keyboards: " + kinds);
-        AmbientClient.UseForVerification(() => fake.Endpoint);
-        await Laid();
+    }
+
+    /// Two names that differ only at their end, and a light of which nothing tells the kind.
+    async Task VerifyAmbientLongNames(QuickControlsWindow panel, FakeLightProgram desk, Func<Task> laid, Func<Task> open, Action<bool, string> check)
+    {
+        const string Long = "Wireless mechanical keyboard with programmable backlight \u2014 ";
+        desk.Change(s =>
+        {
+            foreach (var (at, name) in new[] { (0, Long + "left"), (2, Long + "right"), (4, "Corner") }) s["intensity"]["devices"][at]["name"] = name;
+        });
+        await laid();
+        await open();
+        // as high as the whole text needs at this width, and nothing of it cut off
+        bool Whole(string text)
+        {
+            if (PreviewChildren<TextBlock>(panel.Content as DependencyObject).FirstOrDefault(t => t.IsVisible && t.Text == text) is not { } shown) return false;
+            var whole = new TextBlock { Text = text, FontSize = shown.FontSize, FontFamily = shown.FontFamily, TextWrapping = TextWrapping.Wrap };
+            whole.Measure(new(shown.ActualWidth, double.PositiveInfinity));
+            return shown.ActualHeight >= whole.DesiredSize.Height - 0.5 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(shown) == null;
+        }
+        check(Whole(Long + "left") && Whole(Long + "right") && Whole("Corner"), "AMB-48 two long names that differ only at their end are both shown whole");
+        var unknown = new AmbientLight("x1", "Corner", true, 100, null);
+        check(AmbientKindIcons.Key(unknown, null) == "other" && AmbientKindIcons.Picture("other") == null && AmbientKindIcons.Key(unknown with { Name = "Corner bulb" }, null) == "lamp" && AmbientKindIcons.Key(unknown with { Kind = "lamp" }, null) == "lamp",
+            "AMB-48 a light of which nothing tells the kind keeps the sign, and one that is told or named to be a lamp has its picture");
     }
 }
 #endif

@@ -60,6 +60,9 @@ public partial class MainWindow
         AmbientChoose(AmbientEntry(page.AwakeMenu(), "Until a time or a date\u2026")); await Settled();
         check(dated && fake.Take().Length == 0 && page.State.Awake.Until == until, "AMB-43 keep awake until a day and a time; Cancel sends nothing");
         AmbientWhen.AskForVerification = null;
+        string retried = AmbientRefusedTime(fake, until.AddDays(1), () => AmbientChoose(AmbientEntry(page.AwakeMenu(), "Until a time or a date\u2026"))); await Settled();
+        check(retried == AmbientRetried(until.AddDays(1)) && page.State.Awake.Until == until.AddDays(1), "AMB-55 on the Lights tab a refused time stays in its window with the reason, and can be tried again: " + retried);
+        fake.Change(s => s["status"]["awake"]["until_ms"] = new DateTimeOffset(until).ToUnixTimeMilliseconds()); await Settled();
         VerifyAmbientWhenDialog(page.State.Awake, until, check);
         fake.Change(s => s["status"]["awake"]["system_required"] = true); await Settled();
         bool only = page.State.AwakeSay.EndsWith(": the PC stays on", StringComparison.Ordinal);
@@ -198,21 +201,45 @@ public partial class MainWindow
         check(past && field.Read(out _) == next.AddDays(9) + later.AddMinutes(59).TimeOfDay && Equals(field.DaysForVerification(next)[9].Tag, "on"), "AMB-55 a day is chosen in the calendar, never one that is over");
     }
 
+    /// open: asks until when. The light program refuses the time once, then takes it.
+    static string AmbientRefusedTime(FakeLightProgram fake, DateTime until, Action open)
+    {
+        string told = "not asked";
+        AmbientWhen.DialogForVerification = async (field, take, said) =>
+        {
+            int closed = 0;
+            Window.GetWindow(field).Closed += (_, _) => closed++;
+            AmbientClick(field.DaysForVerification(until)[until.Day - 1]);
+            field.TimeForVerification.Text = until.ToString("t");
+            fake.Take(); fake.Refuse = "not at this time";
+            await take();
+            told = $"{said()} closed {closed}, keeps {field.Read(out _):g}, sent {fake.Take().Length}";
+            await take();
+            told += $"; {said()} closed {closed}, sent {fake.Take().Length}";
+        };
+        try { open(); }
+        finally { AmbientWhen.DialogForVerification = null; }
+        return told;
+    }
+
+    static string AmbientRetried(DateTime until) => $"Not at this time. closed 0, keeps {until:g}, sent 1;  closed 1, sent 1";
+
     /// The window that asks: what cannot be is said in it, and it stays until it is right.
     void VerifyAmbientWhenDialog(AmbientAwake awake, DateTime until, Action<bool, string> check)
     {
         string told = null, starts = null;
         bool stayed = false;
-        AmbientWhen.DialogForVerification = (field, take, said) =>
+        AmbientWhen.DialogForVerification = async (field, take, said) =>
         {
             starts = field.Read(out _)?.ToString("g");
             RenderThemeCaptures((FrameworkElement)Window.GetWindow(field).Content, 380, 170, "ambient-when");
-            field.TimeForVerification.Text = "later"; take();
+            field.TimeForVerification.Text = "later"; await take();
             told = said();
             stayed = field.IsDescendantOf((DependencyObject)Window.GetWindow(field)?.Content ?? field);
-            field.TimeForVerification.Text = until.AddMinutes(30).ToString("t"); take();
+            field.TimeForVerification.Text = until.AddMinutes(30).ToString("t"); await take();
         };
-        try { check(AmbientWhen.Ask(null, awake) == until.AddMinutes(30) && starts == until.ToString("g") && told?.Contains("is not a time") == true && stayed, $"AMB-43 AMB-62 the window begins with the end that is set, says what is wrong and can be corrected: {starts}; {told}"); }
+        DateTime? given = null;
+        try { check(AmbientWhen.Ask(null, awake, at => { given = at; return Task.CompletedTask; }) && given == until.AddMinutes(30) && starts == until.ToString("g") && told?.Contains("is not a time") == true && stayed, $"AMB-43 AMB-62 the window begins with the end that is set, says what is wrong and can be corrected: {starts}; {told}"); }
         finally { AmbientWhen.DialogForVerification = null; }
     }
 }

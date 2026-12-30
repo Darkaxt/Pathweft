@@ -79,6 +79,7 @@ internal sealed partial class QuickControlsWindow
             Grid.SetRowSpan(mute, 2); Grid.SetColumn(mute, col++); grid.Children.Add(mute);
             if (badge != null) { Grid.SetRowSpan(badge, 2); Grid.SetColumn(badge, col++); grid.Children.Add(badge); }
             name.Margin = new Thickness(2, 0, 0, 1);
+            (name.TextTrimming, name.TextWrapping) = (TextTrimming.None, TextWrapping.Wrap);
             Grid.SetColumn(name, col); Grid.SetColumnSpan(name, 2); grid.Children.Add(name);
             Grid.SetRow(slider, 1); Grid.SetColumn(slider, col); grid.Children.Add(slider);
             Grid.SetRow(value, 1); Grid.SetColumn(value, col + 1); grid.Children.Add(value);

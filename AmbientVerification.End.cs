@@ -170,6 +170,83 @@ public partial class MainWindow
         check(steps.Take() == "start \\Lights at sign-in, it answers" && page.State != null && !AmbientShown(page.StartForVerification) && page.ControlsShownForVerification, "AMB-53 the button on the page starts them again");
     }));
 
+    /// The menus of both icons: opened while the light program is still being asked, the line of Keep awake, and a time that is refused.
+    Task VerifyAmbientTrayMenus(Action<bool, string> check) => WithEnd(async _ =>
+    {
+        using var fake = new FakeLightProgram();
+        static Forms.ToolStripItem[] Items(Forms.ToolStripItemCollection of) => [.. of.Cast<Forms.ToolStripItem>()];
+        static string Texts(Forms.ContextMenuStrip menu) => string.Join(", ", Items(menu.Items).Select(i => i.Text + (i.Enabled ? "" : " (gray)")));
+        static Forms.ToolStripItem[] Under(Forms.ContextMenuStrip menu, string name) => Items(menu.Items).OfType<Forms.ToolStripMenuItem>().FirstOrDefault(i => i.Text == name) is { HasDropDownItems: true } item ? Items(item.DropDownItems) : [];
+        static bool Filled(Forms.ContextMenuStrip menu) => new[] { "Lights", "Warm screen", "Keep awake" }.All(name => Under(menu, name).Length > 0) && !Texts(menu).Contains(AmbientTray.Waiting);
+        (string Host, Forms.ContextMenuStrip Menu)[] Both() => [("window", TrayForPictures()), ("helper", ThermalsHost.MenuForPictures())];
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        foreach (bool own in new[] { true, false }) // without Pathweft's own lights nothing stands there until the answer
+        {
+            ThermalsSettings.Set(ThermalsSettings.AmbientKey, own);
+            AmbientTray.ForgetForVerification();
+            int asked = fake.Snapshots;
+            (fake.Hold, fake.Holding) = (new(TaskCreationOptions.RunContinuationsAsynchronously), false);
+            var tooltip = AmbientTray.LookAsync(null);
+            await AmbientUntil(() => fake.Holding);
+            var open = Both();
+            string[] waiting = [.. open.Select(o => Texts(o.Menu))];
+            int looks = fake.Snapshots - asked;
+            var hold = fake.Hold; fake.Hold = null; hold.SetResult();
+            await tooltip;
+            bool filled = await AmbientUntil(() => open.All(o => Filled(o.Menu)));
+            check(waiting.All(w => w.Contains("Lights, " + AmbientTray.Waiting + " (gray)") == own) && filled && open.All(o => Items(o.Menu.Items).Count(i => i.Text == "Lights") == 1),
+                $"AMB-54 a menu that is opened while the lights are being asked {(own ? "says so" : "without Pathweft's own lights")} and gets its three submenus from the same answer, without being opened again: {looks} asked; {string.Join(" / ", waiting)}; {string.Join(" / ", open.Select(o => Texts(o.Menu)))}");
+            foreach (var (_, menu) in open) menu.Dispose();
+        }
+
+        ThermalsSettings.Set(ThermalsSettings.AmbientKey, true);
+        AmbientTray.ForgetForVerification();
+        var wait = AmbientClient.ReplyTimeout;
+        AmbientClient.ReplyTimeout = TimeSpan.FromMilliseconds(400);
+        fake.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var silent = TrayForPictures())
+        {
+            bool said = await AmbientUntil(() => Texts(silent).Contains("Lights, " + AmbientClient.NotAnswering + " (gray)"));
+            check(said, "AMB-54 without an answer the open menu says so: " + Texts(silent));
+        }
+        AmbientClient.ReplyTimeout = wait;
+        var held = fake.Hold; fake.Hold = null; held.SetResult();
+
+        // AMB-43: what is kept on and until when, or the error
+        var until = DateTime.Today.AddDays(2).AddHours(18.5);
+        async Task<string[]> Lines(Action<JsonObject> change)
+        {
+            fake.Change(s => change((JsonObject)s["status"]["awake"]));
+            AmbientTray.ForgetForVerification(); await AmbientTray.LookAsync(null);
+            return [.. Both().Select(o => { using (o.Menu) return Under(o.Menu, "Keep awake")[^1] is { Enabled: false } line ? line.Text : "none"; })];
+        }
+        string[] dated = await Lines(a => (a["mode"], a["until_ms"], a["system_required"]) = ("expiration", new DateTimeOffset(until).ToUnixTimeMilliseconds(), true));
+        string[] wrong = await Lines(a => a["error"] = "Windows refused to keep the PC awake.");
+        await Lines(a => a["error"] = "");
+        check(dated.All(l => l == "Until " + AmbientState.When(until) + ": the PC stays on") && wrong.All(l => l == "Windows refused to keep the PC awake."), $"AMB-54 Keep awake in both menus ends with what is kept on and until when, or with its error: {string.Join(" / ", dated)}; {string.Join(" / ", wrong)}");
+        foreach (var (host, menu) in Both())
+            using (menu)
+            {
+                TrayPicture(menu, "tray-awake-" + host);
+                var next = until.AddDays(host == "window" ? 1 : 2);
+                string retried = AmbientRefusedTime(fake, next, Under(menu, "Keep awake").First(i => i.Text.StartsWith("Until a time", StringComparison.Ordinal)).PerformClick);
+                bool taken = fake.Read(s => s["status"]["awake"]).Whole("until_ms", 0) == new DateTimeOffset(next).ToUnixTimeMilliseconds();
+                check(retried == AmbientRetried(next) && taken, $"AMB-55 from the menu of the {host}'s icon a refused time stays in its window with the reason, and can be tried again: {retried}");
+            }
+        AmbientClient.UseForVerification(() => null);
+    });
+
+    /// The menu with its Keep awake beside it.
+    static void TrayPicture(Forms.ContextMenuStrip menu, string name)
+    {
+        var item = menu.Items.OfType<Forms.ToolStripMenuItem>().First(i => i.Text == "Keep awake");
+        foreach (var part in new Forms.ToolStripDropDown[] { menu, item.DropDown }) { part.CreateControl(); part.Size = part.GetPreferredSize(System.Drawing.Size.Empty); part.PerformLayout(); }
+        using var bitmap = new System.Drawing.Bitmap(menu.Width + item.DropDown.Width, Math.Max(menu.Height, item.Bounds.Top + item.DropDown.Height));
+        menu.DrawToBitmap(bitmap, new(System.Drawing.Point.Empty, menu.Size));
+        item.DropDown.DrawToBitmap(bitmap, new(new(menu.Width, item.Bounds.Top), item.DropDown.Size));
+        if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } folder) bitmap.Save(Path.Combine(Directory.CreateDirectory(folder).FullName, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+
     static async Task VerifyAmbientEndedTile(Action<bool, string> check)
     {
         var controller = new QuickControlsController

@@ -238,6 +238,9 @@ internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode
     internal string AwakeSay => Awake.Say + (Awake.Mode == "off" || Status == null ? "" : Status.KeepsScreen ? ": the PC and the screen stay on" : Status.KeepsPc ? ": the PC stays on"
         : Awake.Mode == "automatic" ? ": no program needs it now" : "");
 
+    /// The error in its place: it does not work as it says then.
+    internal string AwakeTold => string.IsNullOrEmpty(Awake.Error) ? AwakeSay : Awake.Error;
+
     /// How many LEDs it has in the light map.
     internal int Leds(string id) => ((Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == id).At("regions") as JsonArray)?.Count ?? 0;
 
