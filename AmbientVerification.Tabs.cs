@@ -54,12 +54,19 @@ public partial class MainWindow
         await AmbientDrawn();
         check(page.Tab == AmbientTab.Day && day.IsVisible && page.RowForVerification(null).Slider.IsVisible == false && dial.TimeForChecks == 75600 && dial.SaysForChecks.EndsWith("95%; Night", StringComparison.Ordinal), "AMB-27 the day is a ring with the time, the temperature and the level of now: " + dial.SaysForChecks);
         T Get<T>(string key) where T : FrameworkElement => rows.ControlForVerification<T>(key);
-        string[] here = ["managed", "DayT", "NightT", "NightB", "transition"], elsewhere = ["enabled", "awake", "display", "preview", "night:l1"];
-        check(filled && here.All(k => Get<FrameworkElement>(k) is { IsVisible: true }) && elsewhere.All(k => Get<FrameworkElement>(k) is not { IsVisible: true }) && day.NightForVerification.ControlForVerification<FrameworkElement>("night:l1") is { IsVisible: true } && Get<FrameworkElement>("ToggleHotKey") == null, "AMB-27 beside it are the warm screen and the night levels, and nothing else of Settings");
+        string[] here = ["managed", "DayT", "NightT", "NightB", "night:l1", "night:l2"], elsewhere = ["enabled", "awake", "display", "preview"];
+        check(filled && day.SubjectButtonsForVerification.Length == 3 && here.All(k => Get<FrameworkElement>(k) is { IsVisible: true }) && elsewhere.All(k => Get<FrameworkElement>(k) is not { IsVisible: true }), "AMB-27 beside the ring are the three choices, with Day and night and Lights shown first");
+        check(Get<FrameworkElement>("night:l1") is { IsVisible: true, IsEnabled: true } && Get<FrameworkElement>("night:l2") is { IsVisible: true, IsEnabled: false }, "AMB-27 Lights shows every light's level in one row, disabled when it follows the screen");
+        day.SelectSubjectForVerification(1); await AmbientDrawn();
+        check(Get<FrameworkElement>("transition") is { IsVisible: true } && Get<FrameworkElement>("lead") is { IsVisible: true } && Get<FrameworkElement>("IsGammaPollingEnabled") is { IsVisible: true }, "AMB-27 Schedule and behaviour shows schedule and behaviour options together");
+        day.SelectSubjectForVerification(2); await AmbientDrawn();
+        check(Get<FrameworkElement>("ToggleHotKey") is { IsVisible: true }, "AMB-27 Shortcuts shows warm screen shortcuts");
+        day.SelectSubjectForVerification(0); await AmbientDrawn();
         Get<Slider>("NightT").Value = 3300;
         await page.RefreshAsync(); await AmbientDrawn();
         bool draft = fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") != 3300 && cards[(int)AmbientTab.Day].Line.Text == "Unsaved changes" && !page.BarForVerification.IsVisible;
-        check(draft && await AmbientSaved(rows) && await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 AMB-52 a value is changed here as in Settings, and saved on this tab");
+        AmbientClick(day.ScreenBarForVerification.SaveForVerification);
+        check(draft && await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 AMB-52 a value is changed here as in Settings, and saved on this tab");
         fake.Change(s => { s["screen"]["managed"] = false; s["screen"]["cycle_state"] = "off"; });
         await page.RefreshAsync(); await page.RefreshAsync();
         check(dial.SaysForChecks.EndsWith("Not used", StringComparison.Ordinal) && Says(AmbientTab.Day) == "Off|Warm screen", "AMB-27 a warm screen that is off is shown as such");
@@ -122,6 +129,33 @@ public partial class MainWindow
                     }
                 }
             }
+            // Issue #783 part B: 7 lights (3 connected, 4 not) at 1000x700, 1440x900 and 1920x1080
+            (Settings.NativeTheme, Settings.NativeMode) = (true, "dark");
+            ApplyAppearance();
+            fake.MakeOwn(7);
+            fake.Change(s =>
+            {
+                var devs = (JsonArray)s["intensity"]["devices"];
+                var lightsArr = (JsonArray)s["lights"];
+                for (int i = 3; i < devs.Count; i++) { devs[i]["online"] = false; if (i < lightsArr.Count) lightsArr[i]["online"] = false; }
+            });
+            await page.RefreshAsync();
+            foreach (var (w, h) in new[] { (1000, 700), (1440, 900), (1920, 1080) })
+            {
+                (Width, Height) = (w, h);
+                await Ready(AmbientTab.Day);
+                for (int c = 0; c < 3; c++)
+                {
+                    page.DayForVerification.SelectSubjectForVerification(c);
+                    await AmbientDrawn();
+                    if (w == 1440 && c == 0) check(page.DayForVerification.ScrollableHeight <= 1, $"AMB-27 Day and night with 7 lights fits at 1440x900 without scrolling: scrollable={page.DayForVerification.ScrollableHeight:0}");
+                    await Picture($"ambient-7-day-c{c}-{w}x{h}");
+                }
+                page.DayForVerification.SelectSubjectForVerification(0);
+                await Ready(AmbientTab.Devices);
+                await Picture($"ambient-7-devices-{w}x{h}");
+            }
+
             (Settings.NativeTheme, Settings.NativeMode, Width, Height) = (native, mode, 1100, 700);
             ApplyAppearance();
             fake.MakeOwn(20);

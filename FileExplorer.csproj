@@ -212,5 +212,6 @@
     <EmbeddedResource Include="whatsnew\*.txt" LogicalName="whatsnew-history-%(Filename).txt" />
     <!-- From 1.0.46, the banner of the month a release came out (the studio's collage, 1920 x 340) -->
     <EmbeddedResource Include="banners\month-*.png" LogicalName="whatsnew-%(Filename).png" />
+    <EmbeddedResource Include="Ambient\kinds\*.png" LogicalName="ambient-kind-%(Filename).png" />
   </ItemGroup>
 </Project>

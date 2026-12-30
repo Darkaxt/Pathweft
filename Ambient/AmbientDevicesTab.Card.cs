@@ -18,7 +18,7 @@ internal sealed partial class AmbientDevicesTab
         internal TextBlock Sign, Name, State;
         internal CheckBox Follows;
         internal WrapPanel Groups;
-        internal Button Map, Effect, Keyboard, Identify, Keep, SetUp, Details;
+        internal Button Map, Hardware, Effect, Keyboard, Identify, Keep, SetUp, Details;
         /// Label and value in turn, one row each.
         internal Grid Facts;
         /// The zones or groups, a line each.
@@ -32,7 +32,7 @@ internal sealed partial class AmbientDevicesTab
         {
             Id = id, Mapped = mapped, Sign = Words("", 18), Name = Words(name, 13), State = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 6) },
             Follows = new() { Content = "Follows the screen", VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) }, Groups = new() { Margin = new(0, 0, 0, 4) },
-            Map = Command("Show on the map", name + ": show on the light map"), Effect = Command("Effect\u2026", name + ": choose its own effect"), Keyboard = Command("Edit effects", name + ": edit its effects"),
+            Map = Command("Show on the map", name + ": show on the light map"), Hardware = Command("Hardware\u2026", name + ": device, effect, zones and driver"), Effect = Command("Effect\u2026", name + ": choose its own effect"), Keyboard = Command("Edit effects", name + ": edit its effects"),
             Identify = Command("Identify", "Identify " + name), Keep = Command("Keep in the light", name + ": write the effect into its memory"), Details = Command("Details", name + ": details"),
             SetUp = Command("Set up\u2026", name + ": sizes and options of its driver"), Parts = new() { Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed },
             Facts = new() { Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed }, Note = new() { Focusable = false },
@@ -48,6 +48,7 @@ internal sealed partial class AmbientDevicesTab
 
         card.Follows.Click += (_, _) => Follow(id, null, card.Follows.IsChecked == true);
         card.Map.Click += (_, _) => showOnMap(id, null);
+        card.Hardware.Click += (_, _) => _ = RunAsync(c => OpenHardwareAsync(c, card, initialTab: 0));
         card.SetUp.Click += (_, _) => _ = RunAsync(c => SetUpAsync(c, card));
         card.Effect.Click += (_, _) => _ = RunAsync(c => ChooseAsync(c, card));
         card.Keyboard.Click += (_, _) => _ = RunAsync(_ => EditKeyboardAsync(id));
@@ -68,7 +69,7 @@ internal sealed partial class AmbientDevicesTab
         SetDock(card.Sign, Dock.Left); SetDock(card.Follows, Dock.Right);
         title.Children.Add(card.Sign); title.Children.Add(card.Follows); title.Children.Add(card.Name);
         var commands = new WrapPanel { Margin = new(-10, 0, 0, 0) }; // their words begin where the lines above do
-        foreach (var button in new[] { card.Map, card.Effect, card.Keyboard, card.Identify, card.Keep, card.SetUp, card.Details }) commands.Children.Add(button);
+        foreach (var button in new[] { card.Map, card.Hardware, card.Effect, card.Keyboard, card.Identify, card.Keep, card.SetUp }) commands.Children.Add(button);
         card.Root = new Border { Margin = new(0, 0, 10, 10), Child = new StackPanel { Children = { title, card.State, card.Groups, commands, card.Facts, card.Parts, card.Note } } };
         card.Root.SetResourceReference(StyleProperty, "AuxiliaryCard");
         AutomationProperties.SetName(card.Root, name);
@@ -99,11 +100,12 @@ internal sealed partial class AmbientDevicesTab
         card.Follows.ToolTip = card.Follows.IsEnabled ? null : "Not while the lights are off, resting, tested or looked for";
         ShowGroups(card, light.Id);
 
+        Shown(card.Hardware, true);
         Shown(card.Effect, !pathweft && (state.Own ? here && device is { Effects: true } && (device.CanIdentify != null || !followed) : there && old != null && HasEffects(old) && !Refuses));
         Shown(card.Keyboard, there && device is { Shared: true });
         Shown(card.Identify, here && CanIdentify(light));
         Shown(card.Keep, there && old?.Keepable != null && !Refuses);
-        foreach (var button in new[] { card.Effect, card.Keyboard, card.Keep }) button.IsEnabled = busy == 0;
+        foreach (var button in new[] { card.Hardware, card.Effect, card.Keyboard, card.Keep }) button.IsEnabled = busy == 0;
         Shown(card.SetUp, false);
         ShowFacts(card, device?.Info ?? old?.Info, old, Groups(light.Id));
 
@@ -129,10 +131,11 @@ internal sealed partial class AmbientDevicesTab
         int leds = old.LedNames.Length;
         card.State.Text = (leds == 1 ? "1 LED" : $"{leds} LEDs") + (old.Own ? " \u00B7 Shows its own effect: " + (old.ShownName ?? "not known") : "");
         foreach (var part in new UIElement[] { card.Follows, card.Groups, card.Map, card.Keyboard, card.Identify }) Shown(part, false);
+        Shown(card.Hardware, true);
         Shown(card.Effect, HasEffects(old) && !Refuses);
         Shown(card.Keep, old.Keepable != null && !Refuses);
         Shown(card.SetUp, AmbientDriverWindow.Has(old) && !Refuses);
-        foreach (var button in new[] { card.Effect, card.Keep, card.SetUp }) button.IsEnabled = busy == 0;
+        foreach (var button in new[] { card.Hardware, card.Effect, card.Keep, card.SetUp }) button.IsEnabled = busy == 0;
         ShowFacts(card, old.Info, old, []);
     }
 
@@ -264,13 +267,18 @@ internal sealed partial class AmbientDevicesTab
         Shown(card.Parts, lines.Count > 0 && card.Facts.Visibility == Visibility.Visible);
     }
 
-    /// Read-only boxes, so that each can be marked and copied; made anew only when something else is said, which keeps what is marked.
-    void ShowFacts(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups)
+    internal (string Label, string Value)[] FactsOf(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups, int leds = 0, string stateText = null)
     {
         static string Many(int n) => n == 0 ? null : n.ToString(System.Globalization.CultureInfo.CurrentCulture);
         string about = old?.About ?? info?.About, held = card.Mapped && old != null && AmbientDriverWindow.Has(old) ? "Fixed while it is in the light map" : null;
+        return [.. new[] { ("State", stateText), ("LEDs", Many(leds)), ("Maker", info?.Maker), ("Model", info?.Model), ("Description", about), ("Firmware", info?.Firmware), ("Serial number", info?.Serial), ("Connection", info?.Connection), ("Groups", Many(groups.Length)), ("Zones", Many(old?.Zones.Length ?? 0)), ("Size and options", held) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2))];
+    }
+
+    /// Read-only boxes, so that each can be marked and copied; made anew only when something else is said, which keeps what is marked.
+    void ShowFacts(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups)
+    {
         ShowParts(card, old, groups);
-        (string Label, string Value)[] facts = [.. new[] { ("Maker", info?.Maker), ("Model", info?.Model), ("Description", about), ("Firmware", info?.Firmware), ("Serial number", info?.Serial), ("Connection", info?.Connection), ("Groups", Many(groups.Length)), ("Zones", Many(old?.Zones.Length ?? 0)), ("Size and options", held) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2))];
+        var facts = FactsOf(card, info, old, groups);
         Shown(card.Details, facts.Length > 0);
         if (facts.Length == 0) { Shown(card.Facts, false); Shown(card.Parts, false); card.Details.Tag = null; }
         string now = string.Join("\n", facts.Select(f => f.Label + "\t" + f.Value));

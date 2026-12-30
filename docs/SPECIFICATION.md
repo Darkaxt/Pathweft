@@ -37,7 +37,7 @@ Spec 1.256 adds the list of standing requests above and SESS-1 to SESS-8 in [DOW
 
 Spec 1.255 adds MEGA-R1 and MEGA-R4 to MEGA-R9 in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md): a Mega account, folders of any length as they are now, and four settings.
 
-Spec 1.254 adds AMB-36 to AMB-64 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
+Spec 1.254 adds AMB-36 to AMB-65 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
 
 Spec 1.253 adds PROG-13 to PROG-27 in [DOWNLOADS-PARITY.md](DOWNLOADS-PARITY.md) and PROG-28 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): programs can do everything the Downloads page can.
 

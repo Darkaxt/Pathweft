@@ -79,6 +79,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     /// The name a profile is saved under.
     internal Func<string> NameForVerification;
     internal Func<bool> HubForVerification;
+    internal Action<AmbientLightDialog> HardwareDialogForVerification;
     internal Task LookForVerification() => LookAsync();
 #endif
 
@@ -226,7 +227,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         open.Start();
         try
         {
-            await PickAsync(card.Name.Text, () => Task.FromResult(parts), async (_, choice) =>
+            await PickAsync(card, engine, () => Task.FromResult(parts), async (_, choice) =>
             {
                 if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
                 string there = fresh.Device(card.Id)?.Identity, meant = identity;
@@ -255,7 +256,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     async Task ChooseOldAsync(AmbientClient program, LightCard card)
     {
         AmbientOldLight[] targets = [];
-        await PickAsync(card.Name.Text, async () =>
+        await PickAsync(card, program, async () =>
         {
             (targets, var parts) = await OldPartsAsync(program, card);
             return parts;
@@ -276,7 +277,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     }
 
     /// AMB-62: what was refused is said, and what was chosen stays to be tried again.
-    async Task PickAsync(string title, Func<Task<LightEffectPart[]>> read, Func<int, LightEffectChoice, Task> apply)
+    async Task PickAsync(LightCard card, AmbientClient program, Func<Task<LightEffectPart[]>> read, Func<int, LightEffectChoice, Task> apply)
     {
         string said = null, called = null;
         (int Part, LightEffectChoice Choice)? tried = null;
@@ -290,7 +291,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
                 var same = kinds.FirstOrDefault(k => k.Id == last.Choice.Type && k.Name == called) ?? kinds.FirstOrDefault(k => k.Name == called) ?? kinds.FirstOrDefault(k => k.Id == last.Choice.Type);
                 parts[last.Part] = parts[last.Part] with { Now = last.Choice with { Type = same?.Id ?? last.Choice.Type } };
             }
-            if (Pick(title, parts, tried?.Part ?? 0, said) is not { } picked) { if (said != null) throw new InvalidOperationException(said); return; }
+            if (Pick(card, program, parts, tried?.Part ?? 0, said) is not { } picked) { if (said != null) throw new InvalidOperationException(said); return; }
             try { await apply(picked.Part, picked.Choice); return; }
             catch (InvalidOperationException error) { (said, tried, called) = (error.Message, picked, parts[picked.Part].Kinds.FirstOrDefault(k => k.Id == picked.Choice.Type)?.Name); }
         }
@@ -302,12 +303,52 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             if (await engine.EffectsAsync(id) is var now && (done(now) || clock.Elapsed > TimeSpan.FromSeconds(8))) return now;
     }
 
-    (int Part, LightEffectChoice Choice)? Pick(string title, LightEffectPart[] parts, int first, string said)
+    /// Opens the unified light dialog on Device (0) or Effect (1).
+    async Task OpenHardwareAsync(AmbientClient program, LightCard card, int initialTab)
+    {
+        if (initialTab == 1) { await ChooseAsync(program, card); return; }
+        var device = state.Device(card.Id);
+        var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
+        var groups = card.Mapped ? Groups(card.Id) : [];
+        int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+        LightEffectPart[] parts = [];
+        AmbientOldLight[] targets = [];
+        try
+        {
+            if (state is { Own: true } && device is { Online: true, Effects: true }) parts = await OwnPartsAsync(program, card);
+            else if (state is { Own: false } && old != null && HasEffects(old) && !Refuses) (targets, parts) = await OldPartsAsync(program, card);
+        }
+        catch (InvalidOperationException) { } // Device, Zones and Driver still open even when effects cannot be read
+        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab, leds);
+#if DEBUG
+        if (HardwareDialogForVerification != null) { HardwareDialogForVerification(dialog); return; }
+#endif
+        if (dialog.ShowDialog() == true && dialog.ChosenEffect is { } picked)
+        {
+            if (state is { Own: true })
+            {
+                KeepDraft(state.Follows(card.Id) && drafts.Map.Holds(card.Id));
+                string identity = (await program.StateAsync())?.Device(card.Id)?.Identity;
+                await AmbientOwner.TakeAsync(state, [card.Id]);
+                await program.EffectsAsync(card.Id, AmbientEffects.Write(picked.Choice), identity);
+            }
+            else if (picked.Part < targets.Length) await program.ShowOldAsync(targets[picked.Part], picked.Choice);
+        }
+    }
+
+    (int Part, LightEffectChoice Choice)? Pick(LightCard card, AmbientClient program, LightEffectPart[] parts, int first, string said)
     {
 #if DEBUG
-        if (PickForVerification != null) return PickForVerification(title, parts, said);
+        if (PickForVerification != null) return PickForVerification(card.Name.Text, parts, said);
 #endif
-        return LightEffectDialog.Choose(Window.GetWindow(this), title, parts, first, said);
+        var device = state.Device(card.Id);
+        var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == card.Id) : null;
+        var groups = card.Mapped ? Groups(card.Id) : [];
+        int leds = card.Mapped ? Leds(card.Id) : old?.LedNames.Length ?? 0;
+        var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups, leds, card.State.Text);
+        var dialog = new AmbientLightDialog(Window.GetWindow(this), card.Name.Text, facts, parts, first, said, program, old, groups, card.Mapped, initialTab: 1, totalLeds: leds);
+        return dialog.ShowDialog() == true ? dialog.ChosenEffect : null;
     }
 
     /// The light's LEDs as they lie in the light map, in the proportions of a wide screen.

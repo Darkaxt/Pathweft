@@ -12,9 +12,8 @@ namespace FileExplorer.Ambient;
 internal sealed partial class AmbientPage : Border
 {
     const string AllLights = "\0all"; // no light has this id
-    internal static readonly int[] PauseMinutes = [1, 5, 15, 30, 60, 180, 360, 720, 1440];
-    internal static readonly (string Label, string Name, double Delta)[] ScreenSteps =
-        [("Warmer", "temperature_offset", -100), ("Cooler", "temperature_offset", 100), ("Brighter", "brightness_offset", 0.05), ("Dimmer", "brightness_offset", -0.05)];
+    internal static int[] PauseMinutes => AmbientMenus.PauseMinutes;
+    internal static (string Label, string Name, double Delta)[] ScreenSteps => AmbientMenus.ScreenSteps;
 
     internal sealed class LevelRow
     {
@@ -295,95 +294,31 @@ internal sealed partial class AmbientPage : Border
 
     // ---- menus
 
-    static MenuItem Item(string text, Action click, bool? marked = null)
-    {
-        var item = new MenuItem { Header = text.Replace("_", "__"), IsCheckable = false, IsChecked = marked == true };
-        if (click != null) item.Click += (_, _) => click();
-        return item;
-    }
-
-    internal static string Span(int minutes) => minutes switch
-    {
-        1 => "For 1 minute", < 60 => $"For {minutes} minutes", 60 => "For 1 hour", < 1440 => $"For {minutes / 60} hours", _ => "For a day",
-    };
-
-    /// AMB-48: while it is off, another time can be chosen without turning it on in between.
-    void AddPause(ItemsControl menu, string what, AmbientPause pause)
-    {
-        var at = State.At;
-        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (pause.Active) { menu.Items.Add(Item("Turn on", () => Run(c => c.PauseAsync(what, "enable")))); menu.Items.Add(new Separator()); }
-        menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever")), pause is { Active: true, Until: null, Sunrise: false }));
-        menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise")), pause.Sunrise));
-        var spans = Item("Turn off for a time", null);
-        foreach (int minutes in PauseMinutes) spans.Items.Add(Item(Span(minutes), () => Run(c => c.PauseAsync(what, "duration", minutes))));
-        menu.Items.Add(spans);
-    }
+    internal static string Span(int minutes) => AmbientMenus.Span(minutes);
 
     internal ContextMenu LightsMenu()
     {
-        var menu = new ContextMenu();
-        if (State == null) return menu;
-        var at = State.At;
-        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (!State.Settings.Yes("enabled", true)) menu.Items.Add(Item("Turn on", () => Run(c => c.SaveOutputAsync("enabled", true))));
-        else AddPause(menu, "lighting", State.Screen.Lights);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(Item(AmbientEnd.End, () => _ = TurnAsync(false)));
-        return menu;
+        var at = State?.At;
+        return AmbientMenus.Wpf(AmbientMenus.Lights(State, change => _ = RunAsync(change, at), () => _ = TurnAsync(false)));
     }
 
     internal ContextMenu ScreenMenu()
     {
-        var menu = new ContextMenu();
-        if (State?.Screen is not { } screen) return menu;
-        var at = State.At;
-        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(AmbientControls.WarmAsync))); return menu; }
-        AddPause(menu, "screen", screen.Pause);
-        menu.Items.Add(new Separator());
-        foreach (var (text, name, delta) in ScreenSteps)
-        {
-            var item = Item(text, () => Run(c => c.OffsetAsync(name, delta)));
-            item.StaysOpenOnClick = true; // several steps in a row
-            menu.Items.Add(item);
-        }
-        var back = Item("Back to the schedule", () => Run(c => c.ScreenAsync("offset_reset")));
-        back.IsEnabled = screen.Adjusted;
-        menu.Items.Add(back);
-        return menu;
+        var at = State?.At;
+        return AmbientMenus.Wpf(AmbientMenus.Screen(State, change => _ = RunAsync(change, at)));
     }
 
     /// The pauses alone, for the Day and night tab, where the steps are buttons.
     ContextMenu ScreenPauses()
     {
-        var menu = new ContextMenu();
-        if (State?.Screen is { Managed: true } screen) AddPause(menu, "screen", screen.Pause);
-        return menu;
+        var at = State?.At;
+        return AmbientMenus.Wpf(AmbientMenus.ScreenPauses(State, change => _ = RunAsync(change, at)));
     }
 
     internal ContextMenu AwakeMenu()
     {
-        var menu = new ContextMenu();
-        if (State?.Awake is not { } awake) return menu;
-        var at = State.At;
-        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        menu.Items.Add(Item("Automatic (a program is maximised or fullscreen)", () => Run(c => c.AwakeAsync("automatic")), awake.Mode == "automatic"));
-        if (awake.Intervals.Length > 0)
-        {
-            var spans = Item("For a time", null, awake.Mode == "interval");
-            foreach (var span in awake.Intervals)
-                spans.Items.Add(Item(span.Label, () => Run(c => c.AwakeAsync("interval", span.Seconds)), awake.Mode == "interval" && awake.Seconds == span.Seconds));
-            menu.Items.Add(spans);
-        }
-        menu.Items.Add(Item("Until a time or a date\u2026", () => AskAwake(at), awake.Mode == "expiration"));
-        menu.Items.Add(Item("Always", () => Run(c => c.AwakeAsync("indefinite")), awake.Mode == "indefinite"));
-        menu.Items.Add(Item("Off (Windows' power plan decides)", () => Run(c => c.AwakeAsync("off")), awake.Mode == "off"));
-        menu.Items.Add(new Separator());
-        var screen = Item("Keep the screen on too", () => Run(c => c.KeepDisplayAsync(!awake.KeepDisplay)), awake.KeepDisplay || awake.Mode == "automatic");
-        screen.IsEnabled = awake.Mode is not ("automatic" or "off");
-        menu.Items.Add(screen);
-        return menu;
+        var at = State?.At;
+        return AmbientMenus.Wpf(AmbientMenus.Awake(State, change => _ = RunAsync(change, at), () => AskAwake(at)));
     }
 
     // ---- talking to the light program

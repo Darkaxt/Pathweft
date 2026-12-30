@@ -106,7 +106,7 @@ internal sealed partial class QuickControlsWindow : Window
         Chrome = new FlyoutChrome(this);
         Width = 360;
         SizeToContent = SizeToContent.Height;
-        MaxHeight = 560;
+        MaxHeight = Math.Max(560, SystemParameters.WorkArea.Height - 24);
         Title = "Pathweft quick controls";
 
         var root = new DockPanel();
@@ -465,7 +465,7 @@ internal sealed partial class QuickControlsWindow : Window
             list.Children.Add(row);
         }
         if (tile.Time != null) list.Children.Add(TimeRow(tile.Time));
-        var view = new ScrollViewer { Content = list, Tag = tile.Id, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Margin = new Thickness(14, 8, 14, 12) };
+        var view = new ScrollViewer { Content = list, Tag = tile.Id, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(14, 8, 14, 12) };
         // after a choice the list stays where it was scrolled to
         if (bodyHost.Content is ScrollViewer before && Equals(before.Tag, tile.Id)) view.ScrollToVerticalOffset(before.VerticalOffset);
         return view;

@@ -26,7 +26,7 @@ internal sealed partial class QuickControlsWindow
 
     FrameworkElement LevelRow(QuickControlLevel level)
     {
-        var name = Words(level.Label); name.Width = 98; name.Margin = new Thickness(2, 0, 8, 0); name.ToolTip = level.Label;
+        var name = Words(level.Label); name.ToolTip = level.Label;
         var value = Words(level.Value + "%"); value.Width = 38; value.TextAlignment = TextAlignment.Right;
         var slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, Value = level.Value, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(slider, level.Label + " level");
@@ -48,17 +48,48 @@ internal sealed partial class QuickControlsWindow
             levelsWaiting[level.Id] = (level, now);
             if (levelsSending.IsCompleted) levelsSending = SendLevelsAsync();
         };
-        var row = new DockPanel { Margin = new Thickness(0, 2, 10, 2), Children = { mute } };
-        if (level.Sign is { } sign)
+
+        FrameworkElement badge = null;
+        if (AmbientKindIcons.Picture(level.KindKey) is { } picture)
         {
-            var picture = Icon(sign.Glyph, 14); picture.Width = 20; picture.ToolTip = sign.Kind;
-            AutomationProperties.SetName(picture, sign.Kind);
-            name.Width = 88;
-            DockPanel.SetDock(picture, Dock.Left);
-            row.Children.Add(picture);
+            var img = new Image { Source = picture, Width = 32, Height = 32, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = level.Sign?.Kind ?? level.Label };
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(img, System.Windows.Media.BitmapScalingMode.HighQuality);
+            AutomationProperties.SetName(img, level.Sign?.Kind ?? level.Label);
+            badge = img;
         }
-        else name.Width = 108;
-        DockPanel.SetDock(mute, Dock.Left); DockPanel.SetDock(name, Dock.Left); DockPanel.SetDock(value, Dock.Right);
+        else if (level.Sign is { } sign)
+        {
+            var glyph = Icon(sign.Glyph, 16); glyph.Width = 32; glyph.Margin = new Thickness(0, 0, 6, 0); glyph.ToolTip = sign.Kind;
+            AutomationProperties.SetName(glyph, sign.Kind);
+            badge = glyph;
+        }
+
+        // Put the name on its own line above the slider when it would not fit beside the slider.
+        bool stacked = level.Label.Length > 10;
+        if (stacked)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 2, 10, 4) };
+            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            if (badge != null) grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            int col = 0;
+            Grid.SetRowSpan(mute, 2); Grid.SetColumn(mute, col++); grid.Children.Add(mute);
+            if (badge != null) { Grid.SetRowSpan(badge, 2); Grid.SetColumn(badge, col++); grid.Children.Add(badge); }
+            name.Margin = new Thickness(2, 0, 0, 1);
+            Grid.SetColumn(name, col); Grid.SetColumnSpan(name, 2); grid.Children.Add(name);
+            Grid.SetRow(slider, 1); Grid.SetColumn(slider, col); grid.Children.Add(slider);
+            Grid.SetRow(value, 1); Grid.SetColumn(value, col + 1); grid.Children.Add(value);
+            return grid;
+        }
+
+        var row = new DockPanel { Margin = new Thickness(0, 2, 10, 2), Children = { mute } };
+        DockPanel.SetDock(mute, Dock.Left);
+        if (badge != null) { DockPanel.SetDock(badge, Dock.Left); row.Children.Add(badge); }
+        name.Margin = new Thickness(2, 0, 8, 0);
+        DockPanel.SetDock(name, Dock.Left); DockPanel.SetDock(value, Dock.Right);
         foreach (var part in new UIElement[] { name, value, slider }) row.Children.Add(part);
         return row;
     }
