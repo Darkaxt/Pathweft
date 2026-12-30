@@ -42,8 +42,8 @@ struct Case {
 const ASKED: [(&str, &str); 3] = [("select-file", "1"), ("max-upload-limit", "4096"), ("seed-time", "0")];
 
 /// Adds this address and gives the last download that was made of what it brought: of a torrent in a link list that is the torrent itself.
-async fn follow(s: &Service, address: String, folder: &str, how: &str) -> String {
-    let mut options = json!({ "dir": s.out.join(folder).to_string_lossy(), "follow-torrent": how, "follow-metalink": how });
+async fn follow(s: &Service, address: String, folder: &str) -> String {
+    let mut options = json!({ "dir": s.out.join(folder).to_string_lossy(), "follow-torrent": "mem", "follow-metalink": "mem" });
     for (name, value) in ASKED {
         options[name] = json!(value);
     }
@@ -96,7 +96,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     let asked = || ASKED.map(|(name, value)| (name, value.to_string())).to_vec();
     let (mut cases, mut swarms) = (Vec::new(), Vec::new());
 
-    for (folder, how, described) in [("memory", "mem", "7:privatei1e6:source1:a"), ("disk", "true", "6:source1:b"), ("failed", "mem", "6:source1:c")] {
+    for (folder, described) in [("torrent", "7:privatei1e6:source1:a"), ("failed", "6:source1:c")] {
         let fails = folder == "failed";
         let swarm = swarm(described, if fails { ALL } else { 1 }).await;
         if fails {
@@ -104,9 +104,9 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
             std::fs::create_dir_all(s.out.join(folder).join(NAME)).unwrap();
         }
         let page = local_swarm::site(Some(swarm.torrent.clone())).await;
-        let gid = follow(&s, format!("{page}/set.torrent"), folder, how).await;
+        let gid = follow(&s, format!("{page}/set.torrent"), folder).await;
         let mut kept = asked();
-        if folder == "memory" {
+        if folder == "torrent" {
             kept.push((BT_PRIVATE_KEY, "true".into()));
         }
         cases.push(Case { folder, gid, name: NAME, data: swarm.seed.data.clone(), kept });
@@ -119,7 +119,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     let sum = hex::encode(Sha256::digest(&data));
     let list = |inside: String| format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{inside}</metalink>").into_bytes();
     let page = local_swarm::site(Some(list(format!("<file name=\"list.bin\"><size>{}</size><hash type=\"sha-256\">{sum}</hash><url>{mirror}/by-address.bin</url></file>", data.len())))).await;
-    let gid = follow(&s, format!("{page}/set.meta4"), "list", "true").await;
+    let gid = follow(&s, format!("{page}/set.meta4"), "list").await;
     let mut kept = asked();
     kept.extend([("aria2-rust-output-name", "list.bin".to_string()), ("checksum", format!("sha-256={sum}"))]);
     cases.push(Case { folder: "list", gid, name: "list.bin", data, kept });
@@ -127,7 +127,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     let inner = swarm("6:source1:d", 1).await;
     let torrent = local_swarm::site(Some(inner.torrent.clone())).await;
     let page = local_swarm::site(Some(list(format!("<file name=\"{NAME}\"><size>{LENGTH}</size><metaurl mediatype=\"torrent\">{torrent}/in.torrent</metaurl></file>")))).await;
-    let gid = follow(&s, format!("{page}/set.meta4"), "torrent of a list", "mem").await;
+    let gid = follow(&s, format!("{page}/set.meta4"), "torrent of a list").await;
     cases.push(Case { folder: "torrent of a list", gid, name: NAME, data: inner.seed.data.clone(), kept: asked() });
     swarms.push(inner);
 

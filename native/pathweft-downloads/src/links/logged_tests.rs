@@ -79,7 +79,12 @@ async fn no_line_of_the_log_holds_the_private_part_of_an_address() {
     own.push(tracker);
 
     let (plain, moved) = (nowhere("plain.bin"), sends_on);
-    let mut failing = vec![add(&s, &plain, "plain").await, add(&s, &moved, "moved").await];
+    let mut failing = Vec::new();
+    for (folder, address) in [("plain", &plain), ("moved", &moved)] {
+        // With a sign-in it stays in the engine's list; without one the service takes it over to try it later.
+        let options = json!({ "dir": s.out.join(folder).to_string_lossy(), "http-user": "somebody" });
+        failing.push(s.rpc.call("aria2.addUri", vec![json!([address]), options]).await.unwrap().as_str().unwrap().to_string());
+    }
     for (name, inside) in [("a.bin", format!("<url>{}</url>", nowhere("a.bin"))), ("b.bin", format!("<metaurl mediatype=\"torrent\">{}</metaurl>", nowhere("b.torrent")))] {
         let list = format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"{name}\"><size>9</size>{inside}</file></metalink>");
         let options = Map::from_iter([("dir".to_string(), json!(s.out.join(name).to_string_lossy()))]);
@@ -91,8 +96,14 @@ async fn no_line_of_the_log_holds_the_private_part_of_an_address() {
     // What is saved holds the whole addresses.
     let session = dir.0.join("session.txt");
     let saved = session_serializer::load_from_bytes(&session, &std::fs::read(&session).unwrap()).unwrap();
-    for address in [&plain, &moved, &magnet, &announce[0], &announce[1]] {
+    for address in [&plain, &moved, &magnet] {
         assert!(saved.iter().any(|row| row.uris.contains(address)), "{address}: {:?}", saved.iter().map(|row| &row.uris).collect::<Vec<_>>());
+    }
+
+    let descriptions = aria2_core::session::bt_metadata_store::torrents_dir_for_session(&session);
+    let descriptions: Vec<Vec<u8>> = std::fs::read_dir(descriptions).unwrap().map(|file| std::fs::read(file.unwrap().path()).unwrap()).collect();
+    for address in &announce {
+        assert!(descriptions.iter().any(|bytes| bytes.windows(address.len()).any(|part| part == address.as_bytes())), "{address}");
     }
 
     let s = Service::start_with(&dir, &site, 4, engine).await;
