@@ -1,5 +1,5 @@
 {
- "revision": 20,
+ "revision": 21,
  "files": [
   {
    "path": "1fichier.js",
@@ -542,12 +542,16 @@
    "sha256": "ca20315886bf95fb16be9cda433b4e48ab9a72939f8f8b92d02bb3b118c9fd06"
   },
   {
+   "path": "lib/common.js",
+   "sha256": "fb7517c8331657035adf36a175655dd1c1cad0d67e04aa375f2688d7392d6bbb"
+  },
+  {
    "path": "lib/family.js",
    "sha256": "172e13550ddd9c721ddc4efb74722eab02ed389f335d6690b83644731d98413f"
   },
   {
    "path": "lib/filehosts1-common.js",
-   "sha256": "90cee468427d83a9eaf2a98f099bf164f33007d19a38c12cdf98e412db46f900"
+   "sha256": "fdae2e0934744472299e2784ee680eaf18e5815fa9f29c05bc125b7296b6ab5a"
   },
   {
    "path": "lib/filehosts1-rules-1.js",
@@ -555,7 +559,7 @@
   },
   {
    "path": "lib/filehosts2-common.js",
-   "sha256": "345afd469b9918731e69296ced590f8e6513dac9b98432cb438c69eaa54e1fdd"
+   "sha256": "b000f97a7ef21df3c33c86092391ed96dd7809641c16b145cfdaece0fdc6064d"
   },
   {
    "path": "lib/filehosts2-rules-1.js",
@@ -563,7 +567,7 @@
   },
   {
    "path": "lib/filehosts3-common.js",
-   "sha256": "a4a847ca7d231c0df347183a52fd1df57f229da10b9584961dd613a340ee9d8f"
+   "sha256": "fe97f0589c59aa18962d4b7420edb149f6a8fe99401347beea71da40cea4099a"
   },
   {
    "path": "lib/filehosts3-rules-1.js",
@@ -667,7 +671,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "3863e32f0405a3f3bda3e59eccef7b78862929d2cac33389e59afc591d339e91"
+   "sha256": "1bcc67a8346683799fa93353e7cb94949ae39d0682351f0ee0a99ea80429ae8c"
   },
   {
    "path": "lib/yeti-rules.js",
@@ -675,7 +679,7 @@
   },
   {
    "path": "lib/yeti.js",
-   "sha256": "4c3b1fa79c87dacc4b5771da75ef13dac9734d6f543dacce37715312dd67ca8b"
+   "sha256": "b5210905dc46f3ae042271fad8183a3958546cbc90540ba5e23145ec32a46e00"
   }
  ]
 }

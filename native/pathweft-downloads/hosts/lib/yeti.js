@@ -1,4 +1,5 @@
 // Shared YetiShare helper. After JDownloader's YetiShareCore.java (https://jdownloader.org).
+const { row, fieldValue, setField, isDirect: isDirectDownloadResponse, filenameFromDisposition, waitAndCaptcha, solveWidgetCaptcha } = use("common");
 
 const RESERVED_PATHS = /^(?:folder|shared|account|upgrade|faq|register|login|terms|contact|index|error)$/i;
 
@@ -13,34 +14,6 @@ function fuid(url) {
   const m = path.match(/^\/([A-Za-z0-9]+)(?:\/|$)/);
   if (!m || RESERVED_PATHS.test(m[1])) return null;
   return m[1];
-}
-
-function fieldValue(form, name) {
-  return form.fields.find(f => f[0] === name)?.[1] ?? null;
-}
-
-function setField(form, name, value) {
-  const idx = form.fields.findIndex(f => f[0] === name);
-  if (idx >= 0) form.fields[idx][1] = value;
-  else form.fields.push([name, value]);
-}
-
-function isDirectDownloadResponse(res) {
-  if (typeof res.file === "boolean") return res.file;
-  const cd = res.headers?.["content-disposition"] ?? "";
-  if (/attachment/i.test(cd)) return true;
-  const ct = (res.headers?.["content-type"] ?? "").toLowerCase();
-  if (ct && !ct.includes("text/html") && !ct.includes("application/xhtml") && !ct.includes("application/json") && !ct.includes("text/plain")) {
-    return true;
-  }
-  return false;
-}
-
-function filenameFromDisposition(res) {
-  const cd = res.headers?.["content-disposition"] ?? "";
-  const m = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
-  if (!m) return null;
-  try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
 }
 
 function getDataMap(html) {
@@ -282,33 +255,8 @@ function refusal(step) {
 }
 
 async function handleCaptcha(html, form, pageUrl) {
-  const scope = form?.html ?? "";
-  const full = String(html ?? "");
-  if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(scope) || /cf-turnstile/i.test(full)) {
-    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!siteKey) throw pw.error("Turnstile CAPTCHA site key not found");
-    const token = await pw.captcha({ kind: "turnstile", siteKey, page: pageUrl });
-    setField(form, "cf-turnstile-response", token);
-    setField(form, "cf-recaptcha-response", token);
-    return true;
-  }
-  if (/h-captcha|hcaptcha\.com/i.test(scope) || /h-captcha/i.test(full)) {
-    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!siteKey) throw pw.error("hCaptcha site key not found");
-    const token = await pw.captcha({ kind: "hcaptcha", siteKey, page: pageUrl });
-    setField(form, "h-captcha-response", token);
-    setField(form, "g-recaptcha-response", token);
-    return true;
-  }
-  if (/g-recaptcha|data-sitekey\s*=/i.test(scope) || /g-recaptcha|data-sitekey\s*=/i.test(full)) {
-    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!siteKey) throw pw.error("reCAPTCHA site key not found");
-    const token = await pw.captcha({ kind: "recaptcha2", siteKey, page: pageUrl });
-    if (/capcode/i.test(full)) setField(form, "capcode", "false");
-    setField(form, "g-recaptcha-response", token);
-    return true;
-  }
-  if (/recaptcha\/api\/noscript\?k=/i.test(full)) throw pw.error("Website uses unsupported reCAPTCHA v1");
+  if (await solveWidgetCaptcha(html, form, pageUrl, { fullTurnstile: true, fullHcaptcha: true, fullRecaptcha: true, fullSiteKey: true, turnstileRecaptchaField: true, capcodeField: true })) return true;
+  if (/recaptcha\/api\/noscript\?k=/i.test(String(html ?? ""))) throw pw.error("Website uses unsupported reCAPTCHA v1");
   return false;
 }
 
@@ -351,11 +299,6 @@ function steps(opts) {
   }
 
   return { opts, hostHeaders, reqGet, reqPost, doWait, makeHeaders, fuid: doFuid, scanInfo: doScanInfo, getContinueLink: doGetContinueLink, regexWaittime: doRegexWaittime, checkErrors: doCheckErrors, isFilePage: doIsFilePage };
-}
-
-/** What `list` answers for a page of one file. */
-function row(url, name, size, gone = false) {
-  return { package: null, files: [{ page: url.href, name, size, folder: [], gone }], folders: [], links: [] };
 }
 
 /** The name and size on the info page, or on the file's own page. */
@@ -476,11 +419,11 @@ async function direct(site, url, password) {
       res = await site.reqGet(nextUrl, site.makeHeaders(res.url, baseHeaders));
     } else {
       const waitSeconds = Number(site.regexWaittime(res.text) ?? 0);
-      const long = waitSeconds > 90;
-      if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
-      const tc = Date.now();
-      didCaptcha = await handleCaptcha(res.text, continueForm, res.url);
-      if (!long) await site.doWait(res.text, tc);
+      didCaptcha = await waitAndCaptcha(
+        waitSeconds,
+        () => handleCaptcha(res.text, continueForm, res.url),
+        `${opts.name}: ${waitSeconds} s`
+      );
       const action = continueForm.action ? (pw.url(continueForm.action, res.url)?.href ?? res.url) : res.url;
       res = await site.reqPost(action, continueForm.fields, site.makeHeaders(res.url, baseHeaders));
     }
