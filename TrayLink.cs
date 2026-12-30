@@ -39,10 +39,11 @@ internal static class TrayLink
     }
 
     /// The menus of both icons and of the readout, dark with a dark taskbar.
-    internal static void Dress(ContextMenuStrip menu)
+    internal static void Dress(ContextMenuStrip menu) => Dress(menu, ReadoutNative.LightTheme());
+
+    internal static void Dress(ContextMenuStrip menu, bool light)
     {
-        bool light = ReadoutNative.LightTheme();
-        menu.Renderer = light ? new ToolStripProfessionalRenderer() : new DarkMenuRenderer();
+        menu.Renderer = light ? MenuRenderer.Light() : new DarkMenuRenderer();
         foreach (ToolStripItem item in menu.Items) item.ForeColor = light ? System.Drawing.SystemColors.MenuText : System.Drawing.Color.White;
     }
 

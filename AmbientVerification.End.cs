@@ -227,7 +227,12 @@ public partial class MainWindow
         foreach (var (host, menu) in Both())
             using (menu)
             {
-                TrayPicture(menu, "tray-awake-" + host);
+                foreach (bool light in new[] { false, true })
+                {
+                    TrayLink.Dress(menu, light);
+                    var (told, chosen, lines) = TrayPicture(menu, $"tray-awake-{host}-{(light ? "light" : "dark")}");
+                    check(lines > 0 && told >= 4.5 && chosen > told + 1, $"AMB-54 the {lines} gray lines of the {host}'s menu can be read on the {(light ? "light" : "dark")} look, and differ from those that can be chosen: contrast {told:0.0} at least, against {chosen:0.0}");
+                }
                 var next = until.AddDays(host == "window" ? 1 : 2);
                 string retried = AmbientRefusedTime(fake, next, Under(menu, "Keep awake").First(i => i.Text.StartsWith("Until a time", StringComparison.Ordinal)).PerformClick);
                 bool taken = fake.Read(s => s["status"]["awake"]).Whole("until_ms", 0) == new DateTimeOffset(next).ToUnixTimeMilliseconds();
@@ -236,8 +241,8 @@ public partial class MainWindow
         AmbientClient.UseForVerification(() => null);
     });
 
-    /// The menu with its Keep awake beside it.
-    static void TrayPicture(Forms.ContextMenuStrip menu, string name)
+    /// The menu with its Keep awake beside it. Told, Chosen: the least contrast of the text as it is drawn, of the lines that only tell something and of the others.
+    static (double Told, double Chosen, int Lines) TrayPicture(Forms.ContextMenuStrip menu, string name)
     {
         var item = menu.Items.OfType<Forms.ToolStripMenuItem>().First(i => i.Text == "Keep awake");
         foreach (var part in new Forms.ToolStripDropDown[] { menu, item.DropDown }) { part.CreateControl(); part.Size = part.GetPreferredSize(System.Drawing.Size.Empty); part.PerformLayout(); }
@@ -245,6 +250,25 @@ public partial class MainWindow
         menu.DrawToBitmap(bitmap, new(System.Drawing.Point.Empty, menu.Size));
         item.DropDown.DrawToBitmap(bitmap, new(new(menu.Width, item.Bounds.Top), item.DropDown.Size));
         if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } folder) bitmap.Save(Path.Combine(Directory.CreateDirectory(folder).FullName, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+
+        static double Light(System.Drawing.Color c)
+        {
+            static double Part(byte v) => v / 255.0 is var p && p <= 0.04045 ? p / 12.92 : Math.Pow((p + 0.055) / 1.055, 2.4);
+            return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+        }
+        // the pixel of a line that differs most from its background
+        double Contrast(System.Drawing.Rectangle at)
+        {
+            double back = Light(bitmap.GetPixel(at.Right - 4, at.Top + 3)), most = 1;
+            for (int y = at.Top + 2; y < at.Bottom - 2; y++)
+                for (int x = at.Left + 2; x < at.Right - 2; x++)
+                    if (Light(bitmap.GetPixel(x, y)) is var here) most = Math.Max(most, (Math.Max(here, back) + 0.05) / (Math.Min(here, back) + 0.05));
+            return most;
+        }
+        var lines = menu.Items.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, At: i.Bounds))
+            .Concat(item.DropDownItems.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, At: new System.Drawing.Rectangle(i.Bounds.X + menu.Width, i.Bounds.Y + item.Bounds.Top, i.Bounds.Width, i.Bounds.Height))))
+            .Select(i => (i.Enabled, Contrast: Contrast(i.At))).ToArray();
+        return (lines.Where(l => !l.Enabled).Min(l => l.Contrast), lines.Where(l => l.Enabled).Min(l => l.Contrast), lines.Count(l => !l.Enabled));
     }
 
     static async Task VerifyAmbientEndedTile(Action<bool, string> check)
