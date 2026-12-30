@@ -248,6 +248,8 @@ pub struct RequestGroup {
     #[cfg(feature = "bittorrent")]
     pub saved_bt_metadata:
         std::sync::RwLock<Option<crate::session::bt_metadata_store::SavedBtMetadata>>,
+    /// Pathweft (#854): set by `note_private` and never taken back.
+    pub(super) known_private: AtomicBool,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -288,6 +290,9 @@ impl RequestGroup {
         info!("Creating request group #{}", gid.value());
         let bt_max_peers_limit = Arc::new(AtomicUsize::new(options.bt_max_peers));
         let bt_peer_exchange_enabled = Arc::new(AtomicBool::new(options.enable_peer_exchange));
+        let marked_private = uris
+            .iter()
+            .any(|uri| aria2_protocol::bittorrent::magnet::is_marked_private(uri));
 
         RequestGroup {
             gid,
@@ -345,6 +350,7 @@ impl RequestGroup {
             bt_metadata_data: std::sync::RwLock::new(None),
             #[cfg(feature = "bittorrent")]
             saved_bt_metadata: std::sync::RwLock::new(None),
+            known_private: AtomicBool::new(marked_private),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),

@@ -256,6 +256,8 @@ impl MagnetDownloadCommand {
                 .is_private();
 
         if is_private {
+            // Pathweft (#854): a download of the description alone ends without listing its files.
+            self.group.recover().note_private();
             info!("Private torrent detected after metadata exchange: shutting down DHT (BEP 0027)");
             self.shutdown_dht_engine().await;
             // shutdown_dht_engine empties this family-scoped set, so the

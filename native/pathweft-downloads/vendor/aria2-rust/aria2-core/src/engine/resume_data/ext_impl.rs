@@ -137,6 +137,12 @@ impl ResumeDataExt for ResumeData {
                 format!("{}={}", algorithm, expected),
             );
         }
+        if group.is_private_torrent() {
+            options_map.insert(
+                crate::session::bt_metadata_store::BT_PRIVATE_KEY.to_string(),
+                "true".to_string(),
+            );
+        }
         if group.is_in_memory_download() {
             options_map.insert("aria2-rust-memory-download".to_string(), "true".to_string());
         }

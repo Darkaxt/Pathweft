@@ -4,7 +4,7 @@
 use super::{Links, Source, Step, Store, Work, now};
 use crate::mega::link::{self, MegaLink};
 use crate::testing::OVERRIDES;
-use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
+use aria2_protocol::bittorrent::magnet::{PRIVATE_MARK, is_marked_private};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -288,7 +288,7 @@ impl Links {
         if let Some((link, password)) = held {
             return Ok(Again { text: link?, password, file: None, dir });
         }
-        let text = magnet_of(&d).or_else(|| d["files"][0]["uris"][0]["uri"].as_str().map(str::to_string)).ok_or("No link is available for this download")?;
+        let text = magnet_of(&d).or_else(|| d["files"][0]["uris"][0]["uri"].as_str().map(|uri| address_of(&d, uri))).ok_or("No link is available for this download")?;
         Ok(Again { text, password: None, file: None, dir })
     }
 }
@@ -308,6 +308,12 @@ fn magnet_of(d: &Value) -> Option<String> {
     }
     let more = query.finish();
     Some(format!("magnet:?xt=urn:btih:{hash}{}{more}", if more.is_empty() { "" } else { "&" }))
+}
+
+/// An address of this download. The magnet it was added with may lack the mark of a private torrent (#854).
+pub(super) fn address_of(d: &Value, uri: &str) -> String {
+    let magnet = uri.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("magnet:?"));
+    if magnet && d["pathweftPrivate"] == "true" && !is_marked_private(uri) { format!("{uri}&{PRIVATE_MARK}") } else { uri.to_string() }
 }
 
 /// `{ id: name }` as sent.

@@ -505,7 +505,7 @@ impl Links {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|u| u["uri"].as_str().map(str::to_string))
+                .filter_map(|u| u["uri"].as_str().map(|uri| super::shared::address_of(&status, uri)))
                 .collect();
             if list.is_empty() {
                 return Err("This download has no address to try again".into());

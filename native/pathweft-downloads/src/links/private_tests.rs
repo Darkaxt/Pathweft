@@ -233,3 +233,68 @@ async fn a_private_torrent_leaves_the_trackers_of_the_settings_alone() {
     }
     s.end().await;
 }
+
+/// The status of this download once it is in this state, and whether the engine and the link made of it say that it is private.
+async fn tells(s: &Service, gid: &str, state: &str, private: bool) {
+    let told = until(state, async || s.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == state)).await;
+    assert_eq!(told["pathweftPrivate"] == "true", private, "{told}");
+    let link = s.links.again(gid).await.unwrap().text;
+    assert!(link.starts_with("magnet:?") && link.ends_with("&x.private=1") == private && link.contains("x.private") == private, "{link}");
+}
+
+#[tokio::test]
+async fn a_private_torrent_stays_known_over_a_restart() {
+    for readable in [false, true] {
+        let (dir, site, (port, asked)) = (Scratch::new(), Site::start().await, observer().await);
+        let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+        let s = Service::start_with(&dir, &site, 4, engine_options(&dir, port)).await;
+        // Their magnets do not say it. Each gives its description and one of its two blocks.
+        let mut all = Vec::new();
+        for (folder, described) in [("first", "6:source1:a"), ("private", "7:privatei1e"), ("public", "")] {
+            let swarm = swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), 1).await;
+            let gid = add(&s, &swarm.magnet, folder).await;
+            until("its description is here", async || s.rpc.tell_status(&gid).await.ok().filter(|d| d["bittorrent"]["info"]["name"] == NAME)).await;
+            swarm.seed.allow.send_replace(0);
+            all.push((gid, swarm));
+        }
+        let [(first, _), (private, secret), (public, open)] = &all[..] else { unreachable!() };
+        s.end().await;
+        asked.lock().unwrap().clear();
+
+        let mut engine = engine_options(&dir, port);
+        let state = if readable {
+            // Two wait for their turn, with a description that nothing has looked into.
+            engine.insert("max-concurrent-downloads".into(), "1".into());
+            "waiting"
+        } else {
+            let descriptions = aria2_core::session::bt_metadata_store::torrents_dir_for_session(&dir.0.join("session.txt"));
+            std::fs::remove_dir_all(descriptions).unwrap();
+            "active"
+        };
+        let s = Service::start_with(&dir, &site, 4, engine).await;
+        tells(&s, first, "active", false).await;
+        tells(&s, private, state, true).await;
+        tells(&s, public, state, false).await;
+        if !readable {
+            until("DHT is asked for the public one", async || asked.lock().unwrap().contains(&open.seed.hash).then_some(())).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!asked.lock().unwrap().contains(&secret.seed.hash), "the private one was looked up");
+        }
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn a_private_description_fetched_alone_says_so() {
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+    let s = Service::start_with(&dir, &site, 4, engine_options(&dir, port)).await;
+    for (described, private) in [("7:privatei1e", true), ("", false)] {
+        let swarm = swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), ALL).await;
+        let options = json!({ "dir": s.out.to_string_lossy(), "bt-metadata-only": "true" });
+        let gid = s.rpc.call("aria2.addUri", vec![json!([swarm.magnet]), options]).await.unwrap();
+        tells(&s, gid.as_str().unwrap(), "complete", private).await;
+        assert!(swarm.seed.sent.lock().unwrap().is_empty(), "it fetched files");
+    }
+    s.end().await;
+}

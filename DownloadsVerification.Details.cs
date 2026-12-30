@@ -36,6 +36,14 @@ internal static partial class DownloadsVerification
         Directory.CreateDirectory(outDir);
         string url = $"http://127.0.0.1:{fixturePort}/fixture.bin";
 
+        // #854: a torrent that has not listed its files: added as a magnet, or followed, when its address is a tracker's.
+        string Copied(string address, bool isPrivate, string infoHash = "") =>
+            DownloadsClient.LinkOf(new DownloadStatusDetail("1", "f.bin", "complete", "", 0, 0, 0, 0, 0, 0, "", "", false, "", 0, 0, 0, infoHash, 0, false, "", address, null, isPrivate));
+        string hash = new string('a', 40), plain = $"magnet:?xt=urn:btih:{hash}&tr=x", marked = plain + "&x.private=1", named = $"magnet:?xt=urn:btih:{hash}&dn=f.bin";
+        check(Copied(plain, true) == marked && Copied(marked, true) == marked && Copied(plain, false) == plain && Copied(plain, true, hash) == marked
+            && Copied(url, true, hash) == named + "&x.private=1" && Copied(url, false, hash) == named && Copied(url, false) == url,
+            "DL-26 the copied magnet of a private torrent says that it is private, that of a public one does not");
+
         // --- DL-26: checksum length recognition, custom file name, header, right & wrong checksum ---
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(fixtureBytes));
         string md5 = Convert.ToHexStringLower(MD5.HashData(fixtureBytes));

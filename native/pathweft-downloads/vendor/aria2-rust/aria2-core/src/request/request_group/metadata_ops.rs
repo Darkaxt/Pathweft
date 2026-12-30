@@ -54,7 +54,9 @@ impl RequestGroup {
         &self,
         data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
     ) {
-        *self.bt_metadata_data.recover_mut() = Some(data.into());
+        let data = data.into();
+        self.note_if_private(data.as_slice());
+        *self.bt_metadata_data.recover_mut() = Some(data);
         *self.saved_bt_metadata.recover_mut() = None;
     }
 
@@ -63,7 +65,21 @@ impl RequestGroup {
         &self,
         saved: crate::session::bt_metadata_store::SavedBtMetadata,
     ) {
+        if let crate::session::bt_metadata_store::SavedBtMetadata::Here(data) = &saved {
+            self.note_if_private(data.as_slice());
+        }
         *self.saved_bt_metadata.recover_mut() = Some(saved);
+    }
+
+    /// Pathweft (#854): the files of a description may be listed much later, or never. A damaged one says nothing.
+    #[cfg(feature = "bittorrent")]
+    fn note_if_private(&self, description: &[u8]) {
+        use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
+        if !self.is_private_torrent()
+            && TorrentMeta::parse(description).is_ok_and(|torrent| torrent.is_private())
+        {
+            self.note_private();
+        }
     }
 
     /// Session and reference of a description whose file could not be read at the start.

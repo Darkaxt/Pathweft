@@ -60,6 +60,12 @@ impl super::super::RequestGroup {
     /// Dependency fallbacks use this to remove the synthetic `bt://` dispatch
     /// URI after torrent metadata failed and continue with direct mirrors.
     pub fn replace_uris(&mut self, uris: Vec<String>) {
+        if uris
+            .iter()
+            .any(|uri| aria2_protocol::bittorrent::magnet::is_marked_private(uri))
+        {
+            self.note_private();
+        }
         self.uris = uris.into_iter().map(String::into_boxed_str).collect();
     }
 
@@ -154,17 +160,17 @@ impl super::super::RequestGroup {
         }
     }
 
-    /// Pathweft (#841): whether the torrent's description, or the magnet made of it, says that it is private.
+    /// Pathweft (#841): whether the torrent is known to be private.
     pub fn is_private_torrent(&self) -> bool {
-        self.get_download_context().is_some_and(|context| {
-            context
-                .get_attribute(crate::download::ContextAttributeType::BitTorrent)
-                .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>())
-                .is_some_and(|torrent| torrent.private_torrent)
-        }) || self
-            .uris
-            .iter()
-            .any(|uri| aria2_protocol::bittorrent::magnet::is_marked_private(uri))
+        self.known_private
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Pathweft (#854): called where that is learned: from the mark in its magnet, from its description when that arrives,
+    /// and from a saved session, whose description may not be readable. From then on it stays known.
+    pub fn note_private(&self) {
+        self.known_private
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Return the creation snapshot with only already-applied runtime changes
