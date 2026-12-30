@@ -103,23 +103,33 @@ impl CoreRpcBackend {
         let (download_options, snapshot) = self.merged_task_options(options).await?;
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
         #[cfg(feature = "bittorrent")]
-        let reused_meta = reuse_from
+        let (reused_meta, extra_web_seeds) = reuse_from
             .as_deref()
             .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
             .and_then(|result| match result.bt_metadata_to_save() {
                 Some(aria2_core::session::bt_metadata_store::SavedBtMetadata::Here(meta)) => {
-                    Some(meta.as_slice().to_vec())
+                    let seeds: Vec<String> = result
+                        .files
+                        .iter()
+                        .flat_map(|f| f.uris.iter())
+                        .map(|u| u.uri.clone())
+                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                        .collect();
+                    Some((meta.as_slice().to_vec(), seeds))
                 }
                 _ => None,
-            });
+            })
+            .map_or((None, Vec::new()), |(m, s)| (Some(m), s));
         #[cfg(not(feature = "bittorrent"))]
-        let reused_meta: Option<Vec<u8>> = None;
-        let (uris, bt_data) = if let Some(data) = reused_meta {
-            (vec![format!("bt://{}", gid.to_hex_string())], Some(data))
-        } else {
-            (uris, None)
-        };
-        let gid_hex = self.add_group(gid, uris, download_options, snapshot, bt_data, &[])?;
+        let (reused_meta, extra_web_seeds): (Option<Vec<u8>>, Vec<String>) = (None, Vec::new());
+        let gid_hex = self.add_group(
+            gid,
+            uris,
+            download_options,
+            snapshot,
+            reused_meta,
+            &extra_web_seeds,
+        )?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
         }
