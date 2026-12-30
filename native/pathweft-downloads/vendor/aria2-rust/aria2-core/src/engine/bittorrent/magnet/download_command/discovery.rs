@@ -8,6 +8,7 @@ use crate::http::client_identity::ClientTlsConfig;
 use crate::request::request_group::DownloadOptions;
 use crate::util::rwlock_ext::RwLockRecover;
 use aria2_protocol::bittorrent::tracker::url::classify_tracker_url;
+use futures::stream::{FuturesUnordered, StreamExt};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -250,42 +251,52 @@ impl MagnetDownloadCommand {
             .collect()
     }
 
-    /// Ask the trackers whose time has come, all at once: a dead one must not hold up the others or DHT.
+    /// Ask the trackers whose time has come, all at once, until one names peers: a dead one must not hold those up.
     pub(super) async fn discover_magnet_tracker_peers(
         announcers: &mut [TrackerAnnouncer],
         magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
         peer_id: &[u8; 20],
     ) -> Vec<SocketAddr> {
         let left = magnet.exact_length.unwrap_or(0);
-        let answers =
-            futures::future::join_all(announcers.iter_mut().map(|announcer| async move {
-                if !announcer.is_default_announce_ready() {
-                    return None;
-                }
-                let answer = announcer
-                    .announce(&magnet.info_hash, peer_id, 0, left, 0)
-                    .await;
-                if announcer.is_all_announce_failed() {
-                    // As aria2 (TrackerWatcherCommand, resetAnnounce): asked again after the interval, 120 seconds without one.
-                    announcer.reset_announce();
-                }
-                answer
-            }))
-            .await;
-
         let mut discovered = Vec::new();
-        for answer in answers.into_iter().flatten() {
-            info!(
-                tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&answer.tracker_url),
-                peers = answer.peers.len(),
-                "Magnet tracker announce returned peers"
-            );
-            let peers = answer
-                .peers
-                .iter()
-                .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
-                .collect();
-            append_unique_tracker_peers(&mut discovered, peers);
+        {
+            let mut answers = announcers
+                .iter_mut()
+                .filter(|announcer| announcer.is_default_announce_ready())
+                .map(|announcer| async move {
+                    let answer = announcer
+                        .announce(&magnet.info_hash, peer_id, 0, left, 0)
+                        .await;
+                    if announcer.is_all_announce_failed() {
+                        // As aria2 (TrackerWatcherCommand, resetAnnounce): asked again after the interval, 120 seconds without one.
+                        announcer.reset_announce();
+                    }
+                    answer
+                })
+                .collect::<FuturesUnordered<_>>();
+            while let Some(answer) = answers.next().await {
+                let Some(answer) = answer else {
+                    continue;
+                };
+                info!(
+                    tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&answer.tracker_url),
+                    peers = answer.peers.len(),
+                    "Magnet tracker announce returned peers"
+                );
+                let peers = answer
+                    .peers
+                    .iter()
+                    .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
+                    .collect();
+                append_unique_tracker_peers(&mut discovered, peers);
+                if !discovered.is_empty() {
+                    break;
+                }
+            }
+        }
+        // Those that had not answered are due again at once; without this they would count as being asked for good.
+        for announcer in announcers {
+            announcer.cancel_pending_announce();
         }
         discovered
     }

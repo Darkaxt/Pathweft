@@ -114,11 +114,15 @@ async fn swarm(pieces: usize, piece: usize, pace: Duration, allow: usize) -> Swa
 }
 
 fn magnet(hash: &str, tracker: &mock_tracker::MockTrackerServer) -> String {
-    let url = tracker
-        .announce_url()
-        .replace(':', "%3A")
-        .replace('/', "%2F");
-    format!("magnet:?xt=urn:btih:{hash}&dn={NAME}&tr={url}")
+    magnet_of(hash, &[tracker.announce_url()])
+}
+
+fn magnet_of(hash: &str, trackers: &[String]) -> String {
+    let mut magnet = format!("magnet:?xt=urn:btih:{hash}&dn={NAME}");
+    for url in trackers {
+        magnet += &format!("&tr={}", url.replace(':', "%3A").replace('/', "%2F"));
+    }
+    magnet
 }
 
 async fn listen(seed: &Arc<Seed>) -> u16 {
@@ -753,5 +757,74 @@ async fn a_magnet_with_nowhere_to_look_ends_with_its_message() {
         "{}",
         result.message
     );
+    engine.stop().await;
+}
+
+/// A tracker that names the peer after a while, or takes every request and never answers.
+async fn slow_tracker(answer: Option<(Duration, u16)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/announce", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let Some((wait, port)) = answer else {
+                    return std::future::pending().await;
+                };
+                tokio::time::sleep(wait).await;
+                let mut body = b"d8:intervali3600e5:peers6:".to_vec();
+                body.extend([127, 0, 0, 1]);
+                body.extend(port.to_be_bytes());
+                body.push(b'e');
+                let mut reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend(body);
+                let _ = stream.write_all(&reply).await;
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_magnet_does_not_wait_for_a_dead_tracker() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let dead = slow_tracker(None).await;
+    let good = tracker(vec![swarm.port], vec![swarm.port], 3600).await;
+    let uri = magnet_of(&swarm.hash, &[dead, good.announce_url()]);
+    let gid = engine.add(1, &uri, None, engine.options());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let id = gid.to_hex_string();
+        let known = || match engine.man.find_group(gid) {
+            Some(group) => group.read().unwrap().knows_torrent(),
+            None => engine
+                .man
+                .find_stopped_result(&id)
+                .is_some_and(|r| r.status == DownloadStatus::Complete),
+        };
+        while !known() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it waits for the dead tracker");
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_asks_the_slower_tracker_after_a_useless_peer() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let useless = tracker(vec![port], vec![port], 3600).await;
+    let slow = slow_tracker(Some((Duration::from_secs(1), swarm.port))).await;
+    let uri = magnet_of(&swarm.hash, &[useless.announce_url(), slow]);
+    let gid = engine.add(1, &uri, None, engine.options());
+    engine.completes(gid, &swarm).await;
     engine.stop().await;
 }
