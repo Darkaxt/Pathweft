@@ -376,4 +376,28 @@ mod tests {
             Some("https://example.test/source.bin"),
         ));
     }
+
+    /// Pathweft (#854): before it starts nothing has listed its files, and its addresses are trackers.
+    #[test]
+    fn a_followed_private_torrent_is_known_before_it_starts() {
+        for (more, private) in [("7:privatei1e", true), ("", false)] {
+            let torrent = format!(
+                "d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:{}{more}ee",
+                "h".repeat(20)
+            );
+            let children = BtTorrentPostDownloadHandler::new()
+                .create_request_group_from_torrent(
+                    torrent.as_bytes(),
+                    GroupId::new(7),
+                    &DownloadOptions::default(),
+                )
+                .unwrap();
+            let child = children[0].recover();
+            assert!(child.get_download_context().is_none());
+            assert_eq!(child.is_private_torrent(), private);
+            let result = child.create_download_result();
+            assert!(!result.info_hash.is_empty());
+            assert_eq!(result.attrs.contains_key("pathweftPrivate"), private);
+        }
+    }
 }

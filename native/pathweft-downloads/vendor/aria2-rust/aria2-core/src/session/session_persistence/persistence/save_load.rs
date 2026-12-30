@@ -331,6 +331,13 @@ impl SessionPersistence {
         if memory_download {
             group.mark_in_memory_download();
         }
+        if resume_data
+            .options
+            .get(crate::session::bt_metadata_store::BT_PRIVATE_KEY)
+            .is_some_and(|value| value == "true")
+        {
+            group.note_private();
+        }
         group.set_total_length(resume_data.total_length);
         group.set_completed_length(resume_data.completed_length);
         group.set_uploaded_length(resume_data.uploaded_length);

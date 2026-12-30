@@ -4,7 +4,7 @@
 use super::{Links, Source, Step, Store, Work, now};
 use crate::mega::link::{self, MegaLink};
 use crate::testing::OVERRIDES;
-use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
+use aria2_protocol::bittorrent::magnet::{PRIVATE_MARK, is_marked_private};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -288,19 +288,21 @@ impl Links {
         if let Some((link, password)) = held {
             return Ok(Again { text: link?, password, file: None, dir });
         }
-        let text = magnet_of(&d).or_else(|| d["files"][0]["uris"][0]["uri"].as_str().map(str::to_string)).ok_or("No link is available for this download")?;
+        // An address of a private torrent that is no magnet is its tracker's, with the user's key (#863).
+        let address = || d["files"][0]["uris"][0]["uri"].as_str().filter(|uri| d["pathweftPrivate"] != "true" || is_magnet(uri)).map(|uri| address_of(&d, uri));
+        let text = magnet_of(&d).or_else(address).ok_or("No link is available for this download")?;
         Ok(Again { text, password: None, file: None, dir })
     }
 }
 
-/// A torrent by its hash, name and trackers.
-fn magnet_of(d: &Value) -> Option<String> {
+/// A torrent by its hash, name and own trackers, also when its files are not listed yet (#863).
+pub(super) fn magnet_of(d: &Value) -> Option<String> {
     let hash = d["infoHash"].as_str().filter(|h| !h.is_empty())?;
     let mut query = url::form_urlencoded::Serializer::new(String::new());
-    if let Some(name) = d["bittorrent"]["info"]["name"].as_str() {
+    if let Some(name) = d["bittorrent"]["info"]["name"].as_str().filter(|name| !name.is_empty()) {
         query.append_pair("dn", name);
     }
-    for tracker in d["bittorrent"]["announceList"].as_array().into_iter().flatten().flat_map(|tier| tier.as_array().into_iter().flatten()).filter_map(Value::as_str) {
+    for tracker in d["pathweftTrackers"].as_array().into_iter().flatten().flat_map(|tier| tier.as_array().into_iter().flatten()).filter_map(Value::as_str) {
         query.append_pair("tr", tracker);
     }
     if d["pathweftPrivate"] == "true" {
@@ -308,6 +310,15 @@ fn magnet_of(d: &Value) -> Option<String> {
     }
     let more = query.finish();
     Some(format!("magnet:?xt=urn:btih:{hash}{}{more}", if more.is_empty() { "" } else { "&" }))
+}
+
+fn is_magnet(uri: &str) -> bool {
+    uri.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("magnet:?"))
+}
+
+/// An address of this download. The magnet it was added with may lack the mark of a private torrent (#854).
+pub(super) fn address_of(d: &Value, uri: &str) -> String {
+    if is_magnet(uri) && d["pathweftPrivate"] == "true" && !is_marked_private(uri) { format!("{uri}&{PRIVATE_MARK}") } else { uri.to_string() }
 }
 
 /// `{ id: name }` as sent.
@@ -345,8 +356,8 @@ mod tests {
 
     #[test]
     fn a_torrent_is_looked_up_by_its_hash_and_trackers() {
-        let d = json!({ "infoHash": "ab12", "bittorrent": { "info": { "name": "My set" }, "announceList": [["https://t.example/announce"]] } });
-        assert_eq!(magnet_of(&d).as_deref(), Some("magnet:?xt=urn:btih:ab12&dn=My+set&tr=https%3A%2F%2Ft.example%2Fannounce"));
+        let d = json!({ "infoHash": "ab12", "bittorrent": { "info": { "name": "My set" } }, "pathweftTrackers": [["https://t.example/announce"], ["udp://u.example:1"]] });
+        assert_eq!(magnet_of(&d).as_deref(), Some("magnet:?xt=urn:btih:ab12&dn=My+set&tr=https%3A%2F%2Ft.example%2Fannounce&tr=udp%3A%2F%2Fu.example%3A1"));
         assert_eq!(magnet_of(&json!({ "infoHash": "ab12", "pathweftPrivate": "true" })).as_deref(), Some("magnet:?xt=urn:btih:ab12&x.private=1"));
         assert!(magnet_of(&json!({ "infoHash": "" })).is_none());
     }

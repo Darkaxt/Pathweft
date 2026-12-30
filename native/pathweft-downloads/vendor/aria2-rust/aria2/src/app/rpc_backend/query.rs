@@ -94,6 +94,12 @@ impl CoreRpcBackend {
         // Pathweft (#841).
         info.pathweft_private = group.is_private_torrent().then(|| "true".to_string());
 
+        // Pathweft (#863).
+        #[cfg(feature = "bittorrent")]
+        {
+            info.pathweft_trackers = Some(group.own_trackers()).filter(|tiers| !tiers.is_empty());
+        }
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -198,6 +204,11 @@ impl CoreRpcBackend {
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
         info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
         info.pathweft_private = result.attrs.get("pathweftPrivate").cloned();
+        #[cfg(feature = "bittorrent")]
+        {
+            info.pathweft_trackers =
+                Some(result.own_trackers.clone()).filter(|tiers| !tiers.is_empty());
+        }
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(

@@ -165,7 +165,7 @@ async fn a_metalink_torrent_that_has_not_begun_keeps_its_description_over_restar
 
     let dir = TempDir::new().unwrap();
     let session = dir.path().join("session.txt");
-    let bytes = b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi0e4:name9:empty.bin12:piece lengthi16384e6:pieces0:ee";
+    let bytes = b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi0e4:name9:empty.bin12:piece lengthi16384e6:pieces0:7:privatei1eee";
     let graph = MetalinkRequestGraph::new_memory_with_fallback(
         "https://example.test/payload.torrent",
         "payload.bin",
@@ -199,6 +199,10 @@ async fn a_metalink_torrent_that_has_not_begun_keeps_its_description_over_restar
             held(&app, 0x30).recover().in_memory_data().is_some(),
             readable
         );
+        assert!(
+            held(&app, 0x40).recover().is_private_torrent(),
+            "readable: {readable}"
+        );
         assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
         let text = std::fs::read_to_string(&session).unwrap();
         assert!(text.contains(meta.sha256()), "readable: {readable}");
@@ -218,6 +222,53 @@ fn two_files(web_seed: Option<&str>) -> Vec<u8> {
     torrent.extend(seed.into_bytes());
     torrent.push(b'e');
     torrent
+}
+
+/// Pathweft (#854). The second list of each is one from before this was kept.
+#[tokio::test]
+async fn a_private_torrent_is_known_while_its_description_cannot_be_read() {
+    let magnet = "magnet:?xt=urn:btih:abc123def45678901234567890abcdef12345678";
+    let public = two_files(None);
+    let mut private = public[..public.len() - 2].to_vec();
+    private.extend(b"7:privatei1eee");
+    for (torrent, is_private) in [(&private, true), (&public, false)] {
+        let dir = TempDir::new().unwrap();
+        let session = dir.path().join("session.txt");
+        let mut app = app_with(&session).await;
+        let learned = group(1, magnet, Some(torrent));
+        assert_eq!(learned.is_private_torrent(), is_private);
+        app.request_man
+            .add_group_arc(Arc::new(RwLock::new(learned)));
+        assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+        let folder = torrents_dir_for_session(&session);
+        let file = folder.join(BtMetadata::from_slice(torrent).sha256());
+        std::fs::remove_file(&file).unwrap();
+
+        // The second time it is known from the list alone.
+        for round in 1..=2 {
+            app = app_with(&session).await;
+            assert_eq!(app.restore_session().await.unwrap(), 1);
+            assert!(description(&app, 1).is_none());
+            let group = held(&app, 1);
+            assert_eq!(group.recover().is_private_torrent(), is_private, "{round}");
+            assert_eq!(group.recover().options().enable_dht, !is_private, "{round}");
+            assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+        }
+
+        let saved = std::fs::read_to_string(&session).unwrap();
+        assert_eq!(saved.contains("aria2-rust-private=true"), is_private);
+        std::fs::write(&session, saved.replace(" aria2-rust-private=true\n", "")).unwrap();
+        for readable in [false, true] {
+            if readable {
+                std::fs::write(&file, torrent).unwrap();
+            }
+            app = app_with(&session).await;
+            assert_eq!(app.restore_session().await.unwrap(), 1);
+            // Switched-off options alone say nothing.
+            let known = held(&app, 1).recover().is_private_torrent();
+            assert_eq!(known, is_private && readable, "readable: {readable}");
+        }
+    }
 }
 
 #[tokio::test]

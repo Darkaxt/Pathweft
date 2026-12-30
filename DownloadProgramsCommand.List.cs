@@ -385,7 +385,7 @@ internal sealed partial class DownloadProgramsCommand
     async Task<JsonObject> AgainAsync(Request ask, AllowedProgram allowed)
     {
         var item = (await WholeListAsync()).FirstOrDefault(i => i.Gid == ask.Again) ?? throw new Refusal(Refused, "refused", "unknown_download", "It is not in the list of downloads.");
-        bool own = allowed != null && (allowed.Rights.All || (await client.ProgramOwnAsync(allowed.Id)).Contains(ask.Again)), torBox = ask.Plan.TorBox && allowed?.Rights.TorBox != true;
+        bool own = allowed != null && (allowed.Rights.All || (await client.ProgramOwnAsync(allowed.Id)).Contains(ask.Again)), torBox = ask.TorBox == true && allowed?.Rights.TorBox != true;
         if (own && !torBox) return await LookedAsync();
         string why = string.Join(" ", new[] { own ? null : AllWhy, torBox ? TorBoxWhy : null }.OfType<string>());
         return await AskedAsync(ask, allowed, "again\n" + ask.Program + "\n" + ask.Again, "look up the links of a download again", why, [Public(item.Name)], [], null, LookedAsync);
@@ -393,7 +393,7 @@ internal sealed partial class DownloadProgramsCommand
         async Task<JsonObject> LookedAsync()
         {
             (string Id, string Folder) list;
-            try { list = await client.AgainAsync(ask.Again, ask.Plan.TorBox); }
+            try { list = await client.AgainAsync(ask.Again, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed)); }
             catch (InvalidOperationException ex) { throw new Refusal(Refused, "refused", "no_link", ex.Message); }
             return (await FoundAsync(ask, list.Id)).Also("folder", list.Folder);
         }

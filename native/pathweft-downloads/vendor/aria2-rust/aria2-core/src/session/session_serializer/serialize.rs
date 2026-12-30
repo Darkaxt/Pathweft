@@ -9,7 +9,7 @@ use crate::request::request_group::{
     DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, RequestGroup,
 };
 use crate::session::bt_metadata_store::{
-    BT_METADATA_REF_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
+    BT_METADATA_REF_KEY, BT_PRIVATE_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
     torrents_dir_for_session, write_metadata_file,
 };
 use crate::util::rwlock_ext::RwLockRecover;
@@ -104,6 +104,9 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
 
             let (typed, snapshot) = group.options_to_save();
             let mut options = download_options_to_map_with_snapshot(&typed, snapshot.as_ref());
+            if group.is_private_torrent() {
+                options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
+            }
 
             #[cfg(feature = "bittorrent")]
             let bt_dependency = group.bt_dependency_descriptor();
@@ -272,7 +275,7 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
         return None;
     }
 
-    let options = result
+    let mut options = result
         .option_snapshot()
         .map(|snapshot| {
             let values = snapshot
@@ -288,6 +291,9 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
             )
         })
         .unwrap_or_default();
+    if result.attrs.contains_key("pathweftPrivate") {
+        options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
+    }
 
     #[cfg(feature = "bittorrent")]
     let saved = result.bt_metadata_to_save().cloned();

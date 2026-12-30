@@ -121,6 +121,13 @@ impl super::RequestGroup {
     /// independently (e.g. by `BtDownloadCommand` after parsing torrent
     /// metadata), so we transfer URIs lazily at the point of attachment.
     pub fn set_download_context(&self, mut ctx: Arc<DownloadContext>) {
+        if ctx
+            .get_attribute(crate::download::ContextAttributeType::BitTorrent)
+            .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>())
+            .is_some_and(|torrent| torrent.private_torrent)
+        {
+            self.note_private();
+        }
         if let Some(stats) = self.global_net_stat() {
             ctx.set_global_net_stat(stats);
         }

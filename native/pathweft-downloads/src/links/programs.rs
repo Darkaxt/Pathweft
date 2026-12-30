@@ -17,6 +17,7 @@ mod choices;
 mod full;
 mod lists;
 mod routes;
+#[cfg(test)] mod torbox_tests;
 mod touch;
 mod waiting;
 pub use full::{Go, Routes, Take, gone, shown_name};
@@ -114,8 +115,8 @@ struct Book {
     /// The submission being added this moment, and the ids that changed meanwhile.
     #[serde(skip)]
     adding: Option<String>,
-    #[serde(skip)]
-    moves: Vec<(String, String)>,
+    #[serde(skip)] moves: Vec<(String, String)>,
+    #[serde(skip)] pending_parted: Vec<super::Parted>,
     /// The files of torrents that wait for a choice, as they were read last.
     #[serde(skip)]
     shown: waiting::Shown,
@@ -231,6 +232,7 @@ impl Book {
         self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts });
         self.adding = Some(id.clone());
         self.moves.clear();
+        self.pending_parted.clear();
         id
     }
 
@@ -249,7 +251,7 @@ impl Book {
     }
 
     fn added(&mut self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
-        let moves = std::mem::take(&mut self.moves);
+        let (moves, parted) = (std::mem::take(&mut self.moves), std::mem::take(&mut self.pending_parted));
         self.adding = None;
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
         let mut now = HashSet::new();
@@ -265,6 +267,7 @@ impl Book {
             i.state = if *uncertain { State::Uncertain } else { State::Failed };
             i.error = message.clone();
         }
+        self.replay_parted(id, &parted, &moves, &mut now);
         for id in now {
             self.keep_owner(&id);
         }
@@ -453,23 +456,22 @@ impl Links {
             *s = before;
             return Err(e);
         }
-        self.programs.book().parted(&parted);
-        self.save_renamed(s);
+        self.programs.book().parted(&parted); self.save_renamed(s);
         Ok(())
     }
 
     /// The ids of a submission's files are known. Between two changes of an id, never during one: it is told of the one before, and the
     /// next one finds the file (#489).
     fn program_added(&self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
-        let _lists = self.store();
+        let mut s = self.store();
         self.programs.book().added(id, ids, errors);
-        let _ = self.programs.save();
+        if self.programs.save().is_ok() { self.save_renamed(&mut s); }
     }
 
     fn save_renamed(&self, s: &mut Store) {
-        if !(s.renamed.is_empty() && s.parted.is_empty()) && self.programs.save().is_ok() {
-            s.renamed.clear();
-            s.parted.clear();
+        let adding = self.programs.book().adding.is_some();
+        if !(s.renamed.is_empty() && (adding || s.parted.is_empty())) && self.programs.save().is_ok() {
+            s.renamed.clear(); if !adding { s.parted.clear(); }
         }
     }
 
@@ -580,7 +582,7 @@ impl Links {
         }
     }
 
-    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>) -> Result<Value, String> {
+    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool, torbox_links: Option<Vec<usize>>) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -589,21 +591,26 @@ impl Links {
             k.insert("repeated".into(), json!(true));
             return Ok(Value::Object(k));
         }
-        let Some(links) = links.into_iter().collect::<Option<Vec<Found>>>().filter(|l| !l.is_empty()) else {
+        let Some(mut links) = links.into_iter().collect::<Option<Vec<Found>>>().filter(|l| !l.is_empty()) else {
             return Ok(refused("not_added", "The list of links is no longer kept; send the request again."));
         };
         if links.len() > MAX_FILES {
             return Ok(refused("too_many", "These links lead to more than 256 links."));
         }
+        let scope = if torbox { self.scope(true).await } else { Default::default() };
+        for f in &mut links { super::torbox::settle_torbox(f, &scope); }
         // PROG: mirrors serve the file they belong to; they are no files of their own.
         let files: Vec<Found> = links.iter().filter(|f| !f.mirror).cloned().collect();
         if files.is_empty() {
             return Ok(refused("not_added", "These links do not lead to any files."));
         }
-        if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_))) {
+        if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_)) && !(torbox && f.kind == Kind::TorBoxOnly && f.torbox)) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
         }
-        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, ..Default::default() };
+        if torbox_links.is_some_and(|told| files.iter().enumerate().filter(|(_, f)| torbox && f.torbox).map(|(i, _)| i).ne(told)) {
+            return Ok(refused("route_changed", "The TorBox route for these files has changed meanwhile; nothing was added."));
+        }
+        let mut plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, torbox, ..Default::default() };
         let id = self.programs.book().begin(o, &files);
         if let Err(e) = self.programs.save() {
             let mut b = self.programs.book();
@@ -611,6 +618,7 @@ impl Links {
             b.adding = None;
             return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
         }
+        if torbox { plan.asked = (0..files.len()).map(|n| (n, super::Asked { mark: lists::mark(&id, n), upload: false, choose: false })).collect(); }
         let mut number = 0;
         let numbered = links.into_iter().map(|f| {
             // A mirror has no number: what it answers belongs to its file.

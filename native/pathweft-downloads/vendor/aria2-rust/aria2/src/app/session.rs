@@ -11,7 +11,9 @@ use aria2_core::config::project_initial_options;
 use aria2_core::request::request_group::{BtDependency, BtFileMapping, MetadataInfo, RequestGroup};
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
-use aria2_core::session::bt_metadata_store::{BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY};
+use aria2_core::session::bt_metadata_store::{
+    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BT_PRIVATE_KEY,
+};
 #[cfg(feature = "bittorrent")]
 use aria2_core::session::bt_metadata_store::{
     BtMetadata, LoadMetadataOutcome, SavedBtMetadata, load_metadata_from_ref_detailed,
@@ -63,6 +65,13 @@ fn resolve_bt_session_metadata(
         }
     }
     None
+}
+
+/// Pathweft (#854): what the last run knew. A list saved before this was kept says nothing, and nothing is concluded from its options.
+fn known_private(options: &std::collections::HashMap<String, String>) -> bool {
+    options
+        .get(BT_PRIVATE_KEY)
+        .is_some_and(|value| value == "true")
 }
 
 /// A build without BitTorrent keeps no description, so its first save would lose those of the session for good.
@@ -269,6 +278,10 @@ impl App {
                         // Store BT bitfield if present
                         if let Some(group_lock) = man.find_group(gid) {
                             let mut group = group_lock.recover_mut();
+                            // Before its options, which it decides about.
+                            if known_private(&entry.options) {
+                                group.note_private();
+                            }
                             group.set_option_snapshot(option_snapshot.clone());
                             // Pathweft PROG-15: a metalink's file that had not begun keeps the name the list gives it.
                             if let Some(name) = entry.options.get("aria2-rust-output-name")
@@ -414,6 +427,9 @@ impl App {
             vec![format!("bt://{}", metadata_gid.to_hex_string())],
             payload_options,
         )));
+        if known_private(&entry.options) {
+            payload.recover().note_private();
+        }
         payload.recover_mut().set_option_snapshot(option_snapshot);
         payload.recover().set_output_name(output_name);
         payload.recover().set_metadata_info(metadata_info.clone());

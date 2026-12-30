@@ -63,8 +63,8 @@ impl Api {
         Arc::new(Self { token: format!("token:{secret}"), links, state, sessions: Sessions::default(), from_pages: FromPages::default(), problem: Mutex::default(), listening: Default::default(), event })
     }
 
-    /// `account`: TorBox may be asked what it has of these links.
-    fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
+    /// `sites`: TorBox's host list may be fetched; `lookup`: the account may be asked about submitted hashes.
+    fn resolve(&self, mut request: Request, sites: bool, lookup: bool) -> Result<String, String> {
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let keep = if request.fresh { 0 } else { self.links.settings().mega.folder_minutes };
@@ -73,7 +73,7 @@ impl Api {
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
         let keep = self.from_pages.kept_ids();
-        self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { None } })
+        self.sessions.start(web, public, request, &keep, async move { scoped.scope(sites).await }, move |hashes| async move { if lookup { links.cached(hashes).await } else { None } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
@@ -86,8 +86,10 @@ impl Api {
                 let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
                 let chosen = numbers(&p["links"]);
                 let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p, true)?);
+                let torbox = p["torbox"] == true;
+                let torbox_links = p["torbox_links"].as_array().map(|a| a.iter().filter_map(|n| n.as_u64().map(|n| n as usize)).collect());
                 // In a task of its own: a caller that goes away must not leave it half added.
-                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
+                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links, torbox, torbox_links)).await.map_err(|e| e.to_string())?;
                 self.sessions.cancel(&id);
                 r
             }
@@ -176,7 +178,7 @@ impl Api {
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
         if p["torrents"] == "start" {
-            if let Err(message) = self.open_lists(session, &mut takes, &whole, torbox).await {
+            if let Err(message) = self.open_lists(session, &mut takes, &whole).await {
                 return Ok(json!({ "refused": "not_added", "message": message }));
             }
         }
@@ -189,13 +191,19 @@ impl Api {
         }
         let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
         let routes = Routes { upload: p["upload"] == true, torbox };
-        let go = if p["check"] == true { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
+        let go = if p["check"] == true {
+            Go::Look
+        } else {
+            let folders = p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect());
+            let torbox_sources = p["torbox_sources"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            Go::Add(folders, torbox_sources)
+        };
         Arc::clone(&self.links).submission_add(order, takes, plan, routes, go).await
     }
 
     /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
     /// is added. `whole`: of which all of them are taken.
-    async fn open_lists(&self, session: &Session, takes: &mut [Take], whole: &[bool], torbox: bool) -> Result<(), String> {
+    async fn open_lists(&self, session: &Session, takes: &mut [Take], whole: &[bool]) -> Result<(), String> {
         for (t, whole) in takes.iter_mut().zip(whole).filter(|(t, _)| opened::starts_more(&t.found)) {
             t.found = match session.opened(&t.source) {
                 Some(f) => f,
@@ -206,7 +214,6 @@ impl Api {
                     f
                 }
             };
-            t.found.torbox &= torbox;
             if *whole {
                 t.files = t.found.files.iter().map(|f| f.index).collect();
             }
@@ -290,7 +297,9 @@ impl Api {
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
                 }
-                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)? }))
+                let sites = p["torbox"] != false;
+                let lookup = p["lookup"].as_bool().unwrap_or(sites);
+                Ok(json!({ "id": self.resolve(request, sites, lookup)? }))
             }
             "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
             "pathweft.resolveCancel" => {
@@ -425,7 +434,9 @@ impl Api {
                     None => Vec::new(),
                 };
                 let request = Request { text: a.text, files, password: a.password, ..Default::default() };
-                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)?, "folder": a.dir }))
+                let sites = p["torbox"] != false;
+                let lookup = p["lookup"].as_bool().unwrap_or(sites);
+                Ok(json!({ "id": self.resolve(request, sites, lookup)?, "folder": a.dir }))
             }
             "pathweft.pending" => Ok(self.from_pages.list()),
             "pathweft.drop" => {
@@ -542,7 +553,7 @@ async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) 
     let source = field("source").and_then(|s| url::Url::parse(s).ok()).and_then(|u| u.host_str().map(str::to_string));
     let package = field("package").map(str::to_string);
     let request = Request { text, package: package.clone(), from_page: true, ..Default::default() };
-    match api.resolve(request, true) {
+    match api.resolve(request, true, true) {
         Ok(id) => {
             api.from_pages.add(id, package.or(source));
             crate::win::signal_event(&api.event);
@@ -636,7 +647,7 @@ mod tests {
         let settings = Arc::new(RwLock::new(Settings::default()));
         let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()).unwrap();
         let api = Api::new("s", links, Arc::new(RwLock::new(ServiceState::default())), String::new());
-        let id = api.resolve(Request::default(), false).unwrap();
+        let id = api.resolve(Request::default(), false, false).unwrap();
         while !api.sessions.get(&id).unwrap().done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

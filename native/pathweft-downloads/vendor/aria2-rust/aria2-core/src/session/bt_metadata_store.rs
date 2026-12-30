@@ -16,6 +16,9 @@ pub const BT_METADATA_REF_KEY: &str = "aria2-rust-bt-metadata-ref";
 /// Legacy inline option key for base64-encoded JSON torrent metadata bytes.
 pub const BT_METADATA_DATA_KEY: &str = "aria2-rust-bt-metadata-data";
 
+/// Pathweft (#854): `true` for a torrent that is known to be private. Its description may not be readable at the next start.
+pub const BT_PRIVATE_KEY: &str = "aria2-rust-private";
+
 /// Interned, immutable BitTorrent metadata bytes paired with their SHA-256 hex digest.
 #[derive(Clone, Debug)]
 pub struct BtMetadata {

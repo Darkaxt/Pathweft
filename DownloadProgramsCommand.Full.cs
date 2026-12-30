@@ -12,7 +12,7 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "torbox_auto", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     /// Given once, with submit.
@@ -27,6 +27,14 @@ internal sealed partial class DownloadProgramsCommand
         ["max_links"] = MaxFullLinks, ["mirrors"] = true, ["schemes"] = Array([.. Schemes, "sftp", "magnet"]), ["files"] = Array(FileTypes), ["can"] = Array(Can),
         ["hosts"] = new JsonArray([.. hosts.Select(h => new JsonObject { ["name"] = h.Name, ["sites"] = h.Sites, ["version"] = h.Version, ["origin"] = h.Origin, ["problem"] = string.IsNullOrEmpty(h.Problem) ? null : h.Problem })]),
     };
+
+    /// TBX-1..3, TBX-7: omitted torbox uses TorBox when the program has the right, or on submit when unlisted (reviewed anyway).
+    static bool UseTorBox(bool? asked, AllowedProgram allowed, bool unlistedToo = false) =>
+        asked ?? (allowed == null ? unlistedToo : allowed.Rights.TorBox);
+
+    /// #860, #861, TBX-3: fetch TorBox's site list only when the program has the right, is unlisted, or explicitly asked torbox: true.
+    static bool FetchTorBoxSites(bool? asked, AllowedProgram allowed) =>
+        asked == true || (asked == null && (allowed == null || allowed.Rights.TorBox));
 
     // --- find (PROG-13, PROG-14) ---
 
@@ -43,12 +51,12 @@ internal sealed partial class DownloadProgramsCommand
             return told.Also("session", ask.Session).Also("forgotten", ((JsonArray)told["dropped"]).Count > 0);
         }
         if (ask.Again != null) return await AgainAsync(ask, allowed);
-        if (ask.Plan.TorBox && allowed?.Rights.TorBox != true)
+        if (ask.TorBox == true && allowed?.Rights.TorBox != true)
         {
             using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
             await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
         }
-        string id = ask.Session ?? await LookAsync(ask, ask.Plan.TorBox);
+        string id = ask.Session ?? await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed));
         return await FoundAsync(ask, id);
     }
 
@@ -58,7 +66,7 @@ internal sealed partial class DownloadProgramsCommand
         return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found, ask.From));
     }
 
-    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account, fresh: ask.Fresh);
+    Task<string> LookAsync(Request ask, bool sites, bool lookup) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: sites, fresh: ask.Fresh, lookup: lookup);
 
     /// What was given, without the keys in it.
     static IEnumerable<string> GivenRows(Request ask)
@@ -116,7 +124,7 @@ internal sealed partial class DownloadProgramsCommand
         string id = ask.Session;
         try
         {
-            id ??= await LookAsync(ask, ask.Plan.TorBox && allowed?.Rights.TorBox == true);
+            id ??= await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
             string site = ask.SignIn == null ? null : SiteOf(found, take);
@@ -124,8 +132,9 @@ internal sealed partial class DownloadProgramsCommand
             {
                 // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
                 bool upload = allowed?.Rights.Upload == true, asks = false;
-                var look = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload);
-                if (look.Refused == "needs_upload" && !upload) look = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload = asks = true);
+                var plan = ask.Plan with { TorBox = UseTorBox(ask.TorBox, allowed, unlistedToo: true) };
+                var look = await client.SubmissionAddAsync(order, id, take, plan, upload);
+                if (look.Refused == "needs_upload" && !upload) look = await client.SubmissionAddAsync(order, id, take, plan, upload = asks = true);
                 Taken(look);
                 if (look.Submission != null) return Told(look, repeated: true); // another request with this key was first
                 if (allowed != null)
@@ -137,15 +146,15 @@ internal sealed partial class DownloadProgramsCommand
                 if (why == null)
                 {
                     var added = await AddAsync(order, default);
-                    // Contract 5: a rule for folders has changed since; it is looked at again.
-                    if (added.Refused == "folder_changed" && again < 3) continue;
+                    // Contract 5 / #862: a folder rule or TorBox route has changed since; it is looked at again.
+                    if (added.Refused is "folder_changed" or "route_changed" && again < 3) continue;
                     return Told(Taken(added));
                 }
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 var (rows, count) = Rows(ask, found, take, upload, look);
                 if (site != null) rows.Add($"Saves a sign-in for {site}, as {ask.SignIn.Value.User}");
                 try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, AddAsync); }
-                catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
+                catch (Refusal no) when (no.Reason is "folder_changed" or "route_changed" && !no.Gives && again < 3) { }
 
                 async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
@@ -158,7 +167,7 @@ internal sealed partial class DownloadProgramsCommand
                         var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, checkCancel.Token);
                         checkCancel.Token.ThrowIfCancellationRequested();
                         string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
-                        var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, ask.Keep, cancel);
+                        var added = await client.SubmissionAddAsync(o, id, take, plan, upload, look.Folders, ask.Keep, cancel, look.TorBox);
                         keep = added.Refused == null;
                         if (keep && string.IsNullOrEmpty(added.AccountTrouble) && !string.IsNullOrEmpty(signTrouble))
                             added = added.WithAccountTrouble(signTrouble);
@@ -209,7 +218,7 @@ internal sealed partial class DownloadProgramsCommand
     JsonObject Trial(Request ask, AllowedProgram allowed, string why)
     {
         if (why == null && ask.Folder == null && !PossibleFolders().All(allowed.Covers)) why = "The folder follows the type of the file, and not all folders it can be are among those the program may use.";
-        if (why == null && ask.Plan.TorBox && !allowed.Rights.TorBox) why = "If TorBox takes any of this: " + TorBoxWhy;
+        if (why == null && UseTorBox(ask.TorBox, allowed) && !allowed.Rights.TorBox) why = "If TorBox takes any of this: " + TorBoxWhy;
         bool files = ask.Links.Length > 0 && !ask.Plan.Torrents && !ask.Links.Any(l => l.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase));
         if (why == null && !allowed.Rights.Upload && !files) why = "If a torrent is among the files: " + UploadWhy;
         return new() { ["dry_run"] = true, ["review"] = why != null, ["message"] = why ?? "Nothing would be asked." };
@@ -325,7 +334,8 @@ internal sealed partial class DownloadProgramsCommand
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
             bool torrents = OneOf(e, "torrents", TorrentWays) == "start";
             string start = OneOf(e, "start", Starts);
-            Plan = new(torrents, start, Flag(e, "subfolders"), Options(e, Kind == "change"), Flag(e, "torbox"), Flag(e, "choose_files"));
+            TorBox = OptFlag(e, "torbox");
+            Plan = new(torrents, start, Flag(e, "subfolders"), Options(e, Kind == "change"), TorBox == true, Flag(e, "choose_files"));
             if (File != null)
             {
                 if (!Path.IsPathFullyQualified(File) || DownloadsClient.FullOrNull(File) is not { } full) throw new BadRequestException("file must be a full path.");

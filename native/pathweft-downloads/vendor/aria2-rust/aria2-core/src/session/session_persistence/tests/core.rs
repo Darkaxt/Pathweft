@@ -333,3 +333,35 @@ async fn test_session_load_rejects_duplicate_gid() {
 
     let _ = fs::remove_dir_all(&session_dir);
 }
+
+/// Pathweft (#854).
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn a_private_torrent_is_known_after_a_restore() {
+    let session_dir = create_test_session_dir();
+    let mut persistence = SessionPersistence::new(&session_dir);
+    let groups = create_test_groups(2);
+    let torrent = format!(
+        "d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:{}7:privatei1eee",
+        "h".repeat(20)
+    );
+    groups[1]
+        .recover()
+        .set_bt_metadata_data(torrent.into_bytes());
+    let private = groups[1].recover().gid();
+    persistence.save_state(&groups).await.unwrap();
+    for entry in fs::read_dir(&session_dir).unwrap() {
+        let path = entry.unwrap().path();
+        // Without its description, as when that is damaged.
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("aria2-rust-bt-metadata-data", "lost")).unwrap();
+    }
+    let mut restored = Vec::new();
+    assert_eq!(persistence.load_state(&mut restored).await, Ok(2));
+    for group in &restored {
+        let group = group.recover();
+        assert!(group.bt_metadata_data().is_none());
+        assert_eq!(group.is_private_torrent(), group.gid() == private);
+    }
+    let _ = fs::remove_dir_all(&session_dir);
+}
