@@ -274,9 +274,11 @@ async fn reuse_metadata_on_resume_magnet_keeps_description_trackers_and_web_seed
         "stopped magnet must retain its metadata bytes"
     );
 
+    // replacement.rs sends shared::magnet_of(&status), which has hash + tr= but no ws=.
+    let magnet_without_ws = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=http%3A%2F%2Ftracker.invalid%2Fannounce".to_string();
     let res = backend
         .execute(BackendRequest::AddUri {
-            uris: vec![magnet],
+            uris: vec![magnet_without_ws],
             options: serde_json::from_value(json!({
                 "pathweft-reuse-metadata": old_gid.to_hex_string()
             }))

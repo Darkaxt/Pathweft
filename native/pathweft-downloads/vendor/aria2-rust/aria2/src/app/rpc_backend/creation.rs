@@ -13,27 +13,6 @@ use super::CoreRpcBackend;
 #[path = "creation_tests.rs"]
 mod tests;
 
-#[cfg(feature = "bittorrent")]
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
-            && let Ok(val) = u8::from_str_radix(hex, 16)
-        {
-            out.push(val);
-            i += 3;
-            continue;
-        }
-        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
-}
-
 impl CoreRpcBackend {
     pub(super) fn add_group(
         &self,
@@ -113,13 +92,13 @@ impl CoreRpcBackend {
 
     pub(super) async fn add_uri(
         &self,
-        uris: Vec<String>,
+        mut uris: Vec<String>,
         mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     ) -> Result<BackendResult, BackendError> {
         // Pathweft #824: when resuming a failed torrent, reuse its retained
-        // metadata inside the engine so web seeds and file layout are kept;
-        // fall back to the magnet URI only when no metadata is available.
+        // metadata and web seeds from the stopped result; fall back to the
+        // magnet URI (carrying any web seeds) only when no metadata is available.
         let reuse_from = options
             .remove("pathweft-reuse-metadata")
             .and_then(|v| v.as_str().map(str::to_string));
@@ -130,38 +109,25 @@ impl CoreRpcBackend {
         let (reused_meta, extra_web_seeds) = reuse_from
             .as_deref()
             .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
-            .and_then(|result| {
-                let bytes = result.bt_metadata_bytes()?.to_vec();
-                let mut seeds: Vec<String> = result
-                    .files
-                    .iter()
-                    .flat_map(|f| f.uris.iter())
-                    .map(|u| u.uri.clone())
-                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                    .collect();
-                for uri in &uris {
-                    if let Some(query) = uri.strip_prefix("magnet:?").or_else(|| {
-                        uri.starts_with("magnet:")
-                            .then(|| uri.split_once('?').map(|(_, q)| q))
-                            .flatten()
-                    }) {
-                        for pair in query.split('&') {
-                            if let Some(raw) = pair.strip_prefix("ws=") {
-                                let ws = percent_decode(raw);
-                                if (ws.starts_with("http://") || ws.starts_with("https://"))
-                                    && !seeds.contains(&ws)
-                                {
-                                    seeds.push(ws);
-                                }
-                            }
-                        }
-                    }
-                }
-                Some((bytes, seeds))
+            .map(|result| {
+                let bytes = result.bt_metadata_bytes().map(|b| b.to_vec());
+                let seeds = result.web_seeds();
+                (bytes, seeds)
             })
-            .map_or((None, Vec::new()), |(m, s)| (Some(m), s));
+            .unwrap_or((None, Vec::new()));
         #[cfg(not(feature = "bittorrent"))]
         let (reused_meta, extra_web_seeds): (Option<Vec<u8>>, Vec<String>) = (None, Vec::new());
+        #[cfg(feature = "bittorrent")]
+        if reused_meta.is_none() && !extra_web_seeds.is_empty() {
+            if let Some(first) = uris.first_mut()
+                && first.starts_with("magnet:")
+            {
+                *first = aria2_core::request::request_group::DownloadResult::append_web_seeds_to_magnet(
+                    first,
+                    &extra_web_seeds,
+                );
+            }
+        }
         let gid_hex = self.add_group(
             gid,
             uris,

@@ -383,6 +383,51 @@ impl DownloadResult {
         }
     }
 
+    /// Return HTTP/HTTPS web seeds from the stopped download's magnets and file URIs (#824).
+    #[cfg(feature = "bittorrent")]
+    pub fn web_seeds(&self) -> Vec<String> {
+        let mut seeds = Vec::new();
+        let mut push_seed = |uri: String| {
+            if (uri.starts_with("http://") || uri.starts_with("https://"))
+                && !seeds.contains(&uri)
+            {
+                seeds.push(uri);
+            }
+        };
+        let all_uris = self
+            .torrent_uris
+            .iter()
+            .chain(self.files.iter().flat_map(|f| f.uris.iter()).map(|u| &u.uri));
+        for uri in all_uris {
+            if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
+                for ws in magnet.ws {
+                    push_seed(ws);
+                }
+            } else {
+                push_seed(uri.clone());
+            }
+        }
+        seeds
+    }
+
+    /// Append `ws=` web seeds to a fallback magnet URI when metadata bytes are absent (#824).
+    #[cfg(feature = "bittorrent")]
+    pub fn append_web_seeds_to_magnet(magnet: &str, seeds: &[String]) -> String {
+        if seeds.is_empty() {
+            return magnet.to_string();
+        }
+        let Ok(mut parsed) = reqwest::Url::parse(magnet) else {
+            return magnet.to_string();
+        };
+        {
+            let mut pairs = parsed.query_pairs_mut();
+            for seed in seeds {
+                pairs.append_pair("ws", seed);
+            }
+        }
+        parsed.into()
+    }
+
     /// Return the declared output name captured from the group when it stopped.
     pub fn output_name(&self) -> Option<&str> {
         self.output_name.as_deref()
