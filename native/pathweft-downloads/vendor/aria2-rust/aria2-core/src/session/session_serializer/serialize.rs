@@ -65,6 +65,51 @@ fn insert_description(entry: &mut SessionEntry, meta: &BtMetadata) {
     let _ = (entry, meta);
 }
 
+#[cfg(feature = "bittorrent")]
+fn encode_magnet_param(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Build a recovery magnet URI carrying the torrent's hash, own tracker tiers,
+/// web seeds, and private flag so a followed torrent whose description file is
+/// missing or unreadable can still be identified and resumed (#864).
+#[cfg(feature = "bittorrent")]
+fn build_recovery_magnet(
+    info_hash_hex: &str,
+    trackers: &[Vec<String>],
+    uris: &[String],
+    private: bool,
+) -> String {
+    let mut magnet = format!("magnet:?xt=urn:btih:{info_hash_hex}");
+    for tier in trackers {
+        for tr in tier {
+            magnet.push_str("&tr=");
+            magnet.push_str(&encode_magnet_param(tr));
+        }
+    }
+    for uri in uris {
+        if (uri.starts_with("http://") || uri.starts_with("https://"))
+            && !trackers.iter().any(|tier| tier.iter().any(|t| t == uri))
+        {
+            magnet.push_str("&ws=");
+            magnet.push_str(&encode_magnet_param(uri));
+        }
+    }
+    if private {
+        magnet.push_str("&x.private=1");
+    }
+    magnet
+}
+
 /// What a session keeps of the options of a download, whether it is saved while it runs or after it stopped.
 pub(crate) fn options_to_map(group: &RequestGroup) -> HashMap<String, String> {
     let (typed, snapshot) = group.options_to_save();
@@ -201,7 +246,22 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
             // Get BT metadata fields (Task 5: session persistence enhancement)
             let num_pieces = group.get_bt_num_pieces();
             let piece_length = group.get_bt_piece_length();
-            let info_hash_hex = group.get_bt_info_hash_hex();
+            let info_hash_hex = group
+                .info_hash_hex()
+                .or_else(|| group.get_bt_info_hash_hex());
+            #[cfg(feature = "bittorrent")]
+            if let Some(ref hash) = info_hash_hex
+                && !uris.iter().any(|u| u.starts_with("magnet:"))
+            {
+                let trackers = group.own_trackers();
+                let magnet = build_recovery_magnet(
+                    hash,
+                    &trackers,
+                    &uris,
+                    group.is_private_torrent(),
+                );
+                uris.insert(0, magnet);
+            }
 
             Some((SessionEntry {
                 gid,
@@ -308,6 +368,17 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
         && !options.contains_key("pathweft-output")
     {
         options.insert("aria2-rust-output-name".to_string(), name.to_string());
+    }
+
+    #[cfg(feature = "bittorrent")]
+    if !result.info_hash.is_empty() && !uris.iter().any(|u| u.starts_with("magnet:")) {
+        let magnet = build_recovery_magnet(
+            &result.info_hash,
+            &result.own_trackers,
+            &uris,
+            result.attrs.contains_key("pathweftPrivate"),
+        );
+        uris.insert(0, magnet);
     }
 
     #[cfg(feature = "bittorrent")]

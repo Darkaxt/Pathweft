@@ -756,3 +756,55 @@ fn stopped_snapshot_magnet_preserves_non_projected_engine_settings() {
     // Public RPC snapshot stays unchanged.
     assert!(!result.option_snapshot().unwrap().contains_key("bt-request-timeout"));
 }
+
+#[cfg(feature = "bittorrent")]
+#[test]
+fn followed_private_torrent_keeps_hash_tiers_web_seed_and_private_mark_across_resaves() {
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let web_seed = "https://seed.example/file.bin".to_string();
+    let tier1 = "http://tracker1.example/announce".to_string();
+    let tier2 = "http://tracker2.example/announce".to_string();
+
+    let mut group = RequestGroup::new(
+        GroupId::new(8641),
+        vec![web_seed.clone()],
+        DownloadOptions::default(),
+    );
+    group.set_bt_metadata(1, 16384, hash.to_string());
+    group.note_private();
+    // Simulate a followed torrent whose description had two tracker tiers.
+    let magnet_with_tiers = format!(
+        "magnet:?xt=urn:btih:{hash}&tr=http%3A%2F%2Ftracker1.example%2Fannounce&tr=http%3A%2F%2Ftracker2.example%2Fannounce&ws=https%3A%2F%2Fseed.example%2Ffile.bin&x.private=1"
+    );
+    let entry1 = group_to_entry(&group).expect("first save");
+    assert_eq!(entry1.info_hash_hex.as_deref(), Some(hash));
+    assert_eq!(
+        entry1.options.get("aria2-rust-private").map(String::as_str),
+        Some("true")
+    );
+    assert!(
+        entry1.uris.iter().any(|u| u.starts_with(&format!("magnet:?xt=urn:btih:{hash}")) && u.contains("ws=") && u.contains("x.private=1")),
+        "first save must include recovery magnet with hash, web seed, and private mark: {:?}",
+        entry1.uris
+    );
+
+    // Restore without description file, with two tracker tiers in the recovery magnet, then resave.
+    let mut restored = RequestGroup::new(
+        GroupId::new(8641),
+        vec![magnet_with_tiers, web_seed.clone()],
+        DownloadOptions::default(),
+    );
+    restored.set_bt_metadata(1, 16384, hash.to_string());
+    restored.note_private();
+    assert_eq!(restored.own_trackers(), vec![vec![tier1.clone()], vec![tier2.clone()]]);
+    assert!(restored.is_private_torrent());
+
+    let entry2 = group_to_entry(&restored).expect("second save");
+    assert_eq!(entry2.info_hash_hex.as_deref(), Some(hash));
+    assert_eq!(
+        entry2.options.get("aria2-rust-private").map(String::as_str),
+        Some("true")
+    );
+    assert!(entry2.uris.iter().any(|u| u == &web_seed));
+    assert!(entry2.uris[0].contains("tracker1.example") && entry2.uris[0].contains("tracker2.example"));
+}
