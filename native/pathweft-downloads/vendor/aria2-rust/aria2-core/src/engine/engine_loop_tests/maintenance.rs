@@ -99,8 +99,9 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     assert!(!active.recover().is_halt_requested());
     assert_eq!(active.recover().completed_length(), 512);
 
-    // Second stall: exhausts max_tries (2 >= 2), so it ends as timed out.
+    // Payload arrives before the next stall -> consecutive no-progress counter resets!
     active.recover().mark_active();
+    active.recover().set_completed_length(1024);
     active.recover().inc_commands();
     assert!(ctx.group_man.timeout_group(gid));
     tx.send((
@@ -110,10 +111,52 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     ))
     .unwrap();
     process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    assert_eq!(
+        active.recover().status(),
+        DownloadStatus::Waiting,
+        "stalls separated by payload progress must reset the retry counter"
+    );
+
+    // Next stall WITHOUT new payload: exhausts max_tries (2 >= 2), so it ends as timed out.
+    active.recover().mark_active();
+    active.recover().inc_commands();
+    assert!(ctx.group_man.timeout_group(gid));
+    tx.send((
+        gid,
+        3,
+        TaskResult::Failed(Aria2Error::DownloadFailed("Download halted".to_string())),
+    ))
+    .unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
     assert!(matches!(
         active.recover().status(),
         DownloadStatus::Error(_)
     ));
+
+    // max_tries = 0 never ends on inactivity timeout.
+    let mut opts0 = crate::request::request_group::RequestGroupOptions::default();
+    opts0.max_tries = 0;
+    let group0 = crate::request::request_group::RequestGroup::with_options(
+        GroupId::new(8210),
+        vec!["http://example.test/unlimited.bin".to_string()],
+        opts0,
+    );
+    let gid0 = ctx.group_man.add_group(group0);
+    ctx.group_man.fill_from_reserver();
+    let active0 = ctx.group_man.find_group(gid0).expect("active group0");
+    for gen in 10..14 {
+        active0.recover().mark_active();
+        active0.recover().inc_commands();
+        assert!(ctx.group_man.timeout_group(gid0));
+        tx.send((
+            gid0,
+            gen,
+            TaskResult::Failed(Aria2Error::DownloadFailed("Download halted".to_string())),
+        ))
+        .unwrap();
+        process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+        assert_eq!(active0.recover().status(), DownloadStatus::Waiting);
+    }
 
     // Explicit user stop is not overwritten by timeout_group and stays terminal.
     let mut opts2 = crate::request::request_group::RequestGroupOptions::default();

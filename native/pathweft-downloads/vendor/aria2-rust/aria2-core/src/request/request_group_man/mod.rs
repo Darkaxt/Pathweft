@@ -107,8 +107,8 @@ pub struct RequestGroupMan {
     /// Optional per-group start permits (Pathweft DL-48).
     start_permits: Arc<StartPermits>,
 
-    /// Inactivity timeout attempts consumed per group (Pathweft #821).
-    timeout_attempts: DashMap<GroupId, u32>,
+    /// Consecutive no-progress inactivity timeout attempts per group: (attempts, last_completed_length) (Pathweft #821).
+    timeout_attempts: DashMap<GroupId, (u32, u64)>,
 }
 
 impl RequestGroupMan {
@@ -142,11 +142,20 @@ impl RequestGroupMan {
         }
     }
 
-    /// Record one inactivity timeout attempt for `gid` and return the new total.
-    pub fn record_timeout_attempt(&self, gid: GroupId) -> u32 {
-        let mut entry = self.timeout_attempts.entry(gid).or_insert(0);
-        *entry = entry.saturating_add(1);
-        *entry
+    /// Record one inactivity timeout attempt for `gid` and return the consecutive
+    /// no-progress attempt count. Resets to 1 whenever `completed_length` advanced.
+    pub fn record_timeout_attempt(&self, gid: GroupId, completed_length: u64) -> u32 {
+        let mut entry = self
+            .timeout_attempts
+            .entry(gid)
+            .or_insert((0, completed_length));
+        if completed_length > entry.1 {
+            *entry = (1, completed_length);
+        } else {
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = completed_length;
+        }
+        entry.0
     }
 
     /// Clear tracked inactivity timeout attempts when a group leaves the manager.

@@ -271,6 +271,7 @@ impl RequestGroupMan {
             )));
         }
         drop(group);
+        self.clear_timeout_attempts(gid);
         for group_lock in self.metalink_graph_groups(gid) {
             group_lock.recover_mut().pause()?;
         }
@@ -291,6 +292,7 @@ impl RequestGroupMan {
             )));
         }
         drop(group);
+        self.clear_timeout_attempts(gid);
         for group_lock in self.metalink_graph_groups(gid) {
             group_lock.recover_mut().resume()?;
         }
@@ -362,6 +364,7 @@ impl RequestGroupMan {
             )));
         }
         drop(group);
+        self.clear_timeout_attempts(gid);
         for group_lock in self.metalink_graph_groups(gid) {
             group_lock.recover_mut().force_pause()?;
         }
