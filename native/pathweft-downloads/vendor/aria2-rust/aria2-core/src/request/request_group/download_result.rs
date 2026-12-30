@@ -98,6 +98,10 @@ pub struct DownloadResult {
     /// is adapter-facing state, not part of the serialized result payload.
     #[serde(skip)]
     option_snapshot: Option<std::collections::HashMap<String, serde_json::Value>>,
+    /// Pathweft (#868): what the session keeps of the options of a download without such a snapshot, as one that the engine
+    /// made of a torrent or a metalink: its folder with them.
+    #[serde(skip)]
+    options_without_snapshot: Option<std::collections::HashMap<String, String>>,
 
     // ── Progress ────────────────────────────────────────────────────────
     /// Total length of the download in bytes.
@@ -176,6 +180,7 @@ impl DownloadResult {
             code,
             message,
             option_snapshot: None,
+            options_without_snapshot: None,
             total_length: 0,
             completed_length: 0,
             upload_length: 0,
@@ -215,6 +220,19 @@ impl DownloadResult {
         self.option_snapshot.as_ref()
     }
 
+    pub(crate) fn set_options_without_snapshot(
+        &mut self,
+        options: std::collections::HashMap<String, String>,
+    ) {
+        self.options_without_snapshot = Some(options);
+    }
+
+    pub(crate) fn options_without_snapshot(
+        &self,
+    ) -> Option<&std::collections::HashMap<String, String>> {
+        self.options_without_snapshot.as_ref()
+    }
+
     /// The description it was stopped with, for the session.
     #[cfg(feature = "bittorrent")]
     pub(crate) fn bt_metadata_to_save(
@@ -236,6 +254,7 @@ impl DownloadResult {
             code: DownloadResultCode::Finished,
             message: String::from("OK"),
             option_snapshot: None,
+            options_without_snapshot: None,
             total_length: 0,
             completed_length: 0,
             upload_length: 0,
