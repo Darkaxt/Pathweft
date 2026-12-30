@@ -559,6 +559,7 @@ async fn a_followed_torrent_without_description_tells_its_web_seed_and_no_tracke
             drop(group);
             assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "round {round}");
         }
+        app.request_man.unpause_group(gid).unwrap();
         held(&app, gid.value()).recover().mark_error("failed".to_string());
         app.request_man.fill_from_reserver();
         app.request_man.remove_stopped_groups(None);

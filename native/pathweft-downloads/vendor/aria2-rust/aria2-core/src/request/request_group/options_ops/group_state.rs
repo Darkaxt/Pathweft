@@ -41,6 +41,7 @@ pub(in super::super) fn told_without_snapshot(
     let of_global = crate::session::session_entry::download_options_to_map(
         &super::super::DownloadOptions::from_option_strings(&texts),
     );
+    global.retain(|name, _| !name.starts_with("pathweft-"));
     let registry = crate::config::OptionRegistry::new();
     let names = own.keys().chain(of_global.keys().filter(|name| !own.contains_key(*name)));
     for name in names {

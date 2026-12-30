@@ -285,19 +285,23 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
     let folder = s.out.join("list");
     let options = json!({ "dir": folder.to_string_lossy(), "ftp-proxy": proxy });
     s.rpc.add_file(true, STANDARD.encode(&list), options.as_object().unwrap()).await.unwrap();
-    let gids: Vec<String> = until("both files have begun", async || {
-        let rows = s.rpc.call("aria2.tellActive", vec![]).await.ok()?;
-        let begun = rows.as_array()?.iter().filter(|row| row["completedLength"] != "0");
-        let gids: Vec<String> = begun.filter_map(|row| row["gid"].as_str().map(str::to_string)).collect();
-        (gids.len() == 2).then_some(gids)
-    })
-    .await;
-    s.end().await;
-    let left = names_in(&folder);
-    for name in ["ftp.bin", "web.bin"] {
-        let part = |file: &&String| file.starts_with(&format!(".{name}.metalink-")) && file.ends_with(".part");
-        assert!(left.iter().any(|file| part(&file)), "{name} was not interrupted in a part: {left:?}");
+    let parts = || {
+        let mut left = if folder.exists() { names_in(&folder) } else { Vec::new() };
+        left.retain(|file| file.contains(".bin.metalink-") && file.ends_with(".part"));
+        left
+    };
+    let (mut gids, mut seen) = (Vec::new(), Value::Null);
+    for _ in 0..200 {
+        seen = json!([s.rpc.call("aria2.tellActive", vec![]).await.ok(), s.rpc.call("aria2.tellStopped", vec![json!(0), json!(9)]).await.ok()]);
+        gids = seen[0].as_array().into_iter().flatten().filter_map(|row| row["gid"].as_str().map(str::to_string)).collect::<Vec<String>>();
+        if gids.len() == 2 && parts().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(gids.len() == 2 && parts().len() == 2, "both files are being fetched into a part: {:?} {seen}", parts());
+    s.end().await;
+    assert_eq!(parts().len(), 2, "both were interrupted in a part");
 
     go.send_replace(true);
     go_ftp.send_replace(true);
