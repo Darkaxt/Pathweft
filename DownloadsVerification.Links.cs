@@ -27,7 +27,7 @@ internal static partial class DownloadsVerification
         readonly HttpListener listener = new();
         readonly string realTarget = TorBoxKey.Target, realSecrets = DownloadsSecrets.TargetPrefix;
         internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
-        internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
+        internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, CacheLookups, Lists, DlcRequests;
         volatile bool expired;
         internal volatile bool Revived;
         internal volatile bool Busy = true; // DL-46: the site answers 503
@@ -35,7 +35,7 @@ internal static partial class DownloadsVerification
         readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
         internal int Gates(string name) => gates.GetValueOrDefault(name);
         internal int OnceStart = -1; // HOST-13: where the second one-time address was asked to begin
-        internal bool KeySeenElsewhere, TorBoxDown;
+        internal bool KeySeenElsewhere, TorBoxDown, MediaFireOnTorBox;
         internal byte[] ListTorrent = []; // PROG-15: the torrent a link list names
         internal readonly List<string> Created = [];
 
@@ -138,6 +138,7 @@ internal static partial class DownloadsVerification
                 "/empty.html" => "<html><head><title>Nothing here</title></head><body><p>Text only.</p></body></html>",
                 "/share/sub/" => "<html><head><title>Index of /share/sub</title></head><body><a href=\"../\">Parent Directory</a><a href=\"b.bin\">b.bin</a></body></html>",
                 "/post.html" => "<html><head><title>Fixture post</title></head><body><a href=\"/about.html\">About</a><a href=\"/files/one.zip\">One</a><a href=\"https://www.mediafire.com/file/freshkey/fresh.bin/file\">Mirror</a></body></html>",
+                "/page-magnet" => $"<html><body><a href=\"magnet:?xt=urn:btih:{MagnetHash}&amp;dn=FromPage\">Magnet</a></body></html>",
                 _ => null
             };
             if (page != null) await Send(c, page);
@@ -197,11 +198,11 @@ internal static partial class DownloadsVerification
             switch (path["/v1/api".Length..])
             {
                 case "/user/me": data = new { plan = 2 }; break;
-                case "/webdl/hosters": data = new object[] { new { name = "Fixture host", domains = new[] { "rapid-fixture.example" }, status = true, type = "hoster", note = "Links requiring login will not work.", daily_link_limit = 50, daily_link_used = 2, daily_bandwidth_limit = 1L << 40, daily_bandwidth_used = 0 },
+                case "/webdl/hosters": data = new object[] { new { name = "Fixture host", domains = MediaFireOnTorBox ? new[] { "rapid-fixture.example", "www.mediafire.com" } : new[] { "rapid-fixture.example" }, status = true, type = "hoster", note = "Links requiring login will not work.", daily_link_limit = 50, daily_link_used = 2, daily_bandwidth_limit = 1L << 40, daily_bandwidth_used = 0 },
                     new { name = "Closed host", domains = new[] { "closed-fixture.example" }, status = false, type = "hoster", note = (string)null, daily_link_limit = 0, daily_link_used = 0 },
                     new { name = "Busy host", domains = new[] { "busy-fixture.example" }, status = true, type = "hoster", daily_link_limit = 10, daily_link_used = 12 },
                     new { name = "Video site", domains = new[] { "video-fixture.example" }, status = true, type = "stream", daily_link_limit = 0, daily_link_used = 0 } }; break;
-                case "/torrents/checkcached": data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
+                case "/torrents/checkcached": Interlocked.Increment(ref CacheLookups); data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
                 case "/queued/getqueued": data = Array.Empty<object>(); break;
                 case "/torrents/createtorrent":
                     Interlocked.Increment(ref Creates);

@@ -98,8 +98,8 @@ internal sealed partial class DownloadsClient
         }
     }
 
-    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default, bool torbox = true, bool fresh = false) =>
-        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password, torbox, fresh }, false, cancel)).GetProperty("id").GetString();
+    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default, bool torbox = true, bool fresh = false, bool? lookup = null) =>
+        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password, torbox, lookup = lookup ?? torbox, fresh }, false, cancel)).GetProperty("id").GetString();
 
     internal async Task<ResolvedList> ResolveStatusAsync(string id, CancellationToken cancel = default)
     {
@@ -393,9 +393,9 @@ internal sealed partial class DownloadsClient
         [.. (await CallLinksAsync("pathweft.speeds", new { id }, false, cancel)).EnumerateArray().Select(s => (DateTimeOffset.FromUnixTimeSeconds(s[0].GetInt64()), (double?)s[1].GetInt64(), (double?)s[2].GetInt64()))];
 
     /// REM-6: a list of links like the one this download came from, and the folder it is in.
-    internal async Task<(string Id, string Folder)> AgainAsync(string id, bool torbox, CancellationToken cancel = default)
+    internal async Task<(string Id, string Folder)> AgainAsync(string id, bool torbox, bool? lookup = null, CancellationToken cancel = default)
     {
-        var r = await CallLinksAsync("pathweft.again", new { id, torbox }, false, cancel);
+        var r = await CallLinksAsync("pathweft.again", new { id, torbox, lookup = lookup ?? torbox }, false, cancel);
         return (Str(r, "id"), Str(r, "folder"));
     }
 

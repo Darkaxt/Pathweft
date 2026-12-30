@@ -32,6 +32,10 @@ internal sealed partial class DownloadProgramsCommand
     static bool UseTorBox(bool? asked, AllowedProgram allowed, bool unlistedToo = false) =>
         asked ?? (allowed == null ? unlistedToo : allowed.Rights.TorBox);
 
+    /// #860, #861, TBX-3: fetch TorBox's site list only when the program has the right, is unlisted, or explicitly asked torbox: true.
+    static bool FetchTorBoxSites(bool? asked, AllowedProgram allowed) =>
+        asked == true || (asked == null && (allowed == null || allowed.Rights.TorBox));
+
     // --- find (PROG-13, PROG-14) ---
 
     async Task<JsonObject> FullFindAsync(Request ask, AllowedProgram allowed)
@@ -52,7 +56,7 @@ internal sealed partial class DownloadProgramsCommand
             using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
             await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
         }
-        string id = ask.Session ?? await LookAsync(ask, UseTorBox(ask.TorBox, allowed));
+        string id = ask.Session ?? await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed));
         return await FoundAsync(ask, id);
     }
 
@@ -62,7 +66,7 @@ internal sealed partial class DownloadProgramsCommand
         return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found, ask.From));
     }
 
-    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account, fresh: ask.Fresh);
+    Task<string> LookAsync(Request ask, bool sites, bool lookup) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: sites, fresh: ask.Fresh, lookup: lookup);
 
     /// What was given, without the keys in it.
     static IEnumerable<string> GivenRows(Request ask)
@@ -120,7 +124,7 @@ internal sealed partial class DownloadProgramsCommand
         string id = ask.Session;
         try
         {
-            id ??= await LookAsync(ask, UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
+            id ??= await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
             string site = ask.SignIn == null ? null : SiteOf(found, take);
@@ -142,15 +146,15 @@ internal sealed partial class DownloadProgramsCommand
                 if (why == null)
                 {
                     var added = await AddAsync(order, default);
-                    // Contract 5: a rule for folders has changed since; it is looked at again.
-                    if (added.Refused == "folder_changed" && again < 3) continue;
+                    // Contract 5 / #862: a folder rule or TorBox route has changed since; it is looked at again.
+                    if (added.Refused is "folder_changed" or "route_changed" && again < 3) continue;
                     return Told(Taken(added));
                 }
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 var (rows, count) = Rows(ask, found, take, upload, look);
                 if (site != null) rows.Add($"Saves a sign-in for {site}, as {ask.SignIn.Value.User}");
                 try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, AddAsync); }
-                catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
+                catch (Refusal no) when (no.Reason is "folder_changed" or "route_changed" && !no.Gives && again < 3) { }
 
                 async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
@@ -163,7 +167,7 @@ internal sealed partial class DownloadProgramsCommand
                         var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, checkCancel.Token);
                         checkCancel.Token.ThrowIfCancellationRequested();
                         string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
-                        var added = await client.SubmissionAddAsync(o, id, take, plan, upload, look.Folders, ask.Keep, cancel);
+                        var added = await client.SubmissionAddAsync(o, id, take, plan, upload, look.Folders, ask.Keep, cancel, look.TorBox);
                         keep = added.Refused == null;
                         if (keep && string.IsNullOrEmpty(added.AccountTrouble) && !string.IsNullOrEmpty(signTrouble))
                             added = added.WithAccountTrouble(signTrouble);

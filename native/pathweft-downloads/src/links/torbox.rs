@@ -265,8 +265,9 @@ impl Links {
                 paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             }
         }).collect();
-        let parted = job.asked.is_some().then(|| Parted {
+        let parted = (job.asked.is_some() || self.programs.knows(&job.id)).then(|| Parted {
             from: job.id.clone(),
+            mark: job.asked.as_ref().map(|a| a.mark.clone()),
             choose: waits,
             files: chosen.iter().zip(&files).enumerate().map(|(n, (f, j))| PartedFile { id: j.id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size }).collect(),
         });
@@ -284,6 +285,20 @@ impl Links {
         if let Work::Torrent { path } = &job.work {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+/// #862: one rule for whether a resolved link may go through TorBox under the current settings and site list.
+pub(crate) fn can_use_torbox(f: &crate::resolver::Found, scope: &crate::resolver::TorBoxScope) -> bool {
+    use crate::resolver::{Kind, State};
+    if f.state == State::Offline {
+        return false;
+    }
+    match &f.kind {
+        Kind::Magnet | Kind::Torrent(_) => scope.torrents,
+        Kind::Host(_) => Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || (f.state == State::Unknown && scope.has_stream(&u))),
+        Kind::TorBoxOnly => Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || scope.has_stream(&u)),
+        Kind::Metalink(_) | Kind::Direct => false,
     }
 }
 
@@ -398,13 +413,14 @@ mod tests {
     #[tokio::test]
     async fn plain_program_add_takes_torbox_only_when_allowed() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        l.enable_test_torbox("both", &["share.example"]);
         let mut f = Found::default();
         (f.kind, f.url, f.torbox) = (Kind::TorBoxOnly, "https://share.example/file.bin".into(), true);
         let o1 = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k1".into(), fingerprint: "fp1".into(), folder: dir.clone() };
-        let no = Arc::clone(&l).program_add(o1, vec![Some(f.clone())], false).await.unwrap();
+        let no = Arc::clone(&l).program_add(o1, vec![Some(f.clone())], false, None).await.unwrap();
         assert_eq!(no["refused"], "not_supported");
         let o2 = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k2".into(), fingerprint: "fp2".into(), folder: dir.clone() };
-        let yes = Arc::clone(&l).program_add(o2, vec![Some(f)], true).await.unwrap();
+        let yes = Arc::clone(&l).program_add(o2, vec![Some(f)], true, None).await.unwrap();
         assert!(yes["refused"].is_null());
         assert_eq!(l.store().jobs.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -432,6 +448,7 @@ mod tests {
             }
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
         }).await);
+        l.enable_test_torbox("both", &[]);
         let bytes = two_file_torrent();
         let files = crate::resolver::opened::files_inside(&bytes);
         let mut f = Found::default();
@@ -440,7 +457,7 @@ mod tests {
         let take = super::super::programs::Take { source: "s1".into(), found: f, files: vec![2] };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), by_program: true, torbox: true, ..Default::default() };
         let routes = super::super::programs::Routes { upload: true, torbox: true };
-        let added = Arc::clone(&l).submission_add(o, vec![take], plan, routes, super::super::programs::Go::Add(None)).await.unwrap();
+        let added = Arc::clone(&l).submission_add(o, vec![take], plan, routes, super::super::programs::Go::Add(None, None)).await.unwrap();
         assert!(added["refused"].is_null(), "unexpected refusal: {added}");
         let job = l.store().jobs[0].clone();
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Too large for plan".into() }).await;
@@ -495,13 +512,14 @@ mod tests {
     #[tokio::test]
     async fn plain_program_add_host_link_refused_by_torbox_falls_back_to_own_host() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        l.enable_test_torbox("both", &["pixeldrain.com"]);
         let mut f = Found::default();
         (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
         let o = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k-plain-ref".into(), fingerprint: "fp-plain-ref".into(), folder: dir.clone() };
-        let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+        let added = Arc::clone(&l).program_add(o, vec![Some(f)], true, None).await.unwrap();
         assert!(added["refused"].is_null());
         let job = l.store().jobs[0].clone();
-        assert!(job.asked.is_none());
+        assert!(job.asked.is_some());
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Daily limit".into() }).await;
         let j = &l.store().jobs[0];
         assert!(matches!(j.work, Work::File { source: Source::Host { .. } }) && j.step == Step::Waiting && j.note == "TorBox: Daily limit");
