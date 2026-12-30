@@ -35,49 +35,121 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 
 ## The table of the toolkit's other parts
 
-| Rows | State |
-| --- | --- |
-| K05 special keys, K06 macros, K07 and K08 microphone and speakers | In Pathweft: Settings, Laptop, Special keys; Settings, Actions, Macros; Quick controls (KEY-01..03) |
-| M02 sensor values, M03 dashboard, M04 on-screen display, M06 notices | In Pathweft: Settings, Thermals, On-screen display; Quick controls and the Performance cards; Settings, Notices (OSD-01..04, KEY-04) |
-| G02 to G05 graphics card | In Pathweft: Performance, the graphics page; Settings, Laptop (GPU-01..05) |
-| P07, P11, P13, P18 Balance with games and presets | In Pathweft: Settings, Laptop (MODE-01, MODE-02) |
-| D03, D04, D10 refresh rate and brightness | In Pathweft: Settings, Laptop and Quick controls (MODE-03, MODE-04) |
-| U06 Lenovo's own programs | In Pathweft: Settings, Laptop, Lenovo's programs (MOVE-01) |
-| A03 combined events | In Pathweft: all or any of the events. Not included: groups inside groups; two automations with the same steps do the same |
-| A04 game detection | In Pathweft: Windows' list of games, Game Mode, own lists of programs. Not included: every program on the discrete card counts as a game |
-| T02, E01 | In Pathweft: power mode, preset, graphics mode, full fan speed, Balance with games. ITS mode belongs to P08 |
-| E03 | In Pathweft: the locks and Play a macro. Not included: a step that turns all macros on or off |
-| E04 | In Pathweft: the graphics mode. Not included: closing programs on the card and restarting it from an automation; both ask first (GPU-02). Overclocking is in Performance, GPU (TUNE-04), not a step |
-| E10 | In Pathweft: show and hide the on-screen display. Not included: sensor reading on or off (it runs only while something shows it), locking the position |
-| E12 | In Pathweft: Run a program, wait, only when it is not running, `{output}` in a notice. Not included: the toolkit's LLT_ environment values; a script asks `Pathweft.exe --laptop get` |
-| E13 | Not included: the toolkit's own window |
-| M05, U01 to U05 | In Pathweft since 1.1.265 to 1.1.267 (docs/LENOVO.md) |
-| X01, X02 command line | In Pathweft: Settings, Automation, Command line (MOVE-04). HDR, resolution, microphone and speakers go through an automation |
-| X03 settings | In Pathweft: Settings, Laptop, Lenovo Legion Toolkit takes them over; Settings, Data and reset, Settings backup (MOVE-02, MOVE-03) |
-| X04 start-up, tray, window, diagnostics, reset | In Pathweft: Settings, General and Services; the diagnostics ZIP. Minimise-to-tray of the toolkit's own window has no counterpart: Pathweft's helper stays without a window |
-| X05 language, theme, accent, background | In Pathweft: Settings, Appearance. Languages other than English and the toolkit's window backgrounds: not included |
-| X06 update channel and frequency | In Pathweft: Help and Settings; one release channel |
-| X07 extensions | Not included: Pathweft loads no foreign code; Run a program and the command line cover scripts |
-| X08 launch arguments, script console | Not included: tools for the toolkit's own development |
-| X09 About and Donate | Not included: the toolkit's own pages. Its authors are named in the acknowledgements |
-| P01 to P05, P10, P12, P15 modes, presets and fan table | In Pathweft since 1.1.259: Settings, Laptop (LN-01 to LN-04) |
-| P09, P14, P16, P17 presets that keep their identity, say what took effect, wait for another program and import with its gaps named | In Pathweft since 1.1.261 (LN-03, audit issues 258 to 263) |
-| K01, K03, K04, G01, D01, L08 to L10, B01, B02, B08 to B10 switches | In Pathweft since 1.1.259 (LN-05) |
-| K02 Fn lock released while a key is held | In Pathweft since 1.1.261 (LN-13) |
-| D02, D05 refresh rate, turn off displays | In Pathweft since 1.1.259 (LN-07) |
-| D06 to D09, E05 HDR, colour management, resolution, scaling | In Pathweft since 1.1.263 as steps of an automation, which Quick controls can show as a tile (AUTO-03, AUTO-07). No page of their own: Windows has it |
-| L01, L02, L04 keyboards | In Pathweft since 1.1.259 (LN-06) |
-| L03, L05 to L07, E07 four-zone presets, per-key effects, Dynamic Lighting, profile files | In Pathweft since 1.1.264 (LN-12, LN-14 to LN-17), checked with fakes only; one-zone Spectrum keyboards (L06) not checked at all |
-| B04 to B07 battery | In Pathweft: the basic values since 1.1.259, temperature, power, capacity, health, cycles, dates and time on battery since 1.1.267 |
-| M01 readings | In Pathweft: Performance and Thermals; not the same set of sensors |
-| A01, A02 quick actions and automations | In Pathweft since 1.1.263 (AUTO-01, AUTO-04, AUTO-06, AUTO-07) |
-| T01, T03 to T10 events | In Pathweft since 1.1.263 (AUTO-02) |
-| E02, E06, E08, E09 device switches, lights, sound, Wi-Fi and airplane mode | In Pathweft since 1.1.263 (AUTO-03) |
-| E11 wait, another automation, a notice | In Pathweft since 1.1.263 (AUTO-03, AUTO-04) |
-| P06, P20 Windows power plans, graphics overclocking | In Pathweft since 1.1.270: Performance, CPU and GPU, and Settings, Laptop (docs/TUNING.md) |
-| P19 processor tuning | Windows' own processor settings since 1.1.270 (TUNE-03); AMD processors: planned, S245 |
-| B12 boot logo | Not included unless the owner asks |
-| P08, B03, B11 | Not included: machines without the gaming interface |
+| ID | Workflow | State today |
+| --- | --- | --- |
+| P01 | Capability discovery and hiding absent controls | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoHost.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P02 | Power modes (Quiet, Balance, Performance, Extreme, Custom) with battery guard | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P03 | Fn+Q tracking and Custom in Fn+Q cycle | Shipped (1.1.259): `native/pathweft-hardware/Cooler/LenovoFnQ.cs`, `native/pathweft-hardware/Laptop/LenovoFeatures.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P04 | Mode by power source (AC/battery) preserving manual choice | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P05 | Map laptop modes to Windows power modes | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P06 | Map laptop modes to Windows power plans | Shipped (1.1.270): `Tuning/ModePlans.cs`, `Tuning/ModePlansSection.cs`, `Tuning/PowerPlans.cs`; check: `Tuning/TuningVerification.Plans.cs`. |
+| P07 | Balance AI Engine reacting to games | Shipped (1.1.268): `native/pathweft-hardware/Laptop/AiMode.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop2.cs` (fake firmware only). |
+| P08 | Switch ITS modes and restore at startup | Open: IdeaPad/ThinkBook ITS mode WMI interface is not implemented (only gaming interface `LENOVO_GAMEZONE_DATA`). |
+| P09 | Create, select, duplicate, rename, delete, durably edit named Custom presets | Shipped (1.1.261): `native/pathweft-hardware/Laptop/LaptopConfig.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P10 | Adjust supported CPU/GPU power, temperature, time and boost limits | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoLimits.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P11 | Seed preset from another mode's defaults; reset fan curve independently | Shipped (1.1.268): `Thermals/LaptopView.Preset.cs`, `native/pathweft-hardware/Laptop/LaptopControl.Requests.cs`; check: `ThermalsVerification.Laptop2.cs` (fake firmware only). |
+| P12 | Edit shared Custom fan curve, speeds/temp steps, full-speed toggle | Shipped (1.1.259): `Thermals/LaptopView.Preset.cs`, `native/pathweft-hardware/Cooler/LaptopFans.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P13 | Preserve platform-specific curve minima including legacy zero levels | Shipped (1.1.268): `native/pathweft-hardware/Laptop/LenovoLimits.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop2.cs` (fake firmware only). |
+| P14 | Apply exact selected preset and report what took effect | Shipped (1.1.261): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P15 | Restore preset at startup, resume or Custom entry | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P16 | Coexist with another writer and recover after it stops | Shipped (1.1.261): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| P17 | Migrate saved Custom presets without silently changing them | Shipped (1.1.261): `Thermals/LaptopView.Import.cs`, `Thermals/ToolkitImport.cs`; check: `ThermalsVerification.Laptop.cs`. |
+| P18 | Extend min/max ranges and optional alternate GPU target settings | Open: out-of-range values and alternate GPU power field are reported on import (`Thermals/ToolkitImport.cs`) but extending firmware ranges is not implemented. |
+| P19 | CPU tuning including AMD curves/boost | Open: Windows processor settings shipped in 1.1.270 (`Tuning/PlanSettings.cs`, `Tuning/TuningVerification.Plans.cs`); AMD curve/boost tuning is not yet implemented. |
+| P20 | Discrete GPU overclock controls | Shipped (1.1.270): `Tuning/GraphicsTuning.cs`, `Tuning/GraphicsTuneView.cs`; check: `Tuning/TuningVerification.Graphics.cs`. |
+| B01 | Normal/conservation/rapid charging | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| B02 | Night charging | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| B03 | Set charge thresholds on supported hardware | Open: ThinkPad/non-gaming charge threshold interface is not implemented. |
+| B04 | Read charge percentage, charging and weak-adapter state | Shipped (1.1.259): `Battery/BatteryReader.cs`, `native/pathweft-hardware/Laptop/LaptopControl.cs`; check: `ThermalsVerification.Battery.cs`. |
+| B05 | Inspect temperature, present/min/max discharge and low-battery indicator | Shipped (1.1.267): `Battery/BatteryReader.cs`, `Battery/PerformanceBattery.cs`; check: `ThermalsVerification.Battery.cs`. |
+| B06 | Inspect design/current/full capacity, health, cycles and manufacture/first-use dates | Shipped (1.1.267): `Battery/BatteryReader.cs`, `Battery/PerformanceBattery.cs`; check: `ThermalsVerification.Battery.cs`. |
+| B07 | Track time on battery and reset behavior | Shipped (1.1.267): `Battery/BatteryReader.cs`, `Battery/PerformanceBattery.cs`; check: `ThermalsVerification.Battery.cs`. |
+| B08 | Always-on USB including sleep only | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| B09 | Instant boot on AC, USB-C or both | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| B10 | Flip to start via capability | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| B11 | Flip to start via UEFI alternative | Open: UEFI variable fallback for Flip to start on non-capability firmware is not implemented. |
+| B12 | Customize boot logo | Open: UEFI boot logo customization is not implemented. |
+| K01 | Toggle Fn lock | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| K02 | Temporarily release Fn lock for held modifiers, then restore | Shipped (1.1.261): `Thermals/LaptopFnHold.cs`, `native/pathweft-hardware/Laptop/LaptopControl.Requests.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| K03 | Lock Windows key | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| K04 | Lock touchpad, including Precision fallback | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| K05 | Discover special keys and configure single/double press or Smart Key actions | Shipped (1.1.268): `native/pathweft-hardware/Laptop/SpecialKeys.cs`, `Thermals/LaptopView.SpecialKeys.cs`; check: `ThermalsVerification.Laptop2.cs` (fake service only). |
+| K06 | Record, edit, bind and play numpad macros | Shipped (1.1.268): `Macros/MacroRecorder.cs`, `Macros/MacroPlayer.cs`, `Macros/MacrosPage.cs`; check: `Automations/AutomationsVerification.Macros.cs`. |
+| K07 | Microphone mute and special-key light | Shipped (1.1.268): `Thermals/QuickControlsModel.Laptop.cs`, `native/pathweft-hardware/Laptop/LaptopControl.Requests.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| K08 | Speaker mute, indicator and volume action | Shipped (1.1.268): `Thermals/QuickControlsModel.Laptop.cs`, `Automations/AutomationSound.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| G01 | Switch Hybrid/iGPU-only/Auto/discrete; show restart requirement | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| G02 | Alternate GPU mode discovery/notification | Shipped (1.1.268): `native/pathweft-hardware/Laptop/GraphicsNotify.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Graphics.cs` (fake firmware only). |
+| G03 | Inspect discrete GPU power state, P-state and active processes; per-app preference | Shipped (1.1.268): `Graphics/GraphicsCard.cs`, `Graphics/GraphicsCardView.cs`; check: `ThermalsVerification.Graphics.cs`. |
+| G04 | Deactivate supported GPU (close apps vs restart device) | Shipped (1.1.268): `Graphics/GraphicsCardView.cs`, `Graphics/GraphicsCard.cs`; check: `ThermalsVerification.Graphics.cs`. |
+| G05 | Keep discrete GPU awake with pin mode, state and timing options | Shipped (1.1.268): `Graphics/KeepAwake.cs`, `Graphics/GraphicsCardView.cs`; check: `ThermalsVerification.Graphics.cs`. |
+| D01 | Set panel overdrive | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| D02 | Choose fixed internal refresh rate | Shipped (1.1.259): `Thermals/DisplayActions.cs`, `Thermals/QuickControlsModel.Laptop.cs`; check: `ThermalsVerification.Laptop.cs`. |
+| D03 | Select dynamic refresh pairs | Shipped (1.1.268): `Thermals/DisplayActions.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| D04 | Exclude refresh rates from selection/cycling | Shipped (1.1.268): `Thermals/LaptopView.cs`, `Thermals/DisplayActions.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| D05 | Turn off monitors | Shipped (1.1.259): `Thermals/DisplayActions.cs`, `Thermals/QuickControlsModel.Laptop.cs`; check: `ThermalsVerification.Laptop.cs`. |
+| D06 | Toggle HDR | Shipped (1.1.263): `Automations/AutomationDisplay.cs` (automation step / quick control tile); check: `Automations/AutomationsVerification.Steps.cs`. |
+| D07 | Toggle automatic color management | Shipped (1.1.263): `Automations/AutomationDisplay.cs` (automation step / quick control tile); check: `Automations/AutomationsVerification.Steps.cs`. |
+| D08 | Change resolution | Shipped (1.1.263): `Automations/AutomationDisplay.cs` (automation step / quick control tile); check: `Automations/AutomationsVerification.Steps.cs`. |
+| D09 | Change DPI scaling | Shipped (1.1.263): `Automations/AutomationDisplay.cs` (automation step / quick control tile); check: `Automations/AutomationsVerification.Steps.cs`. |
+| D10 | Set display brightness and synchronize across plans | Shipped (1.1.268): `Automations/BrightnessSync.cs`, `Thermals/QuickControlsModel.Laptop.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| L01 | Set white backlight levels | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoKeyboard.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| L02 | Choose four-zone effect, colors, speed, brightness or off | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoKeyboard.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| L03 | Store, switch and cycle multiple four-zone presets; sync colors | Shipped (1.1.264): `native/pathweft-hardware/Laptop/ZonePresets.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Lights.cs` (fake keyboard only). |
+| L04 | Switch Spectrum profile, brightness, logo and reset | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoKeyboard.Spectrum.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Laptop.cs` (fake keyboard only). |
+| L05 | Edit Spectrum effects by layout/selection, preview, import/export | Shipped (1.1.264): `Thermals/KeyboardLightsWindow.cs`, `native/pathweft-hardware/Laptop/SpectrumEffects.cs`; check: `ThermalsVerification.Lights.cs`, `ThermalsVerification.LightsUi.cs` (fake keyboard only). |
+| L06 | Spectrum one-zone support and conditional effects including Aurora Sync | Open: Screen colours (Aurora) shipped in 1.1.264 (`Thermals/LightScreen.cs`, `ThermalsVerification.LightScreen.cs`), but one-zone Spectrum keyboard layout is not verified against hardware or fake. |
+| L07 | LampArray keyboard/ambient zones, effects, transitions and profile exchange | Shipped (1.1.264): `SettingsLights.cs`, `Thermals/LampsClient.cs`; check: `ThermalsVerification.Lights.cs` (fake device only). |
+| L08 | Toggle panel logo light | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| L09 | Toggle rear port lights | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| L10 | Set power-button light level | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
+| A01 | Author named manual Quick Actions; run now or from tray | Shipped (1.1.263): `Automations/AutomationsPage.cs`, `Thermals/QuickControlsModel.Automations.cs`; check: `Automations/AutomationsVerification.cs`. |
+| A02 | Build, order, save/revert and enable automatic pipelines | Shipped (1.1.263): `Automations/AutomationEditor.cs`, `Automations/AutomationRunner.cs`; check: `Automations/AutomationsVerification.cs`. |
+| A03 | Combine conditions with AND/OR and configure parameters | Open: flat all/any event matching shipped in 1.1.263 (`Automations/AutomationRunner.cs`, `AutomationsVerification.Events.cs`), but nested AND/OR groups inside groups are not implemented. |
+| A04 | Detect games via automatic combination, discrete GPU, Game Config Store | Open: Game Mode, Windows game list and custom program lists shipped in 1.1.263 (`Automations/ProcessEventSource.cs`), but treating every process on the discrete GPU as a game is not implemented. |
+| T01 | Trigger: AC connected/disconnected, weak charger, battery percentage | Shipped (1.1.263): `Automations/LaptopEventSource.cs`, `Automations/AutomationEvents.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T02 | Trigger: Power mode, ITS mode, Custom preset or hybrid mode changed | Open: power mode, Custom preset and hybrid mode triggers shipped in 1.1.263 (`Automations/LaptopEventSource.cs`, `AutomationsVerification.Events.cs`); ITS mode trigger is missing (depends on P08). |
+| T03 | Trigger: Game starts/stops | Shipped (1.1.263): `Automations/ProcessEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T04 | Trigger: Selected processes running/stopped | Shipped (1.1.263): `Automations/ProcessEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T05 | Trigger: User activity/inactivity, session lock/unlock | Shipped (1.1.263): `Automations/IdleEventSource.cs`, `Automations/WindowEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T06 | Trigger: Lid open/close, display on/off, HDR on/off | Shipped (1.1.263): `Automations/WindowEventSource.cs`, `Automations/AutomationDisplay.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T07 | Trigger: Device or external display attached/detached | Shipped (1.1.263): `Automations/AutomationDevices.cs`, `Automations/WindowEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T08 | Trigger: Wi-Fi connected/disconnected | Shipped (1.1.263): `Automations/WifiEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T09 | Trigger: Time, day, range, sunrise/sunset and periodic | Shipped (1.1.263): `Automations/TimeEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| T10 | Trigger: Startup/resume | Shipped (1.1.263): `Automations/AutomationEvents.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
+| E01 | Steps: PowerMode, ITSMode, AIEngine, GodModePreset, CycleGodModePreset | Open: PowerMode, AIEngine, GodModePreset and CycleGodModePreset shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Steps.cs`); ITSMode step is missing (depends on P08). |
+| E02 | Steps: Battery, BatteryNightCharge, AlwaysOnUsb, FlipToStart, InstantBoot | Shipped (1.1.263): `Automations/AutomationSteps.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E03 | Steps: FnLock, TouchpadLock, WinKey, Macro | Open: lock steps and `macro.play` shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Macros.cs`); a step to toggle all macros on/off is not implemented. |
+| E04 | Steps: HybridMode, DeactivateGPU, OverclockDiscreteGPU | Open: HybridMode step shipped (`Automations/AutomationSteps.cs`); unattended DeactivateGPU and OverclockDiscreteGPU automation steps are not implemented (UI-only in GPU-02 / TUNE-04). |
+| E05 | Steps: DisplayBrightness, DpiScale, HDR, AutoColorManagement, OverDrive, RefreshRate, Resolution, TurnOffMonitors | Shipped (1.1.263, dynamic rate 1.1.268): `Automations/AutomationDisplay.cs`, `Automations/AutomationSteps.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E06 | Steps: White/RGB keyboard backlight, panel logo, ports, power-button light | Shipped (1.1.263, four-zone preset 1.1.264): `Automations/AutomationLights.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E07 | Steps: Spectrum brightness, profile, profile file, LampArray | Shipped (1.1.264): `Automations/AutomationLights.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E08 | Steps: Microphone, Speaker, SpeakerVolume, PlaySound | Shipped (1.1.263): `Automations/AutomationSound.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E09 | Steps: WiFi, AirplaneMode | Shipped (1.1.263): `Automations/AutomationRadios.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E10 | Steps: HardwareSensors, Osd, OsdLockPosition | Open: `osd.show` and `osd.hide` shipped (`Automations/AutomationSteps.cs`, `ThermalsVerification.Osd.cs`); HardwareSensors toggle and OsdLockPosition steps are not implemented. |
+| E11 | Steps: Delay, QuickAction, Notification | Shipped (1.1.263): `Automations/AutomationSteps.cs`, `Automations/AutomationRunner.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
+| E12 | Step: Run external program with environment variables | Open: Run program, wait, single-instance and `{output}` notice shipped (`Automations/AutomationPrograms.cs`, `AutomationsVerification.Steps.cs`); `LLT_*` environment variables are not injected. |
+| E13 | Steps: ShowApp, CloseApp | Open: ShowApp and CloseApp steps for the toolkit's own window are not implemented. |
+| M01 | View CPU/GPU temperatures, loads, power and fan RPM | Shipped (1.1.259): `Performance*`, `Thermals/CoolingView.Status.cs`, `Overlay/OsdMetrics.cs`; check: `ThermalsVerification.Osd.cs`. |
+| M02 | Choose sensor sources, GPU, cores, freq/voltage, memory, units | Shipped (1.1.268): `Overlay/OsdMetrics.cs`, `Overlay/OsdPage.cs`, `Overlay/OsdSettings.cs`; check: `ThermalsVerification.Osd.cs`. |
+| M03 | Edit dashboard cards and grouping | Shipped (1.1.268): `Thermals/QuickControlsModel.Laptop.cs`, Performance card hide/reorder/reset; check: `ThermalsVerification.Osd.cs`. |
+| M04 | In-game FPS and configurable real-time bar/panel overlay | Shipped (1.1.268): `Overlay/OsdHost.cs`, `Overlay/OsdWindow.cs`, `native/pathweft-hardware/Frames.cs`; check: `ThermalsVerification.Osd.cs` (fake trace on host). |
+| M05 | Publish fan and battery-temperature sensors to HWiNFO | Shipped (1.1.267): `Thermals/HwinfoPublisher.cs`; check: `ThermalsVerification.Battery.cs` (fake registry root). |
+| M06 | Configure event feedback notices by type, position, duration, screen | Shipped (1.1.268): `Notices/ScreenNotice.cs`, `Notices/NoticesPage.cs`, `Notices/NoticeSettings.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| U01 | Discover Lenovo drivers, software and firmware from Vantage/PC Support | Shipped (1.1.265): `LenovoUpdates/LenovoCatalogSources.cs`, `LenovoUpdates/LenovoUpdateRules.cs`; check: `LenovoUpdatesVerification.cs` (fake server). |
+| U02 | Filter, sort, hide and restore package entries | Shipped (1.1.265): `LenovoUpdates/LenovoUpdatesView.cs`, `LenovoUpdates/LenovoUpdatesSettings.cs`; check: `LenovoUpdatesVerification.cs`. |
+| U03 | Inspect details/warnings/readme, choose destination, download/cancel | Shipped (1.1.265): `LenovoUpdates/LenovoUpdateDownloader.cs`, `WindowsUpdate/WindowsUpdateView.Lenovo.cs`; check: `LenovoUpdatesVerification.cs`. |
+| U04 | Inspect model, firmware, capabilities and hardware details locally | Shipped (1.1.267): `Thermals/LaptopAbout.cs`, `LenovoMachine.cs`; check: `ThermalsVerification.Battery.cs`. |
+| U05 | Check and refresh warranty dates/status and open support | Shipped (1.1.267): `Thermals/LenovoWarranty.cs`, `Thermals/LaptopAbout.cs`; check: `ThermalsVerification.Battery.cs` (fake warranty server). |
+| U06 | Check status, disable and re-enable Vantage, Legion Zone, Legion Space, Hotkeys | Shipped (1.1.268): `Thermals/LenovoPrograms.cs`, `Thermals/LaptopView.Programs.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| X01 | List/get/set supported features and values from CLI | Shipped (1.1.268): `CommandLine.cs` (`--laptop list/get/set`); check: `ThermalsVerification.Laptop2.cs`. |
+| X02 | Invoke Quick Actions and control RGB/Spectrum from CLI | Shipped (1.1.268): `CommandLine.cs` (`--lights`, `--automation list/run`); check: `ThermalsVerification.Laptop2.cs`. |
+| X03 | Selective backup/restore and migration from Toolkit | Shipped (1.1.268): `Thermals/ToolkitImport.cs`, `SettingsBackup.cs`, `SettingsBackupPage.cs`; check: `ThermalsVerification.Laptop2.cs`. |
+| X04 | App startup, tray/close behavior, window behavior, diagnostics and reset | Shipped (1.1.259): `SettingsWindow.xaml`, `SettingsServices.cs`, diagnostics ZIP; helper runs without a main window. |
+| X05 | Language, theme, accent, backdrop, background, rendering and GPU preference | Open: theme and accent shipped in `SettingsWindow.xaml`; non-English UI languages and custom window background images are not implemented. |
+| X06 | App update channel/method/frequency | Open: Pathweft ships a single release channel updater (`Help` / `Settings`); multi-channel update selection is not implemented. |
+| X07 | Extensions adding navigation, triggers and steps | Open: third-party plugin/extension loading hooks are not implemented. |
+| X08 | Launch arguments and debug-only script console | Open: interactive debug script console is not implemented. |
+| X09 | App-specific About and Donate pages | Open: donor-specific About and Donate pages are not implemented (authors are credited in acknowledgements). |
 
 ## Interfaces between the parts
 
