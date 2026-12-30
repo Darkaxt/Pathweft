@@ -55,7 +55,10 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     assert_eq!(st1["submission"]["state"], "waiting");
     assert_eq!(st1["submission"]["files"][0]["name"], "after.bin");
 
-    // Now simulate a crash BEFORE program_added finishes: begin + save + add + real split while adding.is_some().
+    // Now simulate a crash BEFORE program_added finishes, with follow_programs() and another submission splitting in between.
+    let o_other = Order { program: "p1".into(), name: "Example".into(), key: "k-859-other".into(), fingerprint: "fp-859-other".into(), folder: dir.clone() };
+    let _ = Arc::clone(&l).program_add(o_other, vec![Some(f.clone())], true, None).await.unwrap();
+    let orig_other = l.store().jobs.last().unwrap().clone();
     let o2 = Order { program: "p1".into(), name: "Example".into(), key: "k-859-r2".into(), fingerprint: "fp-859-r2".into(), folder: dir.clone() };
     let sub2 = l.programs.book().begin(o2, &[f.clone()]);
     l.programs.save().unwrap();
@@ -64,7 +67,9 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     l.add(vec![(0, Some(f))], plan).await;
     let orig2 = l.store().jobs.iter().find(|j| j.asked.as_ref().is_some_and(|a| a.mark == lists::mark(&sub2, 0))).unwrap().clone();
     l.split(&orig2, Section::Webdl, &entry(9, vec![tb_file(1, "mid.bin", 200)]));
-    // s.parted must STILL be on disk because no submission took it before program_added!
+    // Both follow_programs() and another submission's split must leave s.parted intact while adding.is_some().
+    l.follow_programs().await;
+    l.split(&orig_other, Section::Webdl, &entry(10, vec![tb_file(1, "other.bin", 50)]));
     assert!(!l.store().parted.is_empty());
     // Restart on the same folder without ever calling program_added.
     let reopened2 = reopen();
@@ -87,7 +92,7 @@ async fn plain_torbox_split_before_registration_is_replayed() {
         choose: false,
         files: vec![super::super::PartedFile { id: "job-after".into(), wanted: String::new(), shown: "done.bin".into(), size: 50 }],
     };
-    assert!(!l.programs.book().parted(&parted));
+    l.programs.book().parted(&parted);
     l.program_added(&sub_id, &[(0, "job-orig".into())], &[]);
     let st = l.programs.told(&sub_id, &HashMap::new());
     assert_eq!(st["submission"]["files"][0]["name"], "done.bin");
@@ -267,6 +272,3 @@ fn can_use_torbox_matches_resolver_for_all_kinds_and_states() {
         assert_eq!(can_use_torbox(&f, sc), expected, "url={url} state={state:?}");
     }
 }
-
-
-

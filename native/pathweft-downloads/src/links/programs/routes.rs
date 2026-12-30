@@ -65,8 +65,8 @@ impl Book {
         false
     }
 
-    /// A job of TorBox became one download for each of its files. Returns true when a submission took it.
-    pub(super) fn parted(&mut self, p: &Parted) -> bool {
+    /// A job of TorBox became one download for each of its files.
+    pub(super) fn parted(&mut self, p: &Parted) {
         let several = p.files.len() > 1 || p.choose;
         let apply = |submissions: &mut Vec<Submission>| {
             let mut matched = false;
@@ -96,19 +96,18 @@ impl Book {
             matched
         };
         if apply(&mut self.submissions) {
-            return true;
+            return;
         }
         if self.adding.is_none() {
             if let Some(mark) = &p.mark {
                 if self.claim(mark, &p.from) && apply(&mut self.submissions) {
-                    return true;
+                    return;
                 }
             }
         }
         if self.adding.is_some() {
             self.pending_parted.push(p.clone());
         }
-        false
     }
 
     pub(super) fn replay_parted(&mut self, id: &str, parted: &[Parted], moves: &[(String, String)], now: &mut HashSet<String>) {

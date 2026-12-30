@@ -456,7 +456,7 @@ impl Links {
             *s = before;
             return Err(e);
         }
-        if self.programs.book().parted(&parted) { self.save_renamed(s); }
+        self.programs.book().parted(&parted); self.save_renamed(s);
         Ok(())
     }
 
@@ -469,9 +469,9 @@ impl Links {
     }
 
     fn save_renamed(&self, s: &mut Store) {
-        if !(s.renamed.is_empty() && s.parted.is_empty()) && self.programs.save().is_ok() {
-            s.renamed.clear();
-            s.parted.clear();
+        let adding = self.programs.book().adding.is_some();
+        if !(s.renamed.is_empty() && (adding || s.parted.is_empty())) && self.programs.save().is_ok() {
+            s.renamed.clear(); if !adding { s.parted.clear(); }
         }
     }
 
