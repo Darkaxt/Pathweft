@@ -8,13 +8,16 @@ const LIST: &[u8] = br#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
 <file name="b.bin"><size>3</size><metaurl mediatype="torrent" name="b.bin">http://h.example/t.torrent</metaurl></file>
 </metalink>"#;
 
-/// The engine takes the list: "p" is the plain file and "x" the torrent, which it has no description of yet.
+const P: &str = "00000000000000b1";
+const X: &str = "00000000000000b2";
+
+/// The engine takes the list: P is the plain file and X the torrent, which it has no description of yet.
 pub(super) fn add(e: &mut Engine, o: &Value) -> Value {
     let mark = o["pathweft-mark"].as_str().unwrap();
-    for (gid, files, numbers) in [("p", 1, "1"), ("x", 2, "2,3")] {
+    for (gid, files, numbers) in [(P, 1, "1"), (X, 2, "2,3")] {
         e.rows.insert(gid.into(), Torrent { mark: Some(format!("{mark}/{numbers}")), ..paused(files, o["pathweft-choose"] == "true") });
     }
-    json!(["p", "h", "x"])
+    json!([P, "h", X])
 }
 
 /// Submitted to choose from, beside a download "c" that is only paused.
@@ -32,7 +35,7 @@ async fn list(start: &str) -> (Arc<Links>, PathBuf, Shared, String) {
 }
 
 fn all(e: &Shared) -> [&'static str; 3] {
-    ["p", "x", "c"].map(|g| status(e, g))
+    [P, X, "c"].map(|g| status(e, g))
 }
 
 async fn states(l: &Links, id: &str) -> Vec<String> {
@@ -43,12 +46,12 @@ async fn states(l: &Links, id: &str) -> Vec<String> {
 #[tokio::test]
 async fn a_link_list_waits_until_its_files_are_chosen() {
     let (l, dir, e, id) = list("now").await;
-    let two = ["p", "x"].map(String::from);
+    let two = [P, X].map(String::from);
     assert_eq!((all(&e), states(&l, &id).await), (["paused"; 3], vec!["choose_files".to_string(); 3]));
     let v = l.resume_many(&two).await.unwrap();
     assert_eq!((&v["left"], &v["waiting"], &v["errors"]), (&json!(two), &json!(1), &json!([])));
     l.permits.enable();
-    assert_eq!((l.force_start("p", false).await, l.force_start("x", false).await), (Ok((false, true)), Ok((false, true))));
+    assert_eq!((l.force_start(P, false).await, l.force_start(X, false).await), (Ok((false, true)), Ok((false, true))));
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))), "one list, however many files");
     l.finish_lists().await;
     assert_eq!(all(&e), ["paused", "paused", "active"]);
@@ -57,7 +60,7 @@ async fn a_link_list_waits_until_its_files_are_chosen() {
     let v = l.program_take(&id, &[("s".into(), vec![1])]).await.unwrap();
     assert_eq!(v["errors"], json!([]));
     assert_eq!(states(&l, &id).await, ["downloading", "cancelled", "cancelled"]);
-    assert!(status(&e, "p") == "active" && !e.lock().unwrap().rows.contains_key("x"));
+    assert!(status(&e, P) == "active" && !e.lock().unwrap().rows.contains_key(X));
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(0))));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -65,10 +68,10 @@ async fn a_link_list_waits_until_its_files_are_chosen() {
 #[tokio::test]
 async fn one_row_of_a_waiting_list_starts_by_hand_and_the_others_wait_on() {
     let (l, dir, e, id) = list("now").await;
-    l.resume("x").await.unwrap();
+    l.resume(X).await.unwrap();
     assert_eq!(all(&e), ["paused", "active", "paused"]);
     // Paused later it is only that, for its program too.
-    l.engine_does("aria2.pause", "x").await.unwrap();
+    l.engine_does("aria2.pause", X).await.unwrap();
     assert_eq!(states(&l, &id).await, ["choose_files", "paused", "paused"]);
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!(all(&e), ["paused", "active", "active"]);
@@ -80,12 +83,12 @@ async fn one_row_of_a_waiting_list_starts_by_hand_and_the_others_wait_on() {
 #[tokio::test]
 async fn a_choice_in_details_is_that_of_one_row() {
     let (l, dir, e, id) = list("now").await;
-    l.choose_files("p", &[1], false).await.unwrap();
+    l.choose_files(P, &[1], false).await.unwrap();
     assert_eq!((all(&e), states(&l, &id).await), (["active", "paused", "paused"], ["downloading", "choose_files", "choose_files"].map(String::from).to_vec()));
     // Another choice does not start what was paused since.
-    l.engine_does("aria2.pause", "p").await.unwrap();
-    l.choose_files("p", &[1], false).await.unwrap();
-    assert_eq!(status(&e, "p"), "paused");
+    l.engine_does("aria2.pause", P).await.unwrap();
+    l.choose_files(P, &[1], false).await.unwrap();
+    assert_eq!(status(&e, P), "paused");
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!(all(&e), ["active", "paused", "active"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -95,9 +98,9 @@ async fn a_choice_in_details_is_that_of_one_row() {
 async fn a_list_added_paused_stays_so_after_the_choice() {
     let (l, dir, e, id) = list("paused").await;
     assert_eq!(l.program_take(&id, &[("s".into(), vec![1])]).await.unwrap()["errors"], json!([]));
-    assert_eq!((status(&e, "p"), states(&l, &id).await[0].as_str()), ("paused", "paused"));
+    assert_eq!((status(&e, P), states(&l, &id).await[0].as_str()), ("paused", "paused"));
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(0))));
-    assert_eq!(status(&e, "p"), "active");
+    assert_eq!(status(&e, P), "active");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -114,8 +117,8 @@ async fn a_waiting_list_of_an_earlier_version_is_held_once() {
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!((all(&e), saved(&l).submissions[0].parts[0].held), (["paused", "paused", "active"], true));
     // Started by hand and paused, it is not held again.
-    l.resume("p").await.unwrap();
-    l.engine_does("aria2.pause", "p").await.unwrap();
+    l.resume(P).await.unwrap();
+    l.engine_does("aria2.pause", P).await.unwrap();
     assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!(all(&e), ["active", "paused", "active"]);
     let _ = std::fs::remove_dir_all(&dir);
