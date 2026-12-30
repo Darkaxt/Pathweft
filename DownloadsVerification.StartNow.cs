@@ -107,7 +107,10 @@ internal static partial class DownloadsVerification
             ChangeAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]) }, rows);
 
         /// The same request from a program without the right for the whole list; its review is accepted.
-        internal async Task<JsonObject> ReviewedStartAsync(string[] gids, params (string Gid, string Status, bool Held)[] rows)
+        internal Task<JsonObject> ReviewedStartAsync(string[] gids, params (string Gid, string Status, bool Held)[] rows) =>
+            ReviewedAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]) }, rows);
+
+        internal async Task<JsonObject> ReviewedAsync(JsonObject more, params (string Gid, string Status, bool Held)[] rows)
         {
             Reviewed.Clear();
             var (before, here) = (DownloadChangeWindow.ShownForVerification, McpReview.HereForVerification);
@@ -117,7 +120,8 @@ internal static partial class DownloadsVerification
             McpReview.HereForVerification = true;
             try
             {
-                return await ChangeAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]), ["review"] = "ask" }, rows);
+                more["review"] = "ask";
+                return await ChangeAsync(more, rows);
             }
             finally
             {
@@ -200,6 +204,63 @@ internal static partial class DownloadsVerification
         var stuck = await f.StartAsync([A], (A, "paused", false), (R, "active", false), (S, "active", false));
         check(f.Said.SequenceEqual(both[..2]) && f.Rows[R].Status == "active" && ErrorsAre(stuck, (A, S)), "#786 when one of them cannot be paused, no other is, and the message names it: " + f.Told(stuck));
         f.Refuses = null;
+        await OnlyWhatStartsAsync(f, check);
+    }
+
+    /// #793: the review of a start names whom it pushes back only for those that really start.
+    static async Task OnlyWhatStartsAsync(StartFixture f, Action<bool, string> check)
+    {
+        const string A = StartFixture.A, B = StartFixture.B, R = StartFixture.R, S = StartFixture.S, Before = "Starts before waiting downloads";
+        bool Passes() => f.Reviewed.Any(r => r.StartsWith(Before, StringComparison.Ordinal));
+        string[] Named() => [.. f.Reviewed.Where(r => r.StartsWith("Has to wait for it: ", StringComparison.Ordinal))];
+        string Seen(JsonObject answer) => $" ({string.Join(" | ", f.Reviewed)}): " + f.Told(answer);
+        (string, string, bool) waits = (S, "waiting", false), runs = (R, "active", false), heldA = (A, "paused", true), heldB = (B, "paused", true), readyB = (B, "paused", false);
+        f.Places = 1;
+
+        // Another's download waits before them in the queue.
+        var none = await f.ReviewedStartAsync([A, B], waits, heldA, heldB, runs);
+        check(!Passes() && Named().Length == 0 && f.Said.Count == 0, "#793 two that wait for a choice start neither, and the review pushes nobody back" + Seen(none));
+        var second = await f.ReviewedStartAsync([A, B], waits, heldA, readyB, runs);
+        check(Passes() && Named().Length == 1 && f.Said.Contains("unpauseChosen " + B), "#793 the one of the two that starts goes before the others" + Seen(second));
+        var full = await f.ReviewedStartAsync([A, B], readyB, waits, (A, "paused", false), runs);
+        check(!Passes() && Named().Length == 1 && f.Rows[A].Status == "paused", "#793 one that gets no place goes before nobody" + Seen(full));
+        var alone = await f.ReviewedStartAsync([A], waits, heldA, runs);
+        check(Passes() && Named().Length == 1 && f.Said.Contains("unpause " + A), "CHO-2 the one that was named alone starts whole, and the review says before whom" + Seen(alone));
+
+        // A submission of two torrents that wait, with two files each: the numbers in "files" name what starts and choose nothing.
+        object Submission() => new
+        {
+            id = "sub-1", key = "k", program = f.Program, name = "Starter", folder = "", created = 1, state = "choose_files",
+            files = Enumerable.Range(1, 4).Select(n => new { number = n, url = "magnet:?xt=urn:btih:00", name = $"{n}.bin", state = "choose_files", size = 4, done = 0, source = n < 3 ? "s" : "t", file = n < 3 ? n : n - 2, path = "", error = "" }).ToArray(),
+        };
+        var before = f.Service;
+        f.Service = (method, _) =>
+        {
+            // The choice is carried out: its torrent only has to start.
+            if (method == "pathweft.programTake") f.Rows[A] = ("paused", false);
+            return method switch
+            {
+                "pathweft.programStatus" => new { submission = Submission() },
+                "pathweft.programTake" => new { submission = Submission(), errors = Array.Empty<object>() },
+                "pathweft.programDownloads" => new { downloads = Enumerable.Range(1, 4).Select(n => new { number = n, id = n < 3 ? A : B, whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { A, B } },
+                _ => (object)null,
+            };
+        };
+        try
+        {
+            JsonObject All() => new() { ["submission"] = "sub-1", ["files"] = new JsonArray([.. Enumerable.Range(1, 4).Select(n => JsonValue.Create(n))]) };
+            // Its own downloads, so without a warning there is no review at all.
+            var numbers = await f.ReviewedAsync(All(), waits, heldA, heldB, runs);
+            check(f.Reviewed.Count == 0 && f.Said.Count == 0 && f.Rows[R].Status == "active", "#793 numbers of files that name two waiting torrents are no choice in them" + Seen(numbers));
+            var take = All();
+            take["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(JsonValue.Create(2)) });
+            var chosen = await f.ReviewedAsync(take, heldB, waits, heldA, runs);
+            check(Passes() && Named().Length == 1 && f.Said.Contains("unpauseChosen " + A) && f.Rows[B] == ("paused", true), "#793 only the torrent the request chooses in starts" + Seen(chosen));
+            // The torrent that stays is the only one behind another's download.
+            var ahead = await f.ReviewedAsync(take, heldA, waits, heldB, runs);
+            check(!Passes() && Named().Length == 1, "#793 a choice in one torrent says nothing of the other's place" + Seen(ahead));
+        }
+        finally { f.Service = before; }
     }
 
     /// #785: a choice of files that failed never lets the rest of the request work on the files the torrent had before.
