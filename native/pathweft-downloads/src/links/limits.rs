@@ -562,4 +562,66 @@ mod tests {
         assert!(reloaded.held_by_limit(&src, reloaded.signed_in(MEGA).as_ref()).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// #707: another sign-in is saved after Mega's answer to a Check, before the first look at that or between that and the lock.
+    #[tokio::test]
+    async fn a_limit_met_by_a_check_stays_with_its_account_when_another_sign_in_is_saved() {
+        use super::super::replacement::tests::{mock_rpc, test_links};
+        use crate::mega::api::Http;
+        use crate::mega::signed::{Account, Kept, Saved};
+        use async_trait::async_trait;
+        use serde_json::{Value, json};
+        use sha2::{Digest, Sha256};
+        use std::sync::{Arc, Mutex};
+
+        /// So many looks still find the first sign-in; None: Mega has not answered yet.
+        type Left = Arc<Mutex<Option<usize>>>;
+        struct Signed(Left);
+        impl Kept for Signed {
+            fn password(&self) -> Option<String> { Some("pw".into()) }
+            /// A session of the first sign-in, made up.
+            fn session(&self) -> Option<String> {
+                let mark = hex::encode(Sha256::digest(b"a@example.com\0pw\0rev-a"));
+                Some(format!("{mark}\nAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKw"))
+            }
+            fn keep(&self, _session: Option<&str>) -> Result<(), String> { panic!("nothing of the older sign-in is kept") }
+            fn saved(&self) -> Saved {
+                match self.0.lock().unwrap().as_mut() {
+                    Some(0) => return Saved::Present("b@example.com".into(), "rev-b".into()),
+                    Some(left) => *left -= 1,
+                    None => {}
+                }
+                Saved::Present("a@example.com".into(), "rev-a".into())
+            }
+        }
+        struct Limited(Left, usize, Mutex<Vec<String>>);
+        #[async_trait]
+        impl Http for Limited {
+            async fn post(&self, _url: &str, body: Value, _most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+                self.2.lock().unwrap().push(body[0]["a"].as_str().unwrap_or("").to_string());
+                *self.0.lock().unwrap() = Some(self.1);
+                Ok((200, Some(3600), b"-17".to_vec()))
+            }
+        }
+
+        for looks in [0, 1] {
+            let (links, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" })).await);
+            let left = Left::default();
+            let acc = Account::new(Box::new(Signed(Arc::clone(&left))));
+            let signed = SignedIn { account: &acc, user: "a@example.com".into(), revision: "rev-a".into(), identity: acc.revision_for("a@example.com", "rev-a") };
+            let http = Limited(left, looks, Mutex::default());
+            let out = links.check_account_with(&signed, None, &http).await.unwrap();
+            assert_eq!((&out["ok"], http.2.lock().unwrap().as_slice()), (&json!(false), &["uq".to_string()][..]), "the answer to the standing, no sign-in");
+            assert_eq!(acc.trouble(), None, "the new sign-in has no trouble");
+
+            let key = "0123456789abcdef0123456789abcdef0123456789a";
+            let src = Source::Host { host: MEGA.into(), page: format!("https://mega.nz/file/AAAAbbbb#{key}"), key: None };
+            for (user, held) in [("b@example.com", false), ("a@example.com", true)] {
+                links.settings.write().unwrap().sites = vec![crate::settings::SiteSignIn { host: "mega.nz".into(), user: user.into(), revision: "rev".into() }];
+                let why = links.held_by_limit(&src, links.signed_in(MEGA).as_ref());
+                assert_eq!(why.is_some_and(|w| w.retry.is_some_and(|s| s > 3500)), held, "{looks} {user}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
