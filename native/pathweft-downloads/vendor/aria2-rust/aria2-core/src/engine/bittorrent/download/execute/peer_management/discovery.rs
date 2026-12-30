@@ -6,6 +6,7 @@ use tracing::{debug, info, warn};
 
 use crate::engine::bittorrent::dht::starter::DhtStarter;
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::bittorrent::download::web_seed::web_seeds_of;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::error::{Aria2Error, FatalError, Result};
 use crate::http::client_identity::ClientTlsConfig;
@@ -62,7 +63,7 @@ impl BtDownloadCommand {
         let context = self.group.recover().get_download_context();
         context.is_some_and(|context| {
             let mut files = context.get_file_entries().iter();
-            files.any(|file| file.has_uri_sources())
+            files.any(|file| !web_seeds_of(file).is_empty())
         })
     }
 

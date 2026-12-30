@@ -1,6 +1,7 @@
 //! Multi-seed endpoint manager with automatic fallback.
 
 mod live_sources;
+pub(crate) use live_sources::web_seeds_of;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -220,7 +221,7 @@ impl WebSeedManager {
                 continue;
             }
             has_range = true;
-            if !entry.has_uri_sources() {
+            if web_seeds_of(entry).is_empty() {
                 return false;
             }
         }
