@@ -640,9 +640,27 @@ async fn a_typed_name_is_looked_at_again_when_it_starts() {
     let job = s.links.add(session.take(&[0]), typed("mine.bin", "now")).await.jobs.remove(0);
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
-    s.ended("complete", 2).await;
-    let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
-    assert!(has("mine.bin", "CCCCdddd") && has("mine (2).bin", "AAAAbbbb"), "two sizes are two files");
+    let completed = s.ended("complete", 2).await;
+    let has = |name: &str, id: &str| {
+        let path = s.out.join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+            let entries: Vec<_> = std::fs::read_dir(&s.out)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            let result_paths: Vec<_> = completed
+                .iter()
+                .map(|d| (d["gid"].as_str().unwrap_or(""), d["status"].as_str().unwrap_or(""), d["files"][0]["path"].as_str().unwrap_or("")))
+                .collect();
+            panic!("#831 phase=initial_typed_name failed to read {path:?} (fixture={id}): {e}; out_dir={entries:?}; completed={result_paths:?}");
+        });
+        assert_eq!(bytes, site.files[id].plain, "#831 phase=initial_typed_name content mismatch for {path:?} (fixture={id})");
+    };
+    has("mine.bin", "CCCCdddd");
+    has("mine (2).bin", "AAAAbbbb");
 
     // Whole, and begun for another size.
     for (n, begun) in [(3, false), (4, true)] {
