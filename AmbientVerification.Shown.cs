@@ -110,6 +110,28 @@ public partial class MainWindow
             page.Select(AmbientTab.Lights); await output.RefreshAsync(); await AmbientDrawn();
             return day + "; " + AmbientAwayRows(output, id);
         }
+        // what the light map says of the second light: in its list, for a screen reader, in the inspector and at the pointer; and what it offers or asks
+        async Task<string> OnMap()
+        {
+            page.Select(AmbientTab.Map);
+            var tab = page.MapForVerification;
+            var canvas = tab.CanvasForVerification;
+            await AmbientUntil(() => canvas.HasPicture);
+            fake.Take();
+            await tab.ReadForVerification();
+            var look = canvas.Shown;
+            canvas.Shown = MapShown.All;
+            tab.MapForVerification.Pick(1); await AmbientDrawn();
+            var row = PreviewChildren<Button>(tab.ListForVerification).First(b => AutomationProperties.GetName(b).StartsWith("Shelf strip, ", StringComparison.Ordinal));
+            canvas.MoveTo(AmbientSpot(canvas, "l2"));
+            string over = canvas.Over ?? "nothing";
+            bool offers = AmbientShown(tab.CommandsForVerification[4]) || fake.Take().Any(r => r.Contains("hardware") || r.Contains("identify"));
+            string said = string.Join(" ", AutomationProperties.GetName(row).EndsWith(", not connected", StringComparison.Ordinal) ? "name" : "-", PreviewChildren<TextBlock>(row).Any(t => t.Text == "Not connected") ? "line" : "-",
+                tab.CountForVerification.Text.Contains("not connected") ? "inspector" : "-", over.EndsWith("(not connected)", StringComparison.Ordinal) ? "pointer" : over.StartsWith("Shelf strip", StringComparison.Ordinal) ? "-" : over, offers ? "offers" : "-");
+            canvas.Shown = look;
+            page.Select(AmbientTab.Lights); await AmbientDrawn();
+            return said;
+        }
         const string Here = "night there white; program there white", Gone = "night Not connected gray; program Not connected gray";
         string there = await Says("l1"), second = await Says("l2");
         AmbientConnect(fake, 0, false);
@@ -124,9 +146,12 @@ public partial class MainWindow
         check(order == "Desk lamp, Keyboard, Desk mouse, Laptop keyboard", "AMB-65 a light that comes back has its place in the order of the light map again: " + order);
         fake.Change(s => s["layout"][1]["enabled"] = false);
         string unasked = await Says("l2");
+        string map = await OnMap();
         bool among = !page.GoneForVerification.IsVisible && Listed().Contains("Shelf strip") && !AmbientMuted(page.RowForVerification("l2").Name);
         fake.Change(s => s["layout"][1]["enabled"] = true);
         await page.RefreshAsync();
+        string lost = await OnMap();
+        check(map == "- - - - -" && lost == "name line inspector pointer -", $"AMB-65 the light map says Not connected by the same rule, and offers Identify for neither, and asks the light nothing: {map}; {lost}");
         check(there == Here && second == Gone && left == Gone && back == Here && kept, $"AMB-65 AMB-42 a light that goes away is gray and said to be, with its values kept to be set, until it is back: {there} / {second} / {left} / {back}, {kept}");
         check(unasked == Here, "AMB-65 a network light that is left alone was not asked, so it is not called disconnected: " + unasked);
         check(among && page.GoneForVerification.IsVisible && !Listed().Contains("Shelf strip"), "AMB-65 nor does it stand under Not connected on the first tab, until it is to follow the screen");
@@ -230,7 +255,7 @@ public partial class MainWindow
         try
         {
             (Width, Height) = (1440, 900);
-            await page.RefreshAsync(); await AmbientPictured(page); await AmbientTop(page); await AmbientDrawn();
+            await page.RefreshAsync(); await AmbientPictured(page, fake.Pictured); await AmbientTop(page); await page.FeedForVerification.ReadyAsync(); await AmbientDrawn();
             var whole = (FrameworkElement)Content;
             void Picture(string name) => LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-{name}-desk-16x9-1440x900");
             string[] lights = [.. page.State.Levels.Lights.Select(l => l.Name)];
@@ -240,6 +265,8 @@ public partial class MainWindow
             Picture("front");
             var scroll = (ScrollViewer)((FrameworkElement)page.FrontForVerification.Parent).Parent;
             bool Seen(FrameworkElement part) => part is { IsVisible: true } && part.TransformToAncestor(scroll).TransformBounds(new(part.RenderSize)) is var at && at.Top >= -0.5 && at.Bottom <= scroll.ActualHeight + 0.5;
+            double[] sizes = [.. page.FrontForVerification.Children.OfType<FrameworkElement>().Where((c, i) => i == 0 || Seen(c)).Select(c => c.ActualWidth * c.ActualHeight)];
+            check(sizes.Length >= 3 && sizes.Skip(1).All(s => s < sizes[0]), "AMB-65 on a 16:9 desk at 1440 x 900 the picture is the largest card in sight: " + string.Join(", ", sizes.Select(s => s.ToString("0"))));
             var rows = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
             string cut = Cut(rows.Select(r => r.Name), 7);
             check(cut == "", "AMB-65 on a 16:9 desk at 1440 x 900 every light's name is whole on the first tab: " + cut);
@@ -268,16 +295,17 @@ public partial class MainWindow
     async Task VerifyAmbientGroups(FakeLightProgram fake, AmbientPage page, Action<bool, string> check)
     {
         fake.MakeDesk();
-        await page.RefreshAsync(); await AmbientDrawn();
+        Size old = page.PictureForVerification.RenderSize;
+        await page.RefreshAsync(); await AmbientPictured(page, fake.Pictured); await page.FeedForVerification.ReadyAsync(); await AmbientDrawn(); // the wider picture has another size
         var map = AmbientDrafts.Shared.Map;
         var (shelf, single, beside) = (page.RowForVerification("l2"), page.RowForVerification("l6"), page.RowForVerification("l4"));
-        bool closed = shelf.Unfold.IsVisible && shelf.Parts.Text == "24 LEDs, 4 groups \u25BE" && !shelf.Groups.IsVisible && !single.Unfold.IsVisible && single.Leds is { IsVisible: true, Text: "40 LEDs" };
+        bool closed = shelf.Unfold.IsVisible && shelf.Parts.Text == "24 LEDs, 4 groups \u25BE" && !shelf.Groups.IsVisible && single.Unfold.IsVisible && single.Parts.Text == "40 LEDs, 1 group \u25BE" && !single.Leds.IsVisible;
         Size before = page.PictureForVerification.RenderSize;
         double low = beside.Root.ActualHeight;
         AmbientClick(shelf.Unfold); await AmbientDrawn();
         DockPanel[] parts = [.. shelf.Groups.Children.OfType<DockPanel>()];
         string names = string.Join(", ", parts.Select(p => string.Join(" ", PreviewChildren<TextBlock>(p).Where(t => t.Text != "\uE707").Select(t => t.Text))));
-        check(closed && shelf.Groups.IsVisible && names == "5 LEDs Left, 8 LEDs Top, 5 LEDs Right, 6 LEDs Bottom" && !page.RowForVerification("l3").Groups.IsVisible && low > 0 && page.PictureForVerification.RenderSize == before, $"AMB-65 a light with several groups says how many, and unfolds them by name, with the picture as large as it was: {shelf.Parts.Text}; {names}");
+        check(closed && shelf.Groups.IsVisible && names == "5 LEDs Left, 8 LEDs Top, 5 LEDs Right, 6 LEDs Bottom" && !page.RowForVerification("l3").Groups.IsVisible && low > 0 && page.PictureForVerification.RenderSize == before, $"AMB-65 a light with several groups says how many, and unfolds them by name, with the picture as large as it was: {shelf.Parts.Text}; {names}; {closed}, {old}, {before}, {page.PictureForVerification.RenderSize}");
         AmbientTick(parts[1].Children.OfType<CheckBox>().Single()); await AmbientDrawn();
         bool drafted = map.Enabled("l2", map.Lights[1].Groups[1].Id) == false && page.BarForVerification.IsVisible;
         map.Undo(); await AmbientDrawn();
@@ -291,6 +319,18 @@ public partial class MainWindow
         check(drafted && !AmbientDrafts.Shared.Changed && led.SequenceEqual(["Left", "Top", "Right", "Bottom"]), $"AMB-65 a group has the switch of the light map and leads to its own place there: {drafted}, {string.Join(", ", led)}");
         AmbientClick(shelf.Unfold); await AmbientDrawn();
         check(!shelf.Groups.IsVisible && AutomationProperties.GetItemStatus(shelf.Unfold) == "Folded", "AMB-65 and folds them again");
+
+        AmbientClick(single.Unfold); await AmbientDrawn();
+        var only = single.Groups.Children.OfType<DockPanel>().Single();
+        names = string.Join(" ", PreviewChildren<TextBlock>(only).Where(t => t.Text != "\uE707").Select(t => t.Text));
+        AmbientTick(only.Children.OfType<CheckBox>().Single()); await AmbientDrawn();
+        drafted = map.Enabled("l6", map.Lights[5].Groups[0].Id) == false;
+        map.Undo(); await AmbientDrawn();
+        AmbientClick(only.Children.OfType<Button>().Single()); await AmbientDrawn();
+        bool jumped = page.Tab == AmbientTab.Map && map.Picked.SetEquals([(5, -1)]);
+        page.Select(AmbientTab.Lights); await AmbientDrawn();
+        AmbientClick(single.Unfold); await AmbientDrawn();
+        check(names == "40 LEDs Edge" && drafted && jumped && !single.Groups.IsVisible, $"AMB-65 a light with one group unfolds it too, with its name, its switch and its place in the map: {names}, {drafted}, {jumped}");
     }
 }
 #endif

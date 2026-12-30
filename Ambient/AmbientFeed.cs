@@ -36,6 +36,8 @@ internal sealed class AmbientFeed
     internal AmbientEndpoint Latest { get; private set; }
     /// Which lights of the map are connected.
     internal bool[] There { get; private set; } = [];
+    /// Which are said not to be connected: a network light that is left alone was not asked.
+    internal bool[] Away { get; private set; } = [];
 
     /// away: the view is left, or its window is minimized.
     internal AmbientFeed(Func<AmbientClient> client, AmbientMapCanvas canvas, FrameworkElement view, Action away = null)
@@ -113,10 +115,12 @@ internal sealed class AmbientFeed
         There = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
+            var state = AmbientState.Parse(root);
+            Away = [.. (state.Layout as JsonArray ?? []).Select((l, i) => state.Levels.Lights.FirstOrDefault(o => o.Id == l.Text("id")) is { } light ? state.Away(light) : i < There.Length && !There[i])];
             bool ours = drafts.Load(root, at); // else the draft was begun on the lights of another program
             var shows = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(MapArea.Read).ToArray()).ToArray();
-            if (ours) canvas.SetLive(shows, used, There); else canvas.SetLive([], [], []);
+            if (ours) canvas.SetLive(shows, used, There, Away); else canvas.SetLive([], [], []);
         }
         catch (Exception error) when (error is InvalidOperationException or FormatException or ArgumentOutOfRangeException or InvalidCastException or NullReferenceException)
         {

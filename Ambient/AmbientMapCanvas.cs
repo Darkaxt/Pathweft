@@ -24,7 +24,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     ImageSource picture;
     Color[][] colours = [];
     MapArea[][] used = [];
-    bool[] online = [];
+    bool[] online = [], away = [];
     MapShown shown = MapShown.Picked;
     bool grid;
     double zoom = 1;
@@ -63,8 +63,6 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal event Action<Point> MiddleSet;
     /// The light that was clicked, where it is only to look at.
     internal event Action<string> Clicked;
-    /// The picture has other proportions now.
-    internal event Action Reshaped;
 
     internal MapShown Shown { get => shown; set { shown = value; if (look) over = null; InvalidateVisual(); } }
     internal bool ShowGrid { get => grid; set { grid = value; InvalidateVisual(); } }
@@ -87,14 +85,14 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     {
         picture = next;
         if (next is { Width: > 0, Height: > 0 }) map.Aspect = next.Width / next.Height;
-        if (look && drawnFor != map.Aspect) { drawnFor = map.Aspect; InvalidateMeasure(); Reshaped?.Invoke(); }
+        if (look && drawnFor != map.Aspect) { drawnFor = map.Aspect; InvalidateMeasure(); }
         InvalidateVisual();
     }
 
-    /// What the lights show, the areas the engine really looks at (black bars and depth), and which lights are there.
-    internal void SetLive(Color[][] shows, MapArea[][] looksAt, bool[] there)
+    /// What the lights show, the areas the engine really looks at (black bars and depth), which lights are there, and which are said not to be connected.
+    internal void SetLive(Color[][] shows, MapArea[][] looksAt, bool[] there, bool[] gone = null)
     {
-        (colours, used, online) = (shows, looksAt, there);
+        (colours, used, online, away) = (shows, looksAt, there, gone ?? [.. there.Select(t => !t)]);
         InvalidateVisual();
     }
 
@@ -137,7 +135,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         int group = map.GroupOf(light, led);
         string groupName = group >= 0 && of.Groups[group].Name is { Length: > 0 } g && (of.Groups.Length > 1 || g != of.Name) ? ", " + g : "";
         return of.Name + groupName + $", LED {led + 1}" + (led < of.Leds.Length && of.Leds[led] is { Length: > 0 } name ? ": " + name : "")
-            + (Online(light) ? "" : " (not connected)");
+            + (light < away.Length && away[light] ? " (not connected)" : "");
     }
 
     bool Online(int light) => light >= online.Length || online[light];

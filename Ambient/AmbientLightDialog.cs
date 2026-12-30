@@ -208,6 +208,7 @@ internal sealed partial class AmbientLightDialog : Window
         {
             await work.ApplyAsync(part, choice);
             Refusal = null;
+            await TakenAsync(part, choice);
         }
         catch (InvalidOperationException error)
         {
@@ -218,6 +219,25 @@ internal sealed partial class AmbientLightDialog : Window
             Say(Refusal);
         }
         await work.AfterAsync();
+    }
+
+    /// The light has it: the choice of this part begins with it from now on, and the others with what they show since.
+    async Task TakenAsync(int part, LightEffectChoice choice)
+    {
+        parts[part] = parts[part] with { Now = choice };
+        if (parts.Length == 1) return;
+        try
+        {
+            var read = await work.ReadAsync();
+            if (work.Notice != null || read.Length != parts.Length)
+            {
+                ShowEffects(read, part);
+                Say(work.Notice);
+                return;
+            }
+            for (int i = 0; i < read.Length; i++) if (i != part) parts[i] = read[i]; // the editor has the same array
+        }
+        catch (InvalidOperationException) { } // the light has the effect all the same
     }
 
     async Task ReadAgainAsync(int part, LightEffectChoice choice, string called)

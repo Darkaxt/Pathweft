@@ -85,7 +85,6 @@ internal sealed partial class AmbientPage
         DockPanel.SetDock(toPrograms, Dock.Right);
         var follow = Card(new StackPanel { Children = { new DockPanel { Margin = new(0, -4, 0, 2), Children = { toPrograms, follows } }, Rows("follow") } });
         body = new([screenCard, state, levels, follow, rest, programs], levels, [state, follow, rest], () => lights.Unfolded + away.Unfolded) { HorizontalAlignment = HorizontalAlignment.Left };
-        screenPicture.Reshaped += () => body.Aspect = AmbientDrafts.Shared.Map.Aspect;
         foreach (var list in new[] { lights, away }) list.Margin = new(0, 0, -Between, 0);
         var scroll = new ScrollViewer { Content = new StackPanel { Children = { values, body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         scroll.SizeChanged += (_, e) =>
@@ -134,14 +133,15 @@ internal sealed partial class AmbientPage
     /// The light's groups under its row while it is unfolded, each with its switch, which is the light map's, and the way to its place there.
     void ShowGroups(LevelRow row, AmbientLight light, MapGroup[] groups)
     {
-        bool many = groups.Length > 1;
-        row.Open &= many;
-        (row.Leds.Visibility, row.Unfold.Visibility) = many ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        bool any = groups.Length > 0;
+        string says = $"{row.Leds.Text}, {(groups.Length == 1 ? "1 group" : $"{groups.Length} groups")}";
+        row.Open &= any;
+        (row.Leds.Visibility, row.Unfold.Visibility) = any ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
         row.Groups.Visibility = row.Open ? Visibility.Visible : Visibility.Collapsed;
-        if (!many) return;
-        row.Parts.Text = $"{row.Leds.Text}, {groups.Length} groups {(row.Open ? "\u25B4" : "\u25BE")}";
+        if (!any) return;
+        row.Parts.Text = $"{says} {(row.Open ? "\u25B4" : "\u25BE")}";
         row.Unfold.ToolTip = row.Open ? "Fold the groups" : "Show the groups";
-        AutomationProperties.SetName(row.Unfold, $"{light.Name}: {row.Leds.Text}, {groups.Length} groups");
+        AutomationProperties.SetName(row.Unfold, $"{light.Name}: {says}");
         AutomationProperties.SetItemStatus(row.Unfold, row.Open ? "Unfolded" : "Folded");
         if (!row.Open) return;
         bool away = State.Away(light);

@@ -222,7 +222,7 @@ internal static partial class AmbientControls
     {
         foreach (var light in state.Levels.Lights)
         {
-            string id = light.Id, called = light.Name + (light.Online ? "" : " (not connected)");
+            string id = light.Id, called = light.Name + (state.Away(light) ? " (not connected)" : "");
             var old = hardware?.Lights.FirstOrDefault(l => l.Id == id);
             AmbientControl Named(string what, AmbientControl control) => control with { Alias = $"{what}.{light.Name}" };
             yield return Named("level", Number("level." + id, called + ": level", Math.Round(light.Level), 0, 100, true, n => client.LevelAsync(id, (int)n)));

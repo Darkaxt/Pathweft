@@ -142,6 +142,30 @@ public partial class MainWindow
             check(offered && why?.Contains("the light sleeps", StringComparison.OrdinalIgnoreCase) == true && window.EditorForVerification != null && window.LineForVerification == null && !AmbientShown(window.CommandsForVerification.Again) && window.Refusal == null, "AMB-45 effects that cannot be read are said with the reason, and are asked for again: " + why);
         });
 
+        // the pictures ask no light that is not known to be there; a click does
+        fake.Change(s => s["layout"][1]["enabled"] = false);
+        await page.RefreshAsync();
+        async Task<string> Pictured(string id)
+        {
+            fake.Take();
+            var all = await tab.DialogsAsync(id);
+            string parts = string.Join(",", all.Select(d => d.Part));
+            foreach (var (_, dialog) in all) dialog.Close();
+            return $"{parts} {Asked().Length > 0}";
+        }
+        string quiet = await Pictured("l2"), known = await Pictured("l1");
+        fake.Change(s => s["lights"][1]["online"] = true); // left over from when it followed
+        await page.RefreshAsync();
+        string left = await Pictured("l2");
+        fake.Change(s => s["lights"][1]["online"] = false);
+        await page.RefreshAsync(); await Task.Delay(300);
+        fake.Take();
+        string[] clicked = null;
+        await AmbientLightWindow(page, Card("l2").Effect, async window => { await window.Working; clicked = Asked(); });
+        fake.Change(s => s["layout"][1]["enabled"] = true);
+        await page.RefreshAsync();
+        check(!quiet.Contains("Effect") && quiet.EndsWith("False", StringComparison.Ordinal) && left == quiet && known.Contains("Effect") && clicked.Length > 0, $"AMB-45 the pictures of the windows ask a network light that is left alone nothing, a click on Effect does: {quiet}; {left}; {known}; {clicked.Length}");
+
         // the rules of the card's Effect: not there, and a network light that is left alone and was not asked yet
         await AmbientLightWindow(page, Card("l2").Hardware, async window =>
         {
@@ -252,6 +276,24 @@ public partial class MainWindow
             string whose = window.OwnerForVerification;
             fake.Take(); await AmbientApply(window, new("1", 4, "right", [], false, false), part: 1);
             check(whose == "Not in the light map" && fake.Take().Length == 1 && window.SaidForVerification == null && !AmbientShown(window.CommandsForVerification.Follow) && !AmbientShown(window.CommandsForVerification.Keep), "AMB-59 a light outside the light map says so, and an effect of one zone is not offered to be kept: " + whose);
+        });
+        await AmbientLightWindow(page, tab.CardForVerification("\0native-1").Hardware, async window =>
+        {
+            await AmbientEffectTab(window);
+            void Part(int at) => window.EditorForVerification.PartsForVerification.SelectedIndex = at;
+            string Now() => window.EditorForVerification.BuildResult() is var now ? $"{now.Type} {now.Speed}" : null;
+            string Round() { Part(2); Part(1); return Now(); }
+            Part(1); string opened = Now();
+            window.EditorForVerification.SpeedForVerification.Value = 2;
+            await AmbientApply(window); string taken = Round();
+            window.EditorForVerification.SpeedForVerification.Value = 5;
+            fake.Refuse = "native write failed";
+            await AmbientApply(window); string refused = Now();
+            window.EditorForVerification.SpeedForVerification.Value = 3;
+            await AmbientApply(window); string again = Round();
+            check((opened, taken, refused, again) == ("1 4", "1 2", "1 5", "1 3") && window.SaidForVerification == null, $"AMB-62 another zone and back shows what this one was given last: {opened}, {taken}, {refused}, {again}");
+            Part(0); await AmbientApply(window); Part(1);
+            check(Now().StartsWith("0:leds", StringComparison.Ordinal), "AMB-62 after an effect of the whole light a zone does not show its earlier one: " + Now());
         });
         await AmbientLightWindow(page, tab.CardForVerification("l4").Hardware, async window =>
         {

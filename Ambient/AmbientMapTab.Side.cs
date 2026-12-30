@@ -21,6 +21,7 @@ internal sealed partial class AmbientMapTab
     string listed = "", offered = "";
     (int Light, int Group) rangeFrom = (0, -1);
     bool[] there => feed.There;
+    bool Away(int light) => light < feed.Away.Length && feed.Away[light];
 
     (string Light, string Group)? wantedPick; // asked for before the map was read
 
@@ -151,10 +152,9 @@ internal sealed partial class AmbientMapTab
             return;
         }
         var light = map.Lights[one.Light];
-        bool away = one.Light < there.Length && !there[one.Light];
         chosen.Text = light.Name;
-        counted.Text = (leds > 1 && map.Numbers is { } n ? $"{Leds(leds)}, {n.First + 1} to {n.Last + 1}" : map.Led >= 0 ? $"LED {map.Led + 1}" : Leds(leds)) + (away ? ", not connected" : "");
-        identify.Visibility = away ? Visibility.Collapsed : Visibility.Visible;
+        counted.Text = (leds > 1 && map.Numbers is { } n ? $"{Leds(leds)}, {n.First + 1} to {n.Last + 1}" : map.Led >= 0 ? $"LED {map.Led + 1}" : Leds(leds)) + (Away(one.Light) ? ", not connected" : "");
+        identify.Visibility = one.Light < there.Length && !there[one.Light] ? Visibility.Collapsed : Visibility.Visible;
         nameRow.Visibility = one.Group >= 0 ? Visibility.Visible : Visibility.Collapsed;
         if (one.Group >= 0 && !groupName.IsKeyboardFocused) groupName.Text = light.Groups[one.Group].Name;
 
@@ -171,7 +171,7 @@ internal sealed partial class AmbientMapTab
 
     void ShowList()
     {
-        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
+        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + Away(i) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
         if (now == listed) return;
         listed = now;
         // the keyboard stays on the row it was on
@@ -181,7 +181,7 @@ internal sealed partial class AmbientMapTab
         for (int i = 0; i < map.Lights.Count; i++)
         {
             var light = map.Lights[i];
-            bool away = i < there.Length && !there[i];
+            bool away = Away(i);
             list.Children.Add(Entry(i, -1, light.Name, light.Enabled, away, light.Areas.Length));
             // also the only one: it has a switch and a name of its own
             for (int g = 0; g < light.Groups.Length; g++) list.Children.Add(Entry(i, g, light.Groups[g].Name, light.Groups[g].Enabled, away, light.Groups[g].Count));

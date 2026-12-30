@@ -7,12 +7,11 @@ namespace FileExplorer.Ambient;
 
 internal sealed class AmbientColumns : Panel
 {
-    const double Gap = 12, Two = 980, LeastPicture = 280;
-    const double Around = 34, Above = 66; // what the picture's card has beside and above the picture itself
+    const double Gap = 12, Two = 980, LeastPicture = 280, Beside = 408; // Beside: what the rows of the right column need
     readonly FrameworkElement picture, under;
     readonly HashSet<UIElement> right;
     readonly Func<double> unfolded;
-    double view = 600, aspect = 16.0 / 9, left;
+    double view = 600, left;
     bool wide;
 
     /// all: in the order of a narrow window, the picture first. under: what is to be seen with the picture, below it. right: those of the right column.
@@ -25,8 +24,6 @@ internal sealed class AmbientColumns : Panel
 
     /// The height that is seen without scrolling.
     internal double View { set { if (view != value) { view = value; InvalidateMeasure(); } } }
-    /// The proportions of the picture.
-    internal double Aspect { set { if (aspect != value) { aspect = value; InvalidateMeasure(); } } }
     internal bool Wide => wide;
     /// The card at the top of each column.
     internal FrameworkElement[] Heads => [.. Children.OfType<FrameworkElement>().Where(c => c.IsVisible).GroupBy(InRight).OrderBy(g => g.Key).Select(g => g.First())];
@@ -41,13 +38,9 @@ internal sealed class AmbientColumns : Panel
         if (wide)
         {
             double both = width - Gap;
-            left = both * 0.6;
-            for (int i = 0; i < 2; i++) // the height of the levels can change with the width
-            {
-                under.Measure(new(left, double.PositiveInfinity));
-                tall = Math.Max(LeastPicture, view - Gap - under.DesiredSize.Height + unfolded());
-                left = Math.Clamp((tall - Above) * aspect + Around, both * 0.5, both * 0.625);
-            }
+            left = Math.Min(both * 0.625, both - Beside);
+            under.Measure(new(left, double.PositiveInfinity));
+            tall = Math.Max(LeastPicture, view - Gap - under.DesiredSize.Height + unfolded());
         }
         double[] ends = [0, 0];
         foreach (UIElement card in Children)

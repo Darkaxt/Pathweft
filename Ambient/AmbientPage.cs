@@ -197,9 +197,22 @@ internal sealed partial class AmbientPage : Border
             named.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { row.Name, row.Leds, row.Unfold } }); // below each other: the name has the room
         }
         row.Slider.Margin = new(4, 0, 4, 0);
-        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumnSpan(named, 2); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
+        FrameworkElement scale = row.Slider;
+        row.Root.Children.Add(row.Mute);
+        if (id == AllLights) // its name is short: on one line with the slider
+        {
+            row.Name.Margin = new(6, 0, 8, 0);
+            row.Root.Children.Add(scale = new DockPanel { Children = { named, row.Slider } });
+        }
+        else
+        {
+            Grid.SetColumn(named, 1); Grid.SetColumnSpan(named, 2);
+            row.Root.Children.Add(named);
+            row.Root.Children.Add(scale);
+        }
+        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(scale, 1); Grid.SetRow(scale, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
-        foreach (var part in new UIElement[] { row.Mute, named, row.Slider, row.Value }) row.Root.Children.Add(part);
+        row.Root.Children.Add(row.Value);
         row.Slider.ValueChanged += (_, e) =>
         {
             int level = (int)Math.Round(e.NewValue);

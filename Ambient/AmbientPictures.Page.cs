@@ -63,9 +63,15 @@ namespace FileExplorer.Ambient
             var dialogs = new List<(string Part, Window Dialog)>();
             AmbientLightDialog Open(int tab) => new(null, new LightWork(this, client(), card), tab);
             dialogs.Add(("Device", Open(AmbientLightDialog.DeviceTab)));
-            var effect = Open(AmbientLightDialog.EffectTab);
-            if (await effect.ReadyAsync() || effect.Refusal != null) dialogs.Add(("Effect", effect));
-            else effect.Close();
+            // the tab opens the light for its effects, so it is built only for one that is known to be there and to have some
+            var device = state?.Device(id);
+            bool open = device == null || device is { Online: true, Effects: true } && (device.Network == null || state.Follows(id));
+            if (open && NoEffects(card) == null)
+            {
+                var effect = Open(AmbientLightDialog.EffectTab);
+                if (await effect.ReadyAsync() || effect.Refusal != null) dialogs.Add(("Effect", effect));
+                else effect.Close();
+            }
             var old = Known(card);
             if (old?.Zones.Length > 0 || card.Mapped && Groups(id).Length > 0) dialogs.Add(("Zones", Open(AmbientLightDialog.ZonesTab)));
             if (old != null && AmbientLightDialog.Sets(old)) dialogs.Add(("Driver", Open(AmbientLightDialog.DriverTab)));
