@@ -111,13 +111,24 @@ impl CoreRpcBackend {
             .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
             .and_then(|result| {
                 let bytes = result.bt_metadata_bytes()?.to_vec();
-                let seeds: Vec<String> = result
+                let mut seeds: Vec<String> = result
                     .files
                     .iter()
                     .flat_map(|f| f.uris.iter())
                     .map(|u| u.uri.clone())
                     .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
                     .collect();
+                for uri in &uris {
+                    if let Ok(magnet) =
+                        aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri)
+                    {
+                        for ws in magnet.web_seeds {
+                            if !seeds.contains(&ws) {
+                                seeds.push(ws);
+                            }
+                        }
+                    }
+                }
                 Some((bytes, seeds))
             })
             .map_or((None, Vec::new()), |(m, s)| (Some(m), s));
