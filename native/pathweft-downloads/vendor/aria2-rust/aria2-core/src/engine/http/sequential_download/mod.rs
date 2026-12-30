@@ -161,19 +161,14 @@ impl SequentialDownloader {
             ));
     }
 
+    /// For loops that come by again: a group someone is changing counts as going on.
     pub(crate) fn check_cancelled(&self) -> Result<()> {
-        match self.group.try_read() {
-            Ok(g) if g.is_removed() => Err(Aria2Error::DownloadFailed(
-                "Download cancelled by user".into(),
-            )),
-            Ok(g) if g.is_paused_flag() => {
-                Err(Aria2Error::DownloadFailed("Download paused".into()))
-            }
-            Ok(g) if g.is_force_halt_requested() || g.is_halt_requested() => {
-                Err(Aria2Error::DownloadFailed("Download halted".into()))
-            }
-            _ => Ok(()),
-        }
+        crate::request::request_group::check_in_passing(&self.group)
+    }
+
+    /// For the check beside a sleep on the lifecycle notifier (#825).
+    pub(crate) fn check_before_sleep(&self) -> Result<()> {
+        crate::request::request_group::check_before_sleep(&self.group)
     }
 
     pub(crate) async fn wait_for_cancellation(&self) -> Result<()> {
@@ -182,7 +177,7 @@ impl SequentialDownloader {
             let notified = notifier.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            self.check_cancelled()?;
+            self.check_before_sleep()?;
             notified.as_mut().await;
         }
     }
@@ -195,10 +190,10 @@ impl SequentialDownloader {
         let notified = notifier.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        self.check_cancelled()?;
+        self.check_before_sleep()?;
         tokio::select! {
-            _ = tokio::time::sleep(wait) => self.check_cancelled(),
-            _ = &mut notified => self.check_cancelled(),
+            _ = tokio::time::sleep(wait) => self.check_before_sleep(),
+            _ = &mut notified => self.check_before_sleep(),
         }
     }
 

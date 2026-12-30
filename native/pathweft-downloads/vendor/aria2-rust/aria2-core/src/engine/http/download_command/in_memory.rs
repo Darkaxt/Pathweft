@@ -122,12 +122,12 @@ impl DownloadCommand {
             let lifecycle_changed = lifecycle_notify.notified();
             tokio::pin!(lifecycle_changed);
             lifecycle_changed.as_mut().enable();
-            self.check_cancelled()?;
+            self.check_before_sleep()?;
 
             let chunk = tokio::select! {
                 chunk = stream.next() => chunk,
                 _ = lifecycle_changed => {
-                    self.check_cancelled()?;
+                    self.check_before_sleep()?;
                     continue;
                 }
             };

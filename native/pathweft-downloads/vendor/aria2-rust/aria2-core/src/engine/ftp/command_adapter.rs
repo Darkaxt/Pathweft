@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::engine::command::Command;
 use crate::engine::protocol_adapter::{
-    ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices,
+    ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices, output_name,
 };
 use crate::error::Result;
 
@@ -41,10 +41,11 @@ impl ProtocolCommandAdapter for FtpCommandAdapter {
         request: ProtocolCommandRequest,
         services: &ProtocolServices,
     ) -> Result<Box<dyn Command>> {
+        let output_name = output_name(&request.group, &request.options);
         let mut command = super::download_command::FtpDownloadCommand::new_with_group(
             request.group,
             request.options.dir.as_deref(),
-            request.options.out.as_deref(),
+            output_name.as_deref(),
         )?;
         if let Some(limiter) = services.global_limiter.clone() {
             command.set_global_limiter(limiter);

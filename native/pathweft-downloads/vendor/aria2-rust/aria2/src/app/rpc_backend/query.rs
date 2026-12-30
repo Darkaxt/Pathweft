@@ -99,7 +99,8 @@ impl CoreRpcBackend {
         {
             info.pathweft_trackers = Some(group.own_trackers()).filter(|tiers| !tiers.is_empty());
             // Pathweft (#864).
-            info.pathweft_web_seeds = Some(group.web_seeds()).filter(|seeds| !seeds.is_empty());
+            info.pathweft_web_seeds =
+                Some(group.told_web_seeds()).filter(|seeds| !seeds.is_empty());
         }
 
         if let Some(http_version) = group.negotiated_http_version() {
@@ -211,7 +212,7 @@ impl CoreRpcBackend {
             info.pathweft_trackers =
                 Some(result.own_trackers.clone()).filter(|tiers| !tiers.is_empty());
             info.pathweft_web_seeds =
-                Some(result.web_seeds().to_vec()).filter(|seeds| !seeds.is_empty());
+                Some(result.told_web_seeds().to_vec()).filter(|seeds| !seeds.is_empty());
         }
 
         if !result.followed_by.is_empty() {

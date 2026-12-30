@@ -110,7 +110,7 @@ pub async fn execute_with_coordinator(
         tokio::pin!(lifecycle_changed);
         lifecycle_changed.as_mut().enable();
 
-        if let Err(error) = dl.check_cancelled() {
+        if let Err(error) = dl.check_before_sleep() {
             work_queue.cancel();
             super::segment::cancel_and_persist(
                 dl,
@@ -440,7 +440,7 @@ pub async fn execute_with_coordinator(
                     Some(&in_flight_progress),
                 )
                 .await?;
-                if let Err(error) = dl.check_cancelled() {
+                if let Err(error) = dl.check_before_sleep() {
                     work_queue.cancel();
                     super::segment::cancel_and_persist(
                         dl,

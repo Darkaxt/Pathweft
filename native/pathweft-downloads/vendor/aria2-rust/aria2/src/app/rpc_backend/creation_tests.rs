@@ -591,3 +591,91 @@ async fn a_tracker_of_a_followed_torrent_is_no_source_after_a_retry() {
         assert_eq!(group.recover().own_trackers(), [[tracker]], "retry {retry}");
     }
 }
+
+/// #824: a source of one file is replaced. That stays over a failure, a restart and Resume, twice, and the other files keep theirs.
+#[tokio::test]
+async fn a_changed_address_of_a_file_stays_over_a_failure_a_restart_and_a_retry() {
+    type Commands = aria2_core::engine::engine_command::EngineCommandReceiver;
+    async fn over(session: &std::path::Path) -> (App, CoreRpcBackend, Commands) {
+        let app = App::new();
+        for name in ["input-file", "save-session"] {
+            let path = OptionValue::Str(session.to_string_lossy().into_owned());
+            app.config.write().await.set_global_option(name, path).await.unwrap();
+        }
+        let (sender, commands) = aria2_core::engine::engine_command::channel();
+        let config = Arc::new(tokio::sync::RwLock::new(ConfigManager::new()));
+        let backend =
+            CoreRpcBackend::new(Arc::clone(&app.request_man), sender, config, None, "test");
+        (app, backend, commands)
+    }
+    async fn told(backend: &CoreRpcBackend, gid: String) -> (Vec<Vec<String>>, Vec<String>) {
+        let answer = backend
+            .execute(BackendRequest::TellStatus { gid, keys: vec![] })
+            .await
+            .unwrap();
+        let BackendResponse::Status(status) = answer.response else {
+            panic!("expected Status");
+        };
+        let web = |file: &aria2_rpc::types::FileInfo| -> Vec<String> {
+            let uris = file.uris.iter().map(|uri| uri.uri.clone());
+            uris.filter(|uri| uri.starts_with("http")).collect()
+        };
+        let files = status.files.iter().flatten().map(web).collect();
+        (files, status.pathweft_web_seeds.clone().unwrap_or_default())
+    }
+
+    const A: &str = "http://a.invalid/pub/";
+    const B: &str = "http://b.invalid/other.bin";
+    let one_file = b"d8:announce0:4:infod6:lengthi16384e4:name8:only.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+    let at_a = |name: &str| vec![format!("{A}{name}")];
+    let at_b = || vec![B.to_string()];
+    let cases = [
+        (three_files(), at_a("three/a.bin"), vec![at_b(), at_a("three/b.bin"), at_a("three/c.bin")], A),
+        (one_file.to_vec(), at_a("only.bin"), vec![at_b()], B),
+    ];
+    for (data, delete_uris, files, seed) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session.txt");
+        let (mut app, mut backend, mut _commands) = over(&session).await;
+        let added = backend
+            .execute(BackendRequest::AddTorrent {
+                data,
+                additional_uris: vec![A.to_string()],
+                options: HashMap::new(),
+                position: None,
+            })
+            .await
+            .expect("add the torrent");
+        let BackendResponse::Gid(hex) = added.response else {
+            panic!("expected Gid");
+        };
+        backend
+            .execute(BackendRequest::ChangeUri {
+                gid: hex.clone(),
+                file_index: 1,
+                delete_uris,
+                add_uris: at_b(),
+                position: None,
+            })
+            .await
+            .expect("change the address");
+        let mut gid = GroupId::from_hex_string(&hex).unwrap();
+
+        for round in 0..=2 {
+            assert_eq!(sources(&app, gid).0, files, "round {round}: used");
+            let expected = (files.clone(), vec![seed.to_string()]);
+            assert_eq!(told(&backend, gid.to_hex_string()).await, expected, "round {round}");
+            let failed = fails(&app, gid);
+            assert_eq!(told(&backend, failed).await, expected, "round {round}: failed");
+
+            assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "round {round}");
+            (app, backend, _commands) = over(&session).await;
+            assert_eq!(app.restore_session().await.unwrap(), 1, "round {round}");
+            assert_eq!(told(&backend, gid.to_hex_string()).await.1, [seed], "round {round}: restored");
+            let failed = fails(&app, gid);
+            assert_eq!(told(&backend, failed.clone()).await.1, [seed], "round {round}: failed again");
+            gid = again(&backend, &failed).await;
+            assert!(app.request_man.remove_stopped_result(&failed).is_some(), "the old row goes");
+        }
+    }
+}

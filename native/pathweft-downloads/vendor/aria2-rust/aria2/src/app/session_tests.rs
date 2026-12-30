@@ -567,3 +567,45 @@ async fn a_followed_torrent_without_description_tells_its_web_seed_and_no_tracke
         assert_eq!(result.web_seeds(), seeds);
     }
 }
+
+/// #870: two of four stop for a lower limit. The list and the save after the first of them ended have the order of the start.
+#[tokio::test]
+async fn a_save_between_the_ends_of_two_stopped_downloads_keeps_their_order() {
+    let dir = TempDir::new().unwrap();
+    let session = dir.path().join("session.txt");
+    let listed = |groups: Vec<Arc<RwLock<RequestGroup>>>| -> Vec<u64> {
+        groups.iter().map(|group| group.recover().gid().value()).collect()
+    };
+
+    for first_to_end in [3, 4] {
+        let app = app_with(&session).await;
+        for gid in 1..=4 {
+            let added = group(gid, &format!("http://192.0.2.1/{gid}.bin"), None);
+            app.request_man.add_prepared_group(Arc::new(RwLock::new(added))).unwrap();
+        }
+        app.request_man.set_max_concurrent(4);
+        for started in app.request_man.fill_from_reserver() {
+            let mut started = started.recover_mut();
+            started.start().unwrap();
+            started.inc_commands();
+        }
+        app.request_man.set_max_concurrent(2);
+        assert_eq!(app.request_man.reduce_to_limit(), 2);
+        assert_eq!(listed(app.request_man.list_groups()), [1, 2, 3, 4], "none has ended");
+
+        held(&app, first_to_end).recover().dec_commands();
+        assert_eq!(app.request_man.requeue_non_terminal_groups(None), 1);
+        assert_eq!(listed(app.request_man.list_groups()), [1, 2, 3, 4]);
+        assert_eq!(listed(app.request_man.get_active_groups()), [1, 2]);
+        assert_eq!(listed(app.request_man.get_waiting_groups()), [3, 4]);
+        assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(4));
+
+        let again = app_with(&session).await;
+        assert_eq!(again.restore_session().await.unwrap(), 4);
+        assert_eq!(listed(again.request_man.list_groups()), [1, 2, 3, 4], "{first_to_end} ended first");
+        again.request_man.set_max_concurrent(2);
+        assert_eq!(listed(again.request_man.fill_from_reserver()), [1, 2]);
+        again.request_man.set_max_concurrent(3);
+        assert_eq!(listed(again.request_man.fill_from_reserver()), [3]);
+    }
+}

@@ -19,7 +19,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 pub use torrent_context::prepare_group_metadata;
 pub(crate) use torrent_context::{
     apply_file_mappings, apply_select_file_filter, build_download_context_from_meta,
-    normalized_announce_list,
+    file_web_seed_urls, normalized_announce_list,
 };
 pub(crate) const MAX_PUBLIC_TRACKERS_TO_TRY: usize = 10;
 

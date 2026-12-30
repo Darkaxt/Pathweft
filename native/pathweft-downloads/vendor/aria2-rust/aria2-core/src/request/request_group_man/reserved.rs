@@ -35,12 +35,26 @@ impl QueueTurns {
         self.returned.store(0, Ordering::Relaxed);
     }
 
-    /// Whether both ran at the same time, `self` was started first and has come back already.
-    fn goes_before(&self, other: &Self) -> bool {
-        let start = other.started.load(Ordering::Relaxed);
-        self.started.load(Ordering::Relaxed) < start
-            && self.returned.load(Ordering::Relaxed) > start
+    /// 0 for one that never ran.
+    pub(super) fn start(&self) -> u64 {
+        self.started.load(Ordering::Relaxed)
     }
+
+    /// Whether `self` has come back already, and ran at the same time as the one of that `start`, which came later.
+    fn goes_before(&self, start: u64) -> bool {
+        self.start() < start && self.returned.load(Ordering::Relaxed) > start
+    }
+}
+
+/// Where one that was started at `start` comes back to the queue: at the front, behind those that were started before it and
+/// have come back while it still ran.
+pub(super) fn place_of_returning<'a>(
+    mut queue: impl DoubleEndedIterator<Item = &'a Arc<std::sync::RwLock<RequestGroup>>> + ExactSizeIterator,
+    start: u64,
+) -> usize {
+    queue
+        .rposition(|other| other.recover().queue_turns.goes_before(start))
+        .map_or(0, |last| last + 1)
 }
 
 /// The reserved (waiting) download queue.
@@ -65,17 +79,11 @@ impl ReservedQueue {
         self.groups.recover_mut().push_back(group);
     }
 
-    /// Puts one that ran back at the front, behind those that were started before it and have come
-    /// back while it still ran.
+    /// Puts one that ran back in its place.
     pub(super) fn insert_returned(&self, group: Arc<std::sync::RwLock<RequestGroup>>) {
         let mut groups = self.groups.recover_mut();
-        let at = {
-            let own = group.recover();
-            groups
-                .iter()
-                .rposition(|other| other.recover().queue_turns.goes_before(&own.queue_turns))
-                .map_or(0, |last| last + 1)
-        };
+        let start = group.recover().queue_turns.start();
+        let at = place_of_returning(groups.iter(), start);
         groups.insert(at, group);
     }
 

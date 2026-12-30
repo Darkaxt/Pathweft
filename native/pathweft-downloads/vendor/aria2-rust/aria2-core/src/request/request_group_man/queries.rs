@@ -8,6 +8,7 @@ use tracing::{debug, info};
 use dashmap::mapref::entry::Entry;
 use tokio::sync::Notify;
 
+use super::reserved::place_of_returning;
 use super::{ActivitySignal, GroupId, RequestGroup, RequestGroupMan};
 use crate::error::Result;
 use crate::request::request_group::DownloadStatus;
@@ -24,48 +25,53 @@ impl RequestGroupMan {
     /// is only visible in the canonical index while it is moving between
     /// those stores. The set also prevents duplicates if a reader observes
     /// the two stores during the same transfer window.
+    ///
+    /// Pathweft (#870): one that is stopping for a lower limit has the place it gets in the queue. A save or a list
+    /// between the ends of two of them shows the order that is there once all have ended.
     fn groups_snapshot(&self) -> Vec<(GroupId, Arc<std::sync::RwLock<RequestGroup>>)> {
-        let reserved = self.reserved.iter_snapshot();
+        let mut reserved = self.reserved.iter_snapshot();
         let canonical_len = self.groups.len();
+        let (mut returning, active): (Vec<_>, Vec<_>) = self
+            .ordered_active()
+            .into_iter()
+            .partition(|(_, group)| group.recover().is_restart_requested());
 
         // Lifecycle transitions remove a group from one scheduling store
         // before inserting it into the next. In the steady state the two
         // stores are complete, so avoid rescanning the canonical index and
         // allocating a deduplication set for every status query.
-        let active = self.ordered_active();
-        if active.len() + reserved.len() == canonical_len {
-            let mut snapshot = Vec::with_capacity(canonical_len);
-            snapshot.extend(active);
-            snapshot.extend(reserved.into_iter().map(|group| {
-                let gid = group.recover().gid();
-                (gid, group)
-            }));
-            return snapshot;
+        let steady = active.len() + returning.len() + reserved.len() == canonical_len;
+        let mut added = Vec::new();
+        if !steady {
+            reserved = self.reserved.iter_snapshot();
+            let mut seen: HashSet<_> = active.iter().chain(&returning).map(|(gid, _)| *gid).collect();
+            reserved.retain(|group| seen.insert(group.recover().gid()));
+            for entry in self.groups.iter() {
+                let (gid, group) = (*entry.key(), entry.value().clone());
+                if seen.insert(gid) {
+                    let ran = group.recover().queue_turns.start() > 0;
+                    let to = if ran { &mut returning } else { &mut added };
+                    to.push((gid, group));
+                }
+            }
+            returning.sort_by_key(|(_, group)| group.recover().queue_turns.start());
+        }
+
+        let mut at = 0;
+        for (_, group) in returning {
+            let start = group.recover().queue_turns.start();
+            at = at.max(place_of_returning(reserved.iter(), start));
+            reserved.insert(at, group);
+            at += 1;
         }
 
         let mut snapshot = Vec::with_capacity(canonical_len);
-        let mut seen = HashSet::with_capacity(self.groups.len());
-
-        for (gid, group) in active {
-            if seen.insert(gid) {
-                snapshot.push((gid, group));
-            }
-        }
-
-        for group in self.reserved.iter_snapshot() {
+        snapshot.extend(active);
+        snapshot.extend(reserved.into_iter().map(|group| {
             let gid = group.recover().gid();
-            if seen.insert(gid) {
-                snapshot.push((gid, group));
-            }
-        }
-
-        for entry in self.groups.iter() {
-            let gid = *entry.key();
-            if seen.insert(gid) {
-                snapshot.push((gid, entry.value().clone()));
-            }
-        }
-
+            (gid, group)
+        }));
+        snapshot.extend(added);
         snapshot
     }
 
@@ -100,10 +106,9 @@ impl RequestGroupMan {
 
     pub fn get_active_groups(&self) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
         let groups = self
-            .active
-            .iter()
-            .filter_map(|entry| {
-                let group = entry.value().clone();
+            .ordered_active()
+            .into_iter()
+            .filter_map(|(_, group)| {
                 let is_active = matches!(group.recover().status(), DownloadStatus::Active);
                 is_active.then_some(group)
             })
@@ -122,30 +127,7 @@ impl RequestGroupMan {
     }
 
     pub fn get_waiting_groups(&self) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
-        // Pathweft DL-04: a paused one whose command is still ending goes to the head of the queue; until then no list had it.
-        let mut all: Vec<_> = self
-            .active
-            .iter()
-            .map(|entry| entry.value().clone())
-            .collect();
-        for group in self.reserved.iter_snapshot() {
-            if !all.iter().any(|known| Arc::ptr_eq(known, &group)) {
-                all.push(group);
-            }
-        }
-        let groups = all
-            .into_iter()
-            .filter(|group| {
-                matches!(
-                    group.recover().status(),
-                    DownloadStatus::Waiting | DownloadStatus::Paused
-                )
-            })
-            .collect::<Vec<_>>();
-        if self.active.len() + self.reserved.len() == self.groups.len() {
-            return groups;
-        }
-
+        // Pathweft DL-04: one whose command is still ending belongs to the queue already.
         self.groups_snapshot()
             .into_iter()
             .filter_map(|(_, group)| {

@@ -350,6 +350,10 @@ impl super::RequestGroup {
             }
         }
 
+        #[cfg(feature = "bittorrent")]
+        if is_torrent {
+            self.apply_changed_files(&ctx);
+        }
         *guard = Some(ctx);
     }
 
@@ -513,6 +517,10 @@ impl super::RequestGroup {
             })?;
             let (deleted, added) = entry.change_uris_shared(del_uris, add_uris, position);
             if deleted > 0 || added > 0 {
+                #[cfg(feature = "bittorrent")]
+                if ctx.get_attribute(crate::download::ContextAttributeType::BitTorrent).is_some() {
+                    self.note_changed_file(file_index, entry);
+                }
                 self.notify_uri_changed();
             } else {
                 self.notify_activity_changed();

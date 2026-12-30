@@ -24,7 +24,7 @@ fn normalized_web_seed_list(torrent_seeds: &[String], additional_seeds: &[String
     seeds
 }
 
-fn file_web_seed_urls(
+pub(crate) fn file_web_seed_urls(
     web_seeds: &[String],
     torrent_name: &str,
     file_path: &[String],

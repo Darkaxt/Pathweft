@@ -159,6 +159,9 @@ impl Links {
         let to = engine_id();
         let mut options = super::in_memory::whole(options.clone());
         options.insert("gid".into(), json!(to));
+        // The engine hands over what the old one carries beside its options: a torrent's description and web seeds (#824), the
+        // parts to remove at the end (#885).
+        options.insert("pathweft-reuse-metadata".into(), json!(gid));
         {
             let mut s = self.store();
             s.moving.insert(gid.into(), Moving { to: to.clone(), since: now(), row });
@@ -495,9 +498,6 @@ impl Links {
 
         let uris: Vec<String> = if let Some(magnet) = super::shared::magnet_of(&status) {
             self.without_gone(gid, &status, &mut o);
-            // Pathweft #824: ask the engine to reuse the stopped torrent's known
-            // metadata (including web seeds) and fall back to the magnet only if absent.
-            o.insert("pathweft-reuse-metadata".into(), json!(gid));
             // Preserve file selection from status if not already in options.
             if !o.contains_key("select-file") {
                 if let Some(files) = status["files"].as_array() {

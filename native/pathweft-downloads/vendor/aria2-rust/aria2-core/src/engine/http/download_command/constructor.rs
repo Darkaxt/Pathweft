@@ -509,32 +509,13 @@ impl DownloadCommand {
         )
     }
 
-    /// Non-blocking check whether the underlying RequestGroup has been
-    /// cancelled (status set to Removed by aria2.remove /
-    /// aria2.forceRemove) or paused (status set to Paused by
-    /// aria2.pause / aria2.forcePause).
-    ///
-    /// Returns Err with a DownloadFailed error when the group has been
-    /// removed or paused, so the caller can abort the download promptly.
-    /// Uses try_read on the outer group lock so it is safe to call from
-    /// hot download loops; when the lock is contended the method treats the
-    /// download as still running (returns Ok(())) and the caller will
-    /// re-check on the next iteration.
+    /// For loops that come by again: a group someone is changing counts as going on.
     pub(super) fn check_cancelled(&self) -> Result<()> {
-        match self.group.try_read() {
-            Ok(g) if g.is_removed() => Err(Aria2Error::DownloadFailed(
-                "Download cancelled by user".into(),
-            )),
-            Ok(g) if g.is_paused_flag() => {
-                Err(Aria2Error::DownloadFailed("Download paused".into()))
-            }
-            Ok(g) if g.is_force_halt_requested() => {
-                Err(Aria2Error::DownloadFailed("Download halted".into()))
-            }
-            Ok(g) if g.is_halt_requested() => {
-                Err(Aria2Error::DownloadFailed("Download halted".into()))
-            }
-            _ => Ok(()),
-        }
+        crate::request::request_group::check_in_passing(&self.group)
+    }
+
+    /// For the check beside a sleep on the lifecycle notifier (#825).
+    pub(super) fn check_before_sleep(&self) -> Result<()> {
+        crate::request::request_group::check_before_sleep(&self.group)
     }
 }

@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use aria2_core::engine::engine_command::EngineCommand;
-use aria2_core::request::request_group::RequestGroup;
-use aria2_core::request::request_group::{DownloadOptions, GroupId};
+use aria2_core::request::request_group::{DownloadOptions, DownloadResult, GroupId, RequestGroup};
 use aria2_core::request::request_group_man::{IncomingTorrentJoin, RequestGroupMan};
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{
@@ -29,6 +28,7 @@ impl CoreRpcBackend {
         option_snapshot: HashMap<String, serde_json::Value>,
         torrent_data: Option<Vec<u8>>,
         additional_web_seeds: &[String],
+        in_place_of: Option<&DownloadResult>,
     ) -> Result<String, BackendError> {
         let group = Self::prepare_group(
             gid,
@@ -37,6 +37,7 @@ impl CoreRpcBackend {
             option_snapshot,
             torrent_data,
             additional_web_seeds,
+            in_place_of,
         )?;
         self.group_man
             .add_prepared_group(Arc::clone(&group))
@@ -52,10 +53,14 @@ impl CoreRpcBackend {
         option_snapshot: HashMap<String, serde_json::Value>,
         torrent_data: Option<Vec<u8>>,
         additional_web_seeds: &[String],
+        in_place_of: Option<&DownloadResult>,
     ) -> Result<Arc<std::sync::RwLock<RequestGroup>>, BackendError> {
         // Complete before it is in a list: from then on anybody can start it, and only one whose files are known waits for a choice.
         let group = RequestGroupMan::new_group(gid, uris, options)
             .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
+        if let Some(ended) = in_place_of {
+            group.recover().take_over(ended);
+        }
         #[cfg(feature = "bittorrent")]
         let parsed_meta = if let Some(data) = torrent_data.as_deref() {
             let options = group.recover().options().clone();
@@ -213,9 +218,10 @@ impl CoreRpcBackend {
         position: Option<usize>,
         detailed: bool,
     ) -> Result<BackendResult, BackendError> {
-        // Pathweft #824: when resuming a failed torrent, reuse its retained
-        // metadata and web seeds from the stopped result; fall back to the
-        // magnet URI (carrying any web seeds) only when no metadata is available.
+        // Pathweft: the download that this one replaces. What it carried goes on
+        // with it (#885). A failed torrent also gives its retained metadata and
+        // web seeds; the magnet URI (carrying any web seeds) is the fallback only
+        // when no metadata is available (#824).
         let reuse_from = options
             .remove("pathweft-reuse-metadata")
             .and_then(|v| v.as_str().map(str::to_string));
@@ -226,11 +232,13 @@ impl CoreRpcBackend {
         }
         let (download_options, snapshot) = self.merged_task_options(options).await?;
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
+        let ended = reuse_from
+            .as_deref()
+            .and_then(|old_gid| self.group_man.find_stopped_result(old_gid));
         #[cfg(feature = "bittorrent")]
         {
-            let (reused_meta, extra_web_seeds) = reuse_from
-                .as_deref()
-                .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
+            let (reused_meta, extra_web_seeds) = ended
+                .as_ref()
                 .map(|result| {
                     let bytes = result.bt_metadata_bytes().map(|b| b.to_vec());
                     let seeds = result.web_seeds().to_vec();
@@ -269,13 +277,20 @@ impl CoreRpcBackend {
                     snapshot,
                     reused_meta,
                     &extra_web_seeds,
+                    ended.as_ref(),
                 )?;
                 return self.add_or_join(group, incoming, position, detailed);
             }
         }
-        #[cfg(not(feature = "bittorrent"))]
-        let _ = reuse_from;
-        let gid_hex = self.add_group(gid, uris, download_options, snapshot, None, &[])?;
+        let gid_hex = self.add_group(
+            gid,
+            uris,
+            download_options,
+            snapshot,
+            None,
+            &[],
+            ended.as_ref(),
+        )?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
         }
@@ -378,6 +393,7 @@ impl CoreRpcBackend {
                 snapshot,
                 Some(data),
                 &additional_uris,
+                None,
             )?;
             self.add_or_join(group, incoming, position, detailed)
         }

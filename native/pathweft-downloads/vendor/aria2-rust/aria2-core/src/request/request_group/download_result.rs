@@ -155,10 +155,9 @@ pub struct DownloadResult {
     /// Pathweft (#863): the torrent's own trackers by tier. They stay out of what is written of a result, as one may hold a key.
     #[serde(skip)]
     pub own_trackers: Vec<Vec<String>>,
-    /// Pathweft (#824): its web seeds as they were given; those of `files` have the path of the file.
-    #[cfg(feature = "bittorrent")]
+    /// Pathweft (#824, #885): what the download that is started in its place takes over.
     #[serde(skip)]
-    web_seeds: Vec<String>,
+    carried: super::carried::Carried,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -211,8 +210,7 @@ impl DownloadResult {
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
-            #[cfg(feature = "bittorrent")]
-            web_seeds: Vec::new(),
+            carried: Default::default(),
             attrs: std::collections::HashMap::new(),
             output_name: None,
             in_memory_download: false,
@@ -306,8 +304,7 @@ impl DownloadResult {
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
-            #[cfg(feature = "bittorrent")]
-            web_seeds: Vec::new(),
+            carried: Default::default(),
             attrs: std::collections::HashMap::new(),
             output_name: None,
             in_memory_download: false,
@@ -412,10 +409,20 @@ impl DownloadResult {
         }
     }
 
-    /// The web seeds of its torrent (#824), for a new download of it.
+    /// The web seeds of its torrent (#824) as they were given; those of `files` have the path of the file.
     #[cfg(feature = "bittorrent")]
     pub fn web_seeds(&self) -> &[String] {
-        &self.web_seeds
+        self.carried.web_seeds()
+    }
+
+    /// Those that a file of it still used.
+    #[cfg(feature = "bittorrent")]
+    pub fn told_web_seeds(&self) -> &[String] {
+        self.carried.told_web_seeds()
+    }
+
+    pub(super) fn carried(&self) -> &super::carried::Carried {
+        &self.carried
     }
 
     /// Append `ws=` web seeds to a fallback magnet URI when metadata bytes are absent (#824).
@@ -452,6 +459,7 @@ impl DownloadResult {
         self.session_time = group.elapsed_time().map_or(0, |elapsed| elapsed.as_secs());
         self.dir = group.options().dir.clone().unwrap_or_default();
         self.output_name = group.output_name();
+        self.carried = group.carried();
         self.info_hash = group
             .info_hash_hex()
             .or_else(|| group.get_bt_info_hash_hex())
@@ -477,7 +485,6 @@ impl DownloadResult {
         #[cfg(feature = "bittorrent")]
         {
             self.own_trackers = group.own_trackers();
-            self.web_seeds = group.web_seeds();
             self.bt_metadata = group.get_download_context().and_then(|context| {
                 context
                     .get_attribute(ContextAttributeType::BitTorrent)

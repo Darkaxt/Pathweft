@@ -177,7 +177,7 @@ pub async fn execute(
         // observes without blocking. We check at the top of the loop so a
         // cancellation is detected before spawning new segment fetches and
         // before awaiting the next segment completion.
-        if let Err(e) = dl.check_cancelled() {
+        if let Err(e) = dl.check_before_sleep() {
             work_queue.cancel();
             cancel_and_persist(
                 dl,
@@ -441,7 +441,7 @@ pub async fn execute(
                     Some(&in_flight_progress),
                 )
                 .await?;
-                if let Err(e) = dl.check_cancelled() {
+                if let Err(e) = dl.check_before_sleep() {
                     cancel_and_persist(
                         dl,
                         executor,

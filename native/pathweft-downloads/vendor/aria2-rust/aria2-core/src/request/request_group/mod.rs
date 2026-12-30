@@ -14,6 +14,7 @@ pub mod result_code;
 mod server_use;
 mod status;
 mod status_snapshot;
+mod stop;
 
 // Sub-modules with impl blocks split from group.rs for the 600-line limit.
 mod context_ops;
@@ -63,3 +64,4 @@ pub(crate) use server_use::ServerUses;
 pub use server_use::StreamServer;
 pub use status::DownloadStatus;
 pub use status_snapshot::{BtStatusSnapshot, DownloadStatusSnapshot};
+pub(crate) use stop::{check_before_sleep, check_in_passing};
