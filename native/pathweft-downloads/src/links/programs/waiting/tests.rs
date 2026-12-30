@@ -21,6 +21,8 @@ struct Engine {
     refuses: bool,
     /// It does not give the files of a torrent.
     unread: bool,
+    /// Once all are started, it does not tell what waits.
+    silent: bool,
 }
 
 type Shared = Arc<Mutex<Engine>>;
@@ -55,6 +57,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
         let gid = params[1].as_str().unwrap_or("").to_string();
         match method {
             "aria2.tellActive" => return ok(list(&e, &["active"])),
+            "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
             "aria2.tellStopped" => return ok(json!([])),
             "aria2.unpauseAll" => {
@@ -236,11 +239,22 @@ async fn resume_all_leaves_what_waits_for_a_choice() {
     assert!(l.resume_all().await.unwrap_err().contains("Not now"));
     assert!(status(&e, "c") == "paused" && e.lock().unwrap().said.is_empty(), "nothing starts when one cannot be held back");
     e.lock().unwrap().refuses = false;
-    assert_eq!(l.resume_all().await, Ok((Vec::new(), 2)));
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(2))));
     assert_eq!(["a", "b", "c", "d"].map(|g| status(&e, g)), ["paused", "paused", "active", "active"]);
     // One row by itself is the owner's own start.
     l.resume("a").await.unwrap();
     assert_eq!(status(&e, "a"), "active");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #781: what could not be read is not "none".
+#[tokio::test]
+async fn resume_all_does_not_make_up_how_many_still_wait() {
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("c", paused(3, false))]).await;
+    e.lock().unwrap().silent = true;
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), None)));
+    assert_eq!((status(&e, "a"), status(&e, "c")), ("paused", "active"));
+    assert_eq!(e.lock().unwrap().said, ["all"], "started once");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -254,7 +268,7 @@ async fn resume_all_leaves_the_files_of_torbox_that_wait_for_a_choice() {
     }
     let other = crate::links::Job { id: "job-2".into(), paused: true, ..crate::links::hand_over_tests::job(&[]) };
     l.store().jobs = vec![crate::links::Job { paused: true, ..crate::links::hand_over_tests::job(&[]) }, other];
-    assert_eq!(l.resume_all().await, Ok((Vec::new(), 1)));
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!(l.store().jobs.iter().map(|j| j.paused).collect::<Vec<_>>(), [true, false]);
     let _ = std::fs::remove_dir_all(&dir);
 }

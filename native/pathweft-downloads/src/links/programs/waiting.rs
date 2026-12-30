@@ -414,8 +414,8 @@ impl Links {
     }
 
     /// DL-34: Resume all: what is paused and what failed, but no torrent whose files are still to be chosen (CHO-2). Gives what could not be
-    /// started, with its name, and how many still wait for a choice.
-    pub async fn resume_all(&self) -> Result<(Vec<String>, usize), String> {
+    /// started, with its name, and how many still wait for a choice; None when that could not be read after the start (#781).
+    pub async fn resume_all(&self) -> Result<(Vec<String>, Option<usize>), String> {
         {
             // No choice is carried out between the look and the start.
             let _one = self.programs.one.lock().await;
@@ -439,7 +439,7 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         let torbox: HashSet<String> = self.programs.torbox_waits().into_values().collect();
-        Ok((errors, self.paused_metadata_notes().await.len() + torbox.len()))
+        Ok((errors, self.wait_for_choice().await.ok().map(|here| here.len() + torbox.len())))
     }
 
     /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone, looked at
