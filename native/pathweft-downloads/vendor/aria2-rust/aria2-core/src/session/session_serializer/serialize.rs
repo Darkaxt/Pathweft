@@ -260,7 +260,7 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
                     &uris,
                     group.is_private_torrent(),
                 );
-                uris.insert(0, magnet);
+                uris.push(magnet);
             }
 
             Some((SessionEntry {
@@ -380,7 +380,7 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
             &uris,
             result.attrs.contains_key("pathweftPrivate"),
         );
-        uris.insert(0, magnet);
+        uris.push(magnet);
     }
 
     #[cfg(feature = "bittorrent")]
