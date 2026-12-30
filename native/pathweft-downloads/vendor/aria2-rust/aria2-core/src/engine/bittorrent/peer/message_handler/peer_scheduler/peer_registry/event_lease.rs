@@ -1,7 +1,7 @@
 use tokio::sync::mpsc;
 
 use super::super::super::types::MAX_OUTSTANDING_REQUEST;
-use super::super::{PeerCommand, PeerEvent};
+use super::super::PeerEvent;
 use super::{PeerActorEntry, PeerSwarm};
 
 /// Temporarily lends the swarm event receiver to one coordinator without
@@ -50,17 +50,6 @@ impl PeerSwarmEventLease<'_> {
             .as_mut()
             .ok_or(mpsc::error::TryRecvError::Disconnected)?
             .try_recv()
-    }
-
-    pub(crate) async fn send_to(
-        &self,
-        actor_id: crate::engine::bittorrent::peer::connection::PeerActorId,
-        command: PeerCommand,
-    ) -> Result<(), mpsc::error::SendError<PeerCommand>> {
-        let Some(actor) = self.swarm.actor(actor_id) else {
-            return Err(mpsc::error::SendError(command));
-        };
-        actor.handle().send(command).await
     }
 
     /// Admit a handshaken connection through the same coordinator lease that

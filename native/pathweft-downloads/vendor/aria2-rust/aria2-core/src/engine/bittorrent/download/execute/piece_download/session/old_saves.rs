@@ -9,7 +9,6 @@ use crate::engine::bittorrent::piece::PieceManager;
 use crate::error::Result;
 use crate::filesystem::control_file::ControlFileInFlightPiece;
 use crate::filesystem::positioned_disk_writer::platform_io::read_exact_at;
-use crate::util::rwlock_ext::RwLockRecover;
 
 /// The pieces on which the blocks of the last one were put: one or two.
 fn touched_pieces(

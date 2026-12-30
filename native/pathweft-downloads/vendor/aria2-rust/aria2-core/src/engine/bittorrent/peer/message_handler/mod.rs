@@ -11,7 +11,7 @@ mod peer_scheduler;
 pub mod types;
 
 pub(crate) use peer_scheduler::{
-    PeerActorPayloadConfig, PeerCommand, PeerEvent, PeerSwarm, PeerSwarmEventLease,
+    PeerActorPayloadConfig, PeerCommand, PeerEvent, PeerSwarm,
     download_piece_blocks_batch, download_piece_blocks_endgame,
 };
 pub use types::{
