@@ -91,6 +91,7 @@ impl super::RequestGroupMan {
 
             self.record_stopped_result(result);
             self.unregister_group(gid);
+            self.clear_timeout_attempts(gid);
 
             info!(gid = gid.value(), "Demoted group from active to stopped");
             true

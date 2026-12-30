@@ -103,6 +103,9 @@ pub struct RequestGroupMan {
 
     /// Optional per-group start permits (Pathweft DL-48).
     start_permits: Arc<StartPermits>,
+
+    /// Inactivity timeout attempts consumed per group (Pathweft #821).
+    timeout_attempts: DashMap<GroupId, u32>,
 }
 
 impl RequestGroupMan {
@@ -131,7 +134,20 @@ impl RequestGroupMan {
             activity_signal: Arc::new(ActivitySignal::new()),
             force_shutdown_requested: std::sync::atomic::AtomicBool::new(false),
             start_permits: Arc::new(StartPermits::new()),
+            timeout_attempts: DashMap::new(),
         }
+    }
+
+    /// Record one inactivity timeout attempt for `gid` and return the new total.
+    pub fn record_timeout_attempt(&self, gid: GroupId) -> u32 {
+        let mut entry = self.timeout_attempts.entry(gid).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
+    }
+
+    /// Clear tracked inactivity timeout attempts when a group leaves the manager.
+    pub fn clear_timeout_attempts(&self, gid: GroupId) {
+        self.timeout_attempts.remove(&gid);
     }
 
     pub fn start_permits(&self) -> Arc<StartPermits> {

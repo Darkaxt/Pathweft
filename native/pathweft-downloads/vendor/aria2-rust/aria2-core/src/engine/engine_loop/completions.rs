@@ -146,7 +146,25 @@ impl<R: CompletionQueue> CompletionQueue for PrefetchedCompletion<'_, R> {
 ///
 /// Keeping this decision separate from channel accounting makes the event loop
 /// responsible for orchestration while the completion state machine stays local.
+fn handle_timeout_completion(
+    group_man: &RequestGroupMan,
+    group: &crate::request::request_group::RequestGroup,
+) {
+    let max_tries = group.options().max_tries;
+    let attempts = group_man.record_timeout_attempt(group.gid());
+    if max_tries == 0 || attempts < max_tries {
+        // Pathweft #821: route inactivity timeouts through the retry budget
+        // while preserving partial progress on disk.
+        group.control_flags.clear_halt();
+        *group.halt_reason.recover_mut() = HaltReason::None;
+        group.mark_waiting();
+    } else {
+        group.mark_timeout();
+    }
+}
+
 fn apply_completion_state(
+    group_man: &RequestGroupMan,
     group: &std::sync::Arc<std::sync::RwLock<crate::request::request_group::RequestGroup>>,
     result: ProcessedTaskResult,
     last_command: bool,
@@ -184,7 +202,7 @@ fn apply_completion_state(
                 } else {
                     match halt_reason {
                         HaltReason::UserRequest => group.mark_removed(),
-                        HaltReason::Timeout => group.mark_timeout(),
+                        HaltReason::Timeout => handle_timeout_completion(group_man, &group),
                         HaltReason::ShutdownSignal => {}
                         HaltReason::None => group.mark_complete(),
                     }
@@ -235,7 +253,7 @@ fn apply_completion_state(
                 // stronger lifecycle signal and must win over the
                 // resumable Paused status.
                 HaltReason::UserRequest => group.mark_removed(),
-                HaltReason::Timeout => group.mark_timeout(),
+                HaltReason::Timeout => handle_timeout_completion(group_man, &group),
                 HaltReason::ShutdownSignal => {
                     // A shutdown halt remains non-terminal so its
                     // result maps to IN_PROGRESS after cleanup.
@@ -279,7 +297,7 @@ fn apply_completion_state(
                 if last_command {
                     match halt_reason {
                         HaltReason::UserRequest => group.mark_removed(),
-                        HaltReason::Timeout => group.mark_timeout(),
+                        HaltReason::Timeout => handle_timeout_completion(group_man, &group),
                         _ => unreachable!(),
                     }
                 } else {
@@ -356,7 +374,7 @@ pub(super) async fn process_task_completions<R: CompletionQueue>(
                 TaskResult::Cancelled => ProcessedTaskResult::Cancelled,
             };
 
-            apply_completion_state(&group, result, last_command);
+            apply_completion_state(&ctx.group_man, &group, result, last_command);
         }
     }
     processed

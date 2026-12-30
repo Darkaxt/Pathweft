@@ -115,6 +115,12 @@ impl RequestGroupMan {
     pub fn timeout_group(&self, gid: GroupId) -> bool {
         if let Some(group_lock) = self.active.get(&gid).map(|entry| entry.value().clone()) {
             let group = group_lock.recover();
+            if matches!(
+                group.get_halt_reason(),
+                HaltReason::UserRequest | HaltReason::ShutdownSignal
+            ) {
+                return false;
+            }
             group.request_halt(HaltReason::Timeout);
             group.set_last_error(
                 crate::request::request_group::DownloadResultCode::TimeOut,
