@@ -35,7 +35,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static readonly Dictionary<string, Func<DownloadProgramsCommand, Request, AllowedProgram, Task<JsonObject>>> Handlers = new()
     {
         ["capabilities"] = (c, ask, allowed) => c.CapabilitiesAsync(ask, allowed),
-        ["find"] = (c, ask, allowed) => ask.Full ? c.FullFindAsync(ask, allowed) : c.FindAsync(ask),
+        ["find"] = (c, ask, allowed) => ask.Full ? c.FullFindAsync(ask, allowed) : c.FindAsync(ask, allowed),
         ["submit"] = (c, ask, allowed) => ask.Full ? c.FullSubmitAsync(ask, allowed) : c.SubmitAsync(ask, allowed),
         ["status"] = (c, ask, allowed) => c.StatusAsync(ask, allowed),
         ["pause"] = AnyChangeAsync, ["resume"] = AnyChangeAsync, ["cancel"] = AnyChangeAsync, ["change"] = AnyChangeAsync,
@@ -137,9 +137,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         };
     }
 
-    async Task<JsonObject> FindAsync(Request ask)
+    async Task<JsonObject> FindAsync(Request ask, AllowedProgram allowed)
     {
-        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: false);
+        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: UseTorBox(null, allowed));
         await client.ForgetResolveAsync(id);
         var files = found.Links.Where(l => !l.Mirror).ToArray();
         // MEGA-R4: no list was longer before.
@@ -168,18 +168,19 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         string id = null;
         try
         {
-            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: false);
+            bool torBox = UseTorBox(null, allowed, unlistedToo: true);
+            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: torBox);
             var files = Files(ask, found);
-            static bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || McpTools.OnlyTorBox(l);
+            bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || (!torBox && McpTools.OnlyTorBox(l));
             var foreign = files.Where(Foreign).ToArray();
             if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
             // The mirrors go along; they are no files of the submission (DL-35).
             int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
             // PROG-09: the owner may have changed the list while the sites were asked.
-            if (allowed != null) why = Why(allowed = Still(ask));
-            if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers)));
+            if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed, unlistedToo: true); }
+            if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
             open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
-            return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why);
+            return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox);
         }
         finally
         {
@@ -220,10 +221,12 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static bool Instead(ResolvedList found) => found.Links.Any(l => !l.Chosen);
     static Refusal NotThere(ResolvedList found) => new(Refused, "refused", "links_gone", "Nothing was added: " + (found.Note ?? "a linked place in a shared folder is gone."), Links(found.Links.Where(Missing)));
 
-    async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why)
+    async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why, bool torBox)
     {
         long size = files.Sum(l => l.Size ?? 0);
         var rows = new List<string> { FolderRow(ask.Folder) };
+        if (torBox)
+            foreach (var l in files.Where(l => l.TorBox != "no")) rows.Add($"Through TorBox, with your account: {l.ShownName}");
         if (size > 0) rows.Add("Together: " + MainWindow.Fmt(size) + (files.Any(l => l.Size == null) ? " and files of unknown size" : ""));
         rows.AddRange(files.Select(l => (l.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + l.ShownName + "  (" + l.Url + ")"));
         var mirrors = found.Links.Where(l => l.Mirror && numbers.Contains(l.Id)).ToArray();
@@ -231,7 +234,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
         if (Instead(found)) rows.Add("Left out: " + found.Note);
-        return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, cancel));
+        return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, torBox, cancel));
     }
 
     static string FolderRow(string folder)
@@ -379,6 +382,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         internal string[] Links = [];
         internal int[] Files = [];
         internal bool Partial, DryRun, MayReview = true, Full, Wait = true, Forget, Keep, Fresh;
+        /// Explicit torbox flag from a full request; null when omitted.
+        internal bool? TorBox;
         /// Of the list, where the answer to find begins (MEGA-R4).
         internal int From;
 
@@ -440,7 +445,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             if (!e.TryGetProperty(name, out var v)) return null;
             return v.ValueKind == JsonValueKind.String && v.GetString() is { } s && s.Length <= max ? s : throw new BadRequestException($"{name} must be a text of at most {max} characters.");
         }
-        static bool Flag(JsonElement e, string name) => e.TryGetProperty(name, out var v) && (v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : throw new BadRequestException(name + " must be true or false."));
+        static bool Flag(JsonElement e, string name) => OptFlag(e, name) == true;
+        static bool? OptFlag(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? (v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : throw new BadRequestException(name + " must be true or false.")) : null;
         static JsonElement[] Items(JsonElement e, string name, int max, JsonValueKind kind)
         {
             if (!e.TryGetProperty(name, out var v)) return [];
