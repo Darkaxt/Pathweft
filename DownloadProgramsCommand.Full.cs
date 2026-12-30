@@ -28,8 +28,9 @@ internal sealed partial class DownloadProgramsCommand
         ["hosts"] = new JsonArray([.. hosts.Select(h => new JsonObject { ["name"] = h.Name, ["sites"] = h.Sites, ["version"] = h.Version, ["origin"] = h.Origin, ["problem"] = string.IsNullOrEmpty(h.Problem) ? null : h.Problem })]),
     };
 
-    /// TBX-1..3: omitted torbox uses TorBox when the program has the right; explicit true/false stay as asked.
-    static bool UseTorBox(bool? asked, AllowedProgram allowed) => asked ?? (allowed?.Rights.TorBox == true);
+    /// TBX-1..3, TBX-7: omitted torbox uses TorBox when the program has the right, or on submit when unlisted (reviewed anyway).
+    static bool UseTorBox(bool? asked, AllowedProgram allowed, bool unlistedToo = false) =>
+        asked ?? (allowed == null ? unlistedToo : allowed.Rights.TorBox);
 
     // --- find (PROG-13, PROG-14) ---
 
@@ -127,7 +128,7 @@ internal sealed partial class DownloadProgramsCommand
             {
                 // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
                 bool upload = allowed?.Rights.Upload == true, asks = false;
-                var plan = ask.Plan with { TorBox = UseTorBox(ask.TorBox, allowed) };
+                var plan = ask.Plan with { TorBox = UseTorBox(ask.TorBox, allowed, unlistedToo: true) };
                 var look = await client.SubmissionAddAsync(order, id, take, plan, upload);
                 if (look.Refused == "needs_upload" && !upload) look = await client.SubmissionAddAsync(order, id, take, plan, upload = asks = true);
                 Taken(look);

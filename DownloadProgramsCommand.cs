@@ -168,7 +168,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         string id = null;
         try
         {
-            bool torBox = UseTorBox(null, allowed);
+            bool torBox = UseTorBox(null, allowed, unlistedToo: true);
             (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: torBox);
             var files = Files(ask, found);
             bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || (!torBox && McpTools.OnlyTorBox(l));
@@ -177,7 +177,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             // The mirrors go along; they are no files of the submission (DL-35).
             int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
             // PROG-09: the owner may have changed the list while the sites were asked.
-            if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed); }
+            if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed, unlistedToo: true); }
             if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
             open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
             return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox);
@@ -225,6 +225,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         long size = files.Sum(l => l.Size ?? 0);
         var rows = new List<string> { FolderRow(ask.Folder) };
+        if (torBox)
+            foreach (var l in files.Where(l => l.TorBox != "no")) rows.Add($"Through TorBox, with your account: {l.ShownName}");
         if (size > 0) rows.Add("Together: " + MainWindow.Fmt(size) + (files.Any(l => l.Size == null) ? " and files of unknown size" : ""));
         rows.AddRange(files.Select(l => (l.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + l.ShownName + "  (" + l.Url + ")"));
         var mirrors = found.Links.Where(l => l.Mirror && numbers.Contains(l.Id)).ToArray();

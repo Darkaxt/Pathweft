@@ -233,11 +233,33 @@ internal static partial class DownloadsVerification
             bool came = await WaitUntilAsync(async () => State((end = await Ask("status", new() { ["submission"] = film })).Say) == "complete", TimeSpan.FromSeconds(60));
             check(sent.Exit == 0 && came && end.Say["submission"]!["files"]!.AsArray().Count == 2 && end.Say["submission"]!["files"]!.AsArray().All(f => File.Exists((string)f["path"])),
                 "TBX-1 a magnet without torbox goes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
-            // TBX-4: plain request with the TorBox right keeps the plain answer format.
-            var plainReq = new JsonObject { ["protocol"] = 1, ["request"] = "find", ["program"] = new JsonObject { ["name"] = "Example", ["key"] = key }, ["links"] = new JsonArray(web.At("/programs/tbx-plain.bin")) };
-            var (plainExit, plainRaw) = await new DownloadProgramsCommand(client, ("example.exe", null)).AnswerAsync(Encoding.UTF8.GetBytes(plainReq.ToJsonString()));
-            var plainSay = JsonNode.Parse(plainRaw)!.AsObject();
-            check(plainExit == 0 && plainSay["files"] is JsonArray pf && pf.Count == 1 && plainSay["links"] == null, "TBX-4 plain find keeps plain format with TorBox right: " + plainRaw);
+            // TBX-4: plain submit of a file host link through TorBox: status as job, pause, resume, status as file, cancel, unchanged plain format.
+            async Task<(int Exit, JsonObject Say)> Plain(JsonObject body)
+            {
+                body["protocol"] = 1;
+                body["program"] = new JsonObject { ["name"] = "Changer", ["key"] = key };
+                var (ex, raw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(body.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                return (ex, JsonNode.Parse(raw)!.AsObject());
+            }
+            static bool PlainShape(JsonObject say) => say["submission"]?["files"] is JsonArray arr && arr.Count > 0 && arr.All(f => f["source"] == null && f["torbox"] == null && f["download"] == null);
+            var plainSub = await Plain(new() { ["request"] = "submit", ["key"] = "plain-tbx-1", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/plain-tbx.bin") });
+            string plainId = Id(plainSub.Say);
+            var plainPaused = await Plain(new() { ["request"] = "pause", ["submission"] = plainId });
+            var plainJobStatus = await Plain(new() { ["request"] = "status", ["submission"] = plainId });
+            var plainResumed = await Plain(new() { ["request"] = "resume", ["submission"] = plainId });
+            (int Exit, JsonObject Say) plainEnd = default;
+            bool plainDone = await WaitUntilAsync(async () => State((plainEnd = await Plain(new() { ["request"] = "status", ["submission"] = plainId })).Say) == "complete", TimeSpan.FromSeconds(60));
+            var plainSub2 = await Plain(new() { ["request"] = "submit", ["key"] = "plain-tbx-2", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/plain-tbx-cancel.bin") });
+            var plainCancelled = await Plain(new() { ["request"] = "cancel", ["submission"] = Id(plainSub2.Say) });
+            check(plainSub.Exit == 0 && PlainShape(plainSub.Say) && plainPaused.Exit == 0 && State(plainJobStatus.Say) == "paused" && PlainShape(plainJobStatus.Say)
+                && plainResumed.Exit == 0 && plainDone && PlainShape(plainEnd.Say) && File.Exists((string)plainEnd.Say["submission"]!["files"]![0]!["path"])
+                && plainCancelled.Exit == 0 && State(plainCancelled.Say) == "cancelled" && PlainShape(plainCancelled.Say),
+                $"TBX-4 plain submit/status/pause/resume/cancel through TorBox keeps plain format: {plainSub.Say.ToJsonString()} {plainEnd.Say?.ToJsonString()}");
+            // TBX-7: unlisted submit with omitted torbox follows the setting and names TorBox in the review.
+            Close();
+            var unlistedReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-tbx", ["folder"] = outDir, ["links"] = new JsonArray(magnet) };
+            await command.AnswerAsync(Encoding.UTF8.GetBytes(unlistedReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            check(Rows().Contains("Through TorBox, with your account", StringComparison.Ordinal), "TBX-7 unlisted submit names TorBox in review: " + Rows());
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });
