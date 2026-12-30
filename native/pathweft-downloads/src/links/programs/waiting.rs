@@ -56,9 +56,12 @@ fn in_engine(id: &str) -> bool {
     !id.is_empty() && !id.starts_with("job-")
 }
 
-/// 0 while the description of a torrent is not there.
-pub(super) fn length(d: &Value) -> u64 {
-    d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
+/// What a row must have for `described`.
+const DESCRIBED: &[&str] = &["gid", "status", "totalLength", "bittorrent", "pathweftChoose"];
+
+/// The description of a torrent is there: the engine tells what is in it, or holds the torrent for a choice. All its files may be empty (#780).
+pub(super) fn described(d: &Value) -> bool {
+    d["bittorrent"].is_object() || d["pathweftChoose"] == "true" || d["totalLength"].as_str().is_some_and(|n| n != "0" && !n.is_empty())
 }
 
 fn torrent(d: &Value) -> Option<&str> {
@@ -243,14 +246,12 @@ impl Book {
         self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i)).map(move |i| (i.id.clone(), lists::mark(&s.id, i.part)))).collect()
     }
 
-    /// CHO-5: one row instead of one for each file. True when something changed.
+    /// CHO-5: one row instead of one for each file. True when something changed. A submission whose rows are named by their places, by an open
+    /// choice or while it is being added, has its turn after that (#779).
     pub(super) fn shorten(&mut self) -> bool {
-        // These name rows by their places.
-        if !self.choices.is_empty() || self.adding.is_some() {
-            return false;
-        }
+        let (choices, adding) = (&self.choices, &self.adding);
         let mut any = false;
-        for s in &mut self.submissions {
+        for s in self.submissions.iter_mut().filter(|s| adding.as_ref() != Some(&s.id) && !choices.iter().any(|c| c.names_rows_of(&s.id))) {
             let whole: Vec<usize> = (0..s.parts.len()).filter(|n| s.has_all_rows(*n)).collect();
             if whole.is_empty() {
                 continue;
@@ -337,7 +338,7 @@ impl Links {
         };
         let mut new = Vec::new();
         for gid in &gids {
-            let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && length(d) > 0) else { continue };
+            let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && described(d)) else { continue };
             let torrent = torrent(d).unwrap_or(gid);
             let there = {
                 let b = self.programs.book();
@@ -401,8 +402,8 @@ impl Links {
         if waits.is_empty() {
             return Ok(());
         }
-        let rows = self.rpc.tell_waiting_all_keys(&["gid", "status", "totalLength", "pathweftChoose"]).await.map_err(|_| "The engine did not answer, so nothing was started")?;
-        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && length(d) > 0) {
+        let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await.map_err(|_| "The engine did not answer, so nothing was started")?;
+        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && described(d)) {
             let Some(gid) = d["gid"].as_str().filter(|g| waits.contains(*g)) else { continue };
             self.mark_waiting(gid).await.map_err(|e| {
                 let why = match e {
@@ -416,8 +417,8 @@ impl Links {
     }
 
     /// DL-34: Resume all: what is paused and what failed, but no torrent whose files are still to be chosen (CHO-2). Gives what could not be
-    /// started, with its name, and how many still wait for a choice.
-    pub async fn resume_all(&self) -> Result<(Vec<String>, usize), String> {
+    /// started, with its name, and how many still wait for a choice; None when that could not be read after the start (#781).
+    pub async fn resume_all(&self) -> Result<(Vec<String>, Option<usize>), String> {
         {
             // No choice is carried out between the look and the start.
             let _one = self.programs.one.lock().await;
@@ -441,7 +442,7 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         let torbox: HashSet<String> = self.programs.torbox_waits().into_values().collect();
-        Ok((errors, self.paused_metadata_notes().await.len() + torbox.len()))
+        Ok((errors, self.wait_for_choice().await.ok().map(|here| here.len() + torbox.len())))
     }
 
     /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone, looked at
@@ -463,7 +464,7 @@ impl Links {
                 }
             }
             for id in rows {
-                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(["gid", "status", "totalLength", "pathweftChoose"])]).await {
+                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(DESCRIBED)]).await {
                     Ok(d) => d,
                     Err(CallError::Uncertain(_)) => {
                         fail(&id, "The engine did not answer".into());
@@ -472,7 +473,7 @@ impl Links {
                     Err(CallError::Rejected(_)) => json!({ "status": "error" }),
                 };
                 match d["status"].as_str() {
-                    Some("paused") if length(&d) > 0 && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
+                    Some("paused") if described(&d) && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
                         torrents.insert(id.clone());
                         left.push(id);
                     }

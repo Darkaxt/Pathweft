@@ -40,6 +40,10 @@ struct Says {
 }
 
 impl Choice {
+    pub(super) fn names_rows_of(&self, id: &str) -> bool {
+        self.says.iter().any(|s| s.id == id)
+    }
+
     pub(super) fn and_start(mut self, start: bool) -> Self {
         self.start = start;
         self
@@ -233,6 +237,7 @@ impl Links {
                 if b.choices.len() == before {
                     return Err(LATER.into());
                 }
+                b.shorten();
                 drop(b);
                 let _ = self.programs.save();
                 return Err(super::super::plain_error(&e));
@@ -246,7 +251,9 @@ impl Links {
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            self.programs.book().settle(key);
+            let mut b = self.programs.book();
+            b.settle(key);
+            b.shorten();
         }
         self.programs.save()?;
         went

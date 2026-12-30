@@ -204,6 +204,7 @@ internal static partial class DownloadsVerification
 
             await VerifySummaryAndCutListAsync(check);
             await VerifyChoiceNumbersAsync(check);
+            await VerifyMakingRoomAsync(check);
         }
         finally
         {
@@ -362,7 +363,7 @@ internal static partial class DownloadsVerification
                 _ => "[]",
             }).RootElement.Clone());
             List<string> resumed = [], started = [];
-            int stillWaiting = 3;
+            int? stillWaiting = 3;
             client.ResolverOverrideForVerification = (method, args) =>
             {
                 // Two files of one torrent that TorBox has: their note does not say that they wait for a choice.
@@ -391,6 +392,10 @@ internal static partial class DownloadsVerification
                 return await panel.ResumeForVerification(all: false);
             }
             string allThree = await panel.ResumeForVerification(all: true);
+            stillWaiting = null;
+            string unread = await panel.ResumeForVerification(all: true);
+            check(unread == DownloadsClient.WaitingUnread && resumed.SequenceEqual(["all", "all"]), $"#781: a number that could not be read is told as that, and nothing is started twice: {unread} ({string.Join(", ", resumed)})");
+            resumed.RemoveAt(1);
             stillWaiting = 1;
             string allOne = await panel.ResumeForVerification(all: true);
             string two = await ResumeRowsAsync("0000000000000006", "0000000000000007"), alone = await ResumeRowsAsync("0000000000000006");

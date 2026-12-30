@@ -423,12 +423,17 @@ internal sealed partial class DownloadsClient
         return ([.. targets.Where(i => !stay.Contains(i.Gid))], told);
     }
 
+    internal const string WaitingUnread = "Everything that could be was started; whether torrents still wait for a choice of their files could not be read.";
+
     /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
     internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
     {
         var told = await CallLinksAsync("pathweft.resume", new { }, true, cancel);
-        int waiting = (int)ParseLong(told, "waiting");
-        return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. waiting > 0 ? new[] { StillWait(waiting) } : []];
+        // null: it could not be read (#781).
+        bool unread = told.TryGetProperty("waiting", out var number) && number.ValueKind == JsonValueKind.Null;
+        int waiting = unread ? 0 : (int)ParseLong(told, "waiting");
+        string left = unread ? WaitingUnread : waiting > 0 ? StillWait(waiting) : null;
+        return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. left != null ? new[] { left } : []];
     }
 
     /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.

@@ -91,5 +91,78 @@ internal static partial class DownloadsVerification
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
     }
+
+    /// DL-25, #778: Force start by number pauses a running torrent to make room, while that gets its description and waits for a choice of its files.
+    static async Task VerifyMakingRoomAsync(Action<bool, string> check)
+    {
+        const string One = "0000000000000001", Room = "0000000000000002";
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-room-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            var client = new DownloadsClient(scratch);
+            client.Enabled = true;
+            JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+            object Row(string gid, string status, bool held) => new
+            {
+                gid, status, dir = scratch, infoHash = "00112233445566778899aabbccddeeff00112233", pathweftChoose = held ? "true" : "false",
+                pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = Path.Combine(scratch, gid + ".bin"), length = "10", completedLength = "0", uris = Array.Empty<object>() } },
+            };
+            client.ResolverOverrideForVerification = (method, _) => Task.FromResult(Json(method switch
+            {
+                "pathweft.forceStart" => new { started = false },
+                "pathweft.hold" => new { held = 0 },
+                _ => (object)new { jobs = Array.Empty<object>(), notes = new { } },
+            }));
+            // answer: what the engine says to the pause; then: what the paused row and the started one are afterwards.
+            async Task<(string[] Said, List<(string Gid, string Error)> Errors)> StartAsync(Exception answer, (string Status, bool Held) then, string started, bool cameBefore = false)
+            {
+                var said = new List<string>();
+                var rows = new Dictionary<string, (string Status, bool Held)> { [One] = cameBefore ? ("paused", true) : ("waiting", false), [Room] = ("active", false) };
+                client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
+                {
+                    "aria2.getGlobalOption" => Json(new Dictionary<string, string> { ["max-concurrent-downloads"] = "1" }),
+                    "aria2.tellStatus" => Json(Row((string)args[0], rows[(string)args[0]].Status, rows[(string)args[0]].Held)),
+                    _ => Json(Array.Empty<object>()),
+                });
+                client.RpcWriteOverrideForVerification = (method, args) =>
+                {
+                    said.Add($"{method} {args[0]}");
+                    if (method == "aria2.changePosition") return Task.FromResult<JsonElement?>(Json(0));
+                    if (method == "aria2.unpause") rows[(string)args[0]] = ("waiting", false);
+                    if (method == "aria2.pause")
+                    {
+                        (rows[Room], rows[One]) = (then, (started, false));
+                        if (answer != null) return Task.FromException<JsonElement?>(answer);
+                    }
+                    return Task.FromResult<JsonElement?>(Json("OK"));
+                };
+                DownloadItem one = DownloadsClient.ParseItemForVerification(Json(Row(One, "waiting", false))), runner = DownloadsClient.ParseItemForVerification(Json(Row(Room, "active", false)));
+                var errors = await client.StartNowAsync([one], [one, runner]);
+                return ([.. said.Where(s => !s.StartsWith("aria2.changePosition", StringComparison.Ordinal))], errors);
+            }
+            string Told((string[] Said, List<(string Gid, string Error)> Errors) r) => string.Join("; ", r.Said) + " | " + string.Join("; ", r.Errors.Select(e => e.Gid + ": " + e.Error));
+            string[] pausedOnly = ["aria2.pause " + Room], takenBack = [.. pausedOnly, "aria2.unpause " + Room];
+
+            var refused = await StartAsync(new InvalidOperationException("It cannot be paused now"), ("paused", true), "active");
+            check(refused.Said.SequenceEqual(pausedOnly) && refused.Errors.Count == 0, "#778 a torrent that waits for a choice by the time it is paused to make room is not started: " + Told(refused));
+            var runs = await StartAsync(new InvalidOperationException("It cannot be paused now"), ("active", false), "waiting");
+            check(runs.Said.SequenceEqual(pausedOnly) && runs.Errors is [var no] && no.Gid == One && no.Error.Contains("could not be paused", StringComparison.Ordinal), "#778 a pause that was refused is not taken back, and no room is told: " + Told(runs));
+            var lost = await StartAsync(new DownloadUncertainOutcomeException("The answer was lost"), ("paused", true), "active");
+            check(lost.Said.SequenceEqual(pausedOnly), "#778 with the answer lost, one that waits for a choice is not started: " + Told(lost));
+            var lostPaused = await StartAsync(new DownloadUncertainOutcomeException("The answer was lost"), ("paused", false), "active");
+            check(lostPaused.Said.SequenceEqual(takenBack), "#778 with the answer lost, one that is only paused goes on: " + Told(lostPaused));
+            var came = await StartAsync(null, ("paused", true), "active");
+            check(came.Said.SequenceEqual(pausedOnly) && came.Errors.Count == 0, "#778 one whose files come after the pause waits for the choice: " + Told(came));
+            var room = await StartAsync(null, ("paused", false), "active");
+            check(room.Said.SequenceEqual(takenBack) && room.Errors.Count == 0, "DL-25 one that made room goes on by itself: " + Told(room));
+            var early = await StartAsync(null, ("paused", false), "active", cameBefore: true);
+            check(early.Said.Length == 0 && early.Errors is [var first] && first == (One, DownloadsClient.ChooseFirst), "#778 one whose files came since the list was read is not started with all of them: " + Told(early));
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
 }
 #endif
