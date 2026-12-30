@@ -246,7 +246,7 @@ impl FtpConnectionPool {
         stats.connections_evicted += evicted as u64;
         stats.current_size = current_size;
         stats.peak_size = stats.peak_size.max(current_size);
-        info!(key = %key.to_pool_key_string(), "FTP raw control connection pooled");
+        info!(host = %key.host, port = key.port, "FTP raw control connection pooled");
         Ok(())
     }
 
