@@ -15,7 +15,7 @@ internal static partial class DownloadsVerification
         const string name = "A collection with a rather long name, volumes 1 to 12, complete and in the best quality there is";
         object File(int n, string path, long done, bool paused = false, string error = null) => new
         {
-            index = n.ToString(), path = $"D:/Downloads/{name}/{path}", name = Path.GetFileName(path), length = "734003200", completedLength = done.ToString(), paused, priority = "normal", error,
+            index = n.ToString(), path = $"D:/Downloads/{name}/{path}", name = path, length = "734003200", completedLength = done.ToString(), paused, priority = "normal", error,
         };
         object[] files =
         [
@@ -35,6 +35,7 @@ internal static partial class DownloadsVerification
         client.ServiceProcessRunningForVerification = true;
         client.Enabled = true;
         var (panel, window) = DownloadsPageShown(client);
+        window.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "Palette.E8E8E8"); // as the main window has it
         try
         {
             panel.CloseDetailsForVerification();
