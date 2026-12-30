@@ -83,18 +83,27 @@ fn lacks(dir: &Scratch, cases: &[Case], when: &str) -> Vec<String> {
     lacks
 }
 
+/// Waits until its status is as wanted. One that never comes there tells when that was and what was seen last.
+async fn reaches(s: &Service, case: &Case, when: &str, wanted: impl Fn(&Value) -> bool) {
+    let mut last = "no answer".to_string();
+    for _ in 0..500 {
+        match s.rpc.tell_status(&case.gid).await {
+            Ok(row) if wanted(&row) => return,
+            Ok(row) => last = format!("{}, {} of {} bytes, {} connections, {}", row["status"], row["completedLength"], row["totalLength"], row["connections"], row["errorMessage"]),
+            Err(error) => last = error,
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{when}, {}: it never came to this; last seen: {last}", case.folder);
+}
+
 /// Waits until each has begun, or has failed.
-async fn interruptible(s: &Service, cases: &[Case]) {
+async fn interruptible(s: &Service, cases: &[Case], when: &str) {
     for case in cases {
-        until(case.folder, async || {
-            let row = s.rpc.tell_status(&case.gid).await.ok()?;
-            let done = row["completedLength"] == json!(BLOCK.to_string());
-            let there = match case.folder {
-                "failed" => row["status"] == "error",
-                "list" | "early magnet" => row["status"] == "active",
-                _ => row["status"] == "active" && done,
-            };
-            there.then_some(())
+        reaches(s, case, when, |row| match case.folder {
+            "failed" => row["status"] == "error",
+            "list" | "early magnet" => row["status"] == "active",
+            _ => row["status"] == "active" && row["completedLength"] == json!(BLOCK.to_string()),
         })
         .await;
     }
@@ -106,6 +115,9 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
     let mut engine = engine_options(&dir, port);
     engine.insert("max-concurrent-downloads".into(), "20".into());
+    // This is about folders: the tracker names the only peer. A lookup that ends while a block is asked for would put that request off,
+    // by up to a minute for a magnet after the restart (#884).
+    engine.insert("enable-dht".into(), "false".into());
     let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
     // Of each the peer gives one of the two blocks, and of one not even the description.
     let swarm = async |described: &str, allow| swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), allow).await;
@@ -144,7 +156,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
         swarms.push(swarm);
     }
 
-    interruptible(&s, &cases).await;
+    interruptible(&s, &cases, "before the restart").await;
     s.rpc.save_session().await.unwrap();
     let mut missing = lacks(&dir, &cases, "running");
 
@@ -157,7 +169,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     let mut kept = asked();
     kept.extend([("aria2-rust-output-name", "list.bin".to_string()), ("checksum", format!("sha-256={sum}"))]);
     cases.push(Case { folder: "list", gid, name: "list.bin", data, kept });
-    interruptible(&s, &cases).await;
+    interruptible(&s, &cases, "with the list, before the restart").await;
     s.end().await;
     missing.extend(lacks(&dir, &cases, "stopped"));
     assert!(missing.is_empty(), "the saved rows lack:\n{}", missing.join("\n"));
@@ -169,7 +181,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     go.send_replace(true);
     let s = Service::start_with(&dir, &site, 4, engine).await;
     for case in &cases {
-        until(case.folder, async || s.rpc.tell_status(&case.gid).await.ok().filter(|row| row["status"] == "complete")).await;
+        reaches(&s, case, "after the restart", |row| row["status"] == "complete").await;
         assert!(std::fs::read(s.out.join(case.folder).join(case.name)).unwrap() == case.data, "{}", case.folder);
     }
     for name in [NAME, "list.bin", "by-address.bin", "in.torrent"] {
