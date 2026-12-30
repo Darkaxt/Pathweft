@@ -150,6 +150,13 @@ fn handle_timeout_completion(
     group_man: &RequestGroupMan,
     group: &crate::request::request_group::RequestGroup,
 ) {
+    // Pathweft #821: inactivity timeouts use the retry budget for web/FTP
+    // downloads, but bt-stop-timeout on a torrent or magnet is terminal.
+    #[cfg(feature = "bittorrent")]
+    if group.knows_torrent() || group.uris().iter().any(|u| u.starts_with("magnet:")) {
+        group.mark_timeout();
+        return;
+    }
     let max_tries = group.options().max_retries;
     let attempts = group_man.record_timeout_attempt(group.gid(), group.completed_length());
     if max_tries == 0 || attempts < max_tries {
