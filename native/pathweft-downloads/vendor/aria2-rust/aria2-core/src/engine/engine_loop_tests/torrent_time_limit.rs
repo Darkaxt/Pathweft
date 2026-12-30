@@ -176,19 +176,21 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
     }
 }
 
-/// An HTTP server: it gives `body`, or takes every request and never answers.
+/// An HTTP server: it gives `body`, or only the start of a file and then nothing more.
 async fn site(body: Option<Vec<u8>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         let mut silent = Vec::new();
         while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).await;
             let Some(body) = &body else {
+                let start = b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n";
+                let _ = stream.write_all(start).await;
                 silent.push(stream);
                 continue;
             };
-            let mut request = [0u8; 4096];
-            let _ = stream.read(&mut request).await;
             let mut answer = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()

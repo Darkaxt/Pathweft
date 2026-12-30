@@ -1,7 +1,11 @@
+use crate::engine::bittorrent::persistence::checkpoint::BtCheckpoint;
 use crate::engine::work_scheduler::WorkScheduler;
 use crate::error::{Aria2Error, Result};
-use crate::request::request_group::{DownloadResultCode, HaltReason};
+use crate::filesystem::control_file::ControlFileInFlightPiece;
+use crate::request::request_group::{DownloadResultCode, DownloadStatus, HaltReason, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use super::PieceDownloadSession;
@@ -10,6 +14,47 @@ pub(super) enum DownloadHalt {
     Continue,
     Timeout,
     Requested,
+}
+
+/// Whether the pieces on their way must be given up. A save alone is no reason: their open requests
+/// would be cancelled, and blocks that come meanwhile asked for again (#816).
+pub(super) fn stops_pieces(group: &RwLock<RequestGroup>) -> bool {
+    let group = group.recover();
+    group.is_force_halt_requested()
+        || group.is_halt_requested()
+        || group.is_pause_requested()
+        || !matches!(group.status(), DownloadStatus::Active)
+}
+
+pub(super) fn sync_failed(error: Aria2Error) -> Aria2Error {
+    Aria2Error::FileIo(format!(
+        "Failed to sync BT output before checkpoint: {error}"
+    ))
+}
+
+pub(super) async fn save_snapshot(
+    checkpoint: Option<&mut BtCheckpoint>,
+    completed_bitfield: &Arc<RwLock<Vec<u8>>>,
+    completed_bytes: u64,
+    in_flight: &HashMap<u32, ControlFileInFlightPiece>,
+    group: &RwLock<RequestGroup>,
+) -> Result<()> {
+    if let Some(checkpoint) = checkpoint {
+        let bitfield =
+            super::super::super::checkpoint::snapshot_completed_bitfield(completed_bitfield);
+        checkpoint
+            .save_with_in_flight_pieces(
+                &bitfield,
+                completed_bytes,
+                &super::piece_storage::in_flight_snapshot(in_flight),
+            )
+            .await
+            .map_err(|error| {
+                Aria2Error::FileIo(format!("Failed to save BT checkpoint: {error}"))
+            })?;
+        group.recover().take_save_control_file_request();
+    }
+    Ok(())
 }
 
 impl PieceDownloadSession<'_> {
@@ -71,35 +116,18 @@ impl PieceDownloadSession<'_> {
         self.command
             .sync_checkpoint_payload(&mut self.writer)
             .await
-            .map_err(|error| {
-                Aria2Error::FileIo(format!(
-                    "Failed to sync halted BT output before checkpoint: {error}"
-                ))
-            })?;
-        Ok(())
+            .map_err(sync_failed)
     }
 
     pub(super) async fn save_checkpoint_snapshot(&mut self) -> Result<()> {
-        if let Some(checkpoint) = self.command.checkpoint.as_mut() {
-            let bitfield = super::super::super::checkpoint::snapshot_completed_bitfield(
-                &self.completed_bitfield,
-            );
-            checkpoint
-                .save_with_in_flight_pieces(
-                    &bitfield,
-                    self.command.completed_bytes,
-                    &super::piece_storage::in_flight_snapshot(&self.in_flight_pieces),
-                )
-                .await
-                .map_err(|error| {
-                    Aria2Error::FileIo(format!("Failed to save halted BT checkpoint: {error}"))
-                })?;
-            self.command
-                .group
-                .recover()
-                .take_save_control_file_request();
-        }
-        Ok(())
+        save_snapshot(
+            self.command.checkpoint.as_mut(),
+            &self.completed_bitfield,
+            self.command.completed_bytes,
+            &self.in_flight_pieces,
+            &self.command.group,
+        )
+        .await
     }
 
     pub(super) async fn close_halted_writer(&mut self) -> Result<()> {
