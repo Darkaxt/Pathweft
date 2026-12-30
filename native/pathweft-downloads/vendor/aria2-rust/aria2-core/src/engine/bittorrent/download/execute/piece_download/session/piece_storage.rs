@@ -13,9 +13,12 @@ pub(super) struct MultiFileWriteLimits {
     pub(super) process_budget: Option<Arc<crate::filesystem::open_file_budget::OpenFileBudget>>,
 }
 
+/// `nominal_length` is the torrent's piece length: the last piece may be shorter, but starts at a multiple of it.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn stage_received_block(
     writer: &mut Box<dyn SeekableDiskWriter>,
     layout: Option<&crate::engine::bittorrent::torrent::file_layout::MultiFileLayout>,
+    nominal_length: u32,
     piece_lengths: &HashMap<u32, u32>,
     in_flight: &mut HashMap<u32, ControlFileInFlightPiece>,
     dirty_multi_file_indices: &mut HashSet<usize>,
@@ -63,7 +66,7 @@ pub(super) async fn stage_received_block(
         };
         dirty_multi_file_indices.extend(touched_files);
     } else {
-        let global_offset = u64::from(piece_index) * u64::from(piece_length) + u64::from(offset);
+        let global_offset = u64::from(piece_index) * u64::from(nominal_length) + u64::from(offset);
         writer.write_bytes_at(global_offset, block.data).await?;
     }
 
@@ -144,7 +147,7 @@ impl PieceDownloadSession<'_> {
                     match self
                         .writer
                         .read_at(
-                            u64::from(piece_index) * u64::from(piece_length)
+                            u64::from(piece_index) * u64::from(self.piece_length)
                                 + u64::from(offset)
                                 + read as u64,
                             &mut data[read..],

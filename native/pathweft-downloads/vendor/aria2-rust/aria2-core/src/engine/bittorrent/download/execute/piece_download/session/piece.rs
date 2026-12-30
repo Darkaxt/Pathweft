@@ -89,6 +89,7 @@ impl PieceDownloadSession<'_> {
             process_budget: self.command.open_file_budget.clone(),
         };
         let request_timeout = self.request_timeout;
+        let nominal_length = self.piece_length;
         let endgame_active = self.endgame_state.is_endgame_active();
         let swarm_len = self.swarm.len();
 
@@ -173,6 +174,7 @@ impl PieceDownloadSession<'_> {
                             stage_received_block(
                                 writer,
                                 layout,
+                                nominal_length,
                                 &piece_lengths,
                                 in_flight,
                                 dirty_multi_file_indices,
@@ -211,6 +213,7 @@ impl PieceDownloadSession<'_> {
                 stage_received_block(
                     writer,
                     layout,
+                    nominal_length,
                     &piece_lengths,
                     in_flight,
                     dirty_multi_file_indices,
@@ -310,6 +313,7 @@ impl PieceDownloadSession<'_> {
         dht_wait.as_mut().enable();
         let (block_sender, mut block_receiver) = tokio::sync::mpsc::channel(64);
         let request_timeout = self.request_timeout;
+        let nominal_length = self.piece_length;
         let batch_result = {
             let writer = &mut self.writer;
             let layout = self.command.multi_file_layout.as_ref();
@@ -338,6 +342,7 @@ impl PieceDownloadSession<'_> {
                             stage_received_block(
                                 writer,
                                 layout,
+                                nominal_length,
                                 &piece_lengths,
                                 in_flight,
                                 dirty_multi_file_indices,
@@ -376,6 +381,7 @@ impl PieceDownloadSession<'_> {
                 stage_received_block(
                     writer,
                     layout,
+                    nominal_length,
                     &piece_lengths,
                     in_flight,
                     dirty_multi_file_indices,

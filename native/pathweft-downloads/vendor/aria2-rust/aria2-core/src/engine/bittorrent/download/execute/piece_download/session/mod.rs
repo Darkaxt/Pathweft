@@ -19,6 +19,7 @@ use crate::engine::bittorrent::download::execute::peer_session::TorrentSession;
 mod availability;
 mod initialization;
 mod lifecycle;
+mod old_saves;
 pub(in crate::engine::bittorrent::download::execute) mod peer_dials;
 mod peer_events;
 mod piece;
@@ -101,7 +102,11 @@ impl BtDownloadCommand {
         num_pieces: u32,
         verified_piece_indices: &[usize],
     ) -> Result<()> {
-        if verified_piece_indices.len() == num_pieces as usize {
+        if verified_piece_indices.len() == num_pieces as usize
+            && self
+                .pieces_old_saves_touched(piece_length, total_size, num_pieces)
+                .is_none()
+        {
             tracing::info!("[BT] All torrent pieces are already complete; skipping piece writer");
             return Ok(());
         }
