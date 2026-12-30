@@ -428,3 +428,43 @@ async fn reuse_metadata_on_resume_torrent_keeps_web_seed() {
         "resumed .torrent must keep its exact web seed URL: {file_uris:?}"
     );
 }
+
+/// #732: a magnet that names its files starts with exactly these, but a choice beside the link wins.
+#[tokio::test]
+async fn a_magnet_that_names_its_files_waits_for_no_choice() {
+    let app = App::new();
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&app.request_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(ConfigManager::new())),
+        None,
+        "test",
+    );
+    let cases = [
+        ("1", "&so=0,2,4-6", json!({"pause-metadata": "true"}), "1,3,5-7", "false"),
+        ("2", "&so=0", json!({"pause-metadata": "true", "select-file": "2"}), "2", "true"),
+        ("3", "", json!({"pause-metadata": "true"}), "", "true"),
+    ];
+    for (digit, so, options, files, waits) in cases {
+        let magnet = format!("magnet:?xt=urn:btih:{}{so}", digit.repeat(40));
+        let added = backend
+            .execute(BackendRequest::AddUri {
+                uris: vec![magnet],
+                options: serde_json::from_value(options).expect("options"),
+                position: None,
+            })
+            .await
+            .expect("add");
+        let BackendResponse::Gid(gid) = added.response else {
+            panic!("expected Gid");
+        };
+        let group = app
+            .request_man
+            .find_group(GroupId::from_hex_string(&gid).expect("gid"))
+            .expect("group");
+        let set = group.recover().effective_option_snapshot().unwrap_or_default();
+        let text = |name: &str| set.get(name).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        assert_eq!((text("select-file").as_str(), text("pause-metadata").as_str()), (files, waits));
+    }
+}

@@ -13,25 +13,27 @@ const FIXED: [&str; 2] = ["out", "dir"];
 impl Book {
     /// A submission has this download, whatever became of it.
     fn knows(&self, id: &str) -> bool {
-        self.submissions.iter().flat_map(|s| &s.items).any(|i| i.id == id && i.state != State::Cancelled)
+        self.submissions.iter().flat_map(|s| &s.items).any(|i| gid_of(&i.id) == gid_of(id) && i.state != State::Cancelled)
     }
 
+    /// The owner has this download too. Who still waits to choose from it waits on.
     pub(super) fn share(&mut self, id: &str) -> bool {
-        let mut any = false;
-        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == id && !i.shared) {
+        let mut any = self.wait_apart(id, "");
+        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| gid_of(&i.id) == id && !i.shared) {
             (i.shared, any) = (true, true);
         }
         any
     }
 
     fn uses(&self, id: &str, but: &str) -> bool {
-        let here = |i: &Item| i.id == id && i.state != State::Cancelled;
+        let here = |i: &Item| gid_of(&i.id) == gid_of(id) && i.state != State::Cancelled;
         self.submissions.iter().any(|s| s.items.iter().any(|i| here(i) && (i.shared || s.id != but)))
     }
 
     /// Per file that was asked for: its download, whether all this submission has of it was asked for, which unfinished files of it were not,
-    /// and whether another uses it.
-    fn downloads(&self, id: &str, files: &[usize]) -> Option<Value> {
+    /// and whether another uses it. `apart`: a file of a torrent that is this submission's alone, so nobody else notices what is done to it.
+    /// `his`: the files that the owner chose himself.
+    fn downloads(&self, id: &str, files: &[usize], his: &HashSet<String>) -> Option<Value> {
         let s = self.submissions.iter().find(|s| s.id == id)?;
         let named: HashSet<usize> = files.iter().copied().collect();
         let asked = |n: usize| files.is_empty() || named.contains(&n);
@@ -42,8 +44,12 @@ impl Book {
         }
         let rows: Vec<usize> = (0..s.items.len()).filter(|at| named.contains(&s.number(*at))).collect();
         let mut list: Vec<Value> = s.items.iter().enumerate().filter(|(at, i)| asked(s.number(*at)) && there(i) && !unchosen.contains_key(at)).map(|(at, i)| {
-            let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(s.number(m)) || o.state == State::Cancelled);
-            json!({ "number": s.number(at), "id": i.id, "whole": whole, "with": others(s, at, &rows), "shared": self.uses(&i.id, id) })
+            let whole = s.items.iter().enumerate().all(|(m, o)| gid_of(&o.id) != gid_of(&i.id) || asked(s.number(m)) || o.state == State::Cancelled);
+            let mut told = json!({ "number": s.number(at), "id": gid_of(&i.id), "whole": whole, "with": others(s, at, &rows), "shared": self.uses(&i.id, id) });
+            if index_of(&i.id).is_some() && !self.others(&i.id, id).0 && !his.contains(&i.id) {
+                told["apart"] = json!(true);
+            }
+            told
         }).collect();
         // Files that are only shown are one download, by all of their numbers. A few of the others say enough.
         for (at, numbers) in unchosen {
@@ -62,7 +68,7 @@ impl Book {
     fn own(&self, of: impl Fn(&Submission) -> bool) -> Vec<&str> {
         let mut all: BTreeMap<&str, bool> = BTreeMap::new();
         for (s, i) in self.there() {
-            *all.entry(&i.id).or_insert(true) &= !i.shared && of(s);
+            *all.entry(gid_of(&i.id)).or_insert(true) &= !i.shared && of(s);
         }
         all.into_iter().filter(|(_, own)| *own).map(|(id, _)| id).collect()
     }
@@ -71,7 +77,7 @@ impl Book {
     fn shared(&self) -> Vec<&str> {
         let mut all: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
         for (s, i) in self.there() {
-            let (first, several) = all.entry(&i.id).or_insert((&s.id, false));
+            let (first, several) = all.entry(gid_of(&i.id)).or_insert((&s.id, false));
             *several |= i.shared || *first != s.id;
         }
         all.into_iter().filter(|(_, (_, several))| *several).map(|(id, _)| id).collect()
@@ -83,7 +89,7 @@ impl Book {
 fn others(s: &Submission, at: usize, rows: &[usize]) -> Vec<usize> {
     let open = |i: &Item| i.file > 0 && matches!(i.state, State::Open | State::Failed);
     let Some(one) = s.items.get(at).filter(|i| open(i) && !i.id.is_empty() && !rows.is_empty()) else { return Vec::new() };
-    s.items.iter().enumerate().filter(|(n, i)| i.id == one.id && open(i) && !rows.contains(n)).map(|(n, _)| s.number(n)).collect()
+    s.items.iter().enumerate().filter(|(n, i)| gid_of(&i.id) == gid_of(&one.id) && open(i) && !rows.contains(n)).map(|(n, _)| s.number(n)).collect()
 }
 
 /// Why a file cannot be paused or resumed by itself.
@@ -114,6 +120,19 @@ impl Programs {
 }
 
 impl Links {
+    /// The files of torrents of a submission that the owner chose himself too; all of a download that cannot be asked.
+    async fn chosen_by_him(&self, id: &str) -> HashSet<String> {
+        let ids: HashSet<String> = self.programs.book().submissions.iter().filter(|s| s.id == id).flat_map(|s| &s.items).filter(|i| index_of(&i.id).is_some() && i.state != State::Cancelled).map(|i| i.id.clone()).collect();
+        let mut his = HashSet::new();
+        for gid in ids.iter().map(|id| gid_of(id)).collect::<HashSet<_>>() {
+            match self.torrent_files(gid).await {
+                Ok(files) => his.extend(files.into_iter().filter(|f| f.own).map(|f| file_id(gid, f.index))),
+                Err(_) => his.extend(ids.iter().filter(|id| gid_of(id) == gid).cloned()),
+            }
+        }
+        his
+    }
+
     pub async fn program_downloads(&self, id: &str, files: &[usize]) -> Result<Value, String> {
         if !files.is_empty() {
             let _one = self.programs.one.lock().await;
@@ -121,12 +140,13 @@ impl Links {
         }
         // As they are now: one that is gone is not given.
         self.look_at(Some(id), true).await?;
+        let his = self.chosen_by_him(id).await;
         let _lists = self.store();
         let b = self.programs.book();
         if let Err(why) = b.meant(id, files) {
             return Ok(why);
         }
-        Ok(b.downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
+        Ok(b.downloads(id, files, &his).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
     }
 
     /// PROG-21: which of the whole list are this program's own, and which more than one submission or the owner has.
@@ -228,7 +248,7 @@ mod tests {
     fn what_another_uses_is_named_and_not_the_programs_own() {
         let mut b = book(&[("p1", &["a", "b", "b", "c"]), ("p2", &["c"]), ("p1", &["d"]), ("p1", &["d"])]);
         let id = b.submissions[0].id.clone();
-        let told = |b: &Book, files: &[usize]| b.downloads(&id, files).unwrap();
+        let told = |b: &Book, files: &[usize]| b.downloads(&id, files, &HashSet::new()).unwrap();
         let v = told(&b, &[1, 2, 4]);
         let rows: Vec<_> = v["downloads"].as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["whole"] == true, d["shared"] == true)).collect();
         // Of b only one of its two files was asked for; c belongs to another program as well.

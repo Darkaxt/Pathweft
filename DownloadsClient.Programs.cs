@@ -18,8 +18,9 @@ internal sealed record ProgramTake(string Source, int[] Files)
 internal sealed record ProgramPlan(bool Torrents, string Start, bool Subfolders, Dictionary<string, string> Options, bool TorBox = false, bool Choose = false);
 
 /// A file of a submission and the download behind it. Whole: all that the submission has of that download was asked for. Shared: another program
-/// or the owner has it too. With: the unfinished files of the same download that were not asked for.
-internal sealed record ProgramDownload(int Number, string Id, bool Whole, bool Shared, int[] With);
+/// or the owner has it too. With: the unfinished files of the same download that were not asked for. Apart: a file of a torrent that only this
+/// submission has, so it is paused, resumed and deleted without anybody else noticing.
+internal sealed record ProgramDownload(int Number, string Id, bool Whole, bool Shared, int[] With, bool Apart);
 
 /// What the service says about a submission: its record, or why it refused.
 internal sealed record ProgramAnswer(JsonObject Submission, string Refused, string Message, JsonNode Errors, bool Repeated = false)
@@ -33,7 +34,7 @@ internal sealed record ProgramAnswer(JsonObject Submission, string Refused, stri
     /// The sources that would go through TorBox.
     internal string[] TorBox => Texts("torbox");
     internal string[] Own => Texts("own");
-    internal ProgramDownload[] Downloads => [.. (More?["downloads"]?.AsArray() ?? []).Select(d => new ProgramDownload((int)d["number"], (string)d["id"], (bool)d["whole"], (bool)d["shared"], [.. (d["with"]?.AsArray() ?? []).Select(n => (int)n)]))];
+    internal ProgramDownload[] Downloads => [.. (More?["downloads"]?.AsArray() ?? []).Select(d => new ProgramDownload((int)d["number"], (string)d["id"], (bool)d["whole"], (bool)d["shared"], [.. (d["with"]?.AsArray() ?? []).Select(n => (int)n)], (bool?)d["apart"] == true))];
     /// Those of the whole list that more than one has a hand in.
     internal string[] Shared => Texts("shared");
     /// MEGA-R1: why the saved site account was not used for this add, if any.

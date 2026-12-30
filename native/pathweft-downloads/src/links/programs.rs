@@ -14,13 +14,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod choices;
+mod files;
 mod full;
+mod joined;
 mod lists;
 mod routes;
+#[cfg(test)] mod shared_tests;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod torbox_tests;
 mod touch;
 mod waiting;
+use super::torrent_files::{FileId, Want};
+use files::{file_id, gid_of, index_of};
 pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use routes::Stands;
 pub use waiting::waiting_for_choice;
@@ -51,7 +56,7 @@ struct Item {
     size: u64,
     #[serde(default)]
     done: u64,
-    /// The engine's id or a waiting job's; empty when it was never added.
+    /// The engine's id or a waiting job's; empty when it was never added. A file of a torrent in the engine has `<gid>#<its number there>`.
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -76,6 +81,20 @@ struct Item {
     /// The owner has this download too.
     #[serde(default, skip_serializing_if = "no")]
     shared: bool,
+    /// Its path inside the torrent, as `find` gives it, whatever its name on the disk is (TORR-13).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    inside: String,
+    /// Whether it comes from TorBox; None while no route is settled (TORR-13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    torbox: Option<bool>,
+    /// Where this submission wants a file of a download that it joined; empty: where the download has it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    at: String,
+    /// This submission paused it; the file goes on while another one wants it.
+    #[serde(default, skip_serializing_if = "no")]
+    paused: bool,
+    #[serde(skip)]
+    paused_at: Option<Instant>,
     /// Since when it is in no list.
     #[serde(skip)]
     missing: Option<Instant>,
@@ -141,8 +160,8 @@ struct Live {
     note: String,
     /// When a waiting file is tried again by itself (Unix seconds), 0 when that is not set.
     retry_at: u64,
-    /// It comes from TorBox.
-    torbox: bool,
+    /// It comes from TorBox; None where that is not told, as in the finish history.
+    torbox: Option<bool>,
     /// Its address was fetched with the user's account (#718).
     with_account: bool,
     /// The engine does not hold this download of a link list for a choice.
@@ -185,6 +204,11 @@ impl Item {
             place: String::new(),
             alone: false,
             shared: false,
+            inside: String::new(),
+            torbox: None,
+            at: String::new(),
+            paused: false,
+            paused_at: None,
             missing: None,
         }
     }
@@ -204,8 +228,16 @@ impl Book {
     }
 
     fn follow(&mut self, old: &str, new: &str) {
-        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == old && matches!(i.state, State::Open | State::Failed)) {
-            i.id = new.to_string();
+        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| gid_of(&i.id) == old && matches!(i.state, State::Open | State::Failed | State::Complete)) {
+            if let Some(n) = index_of(&i.id) {
+                i.id = file_id(new, n);
+            }
+            if i.state == State::Complete {
+                continue;
+            }
+            if index_of(&i.id).is_none() {
+                i.id = new.into();
+            }
             i.state = State::Open;
             i.error.clear();
             i.missing = None;
@@ -248,7 +280,8 @@ impl Book {
 
     /// Whoever joins a download that the owner has shares it with him, also when the submission that joined first has let go of it.
     fn keep_owner(&mut self, id: &str) {
-        if self.submissions.iter().flat_map(|s| &s.items).any(|i| i.id == id && i.shared) {
+        let id = gid_of(id);
+        if self.submissions.iter().flat_map(|s| &s.items).any(|i| gid_of(&i.id) == id && i.shared) {
             self.share(id);
         }
     }
@@ -271,6 +304,7 @@ impl Book {
             i.error = message.clone();
         }
         self.replay_parted(id, &parted, &moves, &mut now);
+        self.number_files();
         for id in now {
             self.keep_owner(&id);
         }
@@ -278,20 +312,26 @@ impl Book {
 
     /// Takes over what the lists say about the files that were asked for; tells what each does now, and whether something
     /// changed that must be written down.
+    /// `seen`: by the download, or by the file itself where only that is known.
     fn look(&mut self, asked: &HashSet<String>, seen: &HashMap<String, Seen>, at: Instant) -> (HashMap<String, Live>, bool) {
         let (mut lives, mut changed) = (HashMap::new(), false);
-        let rows = self.submissions.iter_mut().flat_map(|Submission { parts, items, .. }| items.iter_mut().map(move |i| (i.file == 0 && parts.get(i.part).is_some_and(|p| p.choose && !p.names), i)));
-        for (unchosen, i) in rows {
+        let running = self.run_by_somebody();
+        let rows = self.submissions.iter_mut().flat_map(|Submission { parts, items, .. }| {
+            let parts: &Vec<lists::Part> = parts;
+            items.iter_mut().map(move |i| (parts.get(i.part).filter(|p| p.choose), i))
+        });
+        for (choosing, i) in rows {
+            let unchosen = i.file == 0 && choosing.is_some_and(|p| !p.names);
             // One that was renewed since the lists were read has another id now.
             if !matches!(i.state, State::Open | State::Failed) || !asked.contains(&i.id) {
                 continue;
             }
-            let Some(has) = seen.get(&i.id) else {
+            let Some(has) = seen.get(&i.id).or_else(|| seen.get(gid_of(&i.id)).filter(|has| i.is_in(has))) else {
                 if at.duration_since(*i.missing.get_or_insert(at)) < GONE_AFTER {
                     continue;
                 }
                 // The engine sets the space of a torrent's files aside at once: there the size alone says nothing.
-                if i.size > 0 && !unchosen && (i.file == 0 || i.alone || i.done >= i.size) && whole(&i.path, i.size) {
+                if i.size > 0 && !unchosen && (i.file == 0 || i.alone || i.done >= i.size) && whole(if i.at.is_empty() { &i.path } else { &i.at }, i.size) {
                     (i.state, i.done) = (State::Complete, i.size);
                     i.error.clear();
                     changed = true;
@@ -303,9 +343,30 @@ impl Book {
                 continue;
             };
             i.missing = None;
+            // The finish history does not tell the way; a row in the lists that did not come from a source is the engine's own.
+            let torbox = has.live.torbox.or(i.torbox).or(has.read.is_some().then_some(false));
+            if i.torbox != torbox {
+                (i.torbox, changed) = (torbox, true);
+            }
+            // It waits to choose from a download of others, whose files are not its own.
+            if i.file == 0 && !i.alone && choosing.is_some_and(|p| p.joined) && !matches!(has.live.state, "cancelled" | "failed") {
+                lives.insert(i.id.clone(), Live { speed: 0, ..has.live.clone() });
+                continue;
+            }
+            // A torrent in a link list numbers its files in its own way.
+            if !i.place.is_empty() && choosing.is_none() && has.described && index_of(&i.id).is_none() && !has.torrent_name.is_empty()
+                && let Some(n) = has.files.iter().find(|f| f.index > 0 && f.path.eq_ignore_ascii_case(&i.place)).map(|f| f.index)
+            {
+                (i.id, changed) = (file_id(&i.id, n), true);
+            }
             let (is, whole) = i.seen_as(has);
             i.done = is.done;
-            let state = match has.live.state {
+            let (live, own_error) = i.live_as(has, whole);
+            // Paused here only, it runs again because somebody else, the owner in the window, let it go on.
+            if i.paused && !running.contains(&i.id) && ["downloading", "waiting"].contains(&has.live.state) && i.runs_in(has) && i.paused_at.is_none_or(|p| has.read.is_some_and(|r| p < r)) {
+                (i.paused, changed) = (false, true);
+            }
+            let state = match live.state {
                 "complete" => State::Complete,
                 // Another file of the same torrent may still be on its way.
                 _ if whole => State::Complete,
@@ -315,12 +376,12 @@ impl Book {
             };
             let name = if is.name.is_empty() { &i.name } else { &is.name };
             let size = if is.size > 0 { is.size } else { i.size };
-            let error = if state == State::Complete { "" } else { has.error.as_str() };
+            let error = if state == State::Complete { "" } else { own_error.as_str() };
             if (state, &is.path, name, size, error) != (i.state, &i.path, &i.name, i.size, i.error.as_str()) {
                 (i.state, i.name, i.path, i.size, i.error) = (state, name.clone(), is.path, size, error.to_string());
                 changed = true;
             }
-            lives.insert(i.id.clone(), has.live.clone());
+            lives.insert(i.id.clone(), live);
         }
         (lives, changed)
     }
@@ -362,6 +423,10 @@ struct Seen {
     /// Of a download that carries a submission's mark: its files, and how many of them a link list has.
     files: Vec<full::Inside>,
     holds: usize,
+    /// The engine has the torrent's description, so `files` are its chosen ones.
+    described: bool,
+    /// When the list was asked for.
+    read: Option<Instant>,
 }
 
 fn from_engine(d: &Value) -> Seen {
@@ -383,7 +448,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), free: lists::holds(d) > 0 && d["pathweftChoose"] != "true", ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
+    Seen { live: Live { state, speed: number("downloadSpeed"), free: lists::holds(d) > 0 && d["pathweftChoose"] != "true", ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d), described: d["bittorrent"].is_object() && d["pathweftChoose"] != "true", read: None }
 }
 
 impl Programs {
@@ -402,7 +467,7 @@ impl Programs {
         for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
             i.state = State::Open;
         }
-        let shorter = book.shorten();
+        let shorter = book.shorten() | book.number_files();
         let programs = Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default(), go: tokio::sync::Mutex::default() };
         if shorter {
             let _ = programs.save();
@@ -423,7 +488,7 @@ impl Programs {
     }
 
     fn has_file(&self, id: &str) -> bool {
-        self.open_ids(None, true).contains(id)
+        self.open_ids(None, true).iter().any(|i| gid_of(i) == id)
     }
 
     fn open_ids(&self, only: Option<&str>, failed_too: bool) -> HashSet<String> {
@@ -506,10 +571,13 @@ impl Links {
             let view = only.map(|id| self.programs.told(id, &lives));
             return Ok((lives, view));
         }
+        let read = Instant::now();
         let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
         if let Some(id) = only {
             self.read_files(id, &rows).await;
         }
+        let led = self.led_elsewhere(&rows).await;
+        let copies = self.failed_copies(only, &rows).await;
         let running = waiting::running(&rows);
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let turn = self.turn();
@@ -519,10 +587,18 @@ impl Links {
             let on_the_way = self.on_the_way();
             let mut b = self.programs.book();
             let mut ids = b.open_ids(only, failed_too);
+            ids.retain(|id| !led.contains(gid_of(id)));
+            let gids: HashSet<String> = ids.iter().map(|id| gid_of(id).to_string()).collect();
             let mut seen: HashMap<String, Seen> = HashMap::new();
             for d in &rows {
-                let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g) && !s.replaced.contains(*g)) else { continue };
+                let Some(gid) = d["gid"].as_str().filter(|g| gids.contains(*g) && !s.replaced.contains(*g)) else { continue };
                 let mut row = from_engine(d);
+                row.read = Some(read);
+                for f in &mut row.files {
+                    if let Some(error) = copies.get(&file_id(gid, f.index)) {
+                        f.copy_error = error.clone();
+                    }
+                }
                 // DL-36, DL-46: a page that came in place of the file is passed over, and what passes is tried again.
                 let goes_on = match row.live.state {
                     "complete" => s.page_instead(gid, d),
@@ -535,27 +611,32 @@ impl Links {
                 if let Some(note) = waiting::behind(&running, d) {
                     row.live.note = note;
                 }
-                row.live.torbox = s.downloads.get(gid).is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
+                row.live.torbox = s.downloads.get(gid).map(|h| matches!(h.source, Source::TorBox { .. }));
                 row.live.with_account = s.downloads.get(gid).is_some_and(|h| !h.account_user.is_empty());
                 seen.insert(gid.to_string(), row);
             }
-            for j in s.jobs.iter().filter(|j| ids.contains(&j.id)) {
+            for (j, by) in s.jobs.iter().map(|j| (j, None)).chain(s.through.rows(&s.jobs)).filter(|(j, _)| ids.contains(&j.id)) {
                 let failed = j.step == Step::Failed;
-                let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
+                // One that joined another does what that one does.
+                let first = by.unwrap_or(j);
+                let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: j.speed, torbox, with_account: !j.account_user.is_empty(), free: false, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
-                seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: j.done(), error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
+                let live = Live { state, speed: first.speed, torbox: Some(torbox), with_account: !j.account_user.is_empty(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > now() { first.after } else { 0 } };
+                seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
             // Nor is one judged whose new id is not written down yet: it may run under that (#493).
+            let there = |seen: &HashMap<String, Seen>, id: &str| seen.get(gid_of(id)).is_some_and(|has| index_of(id).is_none_or(|n| has.has_file(n)));
             ids.retain(|id| {
-                if s.moving.contains_key(id) && !seen.contains_key(id) {
+                if s.moving.contains_key(gid_of(id)) && !seen.contains_key(gid_of(id)) {
                     return false;
                 }
-                if seen.contains_key(id) || id.starts_with("job-") || s.replaced.contains(id) {
+                if there(&seen, id) || id.starts_with("job-") || s.replaced.contains(gid_of(id)) {
                     return true;
                 }
-                match self.finished.file(id) {
+                // A torrent of one file, and one of an earlier version, is there as a whole only.
+                let whole = |r| if matches!(r, Ok(None)) && index_of(id).is_some() { self.finished.file(gid_of(id)) } else { r };
+                match whole(self.finished.file(id)) {
                     Ok(Some((path, name, size))) => {
                         seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, size, done: size, ..Default::default() });
                         true
@@ -665,6 +746,8 @@ impl Links {
         if !files.is_empty() {
             self.name_files().await; // a number means a file once these are known (#769)
         }
+        // "delete" is a cancel that takes the files too, of a torrent whose other files stay (TORR-08).
+        let (action, delete) = if action == "delete" { ("cancel", true) } else { (action, false) };
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
@@ -675,10 +758,30 @@ impl Links {
         let mut errors: Vec<Value> = only_shown.iter().map(|n| json!({ "number": n, "message": waiting::CHOOSE_FIRST })).collect();
         let (mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
         let named = |at: usize| all || files.contains(&at);
+        // A file of a torrent is paused, resumed and let go by itself (TORR-06, TORR-08).
+        let mut apart = self.change_parts(id, action, delete, items.iter().enumerate().filter(|(at, _)| named(*at)).collect()).await;
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
-            let state = lives.get(&i.id).map_or("waiting", |l| l.state);
+            let state = lives.get(&i.id).map_or("waiting", |l| i.state_in(l));
+            // It has no files of its own in that download yet: whoever has some goes on with them.
+            if i.state == State::Open && matches!(action, "pause" | "resume") && of.as_ref().is_some_and(|s| s.stands_by(i)) {
+                match action {
+                    "pause" => self.programs.book().paused(id, at),
+                    _ if of.as_ref().is_some_and(|s| s.holds_place(i)) => errors.push(json!({ "number": number(at), "message": waiting::CHOOSE_FIRST })),
+                    _ => self.programs.book().resumed(id, at),
+                }
+                continue;
+            }
+            if let Some(done) = apart.remove(&at) {
+                match (done, action) {
+                    (Err(message), _) => errors.push(json!({ "number": number(at), "message": message })),
+                    (Ok(()), "cancel") => off.push(number(at)),
+                    (Ok(()), "pause") => { self.programs.book().paused(id, at); held.push(number(at)); if state != "paused" { stopped.push(number(at)) } }
+                    _ => self.programs.book().resumed(id, at),
+                }
+                continue;
+            }
             let stays = !i.id.is_empty() && items.iter().enumerate().any(|(n, o)| o.id == i.id && !named(n) && !matches!(o.state, State::Cancelled));
             let before = told.get(i.id.as_str()).filter(|_| !i.id.is_empty() && !(action == "cancel" && stays)).cloned();
             let apart = if action == "cancel" { None } else { of.as_ref().and_then(|s| touch::not_alone(s, at, files, action)) };
@@ -713,6 +816,7 @@ impl Links {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
                 Ok(()) if action == "pause" => {
                     self.programs.book().paused(id, at);
+                    self.programs.book().paused_alone(id, at);
                     held.push(number(at));
                     if i.state == State::Open && state != "paused" && !i.id.starts_with("job-") {
                         stopped.push(number(at));
@@ -746,12 +850,13 @@ impl Links {
             }
             return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }
-        if self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
+        if self.pause_shared_job(id, paused)? || self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }
 
     /// Off the list; what was downloaded so far stays in its folder.
     async fn cancel_one(&self, id: &str) -> Result<(), String> {
         if id.starts_with("job-") {
+            if self.leave_shared_job(id) { return Ok(()) }
             return if self.remove(id) { Ok(()) } else { Err("It is being handed over this moment; try again".into()) };
         }
         // Nothing adds it again while it is taken away.

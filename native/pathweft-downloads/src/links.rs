@@ -328,6 +328,9 @@ struct Store {
     renamed: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parted: Vec<Parted>,
+    /// Torrents that were asked of TorBox more than once, and which of its files belong together (torbox/same.rs).
+    #[serde(default, skip_serializing_if = "torbox::Kept::is_empty")]
+    through: torbox::Kept,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
