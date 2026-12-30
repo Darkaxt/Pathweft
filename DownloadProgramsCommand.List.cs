@@ -29,11 +29,11 @@ internal sealed partial class DownloadProgramsCommand
         return at >= host ? address[..host] + address[(at + 1)..] : address;
     }
 
-    /// Contract 8 for a member that is an address: as Public, and a magnet by its hash and name, as the link of Details.
+    /// Contract 8 for a member that is an address: as Public, and a magnet by its hash and name, as the link of Details, with the mark of a private torrent (#851).
     static string PublicUrl(string url)
     {
         if (url.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase))
-            return "magnet:?" + string.Join('&', url["magnet:?".Length..].Split('#')[0].Split('&').Where(p => p.StartsWith("xt=", StringComparison.OrdinalIgnoreCase) || p.StartsWith("dn=", StringComparison.OrdinalIgnoreCase)));
+            return "magnet:?" + string.Join('&', url["magnet:?".Length..].Split('#')[0].Split('&').Where(p => p.StartsWith("xt=", StringComparison.OrdinalIgnoreCase) || p.StartsWith("dn=", StringComparison.OrdinalIgnoreCase) || p == "x.private=1"));
         return url.Contains("://", StringComparison.Ordinal) ? Bare(url) : url;
     }
 

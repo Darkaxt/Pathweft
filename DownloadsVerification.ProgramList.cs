@@ -201,7 +201,7 @@ internal static partial class DownloadsVerification
     {
         const string Mark = "made-up-mark-7731";
         string open = web.At("/files/list-signed.bin"), signed = open + "?sig=" + Mark, gone = web.At("/gone/list-gone.bin"), hash = "magnet:?xt=urn:btih:" + MagnetHash;
-        var find = await me.Ask("find", new() { ["links"] = new JsonArray(signed, hash + "&dn=Fixture+film&tr=" + Uri.EscapeDataString($"http://127.0.0.1/{Mark}/announce")) });
+        var find = await me.Ask("find", new() { ["links"] = new JsonArray(signed, hash + "&dn=Fixture+film&tr=" + Uri.EscapeDataString($"http://127.0.0.1/{Mark}/announce") + "&x.private=1") });
         var refused = await me.Ask("submit", new() { ["key"] = "signed-1", ["folder"] = outDir, ["links"] = new JsonArray(signed, gone + "?sig=" + Mark) });
         var sent = await me.Ask("submit", new() { ["key"] = "signed-2", ["folder"] = outDir, ["links"] = new JsonArray(signed), ["start"] = "paused" });
         string id = (string)sent.Say["submission"]?["id"], gid = null;
@@ -222,6 +222,8 @@ internal static partial class DownloadsVerification
         check(all.All(a => !a.Text.Contains(Mark, StringComparison.Ordinal)) && found.Length == 2 && found.Contains(open) && found.Any(u => u.StartsWith(hash, StringComparison.OrdinalIgnoreCase)) && refused.Of("reason") == "links_gone" && Urls(refused.Say["links"]).SequenceEqual([gone])
             && new[] { sent, status, cancel }.All(a => a.Exit == 0 && Urls(a.Say["submission"]?["files"]).SequenceEqual([open])) && details.List("downloads").Count == 1 && again.Exit == 0 && Urls(again.Say["links"]).SequenceEqual([open]),
             $"Contract 8 no full answer holds the query of an address or a magnet's tracker: {string.Join(" ", all.Select(a => Limit(a.Text, 500)))}");
+        check(found.Any(u => u.StartsWith(hash, StringComparison.OrdinalIgnoreCase) && u.EndsWith("&x.private=1", StringComparison.Ordinal)) && find.Text.Contains("x.private=1", StringComparison.Ordinal) && !find.Text.Contains("announce", StringComparison.Ordinal),
+            $"Contract 8 a private torrent's magnet still says that it is private, without its tracker: {Limit(find.Text, 600)}");
         check(works && before.Exit == 0 && Urls(before.Say["files"]).SequenceEqual([signed]), $"Contract 1, Contract 8 the download itself keeps its whole address, and so does an answer from before full requests: {works} {Limit(before.Text, 300)}");
     }
 
