@@ -50,6 +50,8 @@ public partial class MainWindow
         int added = result.Gids.Count;
         string status = result.Errors.Count == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
             : added > 0 ? $"Added {added}, failed {result.Errors.Count}: {result.Errors[0].Error}" : $"Download failed: {result.Errors[0].Error}";
+        // TORR-02: one that was in the list already is not added into this folder as a download of its own.
+        if (DownloadJoin.Said(result.Torrents) is { } said) status = result.Errors.Count == 0 && result.Torrents.Count(t => t.Joined) >= added ? said : status + ". " + said;
         Status.Text = string.IsNullOrEmpty(result.AccountTrouble) ? status : status + " — " + PerformancePanel.AccountAttentionText(result.AccountTrouble);
     }
 

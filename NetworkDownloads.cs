@@ -16,79 +16,6 @@ using Microsoft.Win32;
 
 namespace FileExplorer;
 
-// DL-05, DL-06, DL-23..DL-26: one row in the Network > Downloads list, updated in place by Gid.
-public sealed class DownloadRow : INotifyPropertyChanged
-{
-    public string Gid { get; init; }
-    string name, sourceText = "", sourceTip, folder, sizeText, progressText, downSpeedText, upSpeedText, etaText, statusText;
-    internal DownloadItem Item { get; private set; }
-
-    public string Name { get => name; private set => Set(ref name, value, nameof(Name)); }
-    public string SourceText { get => sourceText; private set => Set(ref sourceText, value, nameof(SourceText)); }
-    public string SourceTip { get => sourceTip; private set => Set(ref sourceTip, value, nameof(SourceTip)); }
-    public string Folder { get => folder; private set => Set(ref folder, value, nameof(Folder)); }
-    public string SizeText { get => sizeText; private set => Set(ref sizeText, value, nameof(SizeText)); }
-    public string ProgressText { get => progressText; private set => Set(ref progressText, value, nameof(ProgressText)); }
-    public string DownSpeedText { get => downSpeedText; private set => Set(ref downSpeedText, value, nameof(DownSpeedText)); }
-    public string UpSpeedText { get => upSpeedText; private set => Set(ref upSpeedText, value, nameof(UpSpeedText)); }
-    public string EtaText { get => etaText; private set => Set(ref etaText, value, nameof(EtaText)); }
-    public string StatusText { get => statusText; private set => Set(ref statusText, value, nameof(StatusText)); }
-
-    public event PropertyChangedEventHandler PropertyChanged;
-
-    void Set(ref string field, string value, string prop)
-    {
-        if (string.Equals(field, value, StringComparison.Ordinal)) return;
-        field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
-    }
-
-    static string Soon(long seconds) => seconds < 60 ? "under a minute" : seconds <= 90 * 60 ? $"{(seconds + 59) / 60} min" : seconds <= 48 * 3600 ? $"{(seconds + 3599) / 3600} h" : $"{(seconds + 86399) / 86400} days";
-
-    internal void Update(DownloadItem item, string extraNote)
-    {
-        Item = item;
-        string eta = "";
-        if (SecondsLeft(item) is { } left)
-        {
-            var sec = TimeSpan.FromSeconds(left);
-            eta = sec.TotalHours >= 1 ? $"{(int)sec.TotalHours}h {sec.Minutes}m" : sec.TotalMinutes >= 1 ? $"{sec.Minutes}m {sec.Seconds}s" : $"{Math.Max(1, sec.Seconds)}s";
-        }
-        Name = DownloadSource.Shown(item.Name);
-        SourceText = item.From?.Text ?? "";
-        SourceTip = item.From?.Tip;
-        Folder = item.Dir;
-        SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
-        ProgressText = $"{item.Progress:0.#}%";
-        DownSpeedText = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "";
-        UpSpeedText = item.IsTorrent && item.UploadSpeed > 0 ? MainWindow.Fmt(item.UploadSpeed) + "/s" : "";
-        EtaText = eta;
-        StatusText = StatusOf(item, extraNote);
-    }
-
-    internal static double? SecondsLeft(DownloadItem item) =>
-        item.Status == "active" && item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength ? (item.TotalLength - item.CompletedLength) / (double)item.DownloadSpeed : null;
-
-    /// The Status column; extraNote goes before the note of the service.
-    internal static string StatusOf(DownloadItem item, string extraNote)
-    {
-        if (item.Blocked != null) return item.Blocked.Text;
-        string status = item.Status switch
-        {
-            "active" => "Downloading",
-            "waiting" => "Waiting",
-            "paused" => "Paused",
-            "complete" => "Complete",
-            "error" => string.IsNullOrEmpty(item.ErrorMessage) ? "Error" : "Error: " + item.ErrorMessage,
-            "removed" => "Removed",
-            _ => item.Status
-        };
-        string note = !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
-        if (item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal)) note += ", tries again in " + Soon(item.Again);
-        return string.IsNullOrEmpty(note) ? status : string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
-    }
-}
-
 internal sealed partial class PerformancePanel
 {
     internal DownloadsClient DownloadsClientInstance = DownloadsClient.Shared;
@@ -97,7 +24,7 @@ internal sealed partial class PerformancePanel
     readonly TextBlock downloadsCardValue = new(), downloadsCardText = new();
     readonly Grid downloadsCardBar = new() { Height = 6, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid downloadsPage = new();
-    readonly ListView downloadsList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent, SelectionMode = SelectionMode.Extended };
+    readonly DownloadsListView downloadsList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent, SelectionMode = SelectionMode.Extended };
     readonly ObservableCollection<DownloadRow> downloadsRows = new();
     readonly Border downloadsStoppedBanner = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(6) };
     readonly TextBlock downloadsStoppedText = new() { Text = "The downloads service stopped.", VerticalAlignment = VerticalAlignment.Center };
@@ -156,7 +83,7 @@ internal sealed partial class PerformancePanel
 
         // GridView ListView (DL-05, DL-23, DL-25)
         var view = new GridView();
-        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = TextCell("Name"), Width = 260 });
+        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = DownloadNameCell(), Width = 260 });
         view.Columns.Add(new GridViewColumn { Header = "Source", CellTemplate = SourceCell(), Width = 140 }); // DL-44
         view.Columns.Add(new GridViewColumn { Header = "Folder", CellTemplate = TextCell("Folder"), Width = 180 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = TextCell("SizeText"), Width = 90 });
@@ -166,6 +93,7 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn { Header = "Time left", CellTemplate = TextCell("EtaText"), Width = 90 });
         view.Columns.Add(new GridViewColumn { Header = "Status", CellTemplate = TextCell("StatusText"), Width = 220 });
         downloadsList.View = view;
+        BuildDownloadsTree(view);
         downloadsList.ItemsSource = downloadsRows;
         AutomationProperties.SetName(downloadsList.Does("list details.all change.all cancel.all"), "Downloads list"); // Ctrl+A takes them all
         downloadsList.MouseDoubleClick += DownloadsList_DoubleClick;
@@ -173,8 +101,12 @@ internal sealed partial class PerformancePanel
         downloadsList.PreviewKeyDown += DownloadsList_KeyDown;
         downloadsList.ContextMenu = BuildDownloadsContextMenu();
         ClickToCopy.Attach(downloadsList);
-        Grid.SetRow(downloadsList, 3);
-        downloadsPage.Children.Add(downloadsList);
+        var listHost = new DockPanel();
+        DockPanel.SetDock(downloadsSearch, Dock.Top);
+        listHost.Children.Add(downloadsSearch);
+        listHost.Children.Add(downloadsList);
+        Grid.SetRow(listHost, 3);
+        downloadsPage.Children.Add(listHost);
 
         BuildDownloadDetailsPane();
         BuildCaptchaPanel();
@@ -220,34 +152,55 @@ internal sealed partial class PerformancePanel
         var allow = Item("Allow in Control D…", "allow_domain", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", "details=link", CopySelectedLinkAsync);
         var addAgain = Item("Add again", "find.again", AddAgainSelectedAsync);
+        var priority = new MenuItem { Header = "Priority" }.Does("window:file_priority"); // TORR-05: of files within their torrent
+        foreach (string level in new[] { "High", "Normal", "Low" })
+        {
+            var m = new MenuItem { Header = level }.Does("window:file_priority");
+            m.Click += async (_, _) => await RunDownloadsCommandAsync(() => SetSelectedPriorityAsync(level.ToLowerInvariant()));
+            priority.Items.Add(m);
+        }
+        menu.Items.Add(priority);
         menu.Items.Add(new Separator());
+        var clear = Item("Clear from the list", "clear_finished", ClearSelectedFilesAsync);
         Item("Remove", "cancel", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
         Item("Remove and delete files", "cancel.delete_files", () => DownloadsRemoveSelectedAsync(deleteFiles: true));
+
+        // What a file has only through its torrent.
+        var ofWhole = new[] { limit, forceStart, moveTop, moveUp, moveDown, moveBottom }.ToDictionary(m => m, m => (string)m.Header);
 
         menu.Opened += (_, _) =>
         {
             var sel = SelectedDownloadRows();
             bool any = sel.Length > 0;
-            bool single = sel.Length == 1;
+            bool single = sel.Length == 1, one = single && sel[0].Downloads.Length == 1; // not several files that TorBox fetches
             var first = single ? sel[0].Item : null;
-            open.IsEnabled = single && first.Status == "complete";
+            var engine = one ? sel[0].Downloads[0] : null;
+            var all = SelectedWhole();
+            var (whole, files) = SelectedTargets(lines: true);
+            DownloadItem[] targets = [.. whole, .. files];
+            open.IsEnabled = single && first.Status == "complete" && sel[0].Node?.Kind is not (DownloadRowKind.Folder or DownloadRowKind.Set);
             show.IsEnabled = single && first.FirstFile is { Length: > 0 };
-            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || DownloadsClient.WaitsForChoice(first))
+            chooseFiles.Visibility = one && !DownloadsClient.IsJob(engine.Gid) && (engine.IsTorrent || engine.Files.Length > 1 || DownloadsClient.WaitsForChoice(engine))
                 ? Visibility.Visible : Visibility.Collapsed;
-            limit.IsEnabled = any && sel.Any(r => !DownloadsClient.IsJob(r.Gid));
-            bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
+            limit.IsEnabled = all.Any(i => !DownloadsClient.IsJob(i.Gid));
+            bool anyWaiting = all.Any(i => i.Status == "waiting" && !i.Returning && !DownloadsClient.IsJob(i.Gid));
             bool bySpeed = DownloadsClientInstance.ReadSettings().ConcurrentBelowKbps > 0;
             forceStart.ToolTip = bySpeed
                 ? "Starts now, besides those that run."
                 : "Starts now. If all places are taken, the last started download waits meanwhile.";
-            forceStart.IsEnabled = any && sel.Any(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
+            forceStart.IsEnabled = all.Any(i => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid));
             moveTop.IsEnabled = moveUp.IsEnabled = moveDown.IsEnabled = moveBottom.IsEnabled = anyWaiting;
-            pause.IsEnabled = any && sel.Any(r => r.Item.Status is "active" or "waiting" && !r.Item.Returning);
-            resume.IsEnabled = any && sel.Any(r => r.Item.Status is "paused" or "error" || r.Item.Status == "waiting" && (r.Item.Returning || DownloadsClient.IsJob(r.Gid)));
-            tryAgain.Visibility = sel.Any(r => r.Item.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
+            pause.IsEnabled = targets.Any(i => i.Status is "active" or "waiting" && !i.Returning);
+            resume.IsEnabled = targets.Any(CanResume);
+            tryAgain.Visibility = targets.Any(i => i.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
             allow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            copyLink.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
-            addAgain.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
+            copyLink.IsEnabled = addAgain.IsEnabled = one && !DownloadsClient.IsJob(engine.Gid);
+            bool part = sel.Any(r => r.IsPart);
+            priority.Visibility = part ? Visibility.Visible : Visibility.Collapsed;
+            string now = PriorityOf(sel);
+            foreach (MenuItem level in priority.Items) level.IsChecked = string.Equals((string)level.Header, now, StringComparison.OrdinalIgnoreCase);
+            clear.Visibility = SelectedTargets().Files.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
+            NameWhole(ofWhole, part);
         };
         return menu;
     }
@@ -256,6 +209,7 @@ internal sealed partial class PerformancePanel
 
     void DownloadsList_KeyDown(object sender, KeyEventArgs e)
     {
+        if (Keyboard.Modifiers == ModifierKeys.None && TreeKey(e.Key, FocusedDownload() ?? downloadsList.SelectedItem as DownloadRow)) e.Handled = true;
         if (Keyboard.Modifiers != ModifierKeys.Alt) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (!QueueKeys.TryGetValue(key, out string where)) return;
@@ -468,37 +422,8 @@ internal sealed partial class PerformancePanel
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
 
         var items = result.Items;
-        var byGid = new Dictionary<string, DownloadRow>(downloadsRows.Count, StringComparer.Ordinal);
-        foreach (var r in downloadsRows) byGid[r.Gid] = r;
-
-        var incomingGids = new HashSet<string>(items.Count, StringComparer.Ordinal);
-        for (int i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            incomingGids.Add(item.Gid);
-            string extraNote = item.Unpack;
-            if (string.IsNullOrEmpty(extraNote) && stateNotes != null && stateNotes.TryGetValue(item.Gid, out string sn))
-                extraNote = sn;
-            if (!byGid.TryGetValue(item.Gid, out var row))
-            {
-                row = new DownloadRow { Gid = item.Gid };
-                row.Update(item, extraNote);
-                downloadsRows.Insert(Math.Min(i, downloadsRows.Count), row);
-                byGid[item.Gid] = row;
-            }
-            else
-            {
-                row.Update(item, extraNote);
-                int cur = downloadsRows.IndexOf(row);
-                if (cur >= 0 && cur != i && i < downloadsRows.Count)
-                    downloadsRows.Move(cur, i);
-            }
-        }
-        for (int i = downloadsRows.Count - 1; i >= 0; i--)
-        {
-            if (!incomingGids.Contains(downloadsRows[i].Gid))
-                downloadsRows.RemoveAt(i);
-        }
+        (downloadsItems, downloadsNotes) = (items, stateNotes);
+        ShowDownloadRows();
 
         ShowDownloadsAllow();
         int active = items.Count(i => i.Status == "active");
@@ -518,10 +443,14 @@ internal sealed partial class PerformancePanel
 
     void ShowAddResultMessage(DownloadAddResult result, bool named = true)
     {
+        if (AddResultText(result, named) is { } said) ShowDownloadsMessage(said);
+    }
+
+    static string AddResultText(DownloadAddResult result, bool named)
+    {
         string err = result.Errors.Count > 0 ? result.Detail(named) : null;
         string acct = !string.IsNullOrEmpty(result.AccountTrouble) ? AccountAttentionText(result.AccountTrouble) : null;
-        string msg = err != null && acct != null ? err + " " + acct : err ?? acct;
-        if (msg != null) ShowDownloadsMessage(msg);
+        return err != null && acct != null ? err + " " + acct : err ?? acct;
     }
 
     // DL-10, DL-26: shared Add dialog.
@@ -531,38 +460,37 @@ internal sealed partial class PerformancePanel
         var req = DownloadAddDialog.Ask(Window.GetWindow(this), defaultDir, DownloadsClientInstance);
         if (req == null) return;
         if (string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase)) req = req with { Folder = null };
-        var result = await req.AddAsync(DownloadsClientInstance);
-        ShowAddResultMessage(result);
-        await RefreshDownloadsAsync();
+        await ShowAddedDownloadsAsync(await req.AddAsync(DownloadsClientInstance));
     }
 
     async Task DownloadsAddTorrentAsync()
     {
         var dlg = new OpenFileDialog { Title = "Add torrent or metalink", Filter = "Torrent & Metalink (*.torrent;*.metalink;*.meta4)|*.torrent;*.metalink;*.meta4|All files (*.*)|*.*" };
         if (dlg.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrEmpty(dlg.FileName)) return;
-        var result = await DownloadAdds.AddFileAsync(DownloadsClientInstance, dlg.FileName, null);
-        ShowAddResultMessage(result, named: false);
-        await RefreshDownloadsAsync();
+        await ShowAddedDownloadsAsync(await DownloadAdds.AddFileAsync(DownloadsClientInstance, dlg.FileName, null), named: false);
     }
 
     Task PauseSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "active" or "waiting" && !i.Returning, "Only a download that is running or waiting can be paused.",
-        async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); });
+        async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); }, "pause");
+
+    static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
 
     // DL-34, DL-46: a failed one starts again too. A waiting row of ours (job or returning engine error) asks at once.
     // CHO-2: of several, the service leaves those alone whose files are still to be chosen; one alone starts.
     async Task ResumeSelectedAsync()
     {
-        static bool Fits(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
-        var selected = SelectedDownloadRows();
-        var rows = selected.Where(r => Fits(r.Item)).Select(r => r.Item).ToArray();
-        if (selected.Length < 2 || rows.Length == 0)
+        var (whole, files) = SelectedTargets(lines: true);
+        int several = whole.Length + files.Length;
+        whole = [.. whole.Where(CanResume)];
+        if (several < 2 || whole.Length == 0)
         {
-            await DownloadsActionSelectedAsync(Fits, "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+            await DownloadsActionSelectedAsync(CanResume, "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid), "resume");
             return;
         }
         var said = new List<string>();
-        try { AddResumed(said, await DownloadsClientInstance.ResumeManyAsync([.. rows.Select(i => i.Gid)]), rows); }
+        try { AddResumed(said, await DownloadsClientInstance.ResumeManyAsync([.. whole.Select(i => i.Gid)]), whole); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { said.Add(ex.Message); }
+        await ChangeSelectedFilesAsync([.. files.Where(CanResume)], "resume", said);
         if (said.Count > 0) ShowDownloadsMessage(string.Join("\n", said));
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
@@ -574,19 +502,21 @@ internal sealed partial class PerformancePanel
         if (told.Waiting > 0) said.Add(DownloadsClient.StillWait(told.Waiting));
     }
 
-    /// Each selected row by itself: one that is refused is named, and the others still go on.
-    async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action)
+    /// Each selected download by itself: one that is refused is named, and the others still go on. Files of torrents go in one request (TORR-05).
+    async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action, string fileAction)
     {
-        var selected = SelectedDownloadRows();
-        if (selected.Length == 0) return;
-        var rows = selected.Where(r => fits(r.Item)).ToArray();
-        if (rows.Length == 0) { ShowDownloadsMessage(noneFits); return; }
+        var (whole, files) = SelectedTargets(lines: true);
+        if (whole.Length + files.Length == 0) return;
+        whole = [.. whole.Where(fits)];
+        files = [.. files.Where(fits)];
+        if (whole.Length + files.Length == 0) { ShowDownloadsMessage(noneFits); return; }
         var errors = new List<string>();
-        foreach (var row in rows)
+        foreach (var item in whole)
         {
-            try { await action(row.Item); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(rows.Length == 1 ? ex.Message : $"{row.Item.Name}: {ex.Message}"); }
+            try { await action(item); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(whole.Length + files.Length == 1 ? ex.Message : $"{item.Name}: {ex.Message}"); }
         }
+        await ChangeSelectedFilesAsync(files, fileAction, errors);
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
@@ -618,33 +548,36 @@ internal sealed partial class PerformancePanel
     {
         var sel = SelectedDownloadRows();
         if (sel.Length == 0) return;
-        if (!skipConfirm && (deleteFiles || sel.Any(r => r.Item.Status is "active" or "waiting" or "paused")))
+        var (whole, files) = SelectedTargets();
+        if (!skipConfirm && (deleteFiles || whole.Concat(files).Any(i => i.Status is "active" or "waiting" or "paused")))
         {
-            string target = sel.Length == 1 ? $"\"{sel[0].Item.Name}\"" : $"{sel.Length} downloads";
+            string target = sel.Length == 1 ? $"\"{sel[0].Item.Name}\"" : whole.Length == 0 ? $"{files.Length} files" : $"{whole.Length + files.Length} downloads";
             string q = deleteFiles ? $"Remove {target} and delete files?" : $"Remove {target}?";
             string d = deleteFiles ? "The downloaded files and their control files will be deleted." : "Active downloads will be stopped and removed from the list.";
             if (PromptDialog.Choose(Window.GetWindow(this), q, d, "Remove", "Cancel") != 0) return;
         }
         var errors = new List<string>();
-        foreach (var row in sel)
+        foreach (var item in whole)
         {
-            var res = await DownloadsClientInstance.RemoveAndDeleteAsync(row.Gid, deleteFiles);
+            if (deleteFiles && DeletesByFile(item)) { await RemoveFilesAsync([.. item.TorrentFiles.Select(f => DownloadTree.FileOf(item, f))], true, errors); continue; }
+            var res = await DownloadsClientInstance.RemoveAndDeleteAsync(item.Gid, deleteFiles);
             if (!string.IsNullOrEmpty(res.Error)) errors.Add(res.Error);
         }
+        await RemoveFilesAsync(files, deleteFiles, errors);
         if (errors.Count > 0) ShowDownloadsMessage(string.Join(" ", errors));
         await RefreshDownloadsAsync();
     }
 
     async Task LimitSelectedDownloadSpeedAsync()
     {
-        var sel = SelectedDownloadRows().Where(r => !DownloadsClient.IsJob(r.Gid)).ToArray();
+        var sel = SelectedWhole().Where(i => !DownloadsClient.IsJob(i.Gid)).ToArray();
         if (sel.Length == 0) { ShowDownloadsMessage("Its speed can be limited once it has started."); return; }
         string val = PromptDialog.Ask(Window.GetWindow(this), "Limit download speed", "Maximum download speed in KB/s (0 = no limit):", "0", "Set", selectAll: true);
         if (val == null || !int.TryParse(val.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) || kbps < 0) return;
         string opt = kbps == 0 ? "0" : $"{kbps}K";
-        foreach (var row in sel)
+        foreach (var item in sel)
         {
-            var r = await DownloadsClientInstance.ChangeOptionAsync(row.Gid, new Dictionary<string, string> { ["max-download-limit"] = opt });
+            var r = await DownloadsClientInstance.ChangeOptionAsync(item.Gid, new Dictionary<string, string> { ["max-download-limit"] = opt });
             if (r == null) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not set speed limit.");
         }
         await RefreshDownloadsAsync();
@@ -653,7 +586,7 @@ internal sealed partial class PerformancePanel
     // DL-25: move waiting downloads in the queue.
     internal async Task MoveSelectedQueueAsync(string where)
     {
-        var chosen = SelectedDownloadRows().Select(r => r.Gid).ToHashSet();
+        var chosen = SelectedWhole().Select(i => i.Gid).ToHashSet();
         if (chosen.Count == 0 || await DownloadsClientInstance.ListAllAsync() is not { } list) return;
         var errors = await DownloadsClientInstance.MoveInQueueAsync(list, chosen, where);
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors.Select(e => (list.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error)));
@@ -662,11 +595,11 @@ internal sealed partial class PerformancePanel
 
     internal async Task ForceStartSelectedAsync()
     {
-        var selected = SelectedDownloadRows();
+        var selected = SelectedWhole();
         bool alone = selected.Length == 1;
-        var targets = selected.Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
+        var targets = selected.Where(i => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid)).ToArray();
         if (targets.Length == 0) return;
-        var rows = downloadsRows.Select(r => r.Item).ToArray();
+        var rows = downloadsItems.ToArray();
         var said = new List<string>();
         try
         {
@@ -682,14 +615,14 @@ internal sealed partial class PerformancePanel
     }
 
     // DL-26: Try again keeps all of the download's own options.
-    Task TryAgainSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status == "error", "Only a failed download can be tried again.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+    Task TryAgainSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status == "error", "Only a failed download can be tried again.", i => DownloadsClientInstance.ResumeAsync(i.Gid), "resume");
 
     // DL-26: Copy link using ClipboardText.
     async Task CopySelectedLinkAsync()
     {
-        if (downloadsList.SelectedItem is not DownloadRow row || DownloadsClient.IsJob(row.Gid)) return;
-        var detail = await DownloadsClientInstance.GetStatusDetailAsync(row.Gid);
-        string link = DownloadsClient.LinkOf(detail);
+        if (downloadsList.SelectedItem is not DownloadRow { Downloads: [var engine] } row || DownloadsClient.IsJob(engine.Gid)) return;
+        var detail = await DownloadsClientInstance.GetStatusDetailAsync(engine.Gid);
+        string link = LinkFor(row, DownloadsClient.LinkOf(detail));
         if (string.IsNullOrEmpty(link)) { ShowDownloadsMessage("No link is available for this download."); return; }
 #if DEBUG
         if (CopyLinkForVerification != null) { CopyLinkForVerification(link); return; }
@@ -701,18 +634,16 @@ internal sealed partial class PerformancePanel
     // DL-26: Add again opens the Add box pre-filled with the download's link and folder.
     async Task AddAgainSelectedAsync()
     {
-        if (downloadsList.SelectedItem is not DownloadRow row || DownloadsClient.IsJob(row.Gid)) return;
-        var detail = await DownloadsClientInstance.GetStatusDetailAsync(row.Gid);
-        string link = DownloadsClient.LinkOf(detail);
+        if (downloadsList.SelectedItem is not DownloadRow { Downloads: [var engine] } row || DownloadsClient.IsJob(engine.Gid)) return;
+        var detail = await DownloadsClientInstance.GetStatusDetailAsync(engine.Gid);
+        string link = LinkFor(row, DownloadsClient.LinkOf(detail));
         if (string.IsNullOrEmpty(link)) { ShowDownloadsMessage("No link is available for this download."); return; }
         string defaultDir = DownloadsClientInstance.ReadSettings().Dir;
-        string folder = string.IsNullOrEmpty(row.Item.Dir) ? defaultDir : row.Item.Dir;
+        string folder = string.IsNullOrEmpty(engine.Dir) ? defaultDir : engine.Dir;
         var req = DownloadAddDialog.Ask(Window.GetWindow(this), folder, DownloadsClientInstance, initialText: link);
         if (req == null) return;
         if (string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase)) req = req with { Folder = null };
-        var result = await req.AddAsync(DownloadsClientInstance);
-        ShowAddResultMessage(result);
-        await RefreshDownloadsAsync();
+        await ShowAddedDownloadsAsync(await req.AddAsync(DownloadsClientInstance));
     }
 
     // #235: open only when the left mouse button double-clicked an actual completed ListViewItem row.
@@ -722,7 +653,9 @@ internal sealed partial class PerformancePanel
         var hit = e.OriginalSource as DependencyObject;
         while (hit != null && hit is not ListViewItem) hit = VisualTreeHelper.GetParent(hit);
         if (hit is not ListViewItem { DataContext: DownloadRow row }) return;
-        if (row.Item.Status == "complete") OpenDownloadItem(row.Item);
+        for (var on = e.OriginalSource as DependencyObject; on is Visual && on is not ListViewItem; on = VisualTreeHelper.GetParent(on)) if (on is ButtonBase) return; // the arrow, pressed twice
+        if (row.Node?.HasChildren == true) ToggleDownload(row);
+        else if (row.Item.Status == "complete") OpenDownloadItem(row.Item);
         else captchaPanel?.ShowJob(row.Gid);
     }
 

@@ -39,8 +39,11 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     internal ResolvedLink Link => link;
     internal ResolvedTorrentFile TorrentFile => torrentFile;
     /// Gone, or no file: its State says why, and it cannot be chosen.
-    public bool CanTake => link.Wanted && !link.Taken;
+    public bool CanTake => link.Wanted && !link.Taken && !InList;
     bool take = link.Ticked;
+    /// TORR-02: the list has it already: ticked, and not to be taken off here.
+    internal bool InList { get; private set; }
+    internal void MarkInList() { InList = take = true; }
     public bool Take { get => take; set { if (take == value) return; take = value; PropertyChanged?.Invoke(this, new(nameof(Take))); } }
     public string Name => torrentFile != null ? torrentFile.Path : link.ShownName;
     /// Without the folder, which the heading has.
@@ -52,7 +55,7 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public DownloadLinkHeading Heading => torrentFile != null || link.Folder.Length == 0 ? new(Package, "")
         : new(link.Folder[(link.Folder.LastIndexOf('\\') + 1)..], link.Package == null ? link.Folder : link.Package + "\\" + link.Folder);
     internal bool Has(string text) => text.Length == 0 || Name.Contains(text, StringComparison.CurrentCultureIgnoreCase) || Package.Contains(text, StringComparison.CurrentCultureIgnoreCase);
-    public string StateText => link switch
+    public string StateText => InList ? "In the list" : link switch
     {
         { ListFrom: { } at } => given ? $"{link.Detail}, send the link again after {at:t}" : $"{link.Detail}, look again after {at:t}",
         { NeedsPassword: true } when given => link.Detail + ". Add the link by itself to give it",
@@ -354,7 +357,7 @@ internal sealed class DownloadAddDialog : Window
         {
             bool on = all.IsChecked == true;
             showing = true;
-            foreach (var r in rows.Where(r => r.Has(Searched))) r.Take = on && r.CanTake;
+            foreach (var r in rows.Where(r => r.Has(Searched))) if (r.CanTake) r.Take = on;
             showing = false;
             Count();
         };
@@ -416,6 +419,8 @@ internal sealed class DownloadAddDialog : Window
         listId = id;
         var list = await client.ResolvedAsync(id, new Progress<ResolvedList>(p => { if (!cancel.IsCancellationRequested && !done && listId == id) Meanwhile(p); }), cancel);
         cancel.ThrowIfCancellationRequested();
+        there = await client.TorrentsInListAsync(list.Links.Select(l => l.Hash), cancel);
+        cancel.ThrowIfCancellationRequested();
         Show(list);
         done = true;
         Count();
@@ -427,6 +432,29 @@ internal sealed class DownloadAddDialog : Window
         if (now.Links.Length > 0 || rows.Length == 0) { Show(now); return; }
         progress = now;
         Count();
+    }
+
+    /// Of the torrents found, what the list has: by hash, gid-less file ids or, at TorBox, paths.
+    Dictionary<string, HashSet<string>> there = [];
+    /// The links whose ticks were set so once. After that the user's own count, also when the same links are looked at again.
+    readonly HashSet<(string, bool)> marked = [];
+
+    /// A torrent that is in the list has ticks for just what it fetches; one from "Add again" of a file, for that file. True the first time.
+    bool MarkThere(ResolvedLink link, DownloadLinkRow[] rows, int links)
+    {
+        if (link.Hash != null && there.TryGetValue(link.Hash, out var files) && files.Count > 0)
+        {
+            foreach (var r in rows)
+                if (link.Files is not { Length: > 1 } || files.Contains(DownloadFileId.Of("", r.TorrentFile.Index)) || files.Contains(r.TorrentFile.Path.Replace('\\', '/'))) r.MarkInList();
+                else r.Take = false;
+            return marked.Add((link.Url, true));
+        }
+        if (link.Files is { Length: > 1 } && (DownloadFileId.NamedIn(link.Url) ?? (links == 1 ? DownloadFileId.NamedIn(linksBox.Text.Trim()) : null)) is { } named && rows.Any(r => named.Contains(r.TorrentFile.Index)))
+        {
+            foreach (var r in rows) r.Take = r.CanTake && named.Contains(r.TorrentFile.Index);
+            return marked.Add((link.Url, false));
+        }
+        return false;
     }
 
     bool fallbackShown;
@@ -452,6 +480,9 @@ internal sealed class DownloadAddDialog : Window
                 built.Add(new DownloadLinkRow(l, given: !HasInput));
         }
         rows = built.ToArray();
+        foreach (var of in rows.GroupBy(r => r.Link).ToArray())
+            if (MarkThere(of.Key, [.. of], now.Links.Length))
+                foreach (var r in of) chosen.Remove((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0));
         foreach (var r in rows)
         {
             if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.CanTake) r.Take = take;
@@ -474,7 +505,9 @@ internal sealed class DownloadAddDialog : Window
 
     void Count()
     {
-        var taken = rows.Where(r => r.Take).ToArray();
+        var taken = rows.Where(r => r.Take && !r.InList).ToArray();
+        int listed = rows.Count(r => r.InList);
+        if (taken.Length == 0) taken = rows.Where(r => r.InList).ToArray(); // adding them again shows where they are
         var distinctLinks = ResolvedLink.FilesOf(taken.Select(r => r.Link).DistinctBy(l => l.Id));
         optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
@@ -490,7 +523,7 @@ internal sealed class DownloadAddDialog : Window
         string files = (one.Length == 1 ? "1 file" : $"{one.Length:N0} files") + (mirrors == 0 ? "" : mirrors == 1 ? " with 1 mirror" : $" with {mirrors:N0} mirrors");
         summary.Text = !progress.Done && !done ? $"Looking… {progress.Checked:N0} of {progress.Total:N0} checked"
             : rows.Length == 0 ? progress.Note ?? "No links found"
-            : files + " chosen" + (bytes > 0 ? ", " + MainWindow.Fmt(bytes) : "") + (progress.Note == null ? "" : ". " + progress.Note);
+            : (listed > 0 && taken[0].InList ? files + " in the list already" : files + " chosen" + (listed > 0 ? $" besides {listed:N0} in the list already" : "")) + (bytes > 0 ? ", " + MainWindow.Fmt(bytes) : "") + (progress.Note == null ? "" : ". " + progress.Note);
     }
 
     bool HasInput => !string.IsNullOrWhiteSpace(linksBox.Text) || Files.Length > 0;
@@ -516,7 +549,9 @@ internal sealed class DownloadAddDialog : Window
             if (closed.IsCancellationRequested) return;
             while (!done && looking != null && !closed.IsCancellationRequested) await Task.Delay(100);
             if (closed.IsCancellationRequested) return;
-            var takenRows = rows.Where(r => r.Take).ToArray();
+            // What is there already is not sent with new files; alone it is, and the list then shows it.
+            var takenRows = rows.Where(r => r.Take && !r.InList).ToArray();
+            if (takenRows.Length == 0) takenRows = rows.Where(r => r.InList).ToArray();
             if (!done || takenRows.Length == 0 || listId == null) return;
 
             var links = takenRows.Select(r => r.Link).DistinctBy(l => l.Id).ToArray();

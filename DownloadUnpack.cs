@@ -193,6 +193,16 @@ internal sealed class DownloadUnpack
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { } // told again with the next look
     }
 
+    /// What is unpacked by itself: a download, or one file of a torrent of several (TORR-09). Id is its line in the list. Key is kept in
+    /// unpacked.json: a torrent started again has another gid and the same hash.
+    sealed record Unpackable(string Key, string Id, DownloadItem Item, string[] Files, bool Done, bool Coming);
+
+    static Unpackable[] Parts(IEnumerable<DownloadItem> items) => [.. items.SelectMany(i => i is { TorrentFileCount: > 1, TorrentFiles: not null }
+        // Those taken off the list have ended too, and are not known any more; nothing is done with them again.
+        ? i.TorrentFiles.Select(f => new Unpackable(DownloadFileId.Of(string.IsNullOrEmpty(i.InfoHash) ? i.Gid : i.InfoHash, f.Index), DownloadFileId.Of(i.Gid, f.Index), i, f.Place.Length > 0 ? [f.Place] : [],
+            f.State == "complete", f.State is "active" or "waiting" or "paused"))
+        : [new Unpackable(i.Gid, i.Gid, i, i.Files, i.Status == "complete", i.Status is "active" or "waiting" or "paused")])];
+
     internal async Task CheckOnceAsync(CancellationToken cancel = default)
     {
         if (!await gate.WaitAsync(0, cancel)) return;
@@ -211,31 +221,36 @@ internal sealed class DownloadUnpack
             var list = await client.ListAllPagedAsync(cancel, allowRestart: false);
             if (list is not { Complete: true }) return; // DL-43: a download missing from half a list would be forgotten and unpacked again
 
-            var allGids = new HashSet<string>(list.Items.Select(i => i.Gid), StringComparer.Ordinal);
+            var parts = Parts(list.Items);
+            var allGids = new HashSet<string>(parts.Select(p => p.Key), StringComparer.Ordinal);
+            // TORR-09: a torrent used to be noted as a whole. Of one unpacked by then, the finished files are.
+            foreach (var old in parts.Where(p => p.Key != p.Item.Gid && state.Gids.Contains(p.Item.Gid)).ToArray())
+                if (old.Done) state.Gids.Add(old.Key);
 
             // First time Unpack is enabled: record already-finished downloads without unpacking them.
             if (!state.Initialized)
             {
                 state.Initialized = true;
                 state.Gids.IntersectWith(allGids);
-                foreach (var it in list.Items.Where(i => i.Status == "complete"))
-                    state.Gids.Add(it.Gid);
+                state.Gids.UnionWith(parts.Where(p => p.Done).Select(p => p.Key));
                 WriteState(state);
                 return;
             }
 
-            bool pruned = state.Gids.RemoveWhere(g => !allGids.Contains(g)) > 0;
+            // While the files of a torrent are not told, those noted for it stay noted.
+            string[] untold = [.. list.Items.Where(i => i.TorrentFiles == null && !string.IsNullOrEmpty(i.InfoHash)).Select(i => i.InfoHash + "#")];
+            bool pruned = state.Gids.RemoveWhere(g => !allGids.Contains(g) && !untold.Any(u => g.StartsWith(u, StringComparison.Ordinal))) > 0;
 
             var unfinishedSets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var it in list.Items.Where(i => i.Status is "active" or "waiting" or "paused"))
-                foreach (string f in it.Files.Where(IsUnpackableArchive))
+            foreach (var p in parts.Where(p => p.Coming))
+                foreach (string f in p.Files.Where(IsUnpackableArchive))
                     unfinishedSets.Add(ClassifyPart(f).SetKey);
 
-            // DownloadItem.Files already contains only selected files for torrents. Files are looked at off the UI thread: a download
+            // Files are looked at off the UI thread: a download
             // folder on a share that does not answer must not hold the window.
-            var completed = list.Items.Where(i => i.Status == "complete").SelectMany(i => i.Files.Where(IsUnpackableArchive).Select(f => (Item: i, Path: f))).ToArray();
+            var completed = parts.Where(p => p.Done).SelectMany(p => p.Files.Where(IsUnpackableArchive).Select(f => (Of: p, Path: f))).ToArray();
             completed = await Task.Run(() => completed.Where(c => File.Exists(c.Path)).ToArray(), cancel);
-            var completedSets = new Dictionary<string, List<(DownloadItem Item, string Path, int Part, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
+            var completedSets = new Dictionary<string, List<(Unpackable Of, string Path, int Part, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (it, f) in completed)
             {
                 var (key, part, primary) = ClassifyPart(f);
@@ -247,26 +262,26 @@ internal sealed class DownloadUnpack
             foreach (var (setKey, members) in completedSets)
             {
                 if (unfinishedSets.Contains(setKey)) continue;
-                if (members.All(m => state.Gids.Contains(m.Item.Gid))) continue;
+                if (members.All(m => state.Gids.Contains(m.Of.Key))) continue;
 
                 var primary = members.FirstOrDefault(m => m.Primary);
                 bool missing = primary.Path == null;
                 if (!missing && members.Count > 1)
                 {
-                    var parts = members.Select(m => m.Part).Distinct().OrderBy(x => x).ToArray();
-                    int max = parts[^1];
-                    for (int p = 1; p <= max; p++) if (!parts.Contains(p)) { missing = true; break; }
+                    var there = members.Select(m => m.Part).Distinct().OrderBy(x => x).ToArray();
+                    int max = there[^1];
+                    for (int p = 1; p <= max; p++) if (!there.Contains(p)) { missing = true; break; }
                 }
                 if (missing)
                 {
-                    foreach (var m in members) Notes[m.Item.Gid] = "Parts missing";
+                    foreach (var m in members) Notes[m.Of.Id] = "Parts missing";
                     _ = TellNotesAsync();
                     continue;
                 }
 
-                foreach (var m in members) Notes[m.Item.Gid] = "Unpacking";
+                foreach (var m in members) Notes[m.Of.Id] = "Unpacking";
                 _ = TellNotesAsync();
-                bool isTorrent = members.Any(m => m.Item.IsTorrent);
+                bool isTorrent = members.Any(m => m.Of.Item.IsTorrent);
                 bool succeeded = false;
                 string outcomeNote;
                 try
@@ -280,8 +295,8 @@ internal sealed class DownloadUnpack
 
                 foreach (var m in members)
                 {
-                    Notes[m.Item.Gid] = outcomeNote;
-                    state.Gids.Add(m.Item.Gid);
+                    Notes[m.Of.Id] = outcomeNote;
+                    state.Gids.Add(m.Of.Key);
                 }
                 _ = TellNotesAsync();
                 WriteState(state); // at once: a crash in the next archive must not unpack this one again

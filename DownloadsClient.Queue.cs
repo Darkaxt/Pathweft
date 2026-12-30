@@ -77,6 +77,7 @@ internal sealed partial class DownloadsClient
             catch (InvalidOperationException ex) when (ex.Message.Contains("not found", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("No such", StringComparison.OrdinalIgnoreCase)) { } // gone already
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{item.Name}: {ex.Message}"); }
         }
+        cleared += await ClearFinishedFilesAsync(list.Items, only, errors, cancel);
         return (cleared, errors);
     }
 

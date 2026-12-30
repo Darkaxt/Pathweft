@@ -65,7 +65,7 @@ internal sealed partial class PerformancePanel
             var now = await DownloadsClientInstance.FinishedAsync(start, limit.Token);
             if (token.IsCancellationRequested) return [];
             if (now == null) networkFinishedFrom = DateTimeOffset.UtcNow.AddMinutes(1);
-            networkFinished = now ?? [];
+            networkFinished = FinishedDownload.Grouped(now ?? []);
         }
         return networkFinished.Where(f => f.Time >= start && f.Time <= end)
             .Select(f => new NetworkChart.Pin(f.Time, f.Name, null, null, true, "Download finished", (f.Size > 0 ? MainWindow.Fmt(f.Size) + ", in " : "In ") + f.Dir, Download: true)).ToArray();
