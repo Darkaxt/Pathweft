@@ -244,3 +244,57 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
     assert!(ends.iter().all(|row| row["status"] == "complete"), "{ends:?}");
     s.end().await;
 }
+
+/// #824: resuming a failed web-seed-only .torrent through links/replacement.rs
+/// reuses its known metadata without asking a peer and preserves its web seed,
+/// destination folder, and file selection.
+#[tokio::test]
+async fn resume_failed_web_seed_torrent_keeps_metadata_and_web_seed() {
+    let dir = Scratch::new();
+    let site = local_swarm::site(None).await;
+    let port = free_port();
+    let mut engine = engine_options(&dir, port);
+    engine.push(("bt-stop-timeout", "1".into()));
+    let s = Service::start_with(&dir, &site, 2, engine).await;
+
+    let seed_url = "http://127.0.0.1:1/seed/";
+    let torrent = format!(
+        "d8:announce0:8:url-list{}:{seed_url}4:infod5:filesld6:lengthi16384e4:pathl5:a.bineed6:lengthi16384e4:pathl5:b.bineee4:name3:set12:piece lengthi16384e6:pieces40:0123456789012345678901234567890123456789ee",
+        seed_url.len()
+    )
+    .into_bytes();
+    let chosen_dir = s.out.join("chosen");
+    let opts = json!({
+        "dir": chosen_dir.to_string_lossy(),
+        "select-file": "2",
+    });
+    let old_gid = s
+        .rpc
+        .add_file(false, STANDARD.encode(&torrent), opts.as_object().unwrap())
+        .await
+        .unwrap();
+
+    until("failed torrent stops with error", async || {
+        let row = s.rpc.tell_status(&old_gid).await.ok()?;
+        (row["status"] == "error").then_some(row)
+    })
+    .await;
+
+    let new_gid = s.links.add_again(&old_gid).await.expect("resume via replacement.rs");
+    let row = s.rpc.tell_status(&new_gid).await.expect("tellStatus new row");
+    assert_eq!(row["dir"], chosen_dir.to_string_lossy().as_ref());
+    let files = row["files"].as_array().expect("files array");
+    assert_eq!(files.len(), 2, "resumed torrent must know its files without asking a peer");
+    assert_eq!(files[0]["selected"], "false");
+    assert_eq!(files[1]["selected"], "true");
+    let uris: Vec<&str> = files
+        .iter()
+        .flat_map(|f| f["uris"].as_array().into_iter().flatten())
+        .filter_map(|u| u["uri"].as_str())
+        .collect();
+    assert!(
+        uris.iter().any(|u| u.starts_with(seed_url)),
+        "resumed torrent must keep its web seed: {uris:?}"
+    );
+    s.end().await;
+}
