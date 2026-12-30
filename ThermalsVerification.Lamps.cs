@@ -258,11 +258,21 @@ public partial class MainWindow
             var stDuring = await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None);
             long statusMs = sw.ElapsedMilliseconds;
             async Task<LampDeviceInfo> Device() => LampsStatusInfo.Parse((await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None))!.Value).Devices[0];
-            bool holds = await UntilTrue(async () => (await Device()).Held == true, 4000);
+            // The device is taken anew, and looked for: for five seconds no status waits for the writes then.
+            int taken = trial.LogLines().Length;
+            await trial.Pipe.RequestAsync("lamps_resume", new { }, CancellationToken.None);
+            await UntilTrue(() => Task.FromResult(trial.LogLines()[taken..].Any(l => l.StartsWith("update ", StringComparison.Ordinal))), 4000);
+            await WriteFixture(trial.File, FakeLampsFixture(clock: 0.5, writeMs: 2000).ToJsonString());
+            await trial.Pipe.RequestAsync("lamps_set", new { id, rest = new { type = "static", colours = new[] { "99AABB" } }, effects = Array.Empty<object>() }, CancellationToken.None);
+            await Task.Delay(200); // the write begins within one frame, and is logged when it has ended
+            int wrote = trial.LogLines().Length;
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = false }, CancellationToken.None);
             var during = await Device();
+            bool writing = trial.LogLines().Length == wrote;
             bool free = await UntilTrue(async () => (await Device()).Held == false, 9000);
-            check(holds && during is { On: false, Held: true } && free, "AMB-22: a device switched off during a slow write is held until that write has ended");
+            string[] ended = trial.LogLines()[wrote..];
+            check(writing && during is { On: false, Held: true } && free && ended.Length == 2 && ended[0].StartsWith("update ", StringComparison.Ordinal) && ended[1] == "autonomous fake-kb-1 1",
+                $"AMB-22: a device switched off during a slow write is held until that write has ended: {writing}, {during.Held}, {string.Join("; ", ended)}");
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = true }, CancellationToken.None);
             await WriteFixture(trial.File, FakeLampsFixture(clock: 0.5).ToJsonString());
             check(stDuring != null && statusMs < 3000, $"LN-16: lamps_status answers while a slow write runs ({statusMs} ms)");

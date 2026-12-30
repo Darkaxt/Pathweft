@@ -48,7 +48,8 @@ internal sealed partial class AmbientSettings : ContentControl
     readonly Dictionary<string, FrameworkElement> controls = [];
     string[] nightIds = [];
     string problem;
-    bool filling, reading, asking;
+    bool filling, reading, readAgain, asking;
+    Task refresh = Task.CompletedTask;
     Thermals.LampDeviceInfo[] lampsOn = [];
     int changes;
 
@@ -83,7 +84,7 @@ internal sealed partial class AmbientSettings : ContentControl
         poll.Tick += (_, _) =>
         {
             if (Window.GetWindow(this)?.WindowState == WindowState.Minimized) EndTest();
-            else _ = RefreshAsync();
+            else if (!reading) _ = RefreshAsync();
         };
         // The parent's visibility: this control hides itself while there is no light program, and still has to look for it.
         Loaded += (_, _) => { Follow(); drafts.Edited -= Edited; drafts.Edited += Edited; };
@@ -447,10 +448,23 @@ internal sealed partial class AmbientSettings : ContentControl
         ShowState();
     }
 
-    internal async Task RefreshAsync()
+    /// An answer that is on its way may be older than what was just changed: then it is asked for once more, and this ends after that.
+    internal Task RefreshAsync()
     {
-        if (reading || asking) return;
+        if (reading) { readAgain = true; return refresh; }
+        if (asking) return Task.CompletedTask;
         reading = true;
+        return refresh = ReadAsync();
+    }
+
+    async Task ReadAsync()
+    {
+        try { do { readAgain = false; await ReadOnceAsync(); } while (readAgain && !asking); }
+        finally { reading = false; }
+    }
+
+    async Task ReadOnceAsync()
+    {
         int asked = changes, saves = drafts.Saves;
         string unreachable = null;
         try
@@ -461,7 +475,6 @@ internal sealed partial class AmbientSettings : ContentControl
             if (state == null) drafts.Lost(); else drafts.Load(state);
         }
         catch (InvalidOperationException error) { unreachable = error.Message; drafts.Lost(); }
-        finally { reading = false; }
         ShowState(unreachable);
     }
 

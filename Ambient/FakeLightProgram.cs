@@ -32,6 +32,9 @@ internal sealed partial class FakeLightProgram : IDisposable
     /// Runs between a snapshot and the change after it: another panel's change.
     internal Action<JsonObject> Meanwhile;
     internal int AnswerDelay;
+    /// Answers that are ready wait for this: what is changed meanwhile is not in them.
+    internal volatile TaskCompletionSource Hold;
+    internal volatile bool Holding;
     /// The number of the last test the own engine began, how often it was kept, and which connection the OpenRGB program's test hangs on.
     internal int Test, Kept;
     NamedPipeServerStream tester;
@@ -99,6 +102,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                     if (AnswerDelay > 0) await Task.Delay(AnswerDelay, stop.Token);
                     if (Answer(request, server) is not { } answer) { await Task.Delay(Timeout.Infinite, stop.Token); return; }
                     var bytes = Encoding.UTF8.GetBytes(answer.ToJsonString() + "\n");
+                    if (Hold is { } hold) { Holding = true; await hold.Task.WaitAsync(stop.Token); }
                     // in two parts, as a long answer arrives
                     await server.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), stop.Token);
                     await server.FlushAsync(stop.Token);

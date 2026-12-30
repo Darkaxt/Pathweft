@@ -89,6 +89,7 @@ public partial class MainWindow
 
             await VerifyAmbientSampling(rows, check);
             await VerifyAmbientPrograms(rows, check);
+            await VerifyAmbientOverlap(rows, check);
             await VerifyAmbientWarmDetails(rows, check);
             await VerifyAmbientSpans(rows, check);
             await VerifyAmbientNetwork(rows, check);
@@ -194,6 +195,24 @@ public partial class MainWindow
         await rows.Click("program_remove");
         check(more && refused && cancelled && Levels("big game.exe") == null && rows.Get<ComboBox>("program").SelectedItem as string == "player.exe", "AMB-29 a program is added by its file's name and removed; anything else is refused in words");
         check(AmbientSettings.ProgramKey(" Player.EXE ") == "player.exe" && AmbientSettings.ProgramKey(".exe") == null && AmbientSettings.ProgramKey("") == null, "AMB-29 programs are known by their file's name in small letters");
+    }
+
+    /// Asked for while an older answer is still on its way.
+    static async Task VerifyAmbientOverlap(AmbientRows rows, Action<bool, string> check)
+    {
+        double fps = rows.Out.Number("fps", 15);
+        TaskCompletionSource hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        (rows.Fake.Holding, rows.Fake.Hold) = (false, hold);
+        var first = rows.Page.RefreshAsync();
+        bool held = await AmbientUntil(() => rows.Fake.Holding);
+        rows.Fake.Change(s => s["settings"]["fps"] = 31);
+        var second = rows.Page.RefreshAsync();
+        rows.Fake.Hold = null; hold.SetResult();
+        await first; await second;
+        double shown = rows.Page.State.Settings.Number("fps", 0);
+        rows.Fake.Change(s => s["settings"]["fps"] = fps);
+        await rows.Settled();
+        check(held && shown == 31, $"AMB-52 what is asked for while an older answer is on its way is what is there now: {shown}");
     }
 
     static async Task VerifyAmbientWarmDetails(AmbientRows rows, Action<bool, string> check)
