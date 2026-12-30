@@ -2,6 +2,7 @@
 
 use super::*;
 use ::base64::{Engine, engine::general_purpose::STANDARD};
+use aria2_core::session::session_serializer;
 use std::collections::BTreeMap;
 use tokio::net::UdpSocket;
 
@@ -234,12 +235,25 @@ async fn a_private_torrent_leaves_the_trackers_of_the_settings_alone() {
     s.end().await;
 }
 
-/// The status of this download once it is in this state, and whether the engine and the link made of it say that it is private.
-async fn tells(s: &Service, gid: &str, state: &str, private: bool) {
+/// The status of this download once it is in this state, and whether the engine and the link made of it say that it is private. The link
+/// names the tracker of its swarm (#863), and is given back.
+async fn tells(s: &Service, gid: &str, state: &str, private: bool, swarm: &Swarm) -> String {
     let told = until(state, async || s.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == state)).await;
     assert_eq!(told["pathweftPrivate"] == "true", private, "{told}");
     let link = s.links.again(gid).await.unwrap().text;
     assert!(link.starts_with("magnet:?") && link.ends_with("&x.private=1") == private && link.contains("x.private") == private, "{link}");
+    let tracker = swarm.magnet.split('&').find(|part| part.starts_with("tr=")).unwrap();
+    assert_eq!(link.split('&').filter(|part| part.starts_with("tr=")).collect::<Vec<_>>(), [tracker]);
+    link
+}
+
+/// A torrent that the engine followed from its page; its address is its tracker's.
+async fn followed(s: &Service, swarm: &Swarm, folder: &str) -> String {
+    let page = local_swarm::site(Some(swarm.torrent.clone())).await;
+    let options = json!({ "dir": s.out.join(folder).to_string_lossy(), "follow-torrent": "mem" });
+    let parent = s.rpc.call("aria2.addUri", vec![json!([format!("{page}/set.torrent")]), options]).await.unwrap();
+    let parent = parent.as_str().unwrap();
+    until("it is followed", async || s.rpc.tell_status(parent).await.ok()?["followedBy"][0].as_str().map(str::to_string)).await
 }
 
 #[tokio::test]
@@ -257,13 +271,24 @@ async fn a_private_torrent_stays_known_over_a_restart() {
             swarm.seed.allow.send_replace(0);
             all.push((gid, swarm));
         }
-        let [(first, _), (private, secret), (public, open)] = &all[..] else { unreachable!() };
+        let mut pages = Vec::new();
+        for (folder, described, private) in [("followed private", "7:privatei1e6:source1:b", true), ("followed public", "6:source1:b", false)] {
+            let swarm = swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), 0).await;
+            pages.push((followed(&s, &swarm, folder).await, swarm, private));
+        }
+        let [(first, front), (private, secret), (public, open)] = &all[..] else { unreachable!() };
         s.end().await;
         asked.lock().unwrap().clear();
 
         let mut engine = engine_options(&dir, port);
         let state = if readable {
-            // Two wait for their turn, with a description that nothing has looked into.
+            // Those that ran are saved in no order: the first one gets the only place.
+            let session = dir.0.join("session.txt");
+            let mut rows = session_serializer::load_from_bytes(&session, &std::fs::read(&session).unwrap()).unwrap();
+            rows.sort_by_key(|row| format!("{:016x}", row.gid) != *first);
+            assert!(rows.len() == 5 && format!("{:016x}", rows[0].gid) == *first);
+            session_serializer::save_to_file_with_entries(&session, &rows).await.unwrap();
+            // The others wait for their turn, with a description that nothing has looked into.
             engine.insert("max-concurrent-downloads".into(), "1".into());
             "waiting"
         } else {
@@ -272,10 +297,29 @@ async fn a_private_torrent_stays_known_over_a_restart() {
             "active"
         };
         let s = Service::start_with(&dir, &site, 4, engine).await;
-        tells(&s, first, "active", false).await;
-        tells(&s, private, state, true).await;
-        tells(&s, public, state, false).await;
-        if !readable {
+        tells(&s, first, "active", false, front).await;
+        let link = tells(&s, private, state, true, secret).await;
+        tells(&s, public, state, false, open).await;
+        if readable {
+            let mut links = Vec::new();
+            for (gid, swarm, private) in &pages {
+                links.push(tells(&s, gid, state, *private, swarm).await);
+            }
+            // The followed ones know their folder no more, so they must not start.
+            for gid in [private, &pages[0].0, &pages[1].0] {
+                s.rpc.call("aria2.remove", vec![json!(gid)]).await.unwrap();
+            }
+            // Added again by its link, a private one gets its files from the peer that only its tracker knows.
+            s.rpc.call("aria2.changeGlobalOption", vec![json!({ "max-concurrent-downloads": "9" })]).await.unwrap();
+            for (link, swarm, folder) in [(&link, secret, "again"), (&links[0], &pages[0].1, "followed again")] {
+                swarm.seed.allow.send_replace(ALL);
+                let again = add(&s, link, folder).await;
+                until("it is complete", async || s.rpc.tell_status(&again).await.ok().filter(|d| d["status"] == "complete")).await;
+                assert!(std::fs::read(s.out.join(folder).join(NAME)).unwrap() == swarm.seed.data, "{folder}");
+            }
+        } else {
+            // What is left of it is its tracker's address, which holds the user's key.
+            assert!(s.links.again(&pages[0].0).await.is_err());
             until("DHT is asked for the public one", async || asked.lock().unwrap().contains(&open.seed.hash).then_some(())).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
             assert!(!asked.lock().unwrap().contains(&secret.seed.hash), "the private one was looked up");
@@ -293,7 +337,7 @@ async fn a_private_description_fetched_alone_says_so() {
         let swarm = swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), ALL).await;
         let options = json!({ "dir": s.out.to_string_lossy(), "bt-metadata-only": "true" });
         let gid = s.rpc.call("aria2.addUri", vec![json!([swarm.magnet]), options]).await.unwrap();
-        tells(&s, gid.as_str().unwrap(), "complete", private).await;
+        tells(&s, gid.as_str().unwrap(), "complete", private, &swarm).await;
         assert!(swarm.seed.sent.lock().unwrap().is_empty(), "it fetched files");
     }
     s.end().await;

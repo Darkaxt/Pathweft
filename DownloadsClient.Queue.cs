@@ -103,7 +103,7 @@ internal sealed partial class DownloadsClient
     /// Contract 8 of docs/DOWNLOADS-PARITY.md, for a program: the page a download came from, without what opens it, or a magnet of hash and name.
     internal static (string Link, string Why) LinkToGive(DownloadStatusDetail detail, DownloadSource from)
     {
-        if (detail is { IsTorrent: true, InfoHash.Length: > 0 }) return (MagnetOf(detail), null);
+        if (detail is { InfoHash.Length: > 0 }) return (MagnetOf(detail), null);
         if (from is not { Link.Length: > 0 }) return (null, "Pathweft does not know the page it came from.");
         // A query may hold a signature or a sign-in; which one is not known, so none is given.
         return !Uri.TryCreate(from.Link, UriKind.Absolute, out var u) || u.Query.Length > 1 ? (null, "Its address may hold what opens the file; `find` with `again` looks it up once more.")

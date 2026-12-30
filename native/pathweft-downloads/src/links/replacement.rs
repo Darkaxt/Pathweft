@@ -7,7 +7,6 @@ use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_erro
 use crate::modules::preserved_download_options;
 use crate::resolver::text::signed_in;
 use crate::rpc_client::{CallError, RpcClient};
-use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -466,26 +465,7 @@ impl Links {
             return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;
         }
 
-        let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            let mut magnet = format!("magnet:?xt=urn:btih:{info_hash}");
-            if let Some(name) = status["bittorrent"]["info"]["name"].as_str().filter(|s| !s.is_empty()) {
-                let encoded = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
-                magnet.push_str(&format!("&dn={encoded}"));
-            }
-            if let Some(tiers) = status["bittorrent"]["announceList"].as_array() {
-                for tier in tiers {
-                    for tr in tier.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                        if !tr.is_empty() {
-                            let encoded = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect::<String>();
-                            magnet.push_str(&format!("&tr={encoded}"));
-                        }
-                    }
-                }
-            }
-            // With it the engine asks nobody but the torrent's own trackers for peers (#841).
-            if status["pathweftPrivate"] == "true" {
-                magnet.push_str(&format!("&{PRIVATE_MARK}"));
-            }
+        let uris: Vec<String> = if let Some(magnet) = super::shared::magnet_of(&status) {
             // Preserve file selection from status if not already in options.
             if !o.contains_key("select-file") {
                 if let Some(files) = status["files"].as_array() {

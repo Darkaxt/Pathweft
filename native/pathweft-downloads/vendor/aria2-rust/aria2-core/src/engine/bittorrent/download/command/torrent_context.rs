@@ -4,7 +4,10 @@ use crate::request::request_group::{BtFileMapping, DownloadOptions, RequestGroup
 use crate::util::rwlock_ext::RwLockRecover;
 use crate::util::uri::percent_encode;
 
-fn normalized_announce_list(announce_list: &[Vec<String>], announce: &str) -> Vec<Vec<String>> {
+pub(crate) fn normalized_announce_list(
+    announce_list: &[Vec<String>],
+    announce: &str,
+) -> Vec<Vec<String>> {
     if announce_list.is_empty() && !announce.is_empty() {
         vec![vec![announce.to_string()]]
     } else {

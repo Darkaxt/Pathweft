@@ -37,12 +37,12 @@ internal static partial class DownloadsVerification
         string url = $"http://127.0.0.1:{fixturePort}/fixture.bin";
 
         // #854: a torrent that has not listed its files: added as a magnet, or followed, when its address is a tracker's.
-        string Copied(string address, bool isPrivate, string infoHash = "") =>
-            DownloadsClient.LinkOf(new DownloadStatusDetail("1", "f.bin", "complete", "", 0, 0, 0, 0, 0, 0, "", "", false, "", 0, 0, 0, infoHash, 0, false, "", address, null, isPrivate));
+        string Copied(string address, bool isPrivate, string infoHash = "", params string[] trackers) =>
+            DownloadsClient.LinkOf(new DownloadStatusDetail("1", "f.bin", "complete", "", 0, 0, 0, 0, 0, 0, "", "", false, "", 0, 0, 0, infoHash, 0, false, "", address, trackers, isPrivate));
         string hash = new string('a', 40), plain = $"magnet:?xt=urn:btih:{hash}&tr=x", marked = plain + "&x.private=1", named = $"magnet:?xt=urn:btih:{hash}&dn=f.bin";
         check(Copied(plain, true) == marked && Copied(marked, true) == marked && Copied(plain, false) == plain && Copied(plain, true, hash) == marked
-            && Copied(url, true, hash) == named + "&x.private=1" && Copied(url, false, hash) == named && Copied(url, false) == url,
-            "DL-26 the copied magnet of a private torrent says that it is private, that of a public one does not");
+            && Copied(url, true, hash, "http://t/a", "http://u/b") == named + "&x.private=1&tr=http%3A%2F%2Ft%2Fa&tr=http%3A%2F%2Fu%2Fb" && Copied(url, false, hash, "http://t/a") == named + "&tr=http%3A%2F%2Ft%2Fa" && Copied(url, false) == url,
+            "DL-26 the copied magnet of a private torrent says that it is private, that of a public one does not, and both name their trackers (#863)");
 
         // --- DL-26: checksum length recognition, custom file name, header, right & wrong checksum ---
         string sha256 = Convert.ToHexStringLower(SHA256.HashData(fixtureBytes));

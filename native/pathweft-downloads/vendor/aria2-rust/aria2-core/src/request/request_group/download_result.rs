@@ -145,6 +145,9 @@ pub struct DownloadResult {
     #[cfg(feature = "bittorrent")]
     #[serde(skip)]
     torrent_uris: Vec<String>,
+    /// Pathweft (#863): the torrent's own trackers by tier. They stay out of what is written of a result, as one may hold a key.
+    #[serde(skip)]
+    pub own_trackers: Vec<Vec<String>>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -192,6 +195,7 @@ impl DownloadResult {
             bt_metadata_data: None,
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
+            own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -251,6 +255,7 @@ impl DownloadResult {
             bt_metadata_data: None,
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
+            own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
             in_memory_download: false,
             session_download_length: 0,
@@ -348,6 +353,7 @@ impl DownloadResult {
 
         #[cfg(feature = "bittorrent")]
         {
+            self.own_trackers = group.own_trackers();
             self.bt_metadata = group.get_download_context().and_then(|context| {
                 context
                     .get_attribute(ContextAttributeType::BitTorrent)

@@ -306,6 +306,10 @@ pub struct StatusInfo {
     /// Pathweft (#841): "true" for a torrent whose description says that it is private.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_private: Option<String>,
+    /// Pathweft (#863): the torrent's own trackers by tier, also before its files are listed. An address may hold the user's key,
+    /// so this is for the service and the window alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_trackers: Option<Vec<Vec<String>>>,
     /// Pathweft #732: compact file summary for list views, populated only when asked for in `keys`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_files: Option<PathweftFilesSummary>,
@@ -409,6 +413,7 @@ impl Default for StatusInfo {
             pathweft_mark: None,
             pathweft_choose: None,
             pathweft_private: None,
+            pathweft_trackers: None,
             pathweft_files: None,
         }
     }

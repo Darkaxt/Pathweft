@@ -324,15 +324,19 @@ async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
     const HASH: &str = "00112233445566778899aabbccddeeff00112233";
     // #841: what looks for peers elsewhere than at the torrent's trackers.
     let lookups = ["enable-dht", "enable-dht6", "enable-peer-exchange", "bt-enable-lpd"];
-    for (all, private) in [(false, false), (true, false), (false, true), (true, true)] {
+    // #863: the last ones waited for their turn when they ended, so their files are not listed.
+    for (all, private, listed) in [(false, false, true), (true, false, true), (false, true, true), (true, true, true), (false, true, false), (true, true, false), (false, false, false)] {
         let added = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = Arc::clone(&added);
         let rpc = mock_rpc(move |method, params| {
             let mut row = json!({ "gid": "old", "status": "error", "errorCode": "2", "errorMessage": "Download timed out", "dir": "D:/Out", "infoHash": HASH,
-                "totalLength": "8", "completedLength": "4", "bittorrent": { "announceList": [["http://t.example/announce"]], "info": { "name": "Set" } },
+                "totalLength": "8", "completedLength": "4", "pathweftTrackers": [["http://t.example/announce"]],
                 "files": [{ "index": "1", "path": "D:/Out/Set/1.bin", "length": "8", "completedLength": "4", "selected": "true", "uris": [] }] });
             if private {
                 row["pathweftPrivate"] = json!("true");
+            }
+            if listed {
+                row["bittorrent"] = json!({ "announceList": [["http://t.example/announce"]], "info": { "name": "Set" } });
             }
             let result = match method {
                 "aria2.tellStatus" if params[1] == "old" => row,
@@ -354,9 +358,9 @@ async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
         } else {
             assert_ne!(links.resume("old").await.unwrap(), "old");
         }
-        let magnet = format!("magnet:?xt=urn:btih:{HASH}&dn=Set&tr=http%3A%2F%2Ft.example%2Fannounce{}", if private { "&x.private=1" } else { "" });
+        let magnet = format!("magnet:?xt=urn:btih:{HASH}{}&tr=http%3A%2F%2Ft.example%2Fannounce{}", if listed { "&dn=Set" } else { "" }, if private { "&x.private=1" } else { "" });
         let set = if private { json!("false") } else { json!(null) };
-        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"), lookups.map(|_| set.clone()))], "all: {all}, private: {private}");
+        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"), lookups.map(|_| set.clone()))], "all: {all}, private: {private}, listed: {listed}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
