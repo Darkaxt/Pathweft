@@ -343,7 +343,7 @@ impl RequestGroupMan {
     /// result is visible. Consumers waiting for a handle must not wake in the
     /// small window between unregistering the live group and inserting its
     /// stopped result.
-    pub(super) fn record_stopped_result(
+    pub(crate) fn record_stopped_result(
         &self,
         result: crate::request::request_group::DownloadResult,
     ) {
