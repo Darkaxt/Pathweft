@@ -3,6 +3,12 @@
 use super::{MetadataInfo, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 
+#[cfg(all(test, feature = "bittorrent"))]
+thread_local! {
+    /// How often a description was parsed here only for what a group learns from it.
+    static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl RequestGroup {
     /// Mark this group as an in-memory source download.
     ///
@@ -56,15 +62,28 @@ impl RequestGroup {
     ) {
         let data = data.into();
         self.learn_from(data.as_slice());
+        self.keep_bt_metadata(data);
+    }
+
+    /// For who has parsed `data` already: `torrent` is what is in it.
+    #[cfg(feature = "bittorrent")]
+    pub fn set_parsed_bt_metadata(
+        &self,
+        data: impl Into<crate::session::bt_metadata_store::BtMetadata>,
+        torrent: &aria2_protocol::bittorrent::torrent::parser::TorrentMeta,
+    ) {
+        self.learn(torrent);
+        self.keep_bt_metadata(data.into());
+    }
+
+    #[cfg(feature = "bittorrent")]
+    fn keep_bt_metadata(&self, data: crate::session::bt_metadata_store::BtMetadata) {
         *self.bt_metadata_data.recover_mut() = Some(data);
         *self.saved_bt_metadata.recover_mut() = None;
     }
 
     #[cfg(feature = "bittorrent")]
-    pub fn set_saved_bt_metadata(
-        &self,
-        saved: crate::session::bt_metadata_store::SavedBtMetadata,
-    ) {
+    pub fn set_saved_bt_metadata(&self, saved: crate::session::bt_metadata_store::SavedBtMetadata) {
         if let crate::session::bt_metadata_store::SavedBtMetadata::Here(data) = &saved {
             self.learn_from(data.as_slice());
         }
@@ -74,11 +93,17 @@ impl RequestGroup {
     /// Pathweft (#854, #863): the files of a description may be listed much later, or never. A damaged one says nothing.
     #[cfg(feature = "bittorrent")]
     fn learn_from(&self, description: &[u8]) {
-        use crate::engine::bittorrent::download::command::normalized_announce_list;
+        #[cfg(test)]
+        PARSED.with(|parsed| parsed.set(parsed.get() + 1));
         use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
-        let Ok(torrent) = TorrentMeta::parse(description) else {
-            return;
-        };
+        if let Ok(torrent) = TorrentMeta::parse(description) {
+            self.learn(&torrent);
+        }
+    }
+
+    #[cfg(feature = "bittorrent")]
+    fn learn(&self, torrent: &aria2_protocol::bittorrent::torrent::parser::TorrentMeta) {
+        use crate::engine::bittorrent::download::command::normalized_announce_list;
         if torrent.is_private() {
             self.note_private();
         }
@@ -215,7 +240,50 @@ impl RequestGroup {
 #[cfg(test)]
 mod tests {
     use super::RequestGroup;
+    #[cfg(feature = "bittorrent")]
+    use crate::engine::{
+        bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler,
+        post_download_handler::{CompletedDownloadInfo, PostDownloadHandler},
+    };
     use crate::request::request_group::{DownloadOptions, GroupId};
+
+    /// #867: who follows a torrent file has parsed it; a group that gets only the bytes parses them itself.
+    #[cfg(feature = "bittorrent")]
+    #[test]
+    fn a_followed_description_is_parsed_once() {
+        let parsed = || super::PARSED.with(std::cell::Cell::get);
+        let torrent = format!(
+            "d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:{}7:privatei1eee",
+            "h".repeat(20)
+        );
+        let info = CompletedDownloadInfo {
+            content_type: None,
+            file_path: None,
+            options: DownloadOptions::default().into(),
+            gid: GroupId::new(867),
+            in_memory_download: true,
+            in_memory_data: Some(torrent.clone().into_bytes().into()),
+            base_uri: None,
+        };
+        let before = parsed();
+        let children = BtTorrentPostDownloadHandler::new()
+            .create_child_groups(&info)
+            .unwrap();
+        assert_eq!(parsed(), before);
+        let followed = children[0].read().unwrap();
+        let raw = RequestGroup::new(GroupId::new(868), Vec::new(), DownloadOptions::default());
+        raw.set_bt_metadata_data(torrent.into_bytes());
+        assert_eq!(parsed(), before + 1);
+        for group in [&*followed, &raw] {
+            assert!(group.is_private_torrent());
+            assert_eq!(group.own_trackers(), [["http://127.0.0.1/a"]]);
+        }
+        // What is learned stays.
+        let public =
+            b"d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:hhhhhhhhhhhhhhhhhhhhee";
+        raw.set_bt_metadata_data(public.to_vec());
+        assert!(raw.is_private_torrent());
+    }
 
     #[test]
     fn in_memory_source_state_is_explicit_and_retrievable() {

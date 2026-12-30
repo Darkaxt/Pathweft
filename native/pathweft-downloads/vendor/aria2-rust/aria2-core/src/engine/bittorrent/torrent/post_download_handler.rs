@@ -199,7 +199,7 @@ impl BtTorrentPostDownloadHandler {
         // Set BitTorrent-specific metadata on the child group.
         // This data will be used by BtDownloadCommand when the group
         // is promoted to active.
-        child_group.set_bt_metadata_data(torrent_data.to_vec());
+        child_group.set_parsed_bt_metadata(torrent_data.to_vec(), &meta);
         {
             child_group.bt_num_pieces.store(
                 meta.info.pieces.len() as u32,
@@ -272,10 +272,11 @@ impl PostDownloadHandler for BtTorrentPostDownloadHandler {
                 Aria2Error::Io("File-based torrent download has no file path".to_string())
             })?;
 
-            std::fs::read(path).map_err(|e| {
-                Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
-            })?
-            .into()
+            std::fs::read(path)
+                .map_err(|e| {
+                    Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
+                })?
+                .into()
         };
 
         if torrent_data.is_empty() {
@@ -299,10 +300,11 @@ impl PostDownloadHandler for BtTorrentPostDownloadHandler {
             let path = info.file_path.as_ref().ok_or_else(|| {
                 Aria2Error::Io("File-based torrent download has no file path".to_string())
             })?;
-            std::fs::read(path).map_err(|e| {
-                Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
-            })?
-            .into()
+            std::fs::read(path)
+                .map_err(|e| {
+                    Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
+                })?
+                .into()
         };
 
         if torrent_data.is_empty() {
