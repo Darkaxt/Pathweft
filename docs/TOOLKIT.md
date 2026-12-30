@@ -44,7 +44,7 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | P05 | Map laptop modes to Windows power modes | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | P06 | Map laptop modes to Windows power plans | Shipped (1.1.270): `Tuning/ModePlans.cs`, `Tuning/ModePlansSection.cs`, `Tuning/PowerPlans.cs`; check: `Tuning/TuningVerification.Plans.cs`. |
 | P07 | Balance AI Engine reacting to games | Shipped (1.1.268): `native/pathweft-hardware/Laptop/AiMode.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop2.cs` (fake firmware only). |
-| P08 | Switch ITS modes and restore at startup | Open: IdeaPad/ThinkBook ITS mode WMI interface is not implemented (only gaming interface `LENOVO_GAMEZONE_DATA`). |
+| P08 | Switch ITS modes and restore at startup | Planned: S289 (#815). IdeaPad/ThinkBook ITS mode WMI interface is not implemented (only gaming interface `LENOVO_GAMEZONE_DATA`). |
 | P09 | Create, select, duplicate, rename, delete, durably edit named Custom presets | Shipped (1.1.261): `native/pathweft-hardware/Laptop/LaptopConfig.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | P10 | Adjust supported CPU/GPU power, temperature, time and boost limits | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoLimits.cs`, `Thermals/LaptopView.Preset.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | P11 | Seed preset from another mode's defaults; reset fan curve independently | Shipped (1.1.268): `Thermals/LaptopView.Preset.cs`, `native/pathweft-hardware/Laptop/LaptopControl.Requests.cs`; check: `ThermalsVerification.Laptop2.cs` (fake firmware only). |
@@ -54,12 +54,12 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | P15 | Restore preset at startup, resume or Custom entry | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LaptopControl.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | P16 | Coexist with another writer and recover after it stops | Shipped (1.1.261): `native/pathweft-hardware/Laptop/LaptopControl.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | P17 | Migrate saved Custom presets without silently changing them | Shipped (1.1.261): `Thermals/LaptopView.Import.cs`, `Thermals/ToolkitImport.cs`; check: `ThermalsVerification.Laptop.cs`. |
-| P18 | Extend min/max ranges and optional alternate GPU target settings | Open: out-of-range values and alternate GPU power field are reported on import (`Thermals/ToolkitImport.cs`) but extending firmware ranges is not implemented. |
-| P19 | CPU tuning including AMD curves/boost | Open: Windows processor settings shipped in 1.1.270 (`Tuning/PlanSettings.cs`, `Tuning/TuningVerification.Plans.cs`); AMD curve/boost tuning is not yet implemented. |
+| P18 | Extend min/max ranges and optional alternate GPU target settings | Planned: S289 (#815). Out-of-range values and alternate GPU power field are reported on import (`Thermals/ToolkitImport.cs`); extending firmware ranges is not implemented. |
+| P19 | CPU tuning including AMD curves/boost | Windows' own processor settings since 1.1.270 (`Tuning/PlanSettings.cs`, `Tuning/TuningVerification.Plans.cs`); AMD processors: S245 (#442). |
 | P20 | Discrete GPU overclock controls | Shipped (1.1.270): `Tuning/GraphicsTuning.cs`, `Tuning/GraphicsTuneView.cs`; check: `Tuning/TuningVerification.Graphics.cs`. |
 | B01 | Normal/conservation/rapid charging | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | B02 | Night charging | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
-| B03 | Set charge thresholds on supported hardware | Open: ThinkPad/non-gaming charge threshold interface is not implemented. |
+| B03 | Set charge thresholds on supported hardware | Planned: S289 (#815). ThinkPad/non-gaming charge threshold interface is not implemented. |
 | B04 | Read charge percentage, charging and weak-adapter state | Shipped (1.1.259): `Battery/BatteryReader.cs`, `native/pathweft-hardware/Laptop/LaptopControl.cs`; check: `ThermalsVerification.Battery.cs`. |
 | B05 | Inspect temperature, present/min/max discharge and low-battery indicator | Shipped (1.1.267): `Battery/BatteryReader.cs`, `Battery/PerformanceBattery.cs`; check: `ThermalsVerification.Battery.cs`. |
 | B06 | Inspect design/current/full capacity, health, cycles and manufacture/first-use dates | Shipped (1.1.267): `Battery/BatteryReader.cs`, `Battery/PerformanceBattery.cs`; check: `ThermalsVerification.Battery.cs`. |
@@ -67,8 +67,8 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | B08 | Always-on USB including sleep only | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | B09 | Instant boot on AC, USB-C or both | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | B10 | Flip to start via capability | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
-| B11 | Flip to start via UEFI alternative | Open: UEFI variable fallback for Flip to start on non-capability firmware is not implemented. |
-| B12 | Customize boot logo | Open: UEFI boot logo customization is not implemented. |
+| B11 | Flip to start via UEFI alternative | Planned: S289 (#815). UEFI variable fallback for Flip to start on non-capability firmware is not implemented. |
+| B12 | Customize boot logo | Only on request (owner, 2026-12-23, #264). |
 | K01 | Toggle Fn lock | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | K02 | Temporarily release Fn lock for held modifiers, then restore | Shipped (1.1.261): `Thermals/LaptopFnHold.cs`, `native/pathweft-hardware/Laptop/LaptopControl.Requests.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | K03 | Lock Windows key | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
@@ -97,17 +97,17 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | L03 | Store, switch and cycle multiple four-zone presets; sync colors | Shipped (1.1.264): `native/pathweft-hardware/Laptop/ZonePresets.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Lights.cs` (fake keyboard only). |
 | L04 | Switch Spectrum profile, brightness, logo and reset | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoKeyboard.Spectrum.cs`, `Thermals/LaptopView.Keyboard.cs`; check: `ThermalsVerification.Laptop.cs` (fake keyboard only). |
 | L05 | Edit Spectrum effects by layout/selection, preview, import/export | Shipped (1.1.264): `Thermals/KeyboardLightsWindow.cs`, `native/pathweft-hardware/Laptop/SpectrumEffects.cs`; check: `ThermalsVerification.Lights.cs`, `ThermalsVerification.LightsUi.cs` (fake keyboard only). |
-| L06 | Spectrum one-zone support and conditional effects including Aurora Sync | Open: Screen colours (Aurora) shipped in 1.1.264 (`Thermals/LightScreen.cs`, `ThermalsVerification.LightScreen.cs`), but one-zone Spectrum keyboard layout is not verified against hardware or fake. |
+| L06 | Spectrum one-zone support and conditional effects including Aurora Sync | Shipped (1.1.264): `native/pathweft-hardware/Laptop/LenovoKeyboard.Spectrum.cs`, `native/pathweft-hardware/Laptop/SpectrumEffects.cs`, `Thermals/KeyboardLayouts.cs`, `Thermals/LightScreen.cs`; checks: `ThermalsVerification.Lights.cs:167-169`, `ThermalsVerification.LightScreen.cs` (fake keyboard/screen only). |
 | L07 | LampArray keyboard/ambient zones, effects, transitions and profile exchange | Shipped (1.1.264): `SettingsLights.cs`, `Thermals/LampsClient.cs`; check: `ThermalsVerification.Lights.cs` (fake device only). |
 | L08 | Toggle panel logo light | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | L09 | Toggle rear port lights | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | L10 | Set power-button light level | Shipped (1.1.259): `native/pathweft-hardware/Laptop/LenovoFeatures.cs`, `Thermals/LaptopView.cs`; check: `ThermalsVerification.Laptop.cs` (fake firmware only). |
 | A01 | Author named manual Quick Actions; run now or from tray | Shipped (1.1.263): `Automations/AutomationsPage.cs`, `Thermals/QuickControlsModel.Automations.cs`; check: `Automations/AutomationsVerification.cs`. |
 | A02 | Build, order, save/revert and enable automatic pipelines | Shipped (1.1.263): `Automations/AutomationEditor.cs`, `Automations/AutomationRunner.cs`; check: `Automations/AutomationsVerification.cs`. |
-| A03 | Combine conditions with AND/OR and configure parameters | Open: flat all/any event matching shipped in 1.1.263 (`Automations/AutomationRunner.cs`, `AutomationsVerification.Events.cs`), but nested AND/OR groups inside groups are not implemented. |
-| A04 | Detect games via automatic combination, discrete GPU, Game Config Store | Open: Game Mode, Windows game list and custom program lists shipped in 1.1.263 (`Automations/ProcessEventSource.cs`), but treating every process on the discrete GPU as a game is not implemented. |
+| A03 | Combine conditions with AND/OR and configure parameters | Planned: S289 (#815). Flat all/any event matching shipped in 1.1.263 (`Automations/AutomationRunner.cs`, `AutomationsVerification.Events.cs`); nested AND/OR groups inside groups are not implemented. |
+| A04 | Detect games via automatic combination, discrete GPU, Game Config Store | Planned: S289 (#815). Game Mode, Windows game list and custom program lists shipped in 1.1.263 (`Automations/ProcessEventSource.cs`); treating every process on the discrete GPU as a game is not implemented. |
 | T01 | Trigger: AC connected/disconnected, weak charger, battery percentage | Shipped (1.1.263): `Automations/LaptopEventSource.cs`, `Automations/AutomationEvents.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
-| T02 | Trigger: Power mode, ITS mode, Custom preset or hybrid mode changed | Open: power mode, Custom preset and hybrid mode triggers shipped in 1.1.263 (`Automations/LaptopEventSource.cs`, `AutomationsVerification.Events.cs`); ITS mode trigger is missing (depends on P08). |
+| T02 | Trigger: Power mode, ITS mode, Custom preset or hybrid mode changed | Planned: S289 (#815). Power mode, Custom preset and hybrid mode triggers shipped in 1.1.263 (`Automations/LaptopEventSource.cs`, `AutomationsVerification.Events.cs`); ITS mode trigger is missing (depends on P08). |
 | T03 | Trigger: Game starts/stops | Shipped (1.1.263): `Automations/ProcessEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
 | T04 | Trigger: Selected processes running/stopped | Shipped (1.1.263): `Automations/ProcessEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
 | T05 | Trigger: User activity/inactivity, session lock/unlock | Shipped (1.1.263): `Automations/IdleEventSource.cs`, `Automations/WindowEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
@@ -116,19 +116,19 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | T08 | Trigger: Wi-Fi connected/disconnected | Shipped (1.1.263): `Automations/WifiEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
 | T09 | Trigger: Time, day, range, sunrise/sunset and periodic | Shipped (1.1.263): `Automations/TimeEventSource.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
 | T10 | Trigger: Startup/resume | Shipped (1.1.263): `Automations/AutomationEvents.cs`; check: `Automations/AutomationsVerification.Events.cs`. |
-| E01 | Steps: PowerMode, ITSMode, AIEngine, GodModePreset, CycleGodModePreset | Open: PowerMode, AIEngine, GodModePreset and CycleGodModePreset shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Steps.cs`); ITSMode step is missing (depends on P08). |
+| E01 | Steps: PowerMode, ITSMode, AIEngine, GodModePreset, CycleGodModePreset | Planned: S289 (#815). PowerMode, AIEngine, GodModePreset and CycleGodModePreset shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Steps.cs`); ITSMode step is missing (depends on P08). |
 | E02 | Steps: Battery, BatteryNightCharge, AlwaysOnUsb, FlipToStart, InstantBoot | Shipped (1.1.263): `Automations/AutomationSteps.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
-| E03 | Steps: FnLock, TouchpadLock, WinKey, Macro | Open: lock steps and `macro.play` shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Macros.cs`); a step to toggle all macros on/off is not implemented. |
-| E04 | Steps: HybridMode, DeactivateGPU, OverclockDiscreteGPU | Open: HybridMode step shipped (`Automations/AutomationSteps.cs`); unattended DeactivateGPU and OverclockDiscreteGPU automation steps are not implemented (UI-only in GPU-02 / TUNE-04). |
+| E03 | Steps: FnLock, TouchpadLock, WinKey, Macro | Planned: S289 (#815). Lock steps and `macro.play` shipped (`Automations/AutomationSteps.cs`, `AutomationsVerification.Macros.cs`); a step to toggle all macros on/off is not implemented. |
+| E04 | Steps: HybridMode, DeactivateGPU, OverclockDiscreteGPU | Planned: S289 (#815). HybridMode step shipped (`Automations/AutomationSteps.cs`); unattended DeactivateGPU and OverclockDiscreteGPU automation steps are not implemented (UI-only in GPU-02 / TUNE-04). |
 | E05 | Steps: DisplayBrightness, DpiScale, HDR, AutoColorManagement, OverDrive, RefreshRate, Resolution, TurnOffMonitors | Shipped (1.1.263, dynamic rate 1.1.268): `Automations/AutomationDisplay.cs`, `Automations/AutomationSteps.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
 | E06 | Steps: White/RGB keyboard backlight, panel logo, ports, power-button light | Shipped (1.1.263, four-zone preset 1.1.264): `Automations/AutomationLights.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
 | E07 | Steps: Spectrum brightness, profile, profile file, LampArray | Shipped (1.1.264): `Automations/AutomationLights.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
 | E08 | Steps: Microphone, Speaker, SpeakerVolume, PlaySound | Shipped (1.1.263): `Automations/AutomationSound.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
 | E09 | Steps: WiFi, AirplaneMode | Shipped (1.1.263): `Automations/AutomationRadios.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
-| E10 | Steps: HardwareSensors, Osd, OsdLockPosition | Open: `osd.show` and `osd.hide` shipped (`Automations/AutomationSteps.cs`, `ThermalsVerification.Osd.cs`); HardwareSensors toggle and OsdLockPosition steps are not implemented. |
+| E10 | Steps: HardwareSensors, Osd, OsdLockPosition | Planned: S289 (#815). `osd.show` and `osd.hide` shipped (`Automations/AutomationSteps.cs`, `ThermalsVerification.Osd.cs`); HardwareSensors toggle and OsdLockPosition steps are not implemented. |
 | E11 | Steps: Delay, QuickAction, Notification | Shipped (1.1.263): `Automations/AutomationSteps.cs`, `Automations/AutomationRunner.cs`; check: `Automations/AutomationsVerification.Steps.cs`. |
-| E12 | Step: Run external program with environment variables | Open: Run program, wait, single-instance and `{output}` notice shipped (`Automations/AutomationPrograms.cs`, `AutomationsVerification.Steps.cs`); `LLT_*` environment variables are not injected. |
-| E13 | Steps: ShowApp, CloseApp | Open: ShowApp and CloseApp steps for the toolkit's own window are not implemented. |
+| E12 | Step: Run external program with environment variables | Planned: S289 (#815). Run program, wait, single-instance and `{output}` notice shipped (`Automations/AutomationPrograms.cs`, `AutomationsVerification.Steps.cs`); `LLT_*` environment variables are not injected. |
+| E13 | Steps: ShowApp, CloseApp | Planned: S289 (#815). ShowApp and CloseApp steps for the toolkit's own window are not implemented. |
 | M01 | View CPU/GPU temperatures, loads, power and fan RPM | Shipped (1.1.259): `Performance*`, `Thermals/CoolingView.Status.cs`, `Overlay/OsdMetrics.cs`; check: `ThermalsVerification.Osd.cs`. |
 | M02 | Choose sensor sources, GPU, cores, freq/voltage, memory, units | Shipped (1.1.268): `Overlay/OsdMetrics.cs`, `Overlay/OsdPage.cs`, `Overlay/OsdSettings.cs`; check: `ThermalsVerification.Osd.cs`. |
 | M03 | Edit dashboard cards and grouping | Shipped (1.1.268): `Thermals/QuickControlsModel.Laptop.cs`, Performance card hide/reorder/reset; check: `ThermalsVerification.Osd.cs`. |
@@ -145,11 +145,11 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | X02 | Invoke Quick Actions and control RGB/Spectrum from CLI | Shipped (1.1.268): `CommandLine.cs` (`--lights`, `--automation list/run`); check: `ThermalsVerification.Laptop2.cs`. |
 | X03 | Selective backup/restore and migration from Toolkit | Shipped (1.1.268): `Thermals/ToolkitImport.cs`, `SettingsBackup.cs`, `SettingsBackupPage.cs`; check: `ThermalsVerification.Laptop2.cs`. |
 | X04 | App startup, tray/close behavior, window behavior, diagnostics and reset | Shipped (1.1.259): `SettingsWindow.xaml`, `SettingsServices.cs`, diagnostics ZIP; helper runs without a main window. |
-| X05 | Language, theme, accent, backdrop, background, rendering and GPU preference | Open: theme and accent shipped in `SettingsWindow.xaml`; non-English UI languages and custom window background images are not implemented. |
-| X06 | App update channel/method/frequency | Open: Pathweft ships a single release channel updater (`Help` / `Settings`); multi-channel update selection is not implemented. |
-| X07 | Extensions adding navigation, triggers and steps | Open: third-party plugin/extension loading hooks are not implemented. |
-| X08 | Launch arguments and debug-only script console | Open: interactive debug script console is not implemented. |
-| X09 | App-specific About and Donate pages | Open: donor-specific About and Donate pages are not implemented (authors are credited in acknowledgements). |
+| X05 | Language, theme, accent, backdrop, background, rendering and GPU preference | Planned: S289 (#815). Theme and accent shipped in `SettingsWindow.xaml`; non-English UI languages and custom window background images are not implemented. |
+| X06 | App update channel/method/frequency | Planned: S289 (#815). Pathweft ships a single release channel updater (`Help` / `Settings`); multi-channel update selection is not implemented. |
+| X07 | Extensions adding navigation, triggers and steps | Planned: S289 (#815). Third-party plugin/extension loading hooks are not implemented. |
+| X08 | Launch arguments and debug-only script console | Planned: S289 (#815). Interactive debug script console is not implemented. |
+| X09 | App-specific About and Donate pages | Planned: S289 (#815). Donor-specific About and Donate pages are not implemented (authors are credited in acknowledgements). |
 
 ## Interfaces between the parts
 
