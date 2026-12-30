@@ -1,7 +1,7 @@
 //! A torrent on its way into the list (TORR-01, TORR-02, TORR-07): each file that was chosen with its own place, and one that is in the list
 //! already joined.
 
-use super::add::Plan;
+use super::add::{Added, Plan};
 use super::torrent_files::{PLACES, Want, chosen, places};
 use super::{Links, key_of};
 use crate::folders::resolve_dir;
@@ -100,6 +100,18 @@ impl Links {
         let _ = self.keep_torrent(&added.gid, &hash, |t| t.want(&there, &files));
         self.torrents.copies.notify_one();
         Ok(added)
+    }
+
+    /// Whose the download is that has the torrent now: the owner's too once he adds it, and a program is told that it is his. Gives its id.
+    pub(super) fn note_joined(&self, a: Joined, numbers: &[usize], plan: &Plan, out: &mut Added) -> String {
+        let gid = a.gid.clone();
+        if a.joined && !plan.by_program {
+            self.programs.share(&gid);
+        } else if a.joined && !self.programs.knows(&gid) {
+            out.joined.extend(numbers);
+        }
+        out.torrents.push(a);
+        gid
     }
 
     /// A lost answer is asked for once more: what arrived is joined then.

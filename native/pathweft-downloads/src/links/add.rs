@@ -199,20 +199,13 @@ impl Links {
                     let added = match &f.kind {
                         Kind::Torrent(_) | Kind::Magnet => self.add_torrent(&f, o, &selected_files, &plan).await.map(|a| {
                             joined = a.joined;
-                            let gid = a.gid.clone();
-                            out.torrents.push(a);
-                            gid
+                            self.note_joined(a, &numbers, &plan, &mut out)
                         }),
                         Kind::Metalink(b) => self.rpc.add_file(true, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                         _ => self.rpc.add_uri(&[f.url.clone()], &o).await,
                     };
                     match added {
                         Ok(gid) => {
-                            if joined && !plan.by_program {
-                                self.programs.share(&gid);
-                            } else if joined && !self.programs.knows(&gid) {
-                                out.joined.extend(&numbers);
-                            }
                             if plan.start == "next" && !joined {
                                 let _ = self.rpc.change_position(&gid, next_pos, "POS_SET").await;
                                 next_pos += 1;
