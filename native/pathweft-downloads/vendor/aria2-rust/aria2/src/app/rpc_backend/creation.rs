@@ -27,33 +27,36 @@ impl CoreRpcBackend {
         let group = RequestGroupMan::new_group(gid, uris, options)
             .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
         #[cfg(feature = "bittorrent")]
-        if let Some(data) = torrent_data.as_deref() {
+        let parsed_meta = if let Some(data) = torrent_data.as_deref() {
             let options = group.recover().options().clone();
-            if let Err(error) =
-                aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
-                    Arc::clone(&group),
-                    data,
-                    &options,
-                    options.dir.as_deref(),
-                    additional_web_seeds,
-                )
-            {
-                let message = error.to_string();
-                return Err(
-                    if matches!(&error, aria2_core::error::Aria2Error::BittorrentParse(_)) {
-                        Self::execution(message)
-                    } else {
-                        Self::invalid(message)
-                    },
-                );
+            match aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
+                Arc::clone(&group),
+                data,
+                &options,
+                options.dir.as_deref(),
+                additional_web_seeds,
+            ) {
+                Ok(meta) => Some(meta),
+                Err(error) => {
+                    let message = error.to_string();
+                    return Err(
+                        if matches!(&error, aria2_core::error::Aria2Error::BittorrentParse(_)) {
+                            Self::execution(message)
+                        } else {
+                            Self::invalid(message)
+                        },
+                    );
+                }
             }
-        }
+        } else {
+            None
+        };
         {
             let mut group = group.recover_mut();
             group.set_option_snapshot(option_snapshot);
             #[cfg(feature = "bittorrent")]
-            if let Some(data) = torrent_data {
-                group.set_bt_metadata_data(data);
+            if let (Some(data), Some(meta)) = (torrent_data, parsed_meta.as_ref()) {
+                group.set_parsed_bt_metadata(data, meta);
             }
         }
         self.group_man
