@@ -622,6 +622,10 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
     let man = shared();
 
     for mode in ["pause", "remove", "choice"] {
+        // A build without torrents and metalinks has no select-file option.
+        if mode == "choice" && !cfg!(any(feature = "bittorrent", feature = "metalink")) {
+            continue;
+        }
         let ctx = test_ctx(false);
         let gid = ctx
             .group_man
