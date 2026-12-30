@@ -1,7 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
-## 1.1.301 | 2026-12-31 | Faster lists, and torrents without the pauses
+## 1.1.301 | 2026-12-31 | One row for each torrent, and faster lists
+- **A torrent is in the downloads list once.** Choose more of its files later and they join the same row; nothing is fetched twice.
+- **Open it like a folder:** the chosen files stand under their torrent, each with its own progress. Pause, resume, remove or open just one of them. The search finds files under a closed torrent too.
+- **Only what you chose takes space.** Files you did not choose are no longer created in your folder, and size and progress count the chosen ones.
+- **Programs can ask for different files of the same torrent** at the same time, and each is told as soon as its own file is complete.
 - **The file list** does less while you wait. A folder that is gone, a slow drive or a cloud drive no longer holds the window. Switching tabs, scrolling the icon view, filtering and the sizes in a large folder are quicker.
 - **Windows' own right-click menu and Properties** no longer stop Pathweft while another program or a slow drive takes its time.
 - **Torrents with few peers** could stand still for up to a minute near the end. The missing pieces are now asked for again at once.
