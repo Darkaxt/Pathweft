@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.299 | 2026-12-30 | Programs use TorBox by themselves
+- **Downloads of other programs** go through your TorBox account without the program asking for it, when TorBox is on and you gave the program the TorBox right. It works for torrents, magnet links and file hosts, as when you add them yourself.
+- **When TorBox refuses something,** it is downloaded on this PC instead. A torrent only does so when the program may also upload.
+- **Private torrents** stay marked as private after a restart, also in a link you copy.
+
 ## 1.1.298 | 2026-12-30 | Torrents wait for peers instead of failing
 - **"Download timed out" on a torrent:** a torrent that got nothing for 60 seconds ended as an error, also right after the PC woke up. That limit is meant for web downloads. A torrent now waits until somebody sends again.
 - **Torrents with a single file** could be damaged: the end of the file was first written over an earlier part. New downloads are right, and unfinished ones are checked and repaired when they go on. If a file you finished with an earlier version doesn't open, download it again. Torrents with several files are not affected.
