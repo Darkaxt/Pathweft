@@ -189,9 +189,9 @@ impl DownloadCommand {
                 return Err(playlist_error("HLS playlist URI cycle detected"));
             }
 
-            let prepared = self
-                .send_get_with_redirects(current_url.as_str())
-                .await
+            let prepared = self.send_get_with_redirects(current_url.as_str()).await;
+            self.check_cancelled()?;
+            let prepared = prepared
                 .ok_or_else(|| Aria2Error::Network("Failed to fetch HLS playlist".into()))?;
             if !prepared.response.status().is_success() {
                 return Err(Aria2Error::Network(format!(

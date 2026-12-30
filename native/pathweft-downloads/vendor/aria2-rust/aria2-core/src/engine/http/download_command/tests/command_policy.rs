@@ -681,3 +681,62 @@ async fn test_retry_wait_wakes_when_paused_after_wait_starts() {
         Err(Aria2Error::DownloadFailed(message)) if message == "Download paused"
     ));
 }
+
+#[tokio::test]
+async fn stop_interrupts_silent_initial_response_headers_without_fresh_request() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let accepted_server = Arc::clone(&accepted);
+    let (connected_tx, connected_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let mut connected_tx = Some(connected_tx);
+        let mut sockets = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            accepted_server.fetch_add(1, Ordering::SeqCst);
+            if let Some(tx) = connected_tx.take() {
+                let _ = tx.send(());
+            }
+            sockets.push(socket);
+        }
+    });
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut options = DownloadOptions::default();
+    options.dir = dir.path().to_path_buf();
+    options.use_head = true;
+    let uri = format!("http://{addr}/silent.bin");
+    let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+        GroupId::new(8251),
+        vec![uri.clone()],
+        options.clone(),
+    )));
+    let mut command =
+        DownloadCommand::new_with_group(Arc::clone(&group), &uri, &options, None, None)
+            .expect("create command");
+    let task = tokio::spawn(async move { command.execute().await });
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), connected_rx)
+        .await
+        .expect("server should accept initial request")
+        .expect("connected signal");
+
+    group
+        .recover()
+        .request_halt(crate::request::request_group::HaltReason::Timeout);
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(1), task)
+        .await
+        .expect("stop should interrupt wait for initial headers promptly")
+        .expect("command task should not panic");
+    assert!(result.is_err(), "stopped command must return an error");
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        1,
+        "must not issue a fresh request after stop"
+    );
+    server.abort();
+}

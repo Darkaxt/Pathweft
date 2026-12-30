@@ -128,7 +128,7 @@ impl DownloadCommand {
                 allow_origin_auth,
             )
         };
-        let Ok(retry_response) = request.send().await else {
+        let Some(retry_response) = self.send_cancellable(request).await else {
             return response;
         };
         cookie_helper.extract_and_store_cookies(current_url.as_str(), &retry_response);
@@ -139,6 +139,30 @@ impl DownloadCommand {
             response
         } else {
             retry_response
+        }
+    }
+
+    /// Send a metadata HTTP request while observing lifecycle cancellation.
+    /// Re-arms on non-terminal notifications (such as session saves).
+    async fn send_cancellable(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Option<reqwest::Response> {
+        if self.check_cancelled().is_err() {
+            return None;
+        }
+        let notifier = self.group.recover().lifecycle_notifier();
+        let mut send = std::pin::pin!(request.send());
+        loop {
+            let notified = notifier.notified();
+            tokio::select! {
+                res = &mut send => return res.ok(),
+                _ = notified => {
+                    if self.check_cancelled().is_err() {
+                        return None;
+                    }
+                }
+            }
         }
     }
 
@@ -165,7 +189,7 @@ impl DownloadCommand {
                 authorization.as_deref(),
                 allow_origin_auth,
             );
-            let response = request.send().await.ok()?;
+            let response = self.send_cancellable(request).await?;
             cookie_helper.extract_and_store_cookies(current_url.as_str(), &response);
 
             let status_code = response.status().as_u16();
@@ -217,7 +241,7 @@ impl DownloadCommand {
                 authorization.as_deref(),
                 allow_origin_auth,
             );
-            let mut response = request.send().await.ok()?;
+            let mut response = self.send_cancellable(request).await?;
             cookie_helper.extract_and_store_cookies(current_url.as_str(), &response);
             response = self
                 .retry_get_after_auth_challenge(

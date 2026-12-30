@@ -50,7 +50,9 @@ impl DownloadCommand {
             || (options.use_head && known_total_length == 0 && sized.is_none())
             || needs_metadata_probe;
         let head_resp = if should_head {
-            self.send_head_with_redirects(uri).await
+            let resp = self.send_head_with_redirects(uri).await;
+            self.check_cancelled()?;
+            resp
         } else {
             None
         };
@@ -59,7 +61,9 @@ impl DownloadCommand {
             && !self.output_name_explicit
             && !self.output_path_resolved
         {
-            self.send_get_with_redirects(uri).await
+            let resp = self.send_get_with_redirects(uri).await;
+            self.check_cancelled()?;
+            resp
         } else {
             None
         };
