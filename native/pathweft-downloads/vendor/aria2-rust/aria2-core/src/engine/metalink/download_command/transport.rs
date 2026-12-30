@@ -371,7 +371,7 @@ mod tests {
         let uri = format!("http://{addr}/payload.bin");
         let cmd = MetalinkDownloadCommand::new(
             GroupId::new(8801),
-            b"<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"></metalink>",
+            b"<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"payload.bin\"><url>http://example.test/payload.bin</url></file></metalink>",
             &options,
             None,
         )
