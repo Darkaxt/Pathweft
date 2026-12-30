@@ -213,6 +213,8 @@ async fn pause_all_and_resume_all_leave_a_file_alone_that_was_paused_by_itself()
     s.links.pause_all().await.unwrap();
     s.rpc.call("aria2.pauseAll", vec![]).await.unwrap();
     states(&s, &gid, &[(1, "paused"), (2, "paused"), (3, "paused")]).await;
+    // While it still stops, a resume would end it as failed.
+    until("it has stopped", async || s.rpc.tell_status(&gid).await.ok().filter(|d| d["stopping"] != "true")).await;
     s.links.resume_all().await.unwrap();
     swarm.seed.allow.send_replace(ALL);
     states(&s, &gid, &[(1, "complete"), (2, "paused"), (3, "complete")]).await;

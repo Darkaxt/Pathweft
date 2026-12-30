@@ -21,7 +21,7 @@ use crate::engine::bittorrent::download::execute::BtTrackerAnnouncerActor;
 use crate::engine::bittorrent::magnet::download_command::MagnetDownloadCommand;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::engine::command::Command;
-use crate::request::request_group::{AtomicProgress, DownloadOptions, RequestGroup};
+use crate::request::request_group::{AtomicProgress, DownloadOptions, GroupId, RequestGroup};
 use crate::request::request_group_man::RequestGroupMan;
 use crate::request::request_group_man::info_hash_index::{
     IncomingTorrentJoin, info_hashes_from_meta,
@@ -218,6 +218,13 @@ async fn spawn_simple_http_tracker(
     (url, hits, notified, task)
 }
 
+/// The queue that reserves files is one for the whole process and goes by id: with the first id of each
+/// manager, tests that run together would cancel each other's.
+fn own_gid() -> GroupId {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x732_0000);
+    GroupId::new(NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+}
+
 #[tokio::test]
 async fn narrow_with_piece_in_flight_sends_cancel_to_peer_without_peer_fault() {
     let dir = tempfile::tempdir().unwrap();
@@ -235,7 +242,7 @@ async fn narrow_with_piece_in_flight_sends_cancel_to_peer_without_peer_fault() {
     let (torrent_bytes, _, _) = build_real_two_file_torrent(&tracker_url);
 
     let man = Arc::new(RequestGroupMan::new());
-    let gid = man.next_available_gid();
+    let gid = own_gid();
     let mut opts = DownloadOptions::default();
     opts.dir = Some(dir.path().to_string_lossy().into_owned());
     opts.select_file = Some("1,2".into());
@@ -376,7 +383,7 @@ async fn torrent_joining_searching_magnet_without_peers_starts_at_once() {
     );
 
     let man = Arc::new(RequestGroupMan::new());
-    let gid = man.next_available_gid();
+    let gid = own_gid();
     let mut opts = DownloadOptions::default();
     opts.dir = Some(dir.path().to_string_lossy().into_owned());
     opts.pause_metadata = true;
@@ -465,7 +472,7 @@ async fn http_address_to_held_torrent_downloads_and_joins_with_followed_by() {
     });
 
     let man = RequestGroupMan::new();
-    let gid1 = man.next_available_gid();
+    let gid1 = own_gid();
     let mut opts1 = DownloadOptions::default();
     opts1.dir = Some(dir.path().to_string_lossy().into_owned());
     opts1.select_file = Some("1".into());
@@ -493,7 +500,7 @@ async fn http_address_to_held_torrent_downloads_and_joins_with_followed_by() {
     held_group.recover_mut().set_bt_metadata_data(torrent_bytes);
 
     // Add the HTTP URL pointing to the same .torrent with file 2 selected.
-    let http_gid = man.next_available_gid();
+    let http_gid = own_gid();
     let mut http_opts = DownloadOptions::default();
     http_opts.dir = Some(dir.path().to_string_lossy().into_owned());
     http_opts.select_file = Some("2".into());
