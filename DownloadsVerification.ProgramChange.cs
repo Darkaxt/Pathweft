@@ -327,6 +327,29 @@ internal static partial class DownloadsVerification
             await client.TorBoxSitesAsync();
             check(guardExit == 0 && guardPass == 2 && firstHadTb && !secondHadTb && PlainShape(guardSay),
                 $"#862 plain submit route_changed re-shows review without TorBox and adds once: pass={guardPass} first={firstHadTb} second={secondHadTb} {guardRaw}");
+            // #872: plain unlisted submit with Allow ticked when route changes returns not_added with the one-time grant and queues nothing.
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            int grantPass = 0;
+            DownloadChangeWindow.ShownForVerification = async w =>
+            {
+                grantPass++;
+                w.AllowForVerification();
+                client.UpdateSettings(s => s.TorBox.Use = "torrents");
+                await Task.Delay(2500);
+                await w.ApplyForVerification();
+            };
+            var grantReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "StrangerGrant" }, ["key"] = "plain-grant-872", ["folder"] = outDir, ["links"] = new JsonArray("https://www.mediafire.com/file/grantkey/fresh.bin/file") };
+            var (grantExit, grantRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(grantReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var grantSay = JsonNode.Parse(grantRaw)!.AsObject();
+            string grantKey = (string)grantSay["program"]?["key"];
+            if (grantKey != null && list.ByKey(grantKey) is { } granted) list.Remove(granted.Id);
+            web.MediaFireOnTorBox = false;
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            await client.TorBoxSitesAsync();
+            check(grantExit != 0 && grantPass == 1 && Of(grantSay, "state") == "refused" && Of(grantSay, "reason") == "not_added" && !string.IsNullOrEmpty(grantKey) && grantSay["submission"] == null,
+                $"#872 plain route_changed with grant returns not_added with key once and no submission: {grantRaw}");
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });

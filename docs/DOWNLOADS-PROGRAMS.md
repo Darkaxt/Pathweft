@@ -152,4 +152,4 @@ What the owner allows a program besides its folders stands in `rights` of a full
 - `cancel_captcha` cancels exactly the one that is named. Answering a CAPTCHA and changing the list of allowed programs stay with the owner.
 - Links a browser has sent (`browser_links` of `list`) are looked at with `find` and their `session`, and then submitted or dropped; whoever decides first, the window or a program, has decided.
 
-More words in `reason`: `nothing_chosen`, `session_expired`, `taken_already`, `bad_option`, `needs_upload`, `folder_changed`, `changed_meanwhile`, `unknown_download`, `no_link`, `captcha_gone`, `not_blocked`, `no_token`, `control_d`, `not_saved`.
+More words in `reason`: `nothing_chosen`, `session_expired`, `taken_already`, `bad_option`, `needs_upload`, `folder_changed`, `route_changed`, `changed_meanwhile`, `unknown_download`, `no_link`, `captcha_gone`, `not_blocked`, `no_token`, `control_d`, `not_saved`.

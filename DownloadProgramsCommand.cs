@@ -63,6 +63,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         internal JsonObject Answer => new JsonObject { ["protocol"] = 1, ["state"] = state }.Also("reason", reason).Also("message", Message).Also("links", links).Also("program", program);
         /// The key of a program that was allowed although nothing was added.
         internal Refusal Give(JsonObject given) { program = given; return this; }
+        internal Refusal As(string other) => new Refusal(exit, state, other, Message, links).Give(program);
     }
 
     internal static bool Handles(string[] args) => args.Length == 1 && args[0] == "--downloads";
@@ -184,9 +185,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
                 if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 try { return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox, torboxFiles); }
-                catch (Refusal no) when (no.Reason == "route_changed" && !no.Gives)
+                catch (Refusal no) when (no.Reason == "route_changed")
                 {
-                    if (again >= 3) throw new Refusal(Refused, "refused", "not_added", no.Message);
+                    if (no.Gives || again >= 3) throw no.As("not_added");
                     _ = client.ForgetResolveAsync(id);
                     id = null;
                 }
