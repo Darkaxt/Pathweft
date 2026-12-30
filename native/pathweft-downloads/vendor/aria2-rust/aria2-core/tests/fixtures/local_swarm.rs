@@ -169,11 +169,11 @@ pub async fn listen(seed: &Arc<Seed>) -> u16 {
 
 async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
     let mut hello = [0u8; 68];
-    // An encrypted greeting comes first; the client goes on without it.
-    if stream.read_exact(&mut hello[..1]).await.is_err() || hello[0] != 19 {
-        return;
-    }
-    if stream.read_exact(&mut hello[1..]).await.is_err() {
+    // An encrypted greeting comes first; the client goes on without it. Its bytes are random: the first alone does not
+    // tell it from a plain one.
+    if stream.read_exact(&mut hello).await.is_err()
+        || !hello.starts_with(b"\x13BitTorrent protocol")
+    {
         return;
     }
     let mut have = seed.have.subscribe();

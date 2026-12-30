@@ -492,13 +492,44 @@ async fn a_magnet_asks_dht_beside_a_silent_tracker() {
     }
 }
 
+/// A DHT node that answers a ping and no other question. It tells when it was asked for peers.
+async fn node_without_answers() -> (u16, tokio::sync::oneshot::Receiver<()>) {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let (asked, was_asked) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let mut asked = Some(asked);
+        let mut query = [0u8; 1500];
+        while let Ok((length, from)) = socket.recv_from(&mut query).await {
+            let query = &query[..length];
+            let has = |part: &[u8]| query.windows(part.len()).any(|bytes| bytes == part);
+            if has(b"9:get_peers") {
+                if let Some(asked) = asked.take() {
+                    let _ = asked.send(());
+                }
+            } else if has(b"4:ping") {
+                // The number of the question, with its length, stands between its key and the next one.
+                let at = query
+                    .windows(4)
+                    .rposition(|bytes| bytes == b"1:t4")
+                    .unwrap()
+                    + 3;
+                let mut answer = b"d1:rd2:id20:a node that is quiete1:t".to_vec();
+                answer.extend(&query[at..at + 6]);
+                answer.extend(b"1:y1:re");
+                let _ = socket.send_to(&answer, from).await;
+            }
+        }
+    });
+    (port, was_asked)
+}
+
 #[tokio::test]
 async fn a_magnet_stops_at_once_while_a_tracker_and_dht_are_asked() {
     let swarm = quick_swarm().await;
-    let nobody = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (port, asked) = node_without_answers().await;
     let ours = dht_node().await;
-    ours.add_node(here(nobody.local_addr().unwrap().port()))
-        .await;
+    ours.add_node(here(port)).await;
     let engine = Engine::start_in(tempfile::tempdir().unwrap(), Some(Arc::clone(&ours)));
     let options = DownloadOptions {
         enable_dht: true,
@@ -506,8 +537,7 @@ async fn a_magnet_stops_at_once_while_a_tracker_and_dht_are_asked() {
     };
     let uri = magnet_of(&swarm.hash, &[slow_tracker(None).await]);
     let gid = engine.add(1, &uri, None, options);
-    let mut query = [0u8; 1500];
-    tokio::time::timeout(Duration::from_secs(5), nobody.recv_from(&mut query))
+    tokio::time::timeout(Duration::from_secs(5), asked)
         .await
         .expect("DHT is not asked")
         .unwrap();
