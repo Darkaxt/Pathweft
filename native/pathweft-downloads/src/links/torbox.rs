@@ -424,14 +424,23 @@ mod tests {
         let seen_select = Arc::new(std::sync::Mutex::new(String::new()));
         let cap = Arc::clone(&seen_select);
         let (l, dir) = test_links(mock_rpc(move |m, p| match m {
-            "aria2.addTorrent" => { *cap.lock().unwrap() = p[3]["select-file"].as_str().unwrap_or("").into(); json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "gid-local" }) }
+            "aria2.addTorrent" => {
+                *cap.lock().unwrap() = p.iter().find_map(|v| v["select-file"].as_str()).unwrap_or("").into();
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "gid-local" })
+            }
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
         }).await);
-        let tpath = dir.join("test.torrent");
-        std::fs::write(&tpath, two_file_torrent()).unwrap();
-        let asked = Asked { mark: "sub-1:0".into(), upload: true, choose: false };
-        let job = test_job("job-1", &dir, Work::Torrent { path: tpath }, Some(asked), vec!["b.txt".into()]);
-        l.store().jobs.push(job.clone());
+        let bytes = two_file_torrent();
+        let files = crate::resolver::opened::files_inside(&bytes);
+        let mut f = Found::default();
+        (f.kind, f.url, f.torbox, f.files) = (Kind::Torrent(bytes), "https://example.test/box.torrent".into(), true, files);
+        let o = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k-ref".into(), fingerprint: "fp-ref".into(), folder: dir.clone() };
+        let take = super::super::programs::full::Take { source: "s1".into(), found: f, files: vec![2] };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), by_program: true, torbox: true, ..Default::default() };
+        let routes = super::super::programs::full::Routes { upload: true, torbox: true };
+        let added = Arc::clone(&l).submission_add(o, vec![take], plan, routes, super::super::programs::full::Go::Add(None)).await.unwrap();
+        assert!(added["refused"].is_null(), "unexpected refusal: {added}");
+        let job = l.store().jobs[0].clone();
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Too large for plan".into() }).await;
         assert_eq!(seen_select.lock().unwrap().as_str(), "2");
         let _ = std::fs::remove_dir_all(&dir);
