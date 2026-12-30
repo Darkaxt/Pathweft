@@ -269,7 +269,7 @@ fn assert_resumed_torrent(
     );
     assert_eq!(files[0]["selected"], "false", "{label}: file 1 unselected");
     assert_eq!(files[1]["selected"], "true", "{label}: file 2 selected");
-    let uris_for = |file: &Value| -> Vec<&str> {
+    fn uris_for(file: &Value) -> Vec<&str> {
         file["uris"]
             .as_array()
             .into_iter()
@@ -277,7 +277,7 @@ fn assert_resumed_torrent(
             .filter_map(|u| u["uri"].as_str())
             .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
             .collect()
-    };
+    }
     let expected_a = format!("{expected_seed}set/a.bin");
     let expected_b = format!("{expected_seed}set/b.bin");
     assert_eq!(
