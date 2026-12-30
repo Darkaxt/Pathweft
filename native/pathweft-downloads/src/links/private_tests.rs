@@ -243,12 +243,50 @@ async fn a_private_torrent_leaves_the_trackers_of_the_settings_alone() {
 /// The status of this download once it is in this state, and whether the engine and the link made of it say that it is private. The link
 /// names the tracker of its swarm (#863), and is given back.
 async fn tells(s: &Service, gid: &str, state: &str, private: bool, swarm: &Swarm) -> String {
-    let told = until(state, async || s.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == state)).await;
-    assert_eq!(told["pathweftPrivate"] == "true", private, "{told}");
-    let link = s.links.again(gid).await.unwrap().text;
-    assert!(link.starts_with("magnet:?") && link.ends_with("&x.private=1") == private && link.contains("x.private") == private, "{link}");
+    let phase = if private { "private" } else { "public" };
+    let last = std::sync::Mutex::new(String::from("<none>"));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let told = loop {
+        match s.rpc.tell_status(gid).await {
+            Ok(d) => {
+                *last.lock().unwrap() = format!(
+                    "status={} errorCode={} private={}",
+                    d["status"].as_str().unwrap_or("?"),
+                    d["errorCode"].as_str().unwrap_or(""),
+                    d["pathweftPrivate"].as_str().unwrap_or(""),
+                );
+                if d["status"] == state {
+                    break d;
+                }
+            }
+            Err(e) => *last.lock().unwrap() = format!("rpc_err={e}"),
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "#888 phase={phase} expected_state={state} timed out; last_status={}",
+            last.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(
+        told["pathweftPrivate"] == "true",
+        private,
+        "#888 phase={phase} expected_state={state} pathweftPrivate mismatch: status={} private={}",
+        told["status"],
+        told["pathweftPrivate"]
+    );
+    let link = s.links.again(gid).await.unwrap_or_else(|e| panic!("#888 phase={phase} again() failed: {e}")).text;
+    assert!(
+        link.starts_with("magnet:?") && link.ends_with("&x.private=1") == private && link.contains("x.private") == private,
+        "#888 phase={phase} retry link privacy flag mismatch (has_private={})",
+        link.contains("x.private")
+    );
     let tracker = swarm.magnet.split('&').find(|part| part.starts_with("tr=")).unwrap();
-    assert_eq!(link.split('&').filter(|part| part.starts_with("tr=")).collect::<Vec<_>>(), [tracker]);
+    assert_eq!(
+        link.split('&').filter(|part| part.starts_with("tr=")).collect::<Vec<_>>(),
+        [tracker],
+        "#888 phase={phase} retry link tracker count mismatch"
+    );
     link
 }
 

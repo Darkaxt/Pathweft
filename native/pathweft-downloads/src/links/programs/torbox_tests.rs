@@ -344,3 +344,105 @@ async fn kept_direct_file_on_covered_host_promotes_to_torbox_work_link_and_contr
     assert_eq!(uncov_look["torbox"], json!([]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn delayed_torbox_refusal_recovers_locally_after_engine_read_failure_even_when_remote_row_disappears() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let engine_up = Arc::new(AtomicBool::new(false));
+    let added_locally = Arc::new(AtomicUsize::new(0));
+    let up = Arc::clone(&engine_up);
+    let added = Arc::clone(&added_locally);
+    let added_mark = Arc::new(std::sync::Mutex::new(String::new()));
+    let mark_w = Arc::clone(&added_mark);
+    let mark_r = Arc::clone(&added_mark);
+    let rpc = mock_rpc(move |method, params| {
+        if !up.load(Ordering::SeqCst) {
+            return json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -1, "message": "engine down" } });
+        }
+        match method {
+            "aria2.addUri" => {
+                added.fetch_add(1, Ordering::SeqCst);
+                if let Some(m) = params.get(2).and_then(|o| o.get("pathweft-mark")).and_then(|v| v.as_str()) {
+                    *mark_w.lock().unwrap() = m.to_string();
+                }
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "0000000000000866" })
+            }
+            "system.multicall" => {
+                let m = mark_r.lock().unwrap().clone();
+                let waiting = if m.is_empty() {
+                    json!([])
+                } else {
+                    json!([{ "gid": "0000000000000866", "status": "waiting", "pathweftMark": m, "dir": "D:/Out", "files": [] }])
+                };
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [[[]], [waiting], [[]]] })
+            }
+            "aria2.tellWaiting" => {
+                let m = mark_r.lock().unwrap().clone();
+                let waiting = if m.is_empty() {
+                    json!([])
+                } else {
+                    json!([{ "gid": "0000000000000866", "status": "waiting", "pathweftMark": m, "dir": "D:/Out", "files": [] }])
+                };
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": waiting })
+            }
+            "aria2.tellActive" | "aria2.tellStopped" => {
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })
+            }
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+        }
+    }).await;
+    let (l, dir) = test_links(rpc);
+    l.enable_test_torbox("torrents", &[]);
+    let mut magnet = Found::default();
+    (magnet.kind, magnet.url, magnet.name) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Refused".into(), Some("Refused".into()));
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-866".into(), fingerprint: "fp-866".into(), folder: dir.clone() };
+    let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+    let routes = Routes { upload: true, torbox: true };
+    let res = Arc::clone(&l).submission_add(o, vec![Take { source: "s1".into(), found: magnet, files: vec![] }], plan, routes, Go::Add(Some(vec![dir.clone()]), Some(vec!["s1".into()]))).await.unwrap();
+    assert!(res["refused"].is_null());
+
+    // Simulate job already in Fetching on TorBox, then delayed refusal while engine list read fails.
+    let job_id = l.store().jobs[0].id.clone();
+    l.edit(&job_id, |j| { j.step = super::super::Step::Fetching; j.remote = Some(99); j.after = 0; });
+    let job = l.store().jobs[0].clone();
+    l.refused_by_torbox(&job, "private torrent not allowed").await;
+
+    // Engine was down, so job stays queued for local handoff (Step::Waiting, remote cleared, Hand::Asked persisted).
+    assert_eq!(l.store().jobs.len(), 1);
+    assert_eq!(l.store().jobs[0].step, super::super::Step::Waiting);
+    assert_eq!(l.store().jobs[0].remote, None);
+    let a = l.store().jobs[0].asked.clone().unwrap();
+    assert!(matches!(l.stands(&a, &job_id), super::Stands::Here));
+
+    // Engine comes back; failed remote row is gone. send_to_torbox reconciles locally without touching TorBox.
+    engine_up.store(true, Ordering::SeqCst);
+    l.edit(&job_id, |j| j.after = 0);
+    l.send_to_torbox().await;
+    assert_eq!(added_locally.load(Ordering::SeqCst), 1);
+    assert!(l.store().jobs.is_empty(), "job should be handed off locally and dropped");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn reviewed_full_magnet_with_no_upload_right_returns_route_changed_when_coverage_drops_torrents() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut magnet = Found::default();
+    (magnet.kind, magnet.url, magnet.name) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234873&dn=Pack".into(), Some("Pack".into()));
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-873".into(), fingerprint: "fp-873".into(), folder: dir.clone() };
+    let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+    let routes = Routes { upload: false, torbox: true };
+
+    // Preview with both kinds on: magnet routes through TorBox, so no upload right is needed.
+    l.enable_test_torbox("both", &[]);
+    let look = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: magnet.clone(), files: vec![] }], plan.clone(), routes, Go::Look).await.unwrap();
+    assert_eq!(look["torbox"], json!(["s1"]));
+
+    // Coverage changes to hosters before apply: reviewed add must report route_changed (not needs_upload)
+    // so the caller re-previews, and the fresh preview then reports needs_upload.
+    l.enable_test_torbox("hosters", &[]);
+    let add = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: magnet.clone(), files: vec![] }], plan.clone(), routes, Go::Add(Some(vec![dir.clone()]), Some(vec!["s1".into()]))).await.unwrap();
+    assert_eq!(add["refused"], "route_changed");
+    let re_look = Arc::clone(&l).submission_add(o, vec![Take { source: "s1".into(), found: magnet, files: vec![] }], plan, routes, Go::Look).await.unwrap();
+    assert_eq!(re_look["refused"], "needs_upload");
+    let _ = std::fs::remove_dir_all(&dir);
+}

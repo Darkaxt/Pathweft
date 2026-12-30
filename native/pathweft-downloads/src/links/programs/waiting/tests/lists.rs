@@ -29,7 +29,7 @@ async fn list(start: &str) -> (Arc<Links>, PathBuf, Shared, String) {
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
     let plan = Plan { dir: Some(dir.clone()), start: start.into(), choose: true, ..Default::default() };
     let take = vec![Take { source: "s".into(), found: f, files: Vec::new() }];
-    let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None)).await.unwrap();
+    let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None, None)).await.unwrap();
     let id = v["submission"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     (l, dir, e, id)
 }

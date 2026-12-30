@@ -64,6 +64,7 @@ internal static partial class DownloadsVerification
             await ListRowsAsync(client, me, outDir, fixturePort, check);
             await ListAddressesAsync(client, web, me, outDir, check);
             await ListTrackersAsync(client, me, check);
+            await ListPartialTorrentAsync(client, me, outDir, check);
             await ListAgentAsync(client, web, me, outDir, check);
             await ListCaptchaAsync(client, web, me, outDir, check);
             await ListBrowserLinksAsync(client, web, me, check);
@@ -276,6 +277,65 @@ internal static partial class DownloadsVerification
             $"Contract 8 no answer holds the tracker of a torrent that has not started: {Limit(list.Text, 900)} {Limit(details.Text, 1500)}");
         check(copied.All(link => link.EndsWith("&tr=" + Uri.EscapeDataString(Address), StringComparison.Ordinal)) && copied[0].Contains("&x.private=1", StringComparison.Ordinal),
             "DL-26 the link the owner copies of it names its tracker: " + string.Join(" ", copied));
+    }
+
+    /// #822: a partial torrent selection shows the size and progress of the chosen files in window, program and agent, while Details keeps the whole torrent.
+    static async Task ListPartialTorrentAsync(DownloadsClient client, ProgramCaller me, string outDir, Action<bool, string> check)
+    {
+        const string Gid = "0000000000000822";
+        string picked = Path.Combine(outDir, "Pack", "small.bin"), skipped = Path.Combine(outDir, "Pack", "large.bin");
+        var compact = new JsonObject
+        {
+            ["gid"] = Gid, ["status"] = "paused", ["dir"] = outDir, ["totalLength"] = "10000", ["completedLength"] = "500",
+            ["bittorrent"] = new JsonObject { ["info"] = new JsonObject { ["name"] = "Pack" } },
+            ["pathweftFiles"] = new JsonObject
+            {
+                ["count"] = 2, ["selectedCount"] = 1,
+                ["first"] = new JsonObject { ["index"] = "1", ["path"] = picked, ["length"] = "1000", ["completedLength"] = "500", ["uris"] = new JsonArray() },
+                ["selected"] = new JsonArray(new JsonObject { ["index"] = "1", ["path"] = picked, ["length"] = "1000", ["completedLength"] = "500" }),
+            },
+        };
+        var full = new JsonObject
+        {
+            ["gid"] = Gid, ["status"] = "paused", ["dir"] = outDir, ["totalLength"] = "10000", ["completedLength"] = "500",
+            ["bittorrent"] = new JsonObject { ["info"] = new JsonObject { ["name"] = "Pack" } },
+            ["files"] = new JsonArray(
+                new JsonObject { ["index"] = "1", ["path"] = picked, ["length"] = "1000", ["completedLength"] = "500", ["selected"] = "true", ["uris"] = new JsonArray() },
+                new JsonObject { ["index"] = "2", ["path"] = skipped, ["length"] = "9000", ["completedLength"] = "0", ["selected"] = "false", ["uris"] = new JsonArray() }),
+        };
+        me.Rights(r => r with { All = true });
+        client.RpcReadOverrideForVerification = (method, args) => Task.FromResult(method switch
+        {
+            "aria2.tellWaiting" => args[0] is 0 ? JsonSerializer.SerializeToElement(new[] { compact }) : JsonSerializer.SerializeToElement(Array.Empty<string>()),
+            "aria2.tellStatus" => (string)args[0] == Gid ? JsonSerializer.SerializeToElement(full) : (JsonElement?)null,
+            "aria2.tellActive" or "aria2.tellStopped" or "aria2.getFiles" => JsonSerializer.SerializeToElement(Array.Empty<string>()),
+            _ => null,
+        });
+        var usual = client.ResolverOverrideForVerification;
+        client.ResolverOverrideForVerification = (method, _) => Task.FromResult(JsonSerializer.SerializeToElement(method switch
+        {
+            "pathweft.jobs" => new JsonObject { ["jobs"] = new JsonArray(), ["notes"] = new JsonObject(), ["sources"] = new JsonObject() },
+            "pathweft.state" or "pathweft.unresolved" => new JsonObject(),
+            _ => (JsonNode)new JsonArray(),
+        }));
+        DownloadItem windowRow;
+        Said programList, agentList;
+        DownloadStatusDetail detail;
+        try
+        {
+            windowRow = (await client.ListAllPagedAsync())?.Items.FirstOrDefault(i => i.Gid == Gid);
+            programList = await me.Ask("list");
+            agentList = new(0, ((JsonNode)await McpTools.Query("download_request", JsonSerializer.SerializeToElement(new { request = new { request = "list" } }), CancellationToken.None)).AsObject());
+            detail = await client.GetStatusDetailAsync(Gid);
+        }
+        finally { client.RpcReadOverrideForVerification = null; client.ResolverOverrideForVerification = usual; me.Rights(r => r with { All = false }); }
+        var pRow = programList.List("downloads").FirstOrDefault(d => (string)d["id"] == Gid);
+        var aRow = agentList.List("downloads").FirstOrDefault(d => (string)d["id"] == Gid);
+        check(windowRow is { TotalLength: 1000, CompletedLength: 500 } && Math.Abs(windowRow.Progress - 50.0) < 0.1
+            && (long?)pRow?["size"] == 1000 && (long?)pRow?["done"] == 500 && (double?)pRow?["progress"] == 50.0
+            && (long?)aRow?["size"] == 1000 && (long?)aRow?["done"] == 500 && (double?)aRow?["progress"] == 50.0
+            && detail is { TotalLength: 10000, CompletedLength: 500 },
+            $"#822 partial torrent selection shows chosen size and progress in window, program and agent while Details keeps whole torrent: win={windowRow?.TotalLength}/{windowRow?.CompletedLength} prog={pRow?.ToJsonString()} agent={aRow?.ToJsonString()} detail={detail?.TotalLength}/{detail?.CompletedLength}");
     }
 
     /// PROG-28: an agent has the same requests; it reads freely and changes nothing without the owner.

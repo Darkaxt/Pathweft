@@ -171,6 +171,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             for (int again = 0; ; again++)
             {
+                if (allowed != null && again > 0) allowed = Still(ask);
                 bool torBox = UseTorBox(null, allowed, unlistedToo: true);
                 (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: FetchTorBoxSites(null, allowed), lookup: allowed?.Rights.TorBox == true);
                 var files = Files(ask, found);
@@ -270,7 +271,14 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             try
             {
-                if (allowed != null) Still(ask);
+                if (allowed != null)
+                {
+                    var current = Still(ask);
+                    // #874: if torbox was omitted and the program's TorBox right changed while the review was open,
+                    // replan before granting or adding.
+                    if (ask.TorBox == null && UseTorBox(null, current, unlistedToo: true) != UseTorBox(null, allowed, unlistedToo: true))
+                        throw new Refusal(Refused, "refused", "route_changed", "The TorBox right for this program has changed meanwhile; nothing was added.");
+                }
                 if (allow?.Given == true)
                 {
                     var (program, key) = programs.Allow(allowed, order.Name, caller.Path, allow.Folder, allow.Rights);

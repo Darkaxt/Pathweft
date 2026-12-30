@@ -113,20 +113,47 @@ impl CoreRpcBackend {
     }
 }
 
+#[cfg(feature = "bittorrent")]
+fn waiting_torrent_display_name(group: &RequestGroup) -> Option<String> {
+    if let Some(name) = group.described_name() {
+        return Some(name);
+    }
+    group.uris().first().and_then(|uri| {
+        aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri)
+            .ok()
+            .and_then(|m| m.display_name)
+            .filter(|dn| !dn.is_empty())
+    })
+}
+
 fn fallback_path_for_group(group: &RequestGroup, resolved_path: Option<&str>) -> String {
     if let Some(path) = resolved_path {
         return path.to_owned();
     }
-    let name = group
-        .options()
-        .out
-        .clone()
+    // Pathweft (#865): a waiting torrent's own name (from its description or magnet dn)
+    // takes precedence over a carried parent `out` and never falls back to `index.html`.
+    #[cfg(feature = "bittorrent")]
+    let bt_name = waiting_torrent_display_name(group);
+    #[cfg(not(feature = "bittorrent"))]
+    let bt_name: Option<String> = None;
+
+    let first_is_magnet = group
+        .uris()
+        .first()
+        .is_some_and(|uri| uri.starts_with("magnet:"));
+
+    let name = bt_name
+        .or_else(|| group.options().out.clone())
         .or_else(|| group.output_name())
         .or_else(|| {
-            group
-                .uris()
-                .first()
-                .map(|uri| aria2_core::validation::uri::sanitize_filename_from_uri(uri))
+            if first_is_magnet {
+                None
+            } else {
+                group
+                    .uris()
+                    .first()
+                    .map(|uri| aria2_core::validation::uri::sanitize_filename_from_uri(uri))
+            }
         })
         .unwrap_or_default();
     match group.options().dir.as_deref().filter(|dir| !dir.is_empty()) {
