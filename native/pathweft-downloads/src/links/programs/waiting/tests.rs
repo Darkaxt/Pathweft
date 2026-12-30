@@ -586,3 +586,42 @@ async fn a_choice_of_the_same_files_ends_the_waiting_of_one_that_stays_paused() 
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #778: a new proxy pauses what runs for a moment. A torrent whose files came meanwhile is held for the choice, and stays so.
+#[tokio::test]
+async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
+    for (held, said) in [(true, vec!["aria2.pause"]), (false, vec!["aria2.pause", "aria2.unpause"])] {
+        let state = Arc::new(Mutex::new(("active", Vec::new())));
+        let of = Arc::clone(&state);
+        let rpc = mock_rpc(move |method, _| {
+            let mut s = of.lock().unwrap();
+            let row = |status: &str| json!({ "gid": "t", "status": status, "pathweftChoose": (held && status == "paused").then_some("true") });
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            match method {
+                "aria2.tellActive" => ok(if s.0 == "active" { json!([row("active")]) } else { json!([]) }),
+                "aria2.tellWaiting" => ok(json!([])),
+                "aria2.tellStatus" => ok(row(s.0)),
+                // The answer to the pause is lost: it may have been refused.
+                "aria2.pause" => {
+                    s.0 = "paused";
+                    s.1.push(method.to_string());
+                    json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -32603, "message": "lost" } })
+                }
+                "aria2.unpause" => {
+                    s.0 = "active";
+                    s.1.push(method.to_string());
+                    ok(json!("t"))
+                }
+                _ => ok(json!("OK")),
+            }
+        }).await;
+        let dir = std::env::temp_dir().join(format!("pathweft-waiting-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut proxy = crate::proxy_sync::ProxySync::new(&dir, &BTreeMap::new());
+        let new = BTreeMap::from([("all-proxy".to_string(), "http://127.0.0.1:9".to_string())]);
+        proxy.follow(&rpc, &new).await.unwrap();
+        assert_eq!(state.lock().unwrap().1, said);
+        assert!(!dir.join("proxy-held.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
