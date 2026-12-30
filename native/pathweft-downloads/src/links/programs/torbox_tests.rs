@@ -293,7 +293,18 @@ async fn real_resolver_and_settled_kept_found_agree_for_all_address_types() {
         let mut kept = run_resolve(Arc::new(FixtureWeb(Default::default())), url, empty.clone()).await;
         settle_torbox(&mut kept, &scope);
         assert_eq!((&kept.kind, kept.torbox), (&fresh.kind, fresh.torbox), "mismatch for {url}");
+        if url.contains("stream.example") {
+            assert!(fresh.detail.is_none() && kept.detail.is_none(), "stream detail not cleared: fresh={:?} kept={:?}", fresh.detail, kept.detail);
+        }
     }
+    // Shared folder unread-files remark stays torbox=false while a real file on the same covered host gets torbox=true.
+    let mut unread = Found::default();
+    (unread.kind, unread.url, unread.state, unread.no_file, unread.detail) = (Kind::Host("h".into()), "https://covered.example/folder".into(), crate::resolver::State::Unknown, true, Some("3 files of this folder could not be read".into()));
+    let mut real = Found::default();
+    (real.kind, real.url, real.state) = (Kind::Host("h".into()), "https://covered.example/folder/a.bin".into(), crate::resolver::State::Online);
+    settle_torbox(&mut unread, &scope);
+    settle_torbox(&mut real, &scope);
+    assert!(!unread.torbox && real.torbox);
 }
 
 #[tokio::test]
@@ -318,9 +329,15 @@ async fn kept_direct_file_on_covered_host_promotes_to_torbox_work_link_and_contr
     assert!(plain_res["refused"].is_null());
     assert!(matches!(l.store().jobs[1].work, super::super::Work::Link { ref link, .. } if link == "https://covered.example/movie.mkv"));
 
-    // Controls: routes.torbox = false (opt-out or no right) and uncovered host stay Direct with name & size intact.
-    let no_tb_look = Arc::clone(&l).submission_add(Order { key: "k-862-optout".into(), ..o.clone() }, vec![Take { source: "s2".into(), found: kept.clone(), files: vec![] }], plan.clone(), Routes { upload: false, torbox: false }, Go::Look).await.unwrap();
+    // Controls: routes.torbox = false (opt-out or no right) goes through Go::Add as a direct download with its name and size, no TorBox job.
+    let jobs_before = l.store().jobs.len();
+    let optout_order = Order { key: "k-862-optout".into(), ..o.clone() };
+    let no_tb_look = Arc::clone(&l).submission_add(optout_order.clone(), vec![Take { source: "s2".into(), found: kept.clone(), files: vec![] }], plan.clone(), Routes { upload: false, torbox: false }, Go::Look).await.unwrap();
     assert_eq!(no_tb_look["torbox"], json!([]));
+    let no_tb_add = Arc::clone(&l).submission_add(optout_order, vec![Take { source: "s2".into(), found: kept.clone(), files: vec![] }], plan.clone(), Routes { upload: false, torbox: false }, Go::Add(Some(vec![dir.clone()]), Some(vec![]))).await.unwrap();
+    assert!(no_tb_add["refused"].is_null());
+    assert_eq!(l.store().jobs.len(), jobs_before);
+    assert_eq!((&no_tb_add["submission"]["files"][0]["name"], &no_tb_add["submission"]["files"][0]["size"]), (&json!("movie.mkv"), &json!(8192)));
     let mut uncov = kept.clone();
     uncov.url = "https://uncovered.example/movie.mkv".into();
     let uncov_look = Arc::clone(&l).submission_add(Order { key: "k-862-uncov".into(), ..o }, vec![Take { source: "s3".into(), found: uncov, files: vec![] }], plan, routes, Go::Look).await.unwrap();

@@ -242,8 +242,10 @@ impl Crawl {
     async fn look(&self, item: Item) -> Outcome {
         let mut out = self.open(item).await;
         if out.next.is_empty() {
-            for f in &mut out.found {
-                crate::links::settle_torbox(f, &self.torbox);
+            if let [f] = out.found.as_mut_slice() {
+                if f.kind == Kind::Direct {
+                    crate::links::settle_torbox(f, &self.torbox);
+                }
             }
         }
         out

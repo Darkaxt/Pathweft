@@ -298,7 +298,10 @@ pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resol
     }
     match &f.kind {
         Kind::Magnet | Kind::Torrent(_) => f.torbox = scope.torrents,
-        Kind::Host(_) => f.torbox = Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || (f.state == State::Unknown && scope.has_stream(&u))),
+        Kind::Host(_) => {
+            let unread_folder = f.no_file && f.detail.as_deref().is_some_and(|d| d.ends_with("files of this folder could not be read"));
+            f.torbox = !unread_folder && Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || (f.state == State::Unknown && scope.has_stream(&u)));
+        }
         Kind::TorBoxOnly => f.torbox = Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || scope.has_stream(&u)),
         Kind::Direct => {
             let url = Url::parse(&f.url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
@@ -310,6 +313,7 @@ pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resol
                 f.kind = Kind::TorBoxOnly;
                 f.torbox = true;
                 f.no_file = false;
+                f.detail = None;
                 if f.name.is_none() {
                     f.name = crate::resolver::text::name_of(&f.url);
                 }
