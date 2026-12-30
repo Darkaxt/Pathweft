@@ -25,6 +25,7 @@ use stopped::StoppedResults;
 
 pub use info_hash_index::{IncomingTorrentJoin, InfoHashKey, TorrentJoinOutcome};
 pub use reserved::PositionMode;
+pub(crate) use reserved::QueueTurns;
 pub use start_permits::StartPermits;
 
 use super::global_net_stat::GlobalNetStat;
@@ -67,6 +68,9 @@ pub struct RequestGroupMan {
 
     /// Stable activation order of active groups (Pathweft #870).
     active_order: std::sync::Mutex<Vec<GroupId>>,
+
+    /// Counts starts and returns to the queue (Pathweft #870).
+    queue_turn: AtomicU64,
 
     /// Reserved (waiting) downloads — queued but not yet started.
     pub(super) reserved: ReservedQueue,
@@ -124,6 +128,7 @@ impl RequestGroupMan {
             info_hashes: std::sync::RwLock::new(std::collections::HashMap::new()),
             active: DashMap::new(),
             active_order: std::sync::Mutex::new(Vec::new()),
+            queue_turn: AtomicU64::new(0),
             reserved: ReservedQueue::new(),
             lifecycle_lock: std::sync::Mutex::new(()),
             stopped: StoppedResults::new(),
@@ -166,6 +171,10 @@ impl RequestGroupMan {
     /// Clear tracked inactivity timeout attempts when a group leaves the manager.
     pub fn clear_timeout_attempts(&self, gid: GroupId) {
         self.timeout_attempts.remove(&gid);
+    }
+
+    fn next_queue_turn(&self) -> u64 {
+        self.queue_turn.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub(super) fn record_active_order(&self, gid: GroupId) {

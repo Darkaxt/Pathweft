@@ -67,15 +67,13 @@ pub fn multi_file_task(
     expected_hex: Vec<String>,
     algo: HashType,
 ) -> Result<Option<Box<dyn CheckIntegrityTask>>> {
-    // A missing non-empty physical file is an incomplete payload, not an
-    // integrity-check I/O failure. Let the owning BT command enter its normal
-    // piece-download path, matching the single-file helper's behavior.
+    // Pathweft (#830): a file can be missing because it was not chosen; its pieces then count as
+    // not verified. With no file at all there is nothing to read.
     if expected_hex.is_empty()
         || total_length == 0
-        || files.is_empty()
-        || files
+        || !files
             .iter()
-            .any(|(path, length)| *length > 0 && !path.is_file())
+            .any(|(path, length)| *length > 0 && path.is_file())
     {
         return Ok(None);
     }
@@ -264,21 +262,32 @@ mod trailing_garbage_tests {
     }
 
     #[tokio::test]
-    async fn skips_multi_file_integrity_task_when_payload_file_is_missing() {
+    async fn a_missing_file_leaves_only_its_own_pieces_unverified() {
+        use crate::checksum::message_digest::MessageDigest;
+
         let dir = tempfile::tempdir().unwrap();
         let present = dir.path().join("present.bin");
         let missing = dir.path().join("missing.bin");
-        tokio::fs::write(&present, b"abcd").await.unwrap();
+        let task = || {
+            let right = MessageDigest::hash_hex(HashType::Sha1, b"abcd");
+            multi_file_task(
+                vec![(present.clone(), 6), (missing.clone(), 6)],
+                4,
+                12,
+                vec![right.clone(), right.clone(), right],
+                HashType::Sha1,
+            )
+            .unwrap()
+        };
+        assert!(task().is_none(), "there is no file to read");
 
-        let task = multi_file_task(
-            vec![(present, 4), (missing, 4)],
-            4,
-            8,
-            vec!["00".to_string(); 2],
-            HashType::Sha1,
-        )
-        .unwrap();
-
-        assert!(task.is_none());
+        tokio::fs::write(&present, b"abcdab").await.unwrap();
+        let mut task = task().expect("one file is there");
+        while !task.is_finished() {
+            task.validate_chunk().await.unwrap();
+        }
+        assert_eq!(task.verified_piece_indices(), [0]);
+        assert_eq!(task.failed_piece_indices(), [1, 2]);
+        assert!(!task.passed());
     }
 }

@@ -429,6 +429,7 @@ public partial class MainWindow
         string[] expected = ["charging", "usb_power", "fn_lock", "overdrive", "graphics", "logo_light", "keyboard", "refresh_rate", "displays_off"];
         check(expected.All(id => view.ControlForVerification(id) != null) && view.ModeForVerification("custom").Tag as string == "on" && view.ModeForVerification("extreme").Visibility == Visibility.Collapsed,
             "LN-08 the Laptop page shows the modes and the switches this laptop has");
+        check(SettingsWindow.UnlikeButtonsForVerification(view) is { Length: 0 }, "#896 the Laptop page's buttons look like the others in Settings: " + string.Join(", ", SettingsWindow.UnlikeButtonsForVerification(view)));
         Click(view.ModeForVerification("balance")); await view.LastSend;
         check(view.InfoForVerification.Mode == "balance" && view.ModeForVerification("balance").Tag as string == "on" && view.ResultForVerification == "Applied" && !view.ButtonForVerification("Apply").IsEnabled,
             "LN-02, LN-08 a click on a mode sets it and shows it read back; Apply waits for Custom mode");

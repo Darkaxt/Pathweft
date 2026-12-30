@@ -202,6 +202,7 @@ public partial class SettingsWindow
         {
             var button = new Button { Content = name, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 3, 10, 3) };
             System.Windows.Automation.AutomationProperties.SetName(button, "Preset " + name);
+            button.SetResourceReference(StyleProperty, "Tab");
             button.Click += (_, _) =>
             {
                 try { StartMenuSettings.Set(changes); StartMenuPageStatus.Text = $"{name} applied."; }

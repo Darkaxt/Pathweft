@@ -121,6 +121,19 @@ impl BtDownloadCommand {
         }
     }
 
+    /// Whether any of its files is there. One can be missing because it was not chosen (#830).
+    pub(super) fn bt_payload_begun(&self) -> bool {
+        match self.multi_file_layout.as_ref() {
+            Some(layout) => layout.file_list().into_iter().any(|entry| {
+                entry.length > 0
+                    && layout
+                        .file_absolute_path(entry.index)
+                        .is_some_and(|path| path.is_file())
+            }),
+            None => self.output_path.is_file(),
+        }
+    }
+
     pub(super) fn bt_payload_exists(&self) -> bool {
         match self.multi_file_layout.as_ref() {
             Some(layout) => layout.file_list().into_iter().all(|entry| {

@@ -57,7 +57,7 @@ internal sealed partial class LaptopView
                 if (k.Logo != null && info.Feature("logo_light") == null) keyboardPanel.Children.Add(keyLogo);
                 var actions = new WrapPanel { Margin = new(0, 2, 0, 0) };
                 var edit = new Button { Content = "Edit effects", Margin = new(0, 0, 6, 0) };
-                edit.SetResourceReference(StyleProperty, "AuxiliaryAction");
+                edit.SetResourceReference(StyleProperty, "Tab");
                 AutomationProperties.SetName(edit, "Edit effects");
                 edit.Click += (_, _) =>
                 {
@@ -111,7 +111,7 @@ internal sealed partial class LaptopView
                     return b;
                 }).ToArray();
                 zoneSameColour = new Button { Content = "Same colour", Margin = new(8, 0, 0, 0), ToolTip = "Copies the first zone's colour to the other three" };
-                zoneSameColour.SetResourceReference(StyleProperty, "AuxiliaryAction");
+                zoneSameColour.SetResourceReference(StyleProperty, "Tab");
                 AutomationProperties.SetName(zoneSameColour, "Same colour");
                 zoneSameColour.Click += (_, _) => Lights(new { same_colour = true });
                 colours.Children.Add(zoneSameColour);
@@ -120,7 +120,7 @@ internal sealed partial class LaptopView
                 keyboardPanel.Children.Add(zoneDetails);
 
                 zoneImport = new Button { Content = "Import from Lenovo Legion Toolkit", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 0) };
-                zoneImport.SetResourceReference(StyleProperty, "AuxiliaryAction");
+                zoneImport.SetResourceReference(StyleProperty, "Tab");
                 AutomationProperties.SetName(zoneImport, "Import from Lenovo Legion Toolkit");
                 zoneImport.Click += (_, _) => ImportToolkitZones();
                 controls["zone_import"] = zoneImport;

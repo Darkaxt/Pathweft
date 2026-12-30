@@ -106,7 +106,7 @@ public partial class SettingsWindow
         ThermalsRows.Children.Add(unitRow);
 
         var reset = new Button { Content = "Reset position", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = v.OffsetFromRight != null, ToolTip = "Back beside the notification area" };
-        reset.SetResourceReference(StyleProperty, "Ghost");
+        reset.SetResourceReference(StyleProperty, "Tab");
         reset.Click += (_, _) => { SaveThermals("offset", null); reset.IsEnabled = false; };
         ThermalsRows.Children.Add(reset);
 
@@ -124,7 +124,7 @@ public partial class SettingsWindow
         ThermalsChoice("A jump of", "spikejump", v.SpikeJump, Enumerable.Range(3, 38).Select(n => (n + " °C in 5 s", n)).ToArray(), configure: true);
         ThermalsChoice("Or a CPU at", "spikehot", v.SpikeHot, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray(), configure: true);
         var log = new Button { Content = "Open the spike log", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = System.IO.File.Exists(ThermalsHost.SpikeLogPath), ToolTip = "The hardware service writes each spike with the busiest processes" };
-        log.SetResourceReference(StyleProperty, "Ghost");
+        log.SetResourceReference(StyleProperty, "Tab");
         log.Click += (_, _) => { try { using var shown = System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{ThermalsHost.SpikeLogPath}\""); } catch (System.ComponentModel.Win32Exception) { } };
         ThermalsRows.Children.Add(log);
 
@@ -270,7 +270,7 @@ public partial class SettingsWindow
         var x = Axis("X", "rtssx", v.RtssX);
         var y = Axis("Y", "rtssy", v.RtssY);
         var reset = new Button { Content = "Reset position", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) };
-        reset.SetResourceReference(StyleProperty, "Ghost");
+        reset.SetResourceReference(StyleProperty, "Tab");
         reset.Click += (_, _) =>
         {
             try { ThermalsSettings.Set(("rtssx", "0"), ("rtssy", "0")); x.Text = y.Text = "0"; }

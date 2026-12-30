@@ -560,10 +560,22 @@ public partial class MainWindow
         return (leftDiff, rightDiff);
     }
 
-    void ComparePanes()
+    int compareRun;
+    async void ComparePanes()
     {
         EnsureRightPaneLoaded();
+        int run = ++compareRun;
+        string left = Left.Dir, right = Right.Dir;
+        // With one pane open the right one is read only now: its old rows say nothing about its folder (#890).
+        while (!Left.InSearch && !Right.InSearch && (Left.ListingInProgress || Right.ListingInProgress))
+        {
+            Status.Text = "Reading the folders to compare…";
+            await Task.WhenAny(Left.LoadingChange, Right.LoadingChange);
+            if (run != compareRun) return;
+            if (Left.Dir != left || Right.Dir != right) { Status.Text = "Not compared: another folder was opened meanwhile"; return; }
+        }
         if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
+        if (!Left.ListingShown || !Right.ListingShown) { Status.Text = $"Not compared: the {(Left.ListingShown ? "right" : "left")} folder could not be read"; return; }
         var (leftDiff, rightDiff) = CompareEntryLists([.. Left.Items], [.. Right.Items]);
         Left.SetSelection(e => leftDiff.Contains(e.Name));
         Right.SetSelection(e => rightDiff.Contains(e.Name));

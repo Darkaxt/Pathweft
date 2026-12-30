@@ -155,7 +155,7 @@ internal sealed class LampsView : ContentControl
         if (!winOn) return;
         chips.Children.Add(PerformanceDetailBar.Chip("Windows Dynamic Lighting is on and sets the same lights.", "TransferWarn"));
         var open = new Button { Content = "Windows Dynamic Lighting", Margin = new(6, 0, 0, 0), Padding = new(8, 2, 8, 2) };
-        open.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        open.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(open, "Open Windows Dynamic Lighting settings");
         open.Click += (_, _) =>
         {
@@ -622,7 +622,7 @@ internal sealed class LampsView : ContentControl
     static Button ActionButton(string text, string name, Action click)
     {
         var b = new Button { Content = text, Margin = new(0, 0, 6, 4), Padding = new(8, 3, 8, 3) };
-        b.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        b.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(b, name);
         b.Click += (_, _) => click();
         return b;

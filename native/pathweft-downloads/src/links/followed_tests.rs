@@ -234,14 +234,113 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
     }
     for folder in ["followed", "given"] {
         let folder = s.out.join(folder);
-        let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
-        names.sort();
-        assert_eq!(names, files.map(|(name, _)| name), "no owned metalink staging leftovers in {}", folder.display());
+        // The parts go just after the download is told as complete.
+        until("no owned metalink staging leftovers", async || (names_in(&folder) == files.map(|(name, _)| name)).then_some(())).await;
         for (name, data) in files {
             assert!(std::fs::read(folder.join(name)).unwrap() == data, "the bytes of {name}");
         }
     }
     assert!(ends.iter().all(|row| row["status"] == "complete"), "{ends:?}");
+    s.end().await;
+}
+
+/// An FTP proxy that gives one byte after the other until it may give the rest, as one that is silent holds a stop up.
+async fn trickling(body: Vec<u8>) -> (String, watch::Sender<bool>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (go, wait) = watch::channel(false);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (body, wait) = (body.clone(), wait.clone());
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                let mut given = 0;
+                while !*wait.borrow() && given < body.len() && stream.write_all(&body[given..=given]).await.is_ok() {
+                    given += 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = stream.write_all(&body[given..]).await;
+            });
+        }
+    });
+    (address, go)
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// #885: a restored file of a list removes the part it was interrupted in, over the web and FTP. Another download touches no
+/// file that only has such a name.
+#[tokio::test]
+async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_stays() {
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let engine = engine_options(&dir, port);
+    let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+
+    // An ordinary download with a name of its own, beside files that are named as its part would be.
+    const GID: &str = "0000000000000375";
+    let plain = s.out.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let part = format!(".plain.bin.metalink-{}-0.part", 0x375);
+    let others = [part.clone(), format!("{part}.aria2")];
+    for name in &others {
+        std::fs::write(plain.join(name), name).unwrap();
+    }
+    let page = local_swarm::site(Some(content(KIB))).await;
+    let options = json!({ "dir": plain.to_string_lossy(), "out": "plain.bin", "gid": GID });
+    s.rpc.call("aria2.addUri", vec![json!([format!("{page}/x.bin")]), options]).await.unwrap();
+    until("the ordinary download ends", async || s.rpc.tell_status(GID).await.ok().filter(|row| row["status"] == "complete")).await;
+
+    // The list: one file from a web server, one over FTP.
+    let (web, ftp) = (content(90 * KIB), content(50 * KIB));
+    let (mirror, go) = held(web.clone()).await;
+    let (proxy, go_ftp) = trickling(ftp.clone()).await;
+    let file = |name: &str, size: usize, url: String| format!("<file name=\"{name}\"><size>{size}</size><url>{url}</url></file>");
+    let list = format!(
+        "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}</metalink>",
+        file("ftp.bin", ftp.len(), "ftp://192.0.2.1/ftp.bin".into()),
+        file("web.bin", web.len(), format!("{mirror}/by-address.bin")),
+    );
+    let folder = s.out.join("list");
+    let options = json!({ "dir": folder.to_string_lossy(), "ftp-proxy": proxy });
+    s.rpc.add_file(true, STANDARD.encode(&list), options.as_object().unwrap()).await.unwrap();
+    let parts = || {
+        let mut left = if folder.exists() { names_in(&folder) } else { Vec::new() };
+        left.retain(|file| file.contains(".bin.metalink-") && file.ends_with(".part"));
+        left
+    };
+    let (mut gids, mut seen) = (Vec::new(), Value::Null);
+    for _ in 0..200 {
+        seen = json!([s.rpc.call("aria2.tellActive", vec![]).await.ok(), s.rpc.call("aria2.tellStopped", vec![json!(0), json!(9)]).await.ok()]);
+        gids = seen[0].as_array().into_iter().flatten().filter_map(|row| row["gid"].as_str().map(str::to_string)).collect::<Vec<String>>();
+        if gids.len() == 2 && parts().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gids.len() == 2 && parts().len() == 2, "both files are being fetched into a part: {:?} {seen}", parts());
+    s.end().await;
+    assert_eq!(parts().len(), 2, "both were interrupted in a part");
+
+    go.send_replace(true);
+    go_ftp.send_replace(true);
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+    for gid in &gids {
+        let row = until("it ends", async || s.rpc.tell_status(gid).await.ok().filter(|row| row["status"] == "complete" || row["status"] == "error")).await;
+        assert_eq!(row["status"], "complete", "{row}");
+    }
+    until("the parts are gone", async || parts().is_empty().then_some(())).await;
+    until("only the files are left", async || (names_in(&folder) == ["ftp.bin", "web.bin"]).then_some(())).await;
+    assert!(std::fs::read(folder.join("ftp.bin")).unwrap() == ftp);
+    assert!(std::fs::read(folder.join("web.bin")).unwrap() == web);
+    for name in &others {
+        assert_eq!(std::fs::read_to_string(plain.join(name)).unwrap(), *name, "a file of someone else");
+    }
     s.end().await;
 }
 
@@ -290,6 +389,7 @@ fn assert_resumed_torrent(
         vec![expected_b.as_str()],
         "{label}: file 2 must have exact resolved web seed URL without path doubling"
     );
+    assert_eq!(row["pathweftWebSeeds"], json!([expected_seed]), "{label}: its web seeds as they were given");
     if let Some(tracker) = expected_tracker {
         let tiers: Vec<Vec<&str>> = row["pathweftTrackers"]
             .as_array()

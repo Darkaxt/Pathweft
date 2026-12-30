@@ -78,7 +78,9 @@ impl BtDownloadCommand {
     ) -> Result<Self> {
         let gid = group.recover().gid();
         let live_max_peers = group.recover().bt_max_peers_limit();
-        let mut command = Self::new_with_policy(gid, torrent_bytes, options, output_dir, policy)?;
+        let web_seeds = group.recover().web_seeds();
+        let mut command =
+            Self::new_with_policy(gid, torrent_bytes, options, output_dir, &web_seeds, policy)?;
         let current_info_hash = command.group.recover().get_bt_info_hash_hex();
         // Pathweft DL-24: the context of the last run has the choice of files of that run. When select-file was changed since, the
         // one just made from the options is taken.
@@ -129,7 +131,7 @@ impl BtDownloadCommand {
                     .to_string_lossy()
                     .into_owned()
             };
-            let mut context = build_download_context_from_meta(&meta, context_path, &[])?;
+            let mut context = build_download_context_from_meta(&meta, context_path, &web_seeds)?;
             apply_index_out_paths(&mut context, options.index_out.as_deref(), &dir)?;
             apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
             apply_file_mappings(&mut context, file_mappings)?;
@@ -244,6 +246,7 @@ impl BtDownloadCommand {
             torrent_bytes,
             options,
             output_dir,
+            &[],
             &crate::network::OutboundNetworkPolicy::direct(),
         )
     }
@@ -253,6 +256,7 @@ impl BtDownloadCommand {
         torrent_bytes: &[u8],
         options: &DownloadOptions,
         output_dir: Option<&str>,
+        web_seeds: &[String],
         policy: &crate::network::OutboundNetworkPolicy,
     ) -> Result<Self> {
         let (meta, local_metadata) =
@@ -303,7 +307,7 @@ impl BtDownloadCommand {
         // which calls ctx->setAttribute(CTX_ATTR_BT, torrent) with all torrent
         // metadata fields. We replicate this here.
         let mut ctx =
-            build_download_context_from_meta(&meta, path.to_string_lossy().to_string(), &[])?;
+            build_download_context_from_meta(&meta, path.to_string_lossy().to_string(), web_seeds)?;
         apply_index_out_paths(&mut ctx, options.index_out.as_deref(), &dir)?;
         apply_file_places(&mut ctx, options.pathweft_file_places.as_deref())?;
         apply_select_file_filter(&mut ctx, options.select_file.as_deref())?;
@@ -583,6 +587,7 @@ mod tests {
             &torrent,
             &DownloadOptions::default(),
             None,
+            &[],
             &policy,
         )
         .expect("BT command should construct with an outbound policy");

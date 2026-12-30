@@ -138,6 +138,8 @@ internal sealed partial class CoolingView : Grid
     internal CoolingView(bool settingsPage = false)
     {
         this.settingsPage = settingsPage;
+        // On the Settings page its buttons look like the others there; in the Thermals view they keep that view's look (#896).
+        if (settingsPage) Resources["AuxiliaryAction"] = FindResource("Tab");
         foreach (var h in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
             RowDefinitions.Add(new() { Height = h });
 

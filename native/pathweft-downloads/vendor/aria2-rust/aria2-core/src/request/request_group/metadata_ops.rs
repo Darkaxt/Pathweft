@@ -114,6 +114,7 @@ impl RequestGroup {
         self.bt_info_hash_hex
             .recover_mut()
             .get_or_insert_with(|| torrent.info_hash.as_hex().to_ascii_lowercase());
+        self.note_web_seeds(&torrent.web_seeds);
         *self.described_trackers.recover_mut() =
             normalized_announce_list(&torrent.announce_list, &torrent.announce);
         *self.described_name.recover_mut() =

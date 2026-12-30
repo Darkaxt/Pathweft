@@ -7,9 +7,41 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::RequestGroup;
 use crate::util::rwlock_ext::RwLockRecover;
+
+/// Pathweft (#870): when a download last started and when it came back to the queue, both counted
+/// by its manager; 0 is never. Downloads that stop for a lower limit end at different moments.
+#[derive(Default)]
+pub(crate) struct QueueTurns {
+    started: AtomicU64,
+    returned: AtomicU64,
+}
+
+impl QueueTurns {
+    pub(super) fn started(&self, turn: u64) {
+        self.started.store(turn, Ordering::Relaxed);
+        self.returned.store(0, Ordering::Relaxed);
+    }
+
+    pub(super) fn returned(&self, turn: u64) {
+        self.returned.store(turn, Ordering::Relaxed);
+    }
+
+    /// Its place in the queue was chosen by hand.
+    fn placed(&self) {
+        self.returned.store(0, Ordering::Relaxed);
+    }
+
+    /// Whether both ran at the same time, `self` was started first and has come back already.
+    fn goes_before(&self, other: &Self) -> bool {
+        let start = other.started.load(Ordering::Relaxed);
+        self.started.load(Ordering::Relaxed) < start
+            && self.returned.load(Ordering::Relaxed) > start
+    }
+}
 
 /// The reserved (waiting) download queue.
 ///
@@ -33,8 +65,21 @@ impl ReservedQueue {
         self.groups.recover_mut().push_back(group);
     }
 
-    /// Add a group to the front of the reserved queue (used when re-queueing
-    /// a paused group so it gets priority when unpaused).
+    /// Puts one that ran back at the front, behind those that were started before it and have come
+    /// back while it still ran.
+    pub(super) fn insert_returned(&self, group: Arc<std::sync::RwLock<RequestGroup>>) {
+        let mut groups = self.groups.recover_mut();
+        let at = {
+            let own = group.recover();
+            groups
+                .iter()
+                .rposition(|other| other.recover().queue_turns.goes_before(&own.queue_turns))
+                .map_or(0, |last| last + 1)
+        };
+        groups.insert(at, group);
+    }
+
+    /// Add a group to the front of the reserved queue.
     pub fn push_front(&self, group: Arc<std::sync::RwLock<RequestGroup>>) {
         self.groups.recover_mut().push_front(group);
     }
@@ -147,6 +192,7 @@ impl ReservedQueue {
         .clamp(0, last) as usize;
 
         let item = groups.remove(current as usize)?;
+        item.recover().queue_turns.placed();
         groups.insert(new_pos, item);
         Some(new_pos)
     }
@@ -163,7 +209,14 @@ impl ReservedQueue {
         let mut groups = self.groups.recover_mut();
         let mut named: Vec<bool> = groups
             .iter()
-            .map(|g| gids.contains(&g.recover().gid()))
+            .map(|g| {
+                let g = g.recover();
+                let named = gids.contains(&g.gid());
+                if named {
+                    g.queue_turns.placed();
+                }
+                named
+            })
             .collect();
         let count = named.iter().filter(|n| **n).count();
         let len = groups.len();

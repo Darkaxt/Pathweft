@@ -47,7 +47,7 @@ internal sealed class LaptopAbout : StackPanel
         biosText.Text = FormatBios(machine.BiosVersion, machine.BiosDate);
         supportText.Text = "—";
 
-        showSerial.SetResourceReference(StyleProperty, "Ghost");
+        showSerial.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(showSerial, "Show serial number");
         showSerial.Click += (_, _) => _ = ToggleSerialAsync();
         var serialRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -62,11 +62,11 @@ internal sealed class LaptopAbout : StackPanel
         AddRow("Firmware supports", supportText);
         AddRow("Warranty", warrantyText);
 
-        checkWarranty.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        checkWarranty.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(checkWarranty, "Check warranty");
         checkWarranty.Click += (_, _) => _ = CheckWarrantyAsync();
 
-        openSupport.SetResourceReference(StyleProperty, "Ghost");
+        openSupport.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(openSupport, "Open support page");
         openSupport.Click += (_, _) => OpenSupportPage();
 

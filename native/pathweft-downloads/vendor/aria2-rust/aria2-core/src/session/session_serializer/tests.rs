@@ -809,6 +809,7 @@ fn followed_private_torrent_keeps_hash_tiers_web_seed_and_private_mark_across_re
     );
     group.set_bt_metadata(1, 16384, hash.to_string());
     group.note_private();
+    group.note_web_seeds(std::slice::from_ref(&web_seed));
     // Simulate a followed torrent whose description had two tracker tiers.
     let magnet_with_tiers = format!(
         "magnet:?xt=urn:btih:{hash}&tr=http%3A%2F%2Ftracker1.example%2Fannounce&tr=http%3A%2F%2Ftracker2.example%2Fannounce&ws=https%3A%2F%2Fseed.example%2Ffile.bin&x.private=1"

@@ -556,11 +556,6 @@ public partial class MainWindow
     [DllImport("shell32.dll")] static extern int SHMultiFileProperties([MarshalAs(UnmanagedType.Interface)] object dataObject, int flags);
 
     void Properties(string path) => Properties(new[] { path });
-    static string LinkDescription(string path)
-    {
-        try { return Links.Describe(path, File.GetAttributes(path)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
-    }
 
     [DllImport("shell32.dll")] static extern IntPtr ILFindChild(IntPtr parent, IntPtr child);
 
@@ -571,12 +566,9 @@ public partial class MainWindow
     {
         if(!SupportsProperties(paths))return;
         owner??=this;
-#if DEBUG
-        if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return;}
-#endif
-        if (paths.Count == 1 && BrowsedPath.Ask(() => LinkDescription(paths[0]), "") is { Length: > 0 } link)
+        // One read off the window's thread brings both: asking for the target again here would wait for its drive (#895).
+        if (paths.Count == 1 && BrowsedPath.Ask(() => Links.Read(paths[0]), default) is ({ Length: > 0 } link, var target))
         {
-            string target = Links.Target(paths[0]);
             switch (LinkPropertiesDialog.Show(owner, paths[0], link, target))
             {
                 case 0: active.Navigate(Path.GetDirectoryName(target.TrimEnd('\\')) ?? target, select: target); active.FocusList(); return;
@@ -585,6 +577,9 @@ public partial class MainWindow
             }
         }
         if (paths.Count > 1 && paths.Select(p => Path.GetDirectoryName(p.TrimEnd('\\')) ?? p).Aggregate(SharedFolder) == null) { Status.Text = "Properties of items on different drives can't be shown together"; return; }
+#if DEBUG
+        if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return;}
+#endif
         var hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
         _ = ShellThread.Run(() => ShowProperties(hwnd, paths)); // #329: the shell reads the files before its window opens
     }

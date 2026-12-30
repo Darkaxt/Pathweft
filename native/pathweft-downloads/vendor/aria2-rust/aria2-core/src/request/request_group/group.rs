@@ -200,6 +200,9 @@ pub struct RequestGroup {
     /// Reason why the download was halted.
     pub halt_reason: std::sync::RwLock<HaltReason>,
 
+    /// Its last start and return, for its place in the queue.
+    pub(crate) queue_turns: crate::request::request_group_man::QueueTurns,
+
     /// Token shared with in-flight file allocation entries for this run.
     pub(super) alloc_cancel: std::sync::RwLock<Arc<AtomicBool>>,
 
@@ -283,6 +286,12 @@ pub struct RequestGroup {
     /// Pathweft (#865): the torrent's own display name learned once from its description.
     #[cfg(feature = "bittorrent")]
     pub(super) described_name: std::sync::RwLock<Option<String>>,
+
+    /// The web seeds of its torrent. See `web_seeds`.
+    #[cfg(feature = "bittorrent")]
+    pub(super) web_seeds: std::sync::RwLock<Vec<String>>,
+    /// The parts that files of its link list were fetched into and that may still be there.
+    pub(super) metalink_stages: std::sync::RwLock<Vec<std::path::PathBuf>>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -393,6 +402,7 @@ impl RequestGroup {
             lifecycle_notify: Arc::new(Notify::new()),
             activity_signal: OnceLock::new(),
             halt_reason: std::sync::RwLock::new(HaltReason::None),
+            queue_turns: Default::default(),
             alloc_cancel: std::sync::RwLock::new(Arc::new(AtomicBool::new(false))),
             last_error_code: std::sync::RwLock::new(DownloadResultCode::UnknownError),
             last_error_message: std::sync::RwLock::new(String::new()),
@@ -419,6 +429,9 @@ impl RequestGroup {
             described_trackers: std::sync::RwLock::default(),
             #[cfg(feature = "bittorrent")]
             described_name: std::sync::RwLock::default(),
+            #[cfg(feature = "bittorrent")]
+            web_seeds: std::sync::RwLock::default(),
+            metalink_stages: std::sync::RwLock::default(),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),

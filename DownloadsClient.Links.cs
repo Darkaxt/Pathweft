@@ -401,8 +401,8 @@ internal sealed partial class DownloadsClient
 
     internal const string ChooseFirst = "Its files are still to be chosen";
     internal static bool WaitsForChoice(DownloadItem i) => i.Chooses != null;
-    /// CHO-2: what resuming several downloads left alone.
-    internal static string StillWait(int torrents) => torrents == 1 ? "1 torrent still waits: choose its files first." : $"{torrents} torrents still wait: choose their files first.";
+    /// CHO-2: what resuming several downloads left alone. No reason is named: a list is also held for another one than its files.
+    internal static string StillWait(int torrents) => torrents == 1 ? "1 torrent is still on hold and was not started." : $"{torrents} torrents are still on hold and were not started.";
 
     /// CHO-2: several downloads that were named, resumed together. The service leaves those alone whose files are still to be chosen: Left has their
     /// ids, Waiting the number of their torrents. Now: the new id of a failed one that was added again.
@@ -415,7 +415,7 @@ internal sealed partial class DownloadsClient
             (int)ParseLong(told, "waiting"), told.GetProperty("ids").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal));
     }
 
-    internal const string WaitingUnread = "Everything that could be was started; whether torrents still wait for a choice of their files could not be read.";
+    internal const string WaitingUnread = "Everything that could be was started; whether torrents are still on hold could not be read.";
 
     /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
     internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)

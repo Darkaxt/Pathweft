@@ -295,11 +295,18 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         return retiring;
     }
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
+#if DEBUG
+    internal int DisposalsForVerification;
+    /// Stands in for a read of the panel that has not come back yet.
+    internal void HoldReadForVerification(Task read)=>handleWork=read;
+#endif
     public async ValueTask DisposeAsync()
     {
+#if DEBUG
+        DisposalsForVerification++;
+#endif
         disposed=true;StopNetworkAlerts();DisposeThermals();ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
-        // Closed can synchronously drain us on the UI thread. Wait only for
-        // native/background reads, never their UI presentation continuation.
+        // Wait only for native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}
         // These query failures already have a visible unavailable state. They
         // must not prevent retirement of an independent native I/O worker.

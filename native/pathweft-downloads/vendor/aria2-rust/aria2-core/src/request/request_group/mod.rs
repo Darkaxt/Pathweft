@@ -1,5 +1,6 @@
 mod activity;
 mod bt_peer_snapshot;
+mod carried;
 mod connection_state;
 mod dependency;
 pub mod download_result;

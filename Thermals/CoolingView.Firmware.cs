@@ -61,7 +61,7 @@ internal sealed partial class CoolingView
         var actions = new WrapPanel();
         foreach (var b in new[] { fwCheckBtn, fwPickLocalBtn, fwInstallDriverBtn, fwRemoveDriverBtn })
         {
-            b.SetResourceReference(StyleProperty, b == fwRemoveDriverBtn ? "Ghost" : "AuxiliaryAction");
+            b.SetResourceReference(StyleProperty, b == fwRemoveDriverBtn && !settingsPage ? "Ghost" : "AuxiliaryAction");
             AutomationProperties.SetName(b, (string)b.Content);
             actions.Children.Add(b);
         }

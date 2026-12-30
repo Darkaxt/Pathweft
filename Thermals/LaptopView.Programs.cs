@@ -55,7 +55,7 @@ internal sealed partial class LaptopView
             foreach (bool off in new[] { true, false }.Where(off => off ? s.On : s.Noted))
             {
                 var button = new Button { Content = off ? "Turn off…" : "Turn on", Tag = s, MinWidth = 90, Margin = new(0, 0, off && s.Noted ? 6 : 0, 0), ToolTip = off ? "Stops it and keeps it from starting; it stays installed" : "Puts back the state it had before Pathweft turned it off" };
-                button.SetResourceReference(StyleProperty, "AuxiliaryAction");
+                button.SetResourceReference(StyleProperty, "Tab");
                 AutomationProperties.SetName(button, (off ? "Turn off " : "Turn on ") + s.Program.Name);
                 button.Click += (_, _) => { var task = SwitchProgramAsync(s, off);
 #if DEBUG

@@ -1296,6 +1296,9 @@ public partial class MainWindow
             // #48 WU-01..WU-06 against the fake Windows Update agent
             await VerifyWindowsUpdate(root, check);
 
+            VerifyPackageSearchKeys894(check);
+            await VerifyPackageDetailsSelection893(check);
+
             Width = 1400;
             Height = 850;
             await CloseMaintenance();

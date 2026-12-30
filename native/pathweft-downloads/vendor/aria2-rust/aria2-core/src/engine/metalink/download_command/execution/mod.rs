@@ -89,7 +89,7 @@ impl Command for MetalinkDownloadCommand {
 
 impl MetalinkDownloadCommand {
     async fn discard_checkpoint(&mut self, output_path: &Path) {
-        super::transport::discard_stage(output_path).await;
+        super::transport::discard_stage(&self.group, output_path).await;
     }
 
     pub(super) fn lifecycle_error(&self) -> Option<Aria2Error> {

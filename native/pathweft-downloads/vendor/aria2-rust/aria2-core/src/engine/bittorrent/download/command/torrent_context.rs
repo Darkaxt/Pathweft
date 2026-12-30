@@ -201,11 +201,11 @@ pub fn prepare_group_metadata(
         .or_else(|| options.dir.clone())
         .unwrap_or_else(|| ".".to_string());
     let path = std::path::PathBuf::from(&dir).join(&meta.info.name);
-    let mut context = build_download_context_from_meta(
-        &meta,
-        path.to_string_lossy().into_owned(),
-        additional_web_seeds,
-    )?;
+    // Pathweft (#824): also those it is known to have from its last run.
+    let mut web_seeds = group.recover().web_seeds();
+    web_seeds.extend_from_slice(additional_web_seeds);
+    let mut context =
+        build_download_context_from_meta(&meta, path.to_string_lossy().into_owned(), &web_seeds)?;
     apply_index_out_paths(&mut context, options.index_out.as_deref(), &dir)?;
     apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
     apply_select_file_filter(&mut context, options.select_file.as_deref())?;

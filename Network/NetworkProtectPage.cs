@@ -85,6 +85,7 @@ internal sealed class NetworkProtectPage : ContentControl
 
         AutomationProperties.SetName(vtOnBox, "Check programs that start with Windows");
         AutomationProperties.SetName(keyBox, "VirusTotal API key");
+        foreach (var button in new[] { saveKeyButton, removeKeyButton, checkNowButton, stopButton }) button.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(saveKeyButton, "Save VirusTotal API key");
         AutomationProperties.SetName(removeKeyButton, "Remove VirusTotal API key");
         AutomationProperties.SetName(checkNowButton, "Check now");
@@ -414,6 +415,7 @@ internal sealed class NetworkProtectPage : ContentControl
                     Padding = new(6, 2, 6, 2),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
+                report.SetResourceReference(StyleProperty, "Tab");
                 report.Click += (_, _) => openLink?.Invoke(link);
                 Grid.SetColumn(report, 2);
                 row.Children.Add(report);

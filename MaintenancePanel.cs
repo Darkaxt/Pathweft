@@ -846,6 +846,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     void OpenUpdates(int index)
     {
         if(disposed)return;
+        StopDetails();
         if(Expanded&&Category!="Windows Update")filterStates[Category]=(search.Text,groups.SelectedItem as string);
         bool switched=!Expanded||selectedCategory!=index;
         selectedCategory=index;Expanded=true;Visibility=Visibility.Visible;AnalysisChanged?.Invoke();
@@ -885,7 +886,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal void GoBack(){Collapse();Back?.Invoke();}
     internal void Collapse()
     {
-        Expanded=false;Visibility=Visibility.Collapsed;UpdateActions();AnalysisChanged?.Invoke();
+        StopDetails();Expanded=false;Visibility=Visibility.Collapsed;UpdateActions();AnalysisChanged?.Invoke();
     }
     async Task Overview()
     {
@@ -1040,6 +1041,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     void FilterRows(){if(updatingFilters||table.ItemsSource==null)return;filterStates[Category]=(search.Text,groups.SelectedItem as string);CollectionViewSource.GetDefaultView(table.ItemsSource).Refresh();Explain();}
     void Explain()
     {
+        StopDetails(Category=="Windows apps"&&table.SelectedItem is MaintenanceRow{Entry:not null} shown?PackageKey(shown):null);
         if(table.SelectedItem is not MaintenanceRow row){dismissedExplanation=null;explanation.Visibility=Visibility.Collapsed;return;}
         if(row.Id==dismissedExplanation){explanation.Visibility=Visibility.Collapsed;return;}
         dismissedExplanation=null;
@@ -1227,6 +1229,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal string PackageDetailsCachedForVerification(MaintenanceRow row)=>packageDetails.GetValueOrDefault(PackageKey(row));
 #endif
     static string PackageKey(MaintenanceRow row)=>row.Id+"|"+row.Version+"|"+row.NewVersion;
+    /// Ends the read of a package that is not the selected one any more (#893).
+    void StopDetails(string keep=null){if(detailKey!=keep)detailCts?.Cancel();}
     async Task LoadPackageDetails(MaintenanceRow row)
     {
         string key=PackageKey(row);

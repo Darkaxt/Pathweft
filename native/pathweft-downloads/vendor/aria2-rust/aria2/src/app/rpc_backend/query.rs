@@ -98,6 +98,8 @@ impl CoreRpcBackend {
         #[cfg(feature = "bittorrent")]
         {
             info.pathweft_trackers = Some(group.own_trackers()).filter(|tiers| !tiers.is_empty());
+            // Pathweft (#864).
+            info.pathweft_web_seeds = Some(group.web_seeds()).filter(|seeds| !seeds.is_empty());
         }
 
         if let Some(http_version) = group.negotiated_http_version() {
@@ -208,6 +210,8 @@ impl CoreRpcBackend {
         {
             info.pathweft_trackers =
                 Some(result.own_trackers.clone()).filter(|tiers| !tiers.is_empty());
+            info.pathweft_web_seeds =
+                Some(result.web_seeds().to_vec()).filter(|seeds| !seeds.is_empty());
         }
 
         if !result.followed_by.is_empty() {
@@ -403,55 +407,12 @@ impl CoreRpcBackend {
     pub(super) async fn get_option(&self, gid: String) -> Result<BackendResult, BackendError> {
         let gid = self.parse_gid(&gid)?.to_hex_string();
         if let Some(group) = self.group_man.group_by_hex(&gid) {
-            let (snapshot, runtime, pending, is_private, dir) = {
-                let group = group.recover();
-                // Pathweft DL-26: what it starts again with counts already.
-                let snapshot = group.effective_option_snapshot().map(|mut options| {
-                    options.extend(group.pending_options());
-                    group.tell_own_trackers_only(&mut options);
-                    options
-                });
-                (
-                    snapshot,
-                    group.runtime_options(),
-                    group.pending_options(),
-                    group.is_private_torrent(),
-                    group.options().dir.clone(),
-                )
-            };
-            if let Some(options) = snapshot {
-                return Ok(BackendResult::response(BackendResponse::Options(options)));
-            }
-            // Pathweft (#858): a followed torrent without a snapshot still reports effective public options, with private rules applied.
-            let mut options = self.global_options().await;
-            if let Some(dir) = dir.filter(|d| !d.is_empty()) {
-                options.insert("dir".to_string(), dir.into());
-            }
-            options.extend(runtime);
-            options.extend(pending);
-            if is_private {
-                RequestGroup::off_if_private(&mut options);
-            }
+            let global = self.global_options().await;
+            let options = group.recover().told_options(global);
             return Ok(BackendResult::response(BackendResponse::Options(options)));
         }
         if let Some(result) = self.group_man.find_stopped_result(&gid) {
-            let mut options = match result.option_snapshot() {
-                Some(snapshot) => snapshot.clone(),
-                None => {
-                    let mut base = self.global_options().await;
-                    if !result.dir.is_empty() {
-                        base.insert("dir".to_string(), result.dir.clone().into());
-                    }
-                    base
-                }
-            };
-            if result
-                .attrs
-                .get("pathweftPrivate")
-                .is_some_and(|v| v == "true")
-            {
-                RequestGroup::off_if_private(&mut options);
-            }
+            let options = result.told_options(self.global_options().await);
             return Ok(BackendResult::response(BackendResponse::Options(options)));
         }
         Err(Self::execution(format!("Cannot get option for GID#{gid}")))

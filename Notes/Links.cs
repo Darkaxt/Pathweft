@@ -16,32 +16,45 @@ internal static class Links
     internal enum Kind { Symbolic, Hard, Junction }
     internal static string Label(Kind kind) => kind switch { Kind.Symbolic => "Symbolic link", Kind.Hard => "Hard link", _ => "Junction" };
 
+#if DEBUG
+    /// Told of every read of a link's target.
+    internal static Action<string> ReadForVerification;
+#endif
+    /// The target as the link names it and as a full path; nulls for a plain item or a cloud placeholder.
+    static (string Named, string Full) Resolve(string path, FileAttributes attributes)
+    {
+        if ((attributes & FileAttributes.ReparsePoint) == 0) return default;
+#if DEBUG
+        ReadForVerification?.Invoke(path);
+#endif
+        FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.LinkTarget is not { } target) return default;
+        return (target, Path.IsPathRooted(target) ? target : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path) ?? "", target)));
+    }
+    /// Describe's text and the resolved target from one read; "" and null for a plain item.
+    static (string Description, string Target) Read(string path, FileAttributes attributes)
+    {
+        var (named, full) = Resolve(path, attributes);
+        if (full == null) return ("", null);
+        string kind = (attributes & FileAttributes.Directory) != 0 && IsJunction(path) ? "Junction" : "Symbolic link";
+        bool broken = !(File.Exists(full) || Directory.Exists(full));
+        return ($"{kind} → {named}{(broken ? "  (broken)" : "")}", full);
+    }
+    internal static (string Description, string Target) Read(string path)
+    {
+        try { return Read(path, File.GetAttributes(path)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return ("", null); }
+    }
     /// "Symbolic link → target", "Junction → target (broken)", or "" for a plain item or a cloud placeholder.
     internal static string Describe(string path, FileAttributes attributes)
     {
-        if ((attributes & FileAttributes.ReparsePoint) == 0) return "";
-        try
-        {
-            FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(path) : new FileInfo(path);
-            if (info.LinkTarget is not { } target) return "";
-            string kind = (attributes & FileAttributes.Directory) != 0 && IsJunction(path) ? "Junction" : "Symbolic link";
-            string full = Path.IsPathRooted(target) ? target : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path) ?? "", target));
-            bool broken = !(File.Exists(full) || Directory.Exists(full));
-            return $"{kind} → {target}{(broken ? "  (broken)" : "")}";
-        }
+        try { return Read(path, attributes).Description; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
     }
     /// The resolved target of a symbolic link or junction, or null.
     internal static string Target(string path)
     {
-        try
-        {
-            var attributes = File.GetAttributes(path);
-            if ((attributes & FileAttributes.ReparsePoint) == 0) return null;
-            FileSystemInfo info = (attributes & FileAttributes.Directory) != 0 ? new DirectoryInfo(path) : new FileInfo(path);
-            if (info.LinkTarget is not { } target) return null;
-            return Path.IsPathRooted(target) ? target : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path) ?? "", target));
-        }
+        try { return Resolve(path, File.GetAttributes(path)).Full; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
@@ -260,9 +273,16 @@ internal sealed class LinkPropertiesDialog : AuxDialog
         DockPanel.SetDock(open, Dock.Left); Footer.Children.Insert(0, open);
     }
     protected override bool Validate() { Choice = 1; return true; }
+#if DEBUG
+    /// Answers in place of the window: gets the description and the target.
+    internal static Func<string, string, int> AnswerForVerification;
+#endif
     /// Shows the link's properties; returns 0 (open target location), 1 (Windows Properties) or -1.
     internal static int Show(Window owner, string path, string description, string target)
     {
+#if DEBUG
+        if (AnswerForVerification != null) return AnswerForVerification(description, target);
+#endif
         var dialog = new LinkPropertiesDialog(owner, path, description, target);
         return dialog.Present() ? dialog.Choice : -1;
     }

@@ -168,6 +168,8 @@ public partial class MainWindow
             check(settings.SettingsCategories.Visibility == Visibility.Visible && settings.SettingsSearchResults.Visibility == Visibility.Collapsed,
                 "SETTINGS-02: clearing search restores the grouped page list");
 
+            settings.VerifyButtons896(check);
+
             // SETTINGS-04: five reset key lists + PackagesKeys cover all resettable keys, none twice.
             var fivePages = SettingsWindow.AppearanceKeys
                 .Concat(SettingsWindow.LayoutKeys)

@@ -333,8 +333,7 @@ internal sealed class PackageEngine
         if (string.IsNullOrWhiteSpace(criteria.Query)) return true;
 
         string q = normalizedQuery ?? NormalizeForSearch(criteria.Query, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
-        string name = NormalizeForSearch(entry.Name, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
-        string id = NormalizeForSearch(entry.Id, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
+        var (_, _, name, id) = KeysFor(entry, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
         var comp = criteria.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         return criteria.Field switch
@@ -344,6 +343,23 @@ internal sealed class PackageEngine
             PackageSearchField.Exact => name.Equals(q, comp) || id.Equals(q, comp),
             _ => name.Contains(q, comp) || id.Contains(q, comp),
         };
+    }
+
+    /// A package's name and ID as the search compares them, kept as long as the entry: a changed package is a new entry.
+    sealed record SearchKeys(bool CaseSensitive, bool IgnoreSpecialChars, string Name, string Id);
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PackageEntry, SearchKeys> searchKeys = new();
+#if DEBUG
+    internal static int SearchKeysMadeForVerification;
+#endif
+    static SearchKeys KeysFor(PackageEntry entry, bool caseSensitive, bool ignoreSpecialChars)
+    {
+        if (searchKeys.TryGetValue(entry, out var kept) && kept.CaseSensitive == caseSensitive && kept.IgnoreSpecialChars == ignoreSpecialChars) return kept;
+        var made = new SearchKeys(caseSensitive, ignoreSpecialChars, NormalizeForSearch(entry.Name, caseSensitive, ignoreSpecialChars), NormalizeForSearch(entry.Id, caseSensitive, ignoreSpecialChars));
+        searchKeys.AddOrUpdate(entry, made);
+#if DEBUG
+        System.Threading.Interlocked.Increment(ref SearchKeysMadeForVerification);
+#endif
+        return made;
     }
 
     internal static string SourceTreeKey(PackageEntry entry) =>

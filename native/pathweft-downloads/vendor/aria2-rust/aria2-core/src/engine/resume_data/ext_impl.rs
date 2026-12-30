@@ -119,6 +119,7 @@ impl ResumeDataExt for ResumeData {
         if let Some(output_name) = group.output_name() {
             options_map.insert("aria2-rust-output-name".to_string(), output_name);
         }
+        group.save_carried(&mut options_map);
         if let Some(mode) = options.follow_torrent {
             options_map.insert("follow-torrent".to_string(), mode.as_str().to_string());
         }

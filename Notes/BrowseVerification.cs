@@ -268,6 +268,7 @@ public partial class MainWindow
         }
         else check(why.Contains("Developer Mode") || why.Contains("administrator"), "BROWSE-11: symbolic links say why they are unavailable");
         check(Links.Unavailable(Links.Kind.Junction, dir, file) != null, "BROWSE-11: a junction to a file is refused with the reason");
+        VerifyLinkProperties895(junction, target, check);
         Directory.Delete(junction); // removing the link
         check(File.Exists(Path.Combine(target, "inside.txt")), "BROWSE-11: removing a junction never touches its target");
         await Task.CompletedTask;

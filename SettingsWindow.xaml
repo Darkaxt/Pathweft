@@ -272,7 +272,7 @@
             <TextBlock Text="Start menu" Style="{StaticResource H}"/>
             <CheckBox x:Name="StartMenuBox" Content="Win, Ctrl+Esc and the Start button open Pathweft's Start menu; Ctrl+Alt+Space opens its search" Click="StartMenu_Click" ToolTip="For StartAllBack's taskbar. Turning this off gives you StartAllBack's menu again."/>
             <TextBlock x:Name="StartMenuStatus" Style="{StaticResource Hint}"/>
-            <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Ghost}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
+            <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Tab}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
             <TextBlock x:Name="StartMenuPageStatus" Style="{StaticResource Hint}"/>
             <StackPanel x:Name="StartMenuRows" Margin="0,8,0,0"/>
           </StackPanel>
@@ -360,7 +360,7 @@
               <Button x:Name="GamePicturesClear" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource Tab}" Click="GamePicturesClear_Click" ToolTip="Forget every kept game picture"/>
               <TextBlock x:Name="GamePicturesUsed" VerticalAlignment="Center" Foreground="{DynamicResource Palette.8A97AA}"/>
             </DockPanel>
-            <Button x:Name="ArchiveWorkingCopiesButton" Content="Archive working copies…" Style="{StaticResource Ghost}" Click="ArchiveWorkingCopies_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4" ToolTip="Release extracted files after their editor, player or clipboard consumer has finished."/>
+            <Button x:Name="ArchiveWorkingCopiesButton" Content="Archive working copies…" Style="{StaticResource Tab}" Click="ArchiveWorkingCopies_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4" ToolTip="Release extracted files after their editor, player or clipboard consumer has finished."/>
           </StackPanel>
         </Border>
 
@@ -698,7 +698,7 @@
             <TextBlock Text="About" Style="{StaticResource H}"/>
             <TextBlock x:Name="AboutText" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap"/>
             <Button x:Name="SearchHelp" Content="Help and search guide" Style="{StaticResource Tab}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="Help_Click"/>
-            <Button x:Name="OpenSettingsFolder" Content="Open settings folder" Style="{StaticResource Ghost}" HorizontalAlignment="Left" Padding="12,6" Margin="0,8,0,0" Click="OpenSettingsFolder_Click"/>
+            <Button x:Name="OpenSettingsFolder" Content="Open settings folder" Style="{StaticResource Tab}" HorizontalAlignment="Left" Padding="12,6" Margin="0,8,0,0" Click="OpenSettingsFolder_Click"/>
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
               <Button x:Name="UpdateCheck" Content="Check for updates" Style="{StaticResource Tab}" Padding="12,6" Click="Update_Click"/>
               <Button Content="What&#x2019;s new" Style="{StaticResource Tab}" Padding="12,6" Margin="6,0,0,0" Click="WhatsNew_Click"/>

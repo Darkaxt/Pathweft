@@ -63,6 +63,7 @@ public partial class MainWindow
             CaptureNetwork("9-services",settings.Content as FrameworkElement);
             settings.NetworkServiceDetails.BringIntoView();await settle();
             CaptureNetwork("9b-services-network",settings.Content as FrameworkElement);
+            await settings.VerifyNetworkServiceReads892(check);
         }
         finally{settings.Close();}
     }

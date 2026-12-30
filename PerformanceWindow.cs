@@ -9,7 +9,7 @@ public partial class MainWindow
     PerformancePanel performance;
     MaintenancePanel maintenance;
     bool maintenanceVisible;
-    bool maintenanceClosing,maintenanceClosed;
+    Task closingPanels;
     bool changingPaneMode;
     Task paneModeWork=Task.CompletedTask;
     Task maintenanceRetiring=Task.CompletedTask;
@@ -45,17 +45,20 @@ public partial class MainWindow
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
         Activated+=(_,_)=>performance.OwnerFocusChanged();Deactivated+=(_,_)=>performance.OwnerFocusChanged();
-        Closed+=(_,_)=>{performance.DisposeAsync().AsTask().GetAwaiter().GetResult();};
-        Closing+=async(_,e)=>
+        // Hidden to the notification area only: the panels live on. A real exit ends them in InitializePreviews.
+        Closing+=async(_,_)=>{if(tray!=null&&!quitting&&maintenanceVisible)await CloseMaintenance();};
+    }
+    /// Ends both panels, once, however often the window is asked to close. Awaited before the last Close, so that a read
+    /// still under way holds the exit and not the window's thread (#891).
+    Task ClosePanelsAsync()
+    {
+        return closingPanels??=End();
+        async Task End()
         {
-            if(tray!=null&&!quitting){if(maintenanceVisible)await CloseMaintenance();return;}
-            if(maintenance==null||maintenanceClosed)return;
-            e.Cancel=true;if(maintenanceClosing)return;maintenanceClosing=true;
-            await maintenance.DisposeAsync();maintenanceClosed=true;
-            // A synchronously completed disposal is still inside WPF Closing.
-            // Dispatch the second close after that cancelled event unwinds.
-            _=Dispatcher.BeginInvoke(new Action(Close));
-        };
+            // Nothing a panel ends with may keep the window open for good.
+            try{if(maintenance!=null)await maintenance.DisposeAsync();await performance.DisposeAsync();}
+            catch(Exception error){HangLog.Doing("exit: a panel ended with "+error.GetType().Name);}
+        }
     }
     // NET-11: a notable new program, in the status line and, with the notification area icon on, as a balloon.
     void ShowNetworkNotice(string text)

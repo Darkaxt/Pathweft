@@ -787,3 +787,52 @@ async fn malformed_redirect_error_omits_rejected_location() {
     );
     server.abort();
 }
+
+/// #825: a description that is fetched into memory, from a server that takes the request and says nothing.
+#[tokio::test]
+async fn a_stop_ends_the_wait_for_the_first_answer_of_an_in_memory_fetch() {
+    use tokio::net::TcpListener;
+
+    for pause in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/set.torrent", listener.local_addr().unwrap());
+        let options = DownloadOptions {
+            follow_torrent: Some(FollowMode::Memory),
+            use_head: false,
+            ..DownloadOptions::default()
+        };
+        let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+            GroupId::new(8252),
+            vec![url.clone()],
+            options.clone(),
+        )));
+        let mut command =
+            DownloadCommand::new_with_group(Arc::clone(&group), &url, &options, None, None)
+                .unwrap();
+        let task = tokio::spawn(async move { command.execute().await });
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the server is asked")
+            .unwrap();
+        let request = super::read_http_request(&mut stream).await;
+        assert!(request.starts_with("GET /set.torrent"), "{request}");
+
+        // A save wakes the wait too, but is no stop.
+        group.recover().lifecycle_notifier().notify_waiters();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished());
+
+        if pause {
+            group.recover_mut().pause().unwrap();
+        } else {
+            group.recover_mut().remove().unwrap();
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("the wait ends with the stop")
+            .unwrap();
+        assert!(matches!(ended, Err(Aria2Error::DownloadFailed(_))), "{ended:?}");
+        let another = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+        assert!(another.is_err(), "nothing is asked again");
+    }
+}

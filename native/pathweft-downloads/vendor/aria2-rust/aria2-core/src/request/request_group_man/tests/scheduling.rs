@@ -389,3 +389,81 @@ fn active_order_is_stable_for_list_groups_and_reduce_to_limit() {
             .is_paused()
     );
 }
+
+/// #870: the ones stopped by a lower limit keep the order they were started in.
+#[test]
+fn a_lower_limit_keeps_the_order_of_the_start_in_the_queue() {
+    // The order in which their commands end; each inner list ends before one look at the queue.
+    let cases: [&[&[usize]]; 4] = [
+        &[&[2, 3, 4, 5, 6, 7]],
+        &[&[7], &[6], &[5], &[4], &[3], &[2]],
+        &[&[5, 3], &[2], &[7, 4], &[6]],
+        &[&[2], &[4, 6], &[3, 5, 7]],
+    ];
+    for ends in cases {
+        let man = RequestGroupMan::new();
+        man.set_max_concurrent(8);
+        let gids: Vec<GroupId> = (0..9)
+            .map(|i| {
+                let uri = format!("http://example.test/{i}.bin");
+                man.add_group(vec![uri], DownloadOptions::default()).unwrap()
+            })
+            .collect();
+        let named = |groups: Vec<Arc<std::sync::RwLock<RequestGroup>>>| -> Vec<usize> {
+            let place = |g: &Arc<std::sync::RwLock<RequestGroup>>| {
+                gids.iter().position(|gid| *gid == g.recover().gid()).unwrap()
+            };
+            groups.iter().map(place).collect()
+        };
+        for group in man.fill_from_reserver() {
+            group.recover().inc_commands();
+        }
+
+        man.set_max_concurrent(2);
+        assert_eq!(man.reduce_to_limit(), 6);
+        for together in ends {
+            for at in *together {
+                man.find_group(gids[*at]).unwrap().recover().dec_commands();
+            }
+            assert_eq!(man.requeue_non_terminal_groups(None), together.len());
+        }
+        assert_eq!(named(man.reserved.iter_snapshot()), [2, 3, 4, 5, 6, 7, 8], "{ends:?}");
+
+        // The first one starts and stops again: it is still before the others.
+        man.set_max_concurrent(3);
+        assert_eq!(named(man.fill_from_reserver()), [2]);
+        man.set_max_concurrent(2);
+        assert_eq!(man.reduce_to_limit(), 1);
+        assert_eq!(man.requeue_non_terminal_groups(None), 1);
+        man.set_max_concurrent(5);
+        assert_eq!(named(man.fill_from_reserver()), [2, 3, 4], "{ends:?}");
+    }
+}
+
+/// #870: one that was moved by hand is no measure for those that come back after it.
+#[test]
+fn a_download_moved_by_hand_stays_where_it_was_put() {
+    let man = RequestGroupMan::new();
+    man.set_max_concurrent(3);
+    let gids: Vec<GroupId> = (0..4)
+        .map(|i| {
+            let uri = format!("http://example.test/{i}.bin");
+            man.add_group(vec![uri], DownloadOptions::default()).unwrap()
+        })
+        .collect();
+    for group in man.fill_from_reserver() {
+        group.recover().inc_commands();
+    }
+    man.set_max_concurrent(1);
+    man.reduce_to_limit();
+    let ends = |at: usize| {
+        man.find_group(gids[at]).unwrap().recover().dec_commands();
+        man.requeue_non_terminal_groups(None);
+    };
+    ends(1);
+    man.move_together(&[gids[1]], 0, PositionMode::SetFromEnd).unwrap();
+    ends(2);
+    let queue: Vec<GroupId> =
+        man.reserved.iter_snapshot().iter().map(|g| g.recover().gid()).collect();
+    assert_eq!(queue, [gids[2], gids[3], gids[1]]);
+}
