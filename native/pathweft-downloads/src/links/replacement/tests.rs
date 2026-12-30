@@ -317,3 +317,40 @@ async fn a_failed_save_keeps_the_intent_and_the_marker() {
     assert!(links.store().replaced.contains("old2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #816: a torrent that ended for want of data starts again as the same torrent in the same folder, by Resume and by Resume all.
+#[tokio::test]
+async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
+    const HASH: &str = "00112233445566778899aabbccddeeff00112233";
+    for all in [false, true] {
+        let added = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&added);
+        let rpc = mock_rpc(move |method, params| {
+            let row = json!({ "gid": "old", "status": "error", "errorCode": "2", "errorMessage": "Download timed out", "dir": "D:/Out", "infoHash": HASH,
+                "totalLength": "8", "completedLength": "4", "bittorrent": { "announceList": [["http://t.example/announce"]], "info": { "name": "Set" } },
+                "files": [{ "index": "1", "path": "D:/Out/Set/1.bin", "length": "8", "completedLength": "4", "selected": "true", "uris": [] }] });
+            let result = match method {
+                "aria2.tellStatus" if params[1] == "old" => row,
+                "aria2.tellStopped" if params[1] == 0 => json!([row]),
+                "aria2.tellStopped" | "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                "aria2.getOption" => json!({ "dir": "D:/Out" }),
+                "aria2.getGlobalOption" => json!({ "dir": "D:/Else" }),
+                "aria2.addUri" => {
+                    log.lock().unwrap().push((params[1][0].clone(), params[2]["dir"].clone()));
+                    params[2]["gid"].clone()
+                }
+                _ => json!("OK"),
+            };
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
+        }).await;
+        let (links, dir) = test_links(rpc);
+        if all {
+            assert_eq!(links.resume_all().await.unwrap().0, Vec::<String>::new());
+        } else {
+            assert_ne!(links.resume("old").await.unwrap(), "old");
+        }
+        let magnet = format!("magnet:?xt=urn:btih:{HASH}&dn=Set&tr=http%3A%2F%2Ft.example%2Fannounce");
+        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"))], "all: {all}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -27,6 +27,7 @@ pub(super) fn promote_reserved_groups(
         group.recover().clear_connection_contexts();
         let generation = *next_generation;
         *next_generation = next_generation.wrapping_add(1);
+        let timeout = protocol_adapters.inactivity_timeout(group);
         match spawn_download_task(
             Arc::clone(group),
             CommandDependencies {
@@ -41,7 +42,6 @@ pub(super) fn promote_reserved_groups(
             completion_tx.clone(),
         ) {
             Some((handle, shutdown_tx)) => {
-                let timeout = group.recover().timeout();
                 running_downloads.push((
                     gid,
                     RunningDownload {
