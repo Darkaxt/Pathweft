@@ -309,8 +309,8 @@ async fn reuse_metadata_on_resume_keeps_description_trackers_and_web_seeds() {
     let web_seed_torrent = b"d8:url-list29:https://seed.example/only.bin4:infod6:lengthi16384e4:name8:only.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
     let add_t = backend
         .execute(BackendRequest::AddTorrent {
-            torrent_data: web_seed_torrent,
-            uris: vec![],
+            data: web_seed_torrent,
+            additional_uris: vec![],
             options: HashMap::new(),
             position: None,
         })
