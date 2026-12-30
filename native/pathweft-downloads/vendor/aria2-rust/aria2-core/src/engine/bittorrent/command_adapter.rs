@@ -21,6 +21,7 @@ pub(crate) struct BtCommandServices {
 }
 
 struct PauseForChoiceCommand {
+    gid: crate::request::request_group::GroupId,
     status: crate::engine::command::CommandStatus,
 }
 
@@ -33,6 +34,10 @@ impl Command for PauseForChoiceCommand {
 
     fn status(&self) -> crate::engine::command::CommandStatus {
         self.status.clone()
+    }
+
+    fn gid(&self) -> crate::request::request_group::GroupId {
+        self.gid
     }
 }
 
@@ -120,8 +125,13 @@ impl ProtocolCommandAdapter for BtCommandAdapter {
                     request.options.dir.as_deref(),
                     &[],
                 )?;
-                request.group.recover_mut().pause()?;
+                let gid = {
+                    let mut group = request.group.recover_mut();
+                    group.pause()?;
+                    group.gid()
+                };
                 return Ok(Box::new(PauseForChoiceCommand {
+                    gid,
                     status: crate::engine::command::CommandStatus::Pending,
                 }));
             }
