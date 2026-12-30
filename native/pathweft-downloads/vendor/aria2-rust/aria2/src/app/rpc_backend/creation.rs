@@ -13,6 +13,27 @@ use super::CoreRpcBackend;
 #[path = "creation_tests.rs"]
 mod tests;
 
+#[cfg(feature = "bittorrent")]
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
 impl CoreRpcBackend {
     pub(super) fn add_group(
         &self,
@@ -119,13 +140,17 @@ impl CoreRpcBackend {
                     .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
                     .collect();
                 for uri in &uris {
-                    if uri.starts_with("magnet:")
-                        && let Ok(parsed) = reqwest::Url::parse(uri)
-                    {
-                        for (k, v) in parsed.query_pairs() {
-                            if k == "ws" && (v.starts_with("http://") || v.starts_with("https://")) {
-                                let ws = v.into_owned();
-                                if !seeds.contains(&ws) {
+                    if let Some(query) = uri.strip_prefix("magnet:?").or_else(|| {
+                        uri.starts_with("magnet:")
+                            .then(|| uri.split_once('?').map(|(_, q)| q))
+                            .flatten()
+                    }) {
+                        for pair in query.split('&') {
+                            if let Some(raw) = pair.strip_prefix("ws=") {
+                                let ws = percent_decode(raw);
+                                if (ws.starts_with("http://") || ws.starts_with("https://"))
+                                    && !seeds.contains(&ws)
+                                {
                                     seeds.push(ws);
                                 }
                             }

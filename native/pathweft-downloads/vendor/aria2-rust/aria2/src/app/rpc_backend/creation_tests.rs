@@ -295,7 +295,10 @@ async fn reuse_metadata_on_resume_magnet_keeps_description_trackers_and_web_seed
     assert_eq!(g.own_trackers(), vec![vec![tracker.to_string()]]);
     let file_uris: Vec<String> = g
         .get_download_context()
-        .and_then(|ctx| ctx.first_file_entry().map(|f| f.remaining_uris().to_vec()))
+        .and_then(|ctx| {
+            ctx.first_file_entry()
+                .map(|f| f.remaining_uris().iter().cloned().collect())
+        })
         .unwrap_or_default();
     assert!(
         file_uris.iter().any(|u| u == web_seed),
@@ -364,7 +367,10 @@ async fn reuse_metadata_on_resume_torrent_keeps_web_seed() {
     assert!(g.knows_torrent());
     let file_uris: Vec<String> = g
         .get_download_context()
-        .and_then(|ctx| ctx.first_file_entry().map(|f| f.remaining_uris().to_vec()))
+        .and_then(|ctx| {
+            ctx.first_file_entry()
+                .map(|f| f.remaining_uris().iter().cloned().collect())
+        })
         .unwrap_or_default();
     assert!(
         file_uris.iter().any(|u| u == web_seed),
