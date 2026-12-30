@@ -19,7 +19,6 @@ async fn heard(said: &Said, s: Service, failing: &[String], trackers: &Trackers,
     for gid in failing {
         until("it fails", async || {
             let row = s.rpc.tell_status(gid).await.ok()?;
-            println!("{row}");
             (row["status"] == "error").then_some(())
         })
         .await;

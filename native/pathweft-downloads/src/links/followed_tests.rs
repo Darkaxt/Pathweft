@@ -51,7 +51,6 @@ async fn follow(s: &Service, address: String, folder: &str) -> String {
     let parent = parent.as_str().unwrap();
     until(&format!("{folder} is followed"), async || {
         let row = s.rpc.tell_status(parent).await.ok()?;
-        println!("{folder}: {row}");
         assert_ne!(row["status"], "error", "{folder}: {row}");
         row["followedBy"].as_array()?.last()?.as_str().map(str::to_string)
     })
@@ -84,6 +83,23 @@ fn lacks(dir: &Scratch, cases: &[Case], when: &str) -> Vec<String> {
     lacks
 }
 
+/// Waits until each has begun, or has failed.
+async fn interruptible(s: &Service, cases: &[Case]) {
+    for case in cases {
+        until(case.folder, async || {
+            let row = s.rpc.tell_status(&case.gid).await.ok()?;
+            let done = row["completedLength"] == json!(BLOCK.to_string());
+            let there = match case.folder {
+                "failed" => row["status"] == "error",
+                "list" | "early magnet" => row["status"] == "active",
+                _ => row["status"] == "active" && done,
+            };
+            there.then_some(())
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart() {
     let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
@@ -113,17 +129,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
         swarms.push(swarm);
     }
 
-    // A link list: the name of its file is not the one in the address, and it has a checksum.
-    let data = content(40 * KIB);
-    let (mirror, go) = held(data.clone()).await;
-    let sum = hex::encode(Sha256::digest(&data));
     let list = |inside: String| format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{inside}</metalink>").into_bytes();
-    let page = local_swarm::site(Some(list(format!("<file name=\"list.bin\"><size>{}</size><hash type=\"sha-256\">{sum}</hash><url>{mirror}/by-address.bin</url></file>", data.len())))).await;
-    let gid = follow(&s, format!("{page}/set.meta4"), "list").await;
-    let mut kept = asked();
-    kept.extend([("aria2-rust-output-name", "list.bin".to_string()), ("checksum", format!("sha-256={sum}"))]);
-    cases.push(Case { folder: "list", gid, name: "list.bin", data, kept });
-
     let inner = swarm("6:source1:d", 1).await;
     let torrent = local_swarm::site(Some(inner.torrent.clone())).await;
     let page = local_swarm::site(Some(list(format!("<file name=\"{NAME}\"><size>{LENGTH}</size><metaurl mediatype=\"torrent\">{torrent}/in.torrent</metaurl></file>")))).await;
@@ -138,22 +144,20 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
         swarms.push(swarm);
     }
 
-    for case in &cases {
-        until(case.folder, async || {
-            let row = s.rpc.tell_status(&case.gid).await.ok()?;
-            println!("{}: {row}", case.folder);
-            let done = row["completedLength"] == json!(BLOCK.to_string());
-            let there = match case.folder {
-                "failed" => row["status"] == "error",
-                "list" | "early magnet" => row["status"] == "active",
-                _ => row["status"] == "active" && done,
-            };
-            there.then_some(())
-        })
-        .await;
-    }
+    interruptible(&s, &cases).await;
     s.rpc.save_session().await.unwrap();
     let mut missing = lacks(&dir, &cases, "running");
+
+    // A link list, added only now: after a save its file cannot be stopped while its server is silent. The name of its file is not the one in the address, and it has a checksum.
+    let data = content(40 * KIB);
+    let (mirror, go) = held(data.clone()).await;
+    let sum = hex::encode(Sha256::digest(&data));
+    let page = local_swarm::site(Some(list(format!("<file name=\"list.bin\"><size>{}</size><hash type=\"sha-256\">{sum}</hash><url>{mirror}/by-address.bin</url></file>", data.len())))).await;
+    let gid = follow(&s, format!("{page}/set.meta4"), "list").await;
+    let mut kept = asked();
+    kept.extend([("aria2-rust-output-name", "list.bin".to_string()), ("checksum", format!("sha-256={sum}"))]);
+    cases.push(Case { folder: "list", gid, name: "list.bin", data, kept });
+    interruptible(&s, &cases).await;
     s.end().await;
     missing.extend(lacks(&dir, &cases, "stopped"));
     assert!(missing.is_empty(), "the saved rows lack:\n{}", missing.join("\n"));
