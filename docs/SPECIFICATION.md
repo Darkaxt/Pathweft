@@ -35,37 +35,6 @@ These hold for the product as a whole. Every new design is checked against all o
 
 Spec 1.256 adds the list of standing requests above and SESS-1 to SESS-8 in [DOWNLOADS-LIST.md](DOWNLOADS-LIST.md): the saved downloads list and reading it. SESS-7 and SESS-8 come first, on their own.
 
-## Standing requests of the owner
-
-These hold for the product as a whole. Every new design is checked against all of them, not only against the request that started it. The words are his, typing errors included; the line after each says what it means here.
-
-1. 2026-12-14: "The end goal of Pathweft is to make like PowerToys, to have a single manager instead of 20 different unoptimized tools each one with their own polling and resource requirements. So everything that falls under the Pathweft umbrella should be considered for integration."
-   One program, shared services, one place per job.
-2. 2026-12-29: "each new source must be integrated in parity with what is already in place". 2026-12-27: "there should be full parity between identical feature types".
-   A new source, format, device or provider gets everything those in place have, in the same workflow. The same holds for the window, programs and agents.
-3. 2026-12-26: "every feature that is left out should be justify as to why. And it should only do it if there is already a better feature in place". 2026-11-15: "if you are going to replicate it, you shouldn't offer less capabilities". 2026-11-16: "Please reach full parity with native behavior. Stop giving me bread crumbs".
-4. 2026-12-05: "I want GlassWire but adapated to PathWeft to make it look native. I want all features and panel [...] but into the color scheme, fonts... from PathWeft."
-   What is taken over from another program looks and works like the rest of Pathweft.
-5. 2026-12-13: "why don't you first check which controls are in place before creating new ones that don't follow the preivous design decissions?" 2026-12-12: "I think the network design in much more intuitive and consistent." 2026-12-22, panels opened from the taskbar: "The design should be ocnsistent with the taskbar".
-6. 2026-12-22: "I don't think we need 2 icons." 2026-12-24: "Since when a toggle in this toolbar open a taskbar widget instead of its own page?" and, of a long list, "It is too long of a table for the settings page itself."
-   One entry point per job; a toolbar toggle opens its page; long lists get their own table with a scroll bar.
-7. 2026-11-15, of a status line: "What is the balue in that string using valuable screen space?" 2026-12-07: "it looks like an actual UI and not like a blurb of text".
-8. 2026-12-06: "Most of the UI holes make no harm to implement them and keep them disabled in the settings."
-   New options are off at first unless he asked for them on.
-9. 2026-12-24: "opening a folder shouldn't freeze the whole app".
-   Nothing slow runs on the window's thread.
-10. 2026-12-25, after a driver update: "it should have some autorecovery".
-11. 2026-12-26: "it makes sense to keep a cache with commonly queried folder branches, but not everything, the rest could perfectly be stored in the database and queired when needed".
-    Services stay small in memory and do not rewrite what has not changed.
-12. 2026-12-24, of the download path: "adding extra checks that I haven't requested and at best slowdown the procedure to a crawl and at worst just crash the pipeline".
-    No added request, guard or probe there.
-13. 2026-12-23, of file hosts: "Can we wire them as extensions to avoid having to compile the app for each new one?"
-14. 2026-12-29: "there shouldn't be any way to add the same torrent multiple times, unless a subset it selected in each time. And even with that, it makes more sense to have a single torrent and expand it like a tree for the selected ones".
-15. 2026-12-04: "The golden rule is to not loose any service availability, unless you can provide a reason not to allow the currently allowed programs, everything else should remain with the same behavior as now".
-16. 2026-11-19: "Try not to leave litter around".
-    Installs, updates and downloads remove what they no longer need.
-17. 2026-12-14: "lets, focus on the value: features and robustness".
-
 Spec 1.255 adds MEGA-R1 and MEGA-R4 to MEGA-R9 in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md): a Mega account, folders of any length as they are now, and four settings.
 
 Spec 1.254 adds AMB-36 to AMB-64 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
