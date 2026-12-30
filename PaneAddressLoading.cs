@@ -9,6 +9,13 @@ public partial class PaneView
     int loadingListing=-1,loadingSearch=-1;
     long resolvingAddress;
     bool addressIsResolving;
+    TaskCompletionSource loadingChange=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// The folder shown in the address is being read; a read that was given up for a search or another folder does not count.
+    internal bool ListingInProgress=>loadingListing>=0&&loadingListing==navVersion;
+    /// The rows are this folder's own, not those of the one before or of a read that failed.
+    internal bool ListingShown=>string.Equals(itemsFolder,Dir,StringComparison.OrdinalIgnoreCase)&&FolderFailurePanel.Visibility!=Visibility.Visible;
+    /// Ends when a read starts, ends or is given up; whoever awaits it goes on after the new rows are shown.
+    internal Task LoadingChange=>loadingChange.Task;
 #if DEBUG
     internal Action<string> BeforeListingForVerification;
 #endif
@@ -22,6 +29,7 @@ public partial class PaneView
     {if(loadingSearch==generation){loadingSearch=-1;UpdateAddressLoading();}}
     void UpdateAddressLoading()
     {
+        var changed=loadingChange;loadingChange=new(TaskCreationOptions.RunContinuationsAsynchronously);changed.SetResult();
         if(AddressActivity==null)return;
         if(AddressActivity.OpacityMask is LinearGradientBrush previous)
             foreach(var stop in previous.GradientStops)stop.BeginAnimation(GradientStop.OffsetProperty,null);
