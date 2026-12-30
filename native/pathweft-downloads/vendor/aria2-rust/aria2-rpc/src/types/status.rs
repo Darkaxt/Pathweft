@@ -310,6 +310,9 @@ pub struct StatusInfo {
     /// so this is for the service and the window alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_trackers: Option<Vec<Vec<String>>>,
+    /// Pathweft (#864): the torrent's web seeds as they were given, without the path of a file. Also only for those two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_web_seeds: Option<Vec<String>>,
     /// Pathweft #732: compact file summary for list views, populated only when asked for in `keys`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_files: Option<PathweftFilesSummary>,
@@ -414,6 +417,7 @@ impl Default for StatusInfo {
             pathweft_choose: None,
             pathweft_private: None,
             pathweft_trackers: None,
+            pathweft_web_seeds: None,
             pathweft_files: None,
         }
     }

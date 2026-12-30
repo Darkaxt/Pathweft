@@ -194,3 +194,85 @@ async fn waiting_torrent_shows_own_name_cached_once_never_index_html_or_parent_o
         }
     }
 }
+
+/// #858: a followed torrent has no list of settings, but it has those that its address was added with.
+#[tokio::test]
+async fn a_followed_private_torrent_tells_the_settings_it_got_from_its_parent() {
+    use aria2_core::engine::bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler;
+    use aria2_core::engine::post_download_handler::{CompletedDownloadInfo, PostDownloadHandler};
+
+    let group_man = Arc::new(RequestGroupMan::new());
+    let (sender, _receiver) = engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&group_man),
+        sender,
+        Arc::new(RwLock::new(ConfigManager::new())),
+        None,
+        "test",
+    );
+    let global = [
+        ("max-upload-limit", "65536"),
+        ("enable-dht", "true"),
+        ("enable-peer-exchange", "true"),
+        ("bt-tracker", "http://global.example/announce"),
+    ];
+    let global = global.map(|(name, value)| (name.to_string(), value.into())).into();
+    backend
+        .execute(BackendRequest::ChangeGlobalOption { options: global })
+        .await
+        .unwrap();
+
+    let torrent = format!(
+        "d8:announce18:http://127.0.0.1/a4:infod6:lengthi5e4:name1:f12:piece lengthi16384e6:pieces20:{}7:privatei1eee",
+        "h".repeat(20)
+    );
+    // The second has no limit, while the global one is set.
+    for (parent, own, told) in [(1, "4096", "4096"), (2, "0", "0")] {
+        let options = [
+            ("dir", "/tmp/followed"),
+            ("out", "set.torrent"),
+            ("max-upload-limit", own),
+            ("enable-dht", "true"),
+        ];
+        let options = options.map(|(name, value)| (name.to_string(), value.to_string())).into();
+        let info = CompletedDownloadInfo {
+            content_type: None,
+            file_path: None,
+            options: Arc::new(DownloadOptions::from_option_strings(&options)),
+            gid: GroupId::new(parent),
+            in_memory_download: true,
+            in_memory_data: Some(Arc::new(torrent.clone().into_bytes())),
+            base_uri: None,
+        };
+        let followed = BtTorrentPostDownloadHandler::new()
+            .create_child_groups(&info)
+            .unwrap()
+            .remove(0);
+        let gid = followed.read().unwrap().gid().to_hex_string();
+        group_man.add_group_arc(followed);
+
+        for state in ["running", "stopped"] {
+            if state == "stopped" {
+                let gids = vec![gid.clone()];
+                backend.execute(BackendRequest::ForceRemove { gids }).await.unwrap();
+                assert!(group_man.find_stopped_result(&gid).unwrap().option_snapshot().is_none());
+            }
+            let answer = backend
+                .execute(BackendRequest::GetOption { gid: gid.clone() })
+                .await
+                .unwrap();
+            let BackendResponse::Options(map) = answer.response else {
+                panic!("expected Options");
+            };
+            let text = |name: &str| map.get(name).and_then(|value| value.as_str());
+            assert_eq!(text("max-upload-limit"), Some(told), "{state}");
+            assert_eq!(text("dir"), Some("/tmp/followed"), "{state}");
+            assert_eq!(text("enable-dht"), Some("false"), "{state}");
+            assert_eq!(text("enable-peer-exchange"), Some("false"), "{state}");
+            for name in map.keys() {
+                assert!(!name.starts_with("aria2-rust-") && !name.starts_with("pathweft-"), "{state}: {name}");
+            }
+            assert!(!map.contains_key("bt-tracker") && text("out") != Some("set.torrent"), "{state}");
+        }
+    }
+}

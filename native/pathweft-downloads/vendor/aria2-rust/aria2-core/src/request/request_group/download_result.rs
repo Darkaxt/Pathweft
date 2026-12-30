@@ -152,6 +152,10 @@ pub struct DownloadResult {
     /// Pathweft (#863): the torrent's own trackers by tier. They stay out of what is written of a result, as one may hold a key.
     #[serde(skip)]
     pub own_trackers: Vec<Vec<String>>,
+    /// Pathweft (#824): its web seeds as they were given; those of `files` have the path of the file.
+    #[cfg(feature = "bittorrent")]
+    #[serde(skip)]
+    web_seeds: Vec<String>,
 
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
@@ -204,6 +208,8 @@ impl DownloadResult {
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
+            #[cfg(feature = "bittorrent")]
+            web_seeds: Vec::new(),
             attrs: std::collections::HashMap::new(),
             output_name: None,
             in_memory_download: false,
@@ -222,6 +228,24 @@ impl DownloadResult {
     /// Return the option state captured when the request became terminal.
     pub fn option_snapshot(&self) -> Option<&std::collections::HashMap<String, serde_json::Value>> {
         self.option_snapshot.as_ref()
+    }
+
+    /// Pathweft (#858): the settings it stopped with, as `RequestGroup::told_options` tells those of a running one.
+    pub fn told_options(
+        &self,
+        global: std::collections::HashMap<String, serde_json::Value>,
+    ) -> std::collections::HashMap<String, serde_json::Value> {
+        let mut options = match (&self.option_snapshot, &self.options_without_snapshot) {
+            (Some(snapshot), _) => snapshot.clone(),
+            (None, Some(own)) => {
+                super::options_ops::told_without_snapshot(global, own, !self.info_hash.is_empty())
+            }
+            (None, None) => global,
+        };
+        if self.attrs.get("pathweftPrivate").is_some_and(|value| value == "true") {
+            super::RequestGroup::off_if_private(&mut options);
+        }
+        options
     }
 
     pub(crate) fn set_options_without_snapshot(
@@ -279,6 +303,8 @@ impl DownloadResult {
             #[cfg(feature = "bittorrent")]
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
+            #[cfg(feature = "bittorrent")]
+            web_seeds: Vec::new(),
             attrs: std::collections::HashMap::new(),
             output_name: None,
             in_memory_download: false,
@@ -383,40 +409,10 @@ impl DownloadResult {
         }
     }
 
-    /// Return base HTTP/HTTPS web seeds from the stopped download's magnets and
-    /// torrent-level URIs (#824). Avoids re-expanding per-file resolved URLs from
-    /// `files[].uris`, which would double multi-file paths in `prepare_group_metadata`.
+    /// The web seeds of its torrent (#824), for a new download of it.
     #[cfg(feature = "bittorrent")]
-    pub fn web_seeds(&self) -> Vec<String> {
-        let mut seeds = Vec::new();
-        let mut push_seed = |uri: String| {
-            if (uri.starts_with("http://") || uri.starts_with("https://"))
-                && !seeds.contains(&uri)
-            {
-                seeds.push(uri);
-            }
-        };
-        for uri in &self.torrent_uris {
-            if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
-                for ws in magnet.ws {
-                    push_seed(ws);
-                }
-            } else {
-                push_seed(uri.clone());
-            }
-        }
-        // Fallback when `torrent_uris` was not populated (e.g. a stopped magnet
-        // without retained metadata bytes): inspect magnets in `files[].uris`.
-        if self.torrent_uris.is_empty() {
-            for uri in self.files.iter().flat_map(|f| f.uris.iter()).map(|u| &u.uri) {
-                if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
-                    for ws in magnet.ws {
-                        push_seed(ws);
-                    }
-                }
-            }
-        }
-        seeds
+    pub fn web_seeds(&self) -> &[String] {
+        &self.web_seeds
     }
 
     /// Append `ws=` web seeds to a fallback magnet URI when metadata bytes are absent (#824).
@@ -428,11 +424,10 @@ impl DownloadResult {
         let Ok(mut parsed) = reqwest::Url::parse(magnet) else {
             return magnet.to_string();
         };
-        {
-            let mut pairs = parsed.query_pairs_mut();
-            for seed in seeds {
-                pairs.append_pair("ws", seed);
-            }
+        let mut missing = seeds.to_vec();
+        missing.retain(|seed| !parsed.query_pairs().any(|(key, value)| key == "ws" && value == *seed));
+        for seed in missing {
+            parsed.query_pairs_mut().append_pair("ws", &seed);
         }
         parsed.into()
     }
@@ -479,6 +474,7 @@ impl DownloadResult {
         #[cfg(feature = "bittorrent")]
         {
             self.own_trackers = group.own_trackers();
+            self.web_seeds = group.web_seeds();
             self.bt_metadata = group.get_download_context().and_then(|context| {
                 context
                     .get_attribute(ContextAttributeType::BitTorrent)

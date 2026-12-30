@@ -105,7 +105,7 @@ impl BtTorrentPostDownloadHandler {
     /// Mirrors C++ `BtPostDownloadHandler::getNextRequestGroups()`:
     /// 1. Read the torrent data (from in-memory or disk)
     /// 2. Parse bencode metainfo via `TorrentMeta::parse()`
-    /// 3. Create a new `RequestGroup` with tracker URIs
+    /// 3. Create a new `RequestGroup` with an address of its own
     /// 4. Set parent-child relationships
     ///
     /// # Arguments
@@ -151,38 +151,9 @@ impl BtTorrentPostDownloadHandler {
             "BtTorrentPostDownloadHandler: parsed torrent metainfo"
         );
 
-        // Create the download URIs from the tracker list + DHT.
-        // C++: `createRequestGroupForBitTorrent(newRgs, option, args, "", torrent.get())`
-        let mut uris = Vec::new();
-
-        // Add tracker announce URLs (primary + tiers)
-        if !meta.announce.is_empty() {
-            uris.push(meta.announce.clone());
-        }
-        for tier in &meta.announce_list {
-            for tracker in tier {
-                if !uris.contains(tracker) {
-                    uris.push(tracker.clone());
-                }
-            }
-        }
-
-        // Add web seed URLs from url-list (BEP 19)
-        for web_seed in &meta.web_seeds {
-            if !uris.contains(web_seed) {
-                uris.push(web_seed.clone());
-            }
-        }
-
-        // If no trackers, use magnet URI as fallback
-        if uris.is_empty() {
-            let mut magnet = format!("magnet:?xt=urn:btih:{}", info_hash_hex);
-            if meta.is_private() {
-                magnet.push('&');
-                magnet.push_str(aria2_protocol::bittorrent::magnet::PRIVATE_MARK);
-            }
-            uris.push(magnet);
-        }
+        // Pathweft (#844, #864): as a torrent that is added as a file it has only an address of its own. Its trackers and web
+        // seeds are those of the description; beside each other here a tracker was taken for the source of a file.
+        let uris = vec![format!("bt://{}", child_gid.to_hex_string())];
 
         // Create a new RequestGroup for the torrent download. The default
         // handler path derives a deterministic child GID; the engine path

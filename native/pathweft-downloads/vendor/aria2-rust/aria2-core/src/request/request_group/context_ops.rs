@@ -121,13 +121,17 @@ impl super::RequestGroup {
     /// independently (e.g. by `BtDownloadCommand` after parsing torrent
     /// metadata), so we transfer URIs lazily at the point of attachment.
     pub fn set_download_context(&self, mut ctx: Arc<DownloadContext>) {
-        if ctx
+        let torrent = ctx
             .get_attribute(crate::download::ContextAttributeType::BitTorrent)
-            .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>())
-            .is_some_and(|torrent| torrent.private_torrent)
-        {
+            .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>());
+        if torrent.is_some_and(|torrent| torrent.private_torrent) {
             self.note_private();
         }
+        #[cfg(feature = "bittorrent")]
+        if let Some(torrent) = torrent {
+            self.note_web_seeds(&torrent.url_list);
+        }
+        let is_torrent = torrent.is_some();
         if let Some(stats) = self.global_net_stat() {
             ctx.set_global_net_stat(stats);
         }
@@ -164,7 +168,17 @@ impl super::RequestGroup {
                     uri_count = self.uris.len(),
                     "Transferring initial URIs to FileEntry"
                 );
-                for uri in &self.uris {
+                // Pathweft (#844): the web seeds of a torrent are at its files already. In a list of an older version its
+                // trackers are among its addresses too, and none of them gives a file.
+                let gives_no_file = |uri: &str| {
+                    is_torrent
+                        && uri.split_once("://").is_some_and(|(scheme, _)| {
+                            ["http", "https", "udp", "ws", "wss"]
+                                .iter()
+                                .any(|web| scheme.eq_ignore_ascii_case(web))
+                        })
+                };
+                for uri in self.uris.iter().filter(|uri| !gives_no_file(uri)) {
                     first_fe.add_uri(uri);
                 }
             }

@@ -501,8 +501,69 @@ async fn followed_private_torrent_without_description_keeps_hash_trackers_web_se
                 "round {round}: web seed in {:?}",
                 g.uris()
             );
+            assert_eq!(g.web_seeds(), [web_seed], "round {round}: only the web seed is one");
             assert!(g.is_private_torrent(), "round {round}: private mark");
         }
         assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "save round {round}");
+    }
+}
+
+/// #844, #864: a torrent followed from an address, with a tracker of `http`. Its description is gone at the restart and it
+/// fails then: the web seed is still told as one, and the tracker never.
+#[tokio::test]
+async fn a_followed_torrent_without_description_tells_its_web_seed_and_no_tracker_as_one() {
+    use aria2_core::engine::bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler;
+    use aria2_core::engine::post_download_handler::{CompletedDownloadInfo, PostDownloadHandler};
+
+    let seed = "https://seed.invalid/pub/";
+    for (seeds, given) in [(vec![seed.to_string()], Some(seed)), (Vec::new(), None)] {
+        let dir = TempDir::new().unwrap();
+        let session = dir.path().join("session.txt");
+        let info = CompletedDownloadInfo {
+            content_type: None,
+            file_path: None,
+            options: Arc::new(DownloadOptions {
+                dir: Some(dir.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            }),
+            gid: GroupId::new(864),
+            in_memory_download: true,
+            in_memory_data: Some(Arc::new(two_files(given))),
+            base_uri: None,
+        };
+        let child = BtTorrentPostDownloadHandler::new()
+            .create_child_groups(&info)
+            .unwrap()
+            .remove(0);
+        let gid = child.recover().gid();
+        assert_eq!(child.recover().web_seeds(), seeds);
+
+        let mut app = app_with(&session).await;
+        app.request_man.add_group_arc(child);
+        app.request_man.pause_group(gid).unwrap();
+        assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+        std::fs::remove_dir_all(torrents_dir_for_session(&session)).unwrap();
+
+        for round in 1..=2 {
+            app = app_with(&session).await;
+            assert_eq!(app.restore_session().await.unwrap(), 1, "round {round}");
+            let group = held(&app, gid.value());
+            let group = group.recover();
+            assert_eq!(group.web_seeds(), seeds, "round {round}");
+            assert_eq!(group.own_trackers(), [["http://127.0.0.1:1/announce"]], "round {round}");
+            assert!(
+                !group.uris().iter().any(|uri| uri.starts_with("http://127.0.0.1:1")),
+                "round {round}: the tracker is a source in {:?}",
+                group.uris()
+            );
+            drop(group);
+            assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "round {round}");
+        }
+        app.request_man.unpause_group(gid).unwrap();
+        held(&app, gid.value()).recover().mark_error("failed".to_string());
+        app.request_man.fill_from_reserver();
+        app.request_man.remove_stopped_groups(None);
+        let result = app.request_man.find_stopped_result(&gid.to_hex_string()).unwrap();
+        assert_eq!(result.web_seeds(), seeds);
     }
 }

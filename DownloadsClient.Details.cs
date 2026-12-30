@@ -12,7 +12,7 @@ internal sealed record DownloadStatusDetail(
     string ErrorCode, string ErrorMessage, bool IsTorrent,
     string Bitfield, long PieceLength, int NumPieces, int CompletedPieces,
     string InfoHash, int NumSeeders, bool Seeder, string Comment, string FirstUri,
-    string[] AnnounceUrls = null, bool Private = false);
+    string[] AnnounceUrls = null, bool Private = false, string[] WebSeeds = null);
 
 internal sealed record DownloadFileEntry(
     int Index, string Path, long Length, long CompletedLength, bool Selected, string FirstUri)
@@ -63,6 +63,8 @@ internal sealed partial class DownloadsClient
                     foreach (var tr in tier.EnumerateArray())
                         if (tr.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tr.GetString()))
                             trackers.Add(tr.GetString());
+        string[] webSeeds = el.TryGetProperty("pathweftWebSeeds", out var ws) && ws.ValueKind == JsonValueKind.Array
+            ? [.. ws.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.String).Select(s => s.GetString()).Where(s => !string.IsNullOrWhiteSpace(s))] : [];
         string firstUri = "";
         if (el.TryGetProperty("files", out var fl) && fl.ValueKind == JsonValueKind.Array)
         {
@@ -81,7 +83,7 @@ internal sealed partial class DownloadsClient
             item.DownloadSpeed, item.UploadSpeed, (int)ParseLong(el, "connections"),
             item.ErrorCode, item.ErrorMessage, item.IsTorrent,
             bitfield, pieceLength, numPieces, Math.Max(0, completedPieces),
-            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray(), Str(el, "pathweftPrivate") == "true");
+            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray(), Str(el, "pathweftPrivate") == "true", webSeeds);
     }
 
     internal async Task<DownloadFileEntry[]> GetFilesAsync(string gid, CancellationToken cancel = default)

@@ -14,6 +14,8 @@ use super::engine_command::TaskResult;
 use super::protocol_adapter::{ProtocolAdapterRegistry, ProtocolCommandRequest, ProtocolServices};
 use crate::error::Aria2Error;
 use crate::network::ConnectionContext;
+#[cfg(feature = "metalink")]
+use crate::request::request_group::DownloadStatus;
 use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 use tokio_util::sync::CancellationToken;
@@ -84,6 +86,10 @@ pub(crate) fn spawn_download_task(
                         let result = cmd.execute().await;
                         if result.is_err() {
                             cmd.shutdown().await;
+                        }
+                        #[cfg(feature = "metalink")]
+                        if result.is_ok() && group.recover().status() == DownloadStatus::Complete {
+                            super::metalink::download_command::retire_stages(&group).await;
                         }
                         (result, cmd.connection_context())
                     }

@@ -379,3 +379,126 @@ async fn reuse_metadata_on_resume_torrent_keeps_web_seed() {
         "resumed .torrent must keep its exact web seed URL: {file_uris:?}"
     );
 }
+
+/// Lets this download fail, as the engine does, and gives its id for the answers.
+fn fails(app: &App, gid: GroupId) -> String {
+    let group = app.request_man.find_group(gid).expect("the download");
+    group.recover().mark_error("failed".to_string());
+    app.request_man.fill_from_reserver();
+    app.request_man.remove_stopped_groups(None);
+    gid.to_hex_string()
+}
+
+/// Adds again what failed, as Resume does.
+async fn again(backend: &CoreRpcBackend, failed: &str) -> GroupId {
+    let added = backend
+        .execute(BackendRequest::AddUri {
+            uris: vec!["magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string()],
+            options: serde_json::from_value(json!({ "pathweft-reuse-metadata": failed })).unwrap(),
+            position: None,
+        })
+        .await
+        .expect("add it again");
+    let BackendResponse::Gid(gid) = added.response else {
+        panic!("expected Gid");
+    };
+    GroupId::from_hex_string(&gid).unwrap()
+}
+
+/// The web addresses of each of its files, and its web seeds.
+fn sources(app: &App, gid: GroupId) -> (Vec<Vec<String>>, Vec<String>) {
+    let group = app.request_man.find_group(gid).expect("the download");
+    let group = group.recover();
+    let context = group.get_download_context().expect("its files are known");
+    let files = context.get_file_entries().iter().map(|file| {
+        let mut uris = file.uris();
+        uris.retain(|uri| uri.starts_with("http"));
+        uris
+    });
+    (files.collect(), group.web_seeds())
+}
+
+/// #824: the only web seed is one that was given beside the torrent, and it fails twice.
+#[tokio::test]
+async fn a_web_seed_given_beside_the_torrent_stays_over_every_retry() {
+    let app = App::new();
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&app.request_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(ConfigManager::new())),
+        None,
+        "test",
+    );
+    let seed = "http://seed.invalid/pub/";
+    let added = backend
+        .execute(BackendRequest::AddTorrent {
+            data: three_files(),
+            additional_uris: vec![seed.to_string()],
+            options: HashMap::new(),
+            position: None,
+        })
+        .await
+        .expect("add the torrent");
+    let BackendResponse::Gid(gid) = added.response else {
+        panic!("expected Gid");
+    };
+    let mut gid = GroupId::from_hex_string(&gid).unwrap();
+    let files = ["a.bin", "b.bin", "c.bin"].map(|name| vec![format!("{seed}three/{name}")]);
+    for retry in 0..=2 {
+        let (addresses, seeds) = sources(&app, gid);
+        assert_eq!(addresses, files, "retry {retry}");
+        assert_eq!(seeds, [seed], "retry {retry}");
+        let failed = fails(&app, gid);
+        let result = app.request_man.find_stopped_result(&failed).expect("its result");
+        assert_eq!(result.web_seeds(), [seed], "retry {retry}");
+        gid = again(&backend, &failed).await;
+    }
+}
+
+/// #844: a torrent that was followed from its address and has only a tracker, of `http`.
+#[tokio::test]
+async fn a_tracker_of_a_followed_torrent_is_no_source_after_a_retry() {
+    use aria2_core::engine::bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler;
+    use aria2_core::engine::post_download_handler::{CompletedDownloadInfo, PostDownloadHandler};
+
+    let app = App::new();
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&app.request_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(ConfigManager::new())),
+        None,
+        "test",
+    );
+    let tracker = "http://127.0.0.1:1/announce";
+    let torrent = String::from_utf8(three_files())
+        .unwrap()
+        .replace("8:announce0:", &format!("8:announce{}:{tracker}", tracker.len()));
+    let info = CompletedDownloadInfo {
+        content_type: None,
+        file_path: None,
+        options: Arc::default(),
+        gid: GroupId::new(844),
+        in_memory_download: true,
+        in_memory_data: Some(Arc::new(torrent.into_bytes())),
+        base_uri: None,
+    };
+    let followed = BtTorrentPostDownloadHandler::new()
+        .create_child_groups(&info)
+        .unwrap()
+        .remove(0);
+    let mut gid = followed.recover().gid();
+    app.request_man.add_group_arc(followed);
+    for retry in 1..=2 {
+        let failed = fails(&app, gid);
+        let result = app.request_man.find_stopped_result(&failed).expect("its result");
+        assert!(result.web_seeds().is_empty(), "retry {retry}: {:?}", result.web_seeds());
+        gid = again(&backend, &failed).await;
+        let (addresses, seeds) = sources(&app, gid);
+        assert_eq!(addresses, vec![Vec::<String>::new(); 3], "retry {retry}");
+        assert!(seeds.is_empty(), "retry {retry}: {seeds:?}");
+        let group = app.request_man.find_group(gid).unwrap();
+        assert_eq!(group.recover().own_trackers(), [[tracker]], "retry {retry}");
+    }
+}

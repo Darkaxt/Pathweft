@@ -111,7 +111,7 @@ impl CoreRpcBackend {
             .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
             .map(|result| {
                 let bytes = result.bt_metadata_bytes().map(|b| b.to_vec());
-                let seeds = result.web_seeds();
+                let seeds = result.web_seeds().to_vec();
                 (bytes, seeds)
             })
             .unwrap_or((None, Vec::new()));

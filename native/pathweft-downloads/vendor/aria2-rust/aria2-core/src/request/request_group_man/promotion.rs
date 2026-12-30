@@ -188,6 +188,7 @@ impl super::RequestGroupMan {
             let gid_val = gid;
             self.active.insert(gid_val, Arc::clone(&group));
             self.record_active_order(gid_val);
+            group.recover().queue_turns.started(self.next_queue_turn());
 
             info!(
                 gid = gid_val.value(),

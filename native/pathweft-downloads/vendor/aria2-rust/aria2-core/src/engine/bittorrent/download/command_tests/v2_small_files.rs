@@ -34,7 +34,7 @@ fn make_file_bytes(seed: u8, len: usize) -> Vec<u8> {
         .collect()
 }
 
-fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>) {
+fn build_torrent(tracker_url: &str, hybrid: bool) -> Built {
     let file_contents: Vec<Vec<u8>> = FILE_SPECS
         .iter()
         .enumerate()
@@ -255,16 +255,22 @@ async fn spawn_compact_tracker(peer_addr: SocketAddr) -> (String, tokio::task::J
     (url, handle)
 }
 
-/// With `on_disk` the files are there and are checked first; one piece is damaged.
-async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
+type Built = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+/// Downloads what `build` describes from a local peer into a folder that `prepare` got ready. Gives
+/// the folder, what belongs into the files and the pieces the peer was asked for.
+async fn fetch(
+    gid: u64,
+    build: impl Fn(&str) -> Built,
+    set: impl FnOnce(&mut DownloadOptions),
+    prepare: impl FnOnce(&std::path::Path, &[Vec<u8>]),
+) -> (tempfile::TempDir, Vec<Vec<u8>>, Vec<usize>) {
     let tmp = tempfile::tempdir().unwrap();
-    let dl_dir = tmp.path().join("dl");
-    std::fs::create_dir_all(&dl_dir).unwrap();
+    let dl_dir = tmp.path().to_path_buf();
 
     // Build once with placeholder tracker to learn the network_info_hash,
     // then rebuild with the real local tracker URL (announce is outside `info`).
-    let (tmp_bytes, file_contents, wire_pieces) =
-        build_torrent("http://127.0.0.1:1/announce", hybrid);
+    let (tmp_bytes, file_contents, wire_pieces) = build("http://127.0.0.1:1/announce");
     let meta = TorrentMeta::parse(&tmp_bytes).unwrap();
     let network_hash = meta.network_info_hash();
 
@@ -272,7 +278,7 @@ async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
     let (peer_addr, peer_task) =
         spawn_seed_peer(network_hash, Arc::new(wire_pieces), Arc::clone(&asked)).await;
     let (tracker_url, tracker_task) = spawn_compact_tracker(peer_addr).await;
-    let (torrent_bytes, _, _) = build_torrent(&tracker_url, hybrid);
+    let (torrent_bytes, _, _) = build(&tracker_url);
 
     let mut options = DownloadOptions::default();
     options.dir = Some(dl_dir.to_string_lossy().into_owned());
@@ -283,18 +289,11 @@ async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
     options.enable_peer_exchange = false;
     options.enable_public_trackers = false;
     options.file_allocation = Some("none".to_string());
-    options.check_integrity = on_disk;
-    let root_name = if hybrid { "hyb763" } else { "v2763" };
-    if on_disk {
-        write_files(&dl_dir.join(root_name), &file_contents);
-        let damaged = dl_dir.join(root_name).join("two_and_half_mib.bin");
-        let mut data = std::fs::read(&damaged).unwrap();
-        data[PIECE_LEN + 5] ^= 1;
-        std::fs::write(&damaged, data).unwrap();
-    }
+    set(&mut options);
+    prepare(&dl_dir, &file_contents);
 
     let mut cmd = BtDownloadCommand::new(
-        GroupId::new(7631 + u64::from(hybrid) + 2 * u64::from(on_disk)),
+        GroupId::new(gid),
         &torrent_bytes,
         &options,
         Some(&dl_dir.to_string_lossy()),
@@ -303,20 +302,105 @@ async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
 
     tokio::time::timeout(std::time::Duration::from_secs(30), cmd.execute())
         .await
-        .expect("v2/hybrid download timed out")
-        .expect("v2/hybrid download failed");
+        .expect("the download timed out")
+        .expect("the download failed");
 
     peer_task.abort();
     tracker_task.abort();
+    let asked = asked.lock().unwrap().iter().copied().collect();
+    (tmp, file_contents, asked)
+}
 
+fn root_name(hybrid: bool) -> &'static str {
+    if hybrid { "hyb763" } else { "v2763" }
+}
+
+/// Damages the middle one of the three pieces of the last file, the last ones of seven.
+fn damage(folder: &std::path::Path) {
+    let damaged = folder.join("two_and_half_mib.bin");
+    let mut data = std::fs::read(&damaged).unwrap();
+    data[PIECE_LEN + 5] ^= 1;
+    std::fs::write(&damaged, data).unwrap();
+}
+
+/// With `on_disk` the files are there and are checked first; one piece is damaged.
+async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
+    let (tmp, file_contents, asked) = fetch(
+        7631 + u64::from(hybrid) + 2 * u64::from(on_disk),
+        |tracker| build_torrent(tracker, hybrid),
+        |options| options.check_integrity = on_disk,
+        |dir, contents| {
+            if on_disk {
+                write_files(&dir.join(root_name(hybrid)), contents);
+                damage(&dir.join(root_name(hybrid)));
+            }
+        },
+    )
+    .await;
     if on_disk {
-        // The file of three pieces has the last ones of seven.
-        assert_eq!(asked.lock().unwrap().iter().collect::<Vec<_>>(), [&5]);
+        assert_eq!(asked, [5]);
     }
     for ((name, _), expected) in FILE_SPECS.iter().zip(file_contents.iter()) {
-        let actual = std::fs::read(dl_dir.join(root_name).join(name)).unwrap();
+        let actual = std::fs::read(tmp.path().join(root_name(hybrid)).join(name)).unwrap();
         assert_eq!(actual.len(), expected.len(), "size mismatch for {name}");
         assert_eq!(actual, *expected, "content mismatch for {name}");
+    }
+}
+
+/// The same files in a version 1 torrent, one after the other in its pieces.
+fn build_v1_torrent(tracker_url: &str) -> Built {
+    let (_, contents, _) = build_torrent(tracker_url, false);
+    let pieces: Vec<Vec<u8>> =
+        contents.concat().chunks(PIECE_LEN).map(<[u8]>::to_vec).collect();
+    let files = FILE_SPECS.map(|(name, len)| bencode_v1_file(vec![name.to_string()], len));
+    let hashes = pieces.iter().flat_map(|piece| Sha1::digest(piece).to_vec()).collect();
+    let info = BTreeMap::from([
+        (b"files".to_vec(), BencodeValue::List(files.to_vec())),
+        (b"name".to_vec(), BencodeValue::Bytes(b"v1830".to_vec())),
+        (b"piece length".to_vec(), BencodeValue::Int(PIECE_LEN as i64)),
+        (b"pieces".to_vec(), BencodeValue::Bytes(hashes)),
+    ]);
+    let root = BTreeMap::from([
+        (b"announce".to_vec(), BencodeValue::Bytes(tracker_url.as_bytes().to_vec())),
+        (b"info".to_vec(), BencodeValue::Dict(info)),
+    ]);
+    (BencodeValue::Dict(root).encode(), contents, pieces)
+}
+
+/// #830: after a restart the chosen files are checked although one that was not chosen is not there.
+#[tokio::test]
+async fn a_file_that_was_not_chosen_does_not_stop_the_check_at_the_start() {
+    let restarted = async |gid, root: &str, build: &dyn Fn(&str) -> Built, left_out: usize| {
+        let chosen: Vec<usize> = (0..FILE_SPECS.len()).filter(|n| *n != left_out).collect();
+        let select: Vec<String> = chosen.iter().map(|n| (n + 1).to_string()).collect();
+        let (tmp, contents, asked) = fetch(
+            gid,
+            build,
+            |options| {
+                options.check_integrity = true;
+                options.select_file = Some(select.join(","));
+            },
+            |dir, contents| {
+                write_files(&dir.join(root), contents);
+                if left_out != 4 {
+                    damage(&dir.join(root));
+                }
+                std::fs::remove_file(dir.join(root).join(FILE_SPECS[left_out].0)).unwrap();
+            },
+        )
+        .await;
+        for n in chosen {
+            let actual = std::fs::read(tmp.path().join(root).join(FILE_SPECS[n].0)).unwrap();
+            assert!(actual == contents[n], "{root}: {}", FILE_SPECS[n].0);
+        }
+        asked
+    };
+    // The second of its pieces reaches into the file that is not there.
+    assert_eq!(restarted(8303, "v1830", &build_v1_torrent, 4).await, [1]);
+    // Every file has pieces of its own; only the damaged one is fetched.
+    for (gid, hybrid) in [(8304, false), (8305, true)] {
+        let build = |tracker: &str| build_torrent(tracker, hybrid);
+        assert_eq!(restarted(gid, root_name(hybrid), &build, 1).await, [5]);
     }
 }
 

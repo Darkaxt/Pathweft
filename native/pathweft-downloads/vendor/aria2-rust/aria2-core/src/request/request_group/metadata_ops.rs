@@ -108,6 +108,7 @@ impl RequestGroup {
         if torrent.is_private() {
             self.note_private();
         }
+        self.note_web_seeds(&torrent.web_seeds);
         *self.described_trackers.recover_mut() =
             normalized_announce_list(&torrent.announce_list, &torrent.announce);
         *self.described_name.recover_mut() =

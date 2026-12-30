@@ -125,8 +125,8 @@ impl super::RequestGroupMan {
         let _lifecycle = self.lifecycle_guard();
         let mut to_move: Vec<(GroupId, Arc<std::sync::RwLock<RequestGroup>>)> = Vec::new();
 
-        for entry in self.active.iter() {
-            let g = entry.recover();
+        for (gid, group) in self.ordered_active() {
+            let g = group.recover();
             if g.num_commands() != 0 {
                 continue;
             }
@@ -138,7 +138,8 @@ impl super::RequestGroupMan {
             {
                 continue;
             }
-            to_move.push((*entry.key(), entry.value().clone()));
+            drop(g);
+            to_move.push((gid, group));
         }
 
         let mut requeued = 0;
@@ -196,7 +197,8 @@ impl super::RequestGroupMan {
                 hooks.fire_event(DownloadEvent::Pause, &group.recover());
             }
 
-            self.reserved.push_front(group);
+            group.recover().queue_turns.returned(self.next_queue_turn());
+            self.reserved.insert_returned(group);
 
             requeued += 1;
             debug!(

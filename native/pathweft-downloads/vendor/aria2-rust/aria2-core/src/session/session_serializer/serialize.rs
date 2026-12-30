@@ -86,7 +86,7 @@ fn encode_magnet_param(input: &str) -> String {
 fn build_recovery_magnet(
     info_hash_hex: &str,
     trackers: &[Vec<String>],
-    uris: &[String],
+    web_seeds: &[String],
     private: bool,
 ) -> String {
     let mut magnet = format!("magnet:?xt=urn:btih:{info_hash_hex}");
@@ -96,13 +96,11 @@ fn build_recovery_magnet(
             magnet.push_str(&encode_magnet_param(tr));
         }
     }
-    for uri in uris {
-        if (uri.starts_with("http://") || uri.starts_with("https://"))
-            && !trackers.iter().any(|tier| tier.iter().any(|t| t == uri))
-        {
-            magnet.push_str("&ws=");
-            magnet.push_str(&encode_magnet_param(uri));
-        }
+    for seed in web_seeds {
+        magnet.push_str("&ws=");
+        magnet.push_str(&encode_magnet_param(
+            &crate::session::session_entry::strip_uri_userinfo(seed),
+        ));
     }
     if private {
         magnet.push_str("&x.private=1");
@@ -124,6 +122,7 @@ pub(crate) fn options_to_map(group: &RequestGroup) -> HashMap<String, String> {
     if let Some(checksum) = group.metalink_checksum.recover().clone() {
         options.entry("checksum".to_string()).or_insert(checksum);
     }
+    group.save_carried(&mut options);
     options
 }
 
@@ -257,7 +256,7 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
                 let magnet = build_recovery_magnet(
                     hash,
                     &trackers,
-                    &uris,
+                    &group.web_seeds(),
                     group.is_private_torrent(),
                 );
                 uris.push(magnet);
@@ -377,7 +376,7 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
         let magnet = build_recovery_magnet(
             &result.info_hash,
             &result.own_trackers,
-            &uris,
+            result.web_seeds(),
             result.attrs.contains_key("pathweftPrivate"),
         );
         uris.push(magnet);
