@@ -817,8 +817,7 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
         file_allocation: Some("prealloc".to_string()),
         ..DownloadOptions::default()
     };
-    let gid = ctx
-        .group_man
+    ctx.group_man
         .add_group(vec!["bt://0000000000000935".to_string()], options.clone())
         .unwrap();
     let promoted = ctx.group_man.fill_from_reserver();
