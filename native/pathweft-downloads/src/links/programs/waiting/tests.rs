@@ -2,6 +2,8 @@ use super::super::super::replacement::tests::{mock_rpc, test_links};
 use super::super::lists::Part;
 use super::*;
 
+use super::super::full::has_number;
+
 mod lists;
 mod settled;
 mod uploaded;
@@ -17,6 +19,8 @@ struct Torrent {
     empty: bool,
     files: usize,
     list: String,
+    /// The files that are paused by themselves.
+    stopped: String,
     /// When it was added here; else that of "sub-<gid>".
     mark: Option<String>,
 }
@@ -51,6 +55,10 @@ fn files(t: &Torrent) -> Value {
     (1..=t.files).map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/Set/sub/{n}.bin"), "length": if t.empty { "0" } else { "4" }, "completedLength": "0", "selected": "true" })).collect()
 }
 
+fn chosen(t: &Torrent, f: &Value) -> bool {
+    t.list.is_empty() || has_number(&t.list, f["index"].as_str().unwrap().parse().unwrap())
+}
+
 /// All downloads are of one torrent.
 fn row(gid: &str, t: &Torrent) -> Value {
     let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": t.mark.clone().unwrap_or(format!("sub-{gid}:0")), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
@@ -62,6 +70,14 @@ fn row(gid: &str, t: &Torrent) -> Value {
     }
     if t.flag && t.known && t.status == "paused" {
         d["pathweftChoose"] = json!("true");
+    } else if t.known {
+        let mut all = files(t);
+        let all = all.as_array_mut().unwrap();
+        all.retain(|f| chosen(t, f));
+        for f in all.iter_mut() {
+            f["paused"] = json!(!t.stopped.is_empty() && has_number(&t.stopped, f["index"].as_str().unwrap().parse().unwrap()));
+        }
+        d["pathweftFiles"]["selected"] = json!(all);
     }
     d
 }
@@ -83,17 +99,17 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
                 }
                 return ok(now);
             }
-            "aria2.addUri" => {
+            "aria2.addUri" | "pathweft.addUri" => {
                 let o = &params[2];
                 let mark = o["pathweft-mark"].as_str().map(String::from);
                 e.rows.insert("t".into(), Torrent { mark, known: false, ..paused(3, o["pause-metadata"] == "true") });
-                return ok(json!("t"));
+                return ok(if method == "aria2.addUri" { json!("t") } else { json!({ "gid": "t", "joined": false }) });
             }
-            "aria2.addTorrent" => {
+            "aria2.addTorrent" | "pathweft.addTorrent" => {
                 let o = &params[3];
                 let mark = o["pathweft-mark"].as_str().map(String::from);
                 e.rows.insert(uploaded::T.into(), Torrent { mark, ..paused(3, o["pathweft-choose"] == "true") });
-                return ok(json!(uploaded::T));
+                return ok(if method == "aria2.addTorrent" { json!(uploaded::T) } else { json!({ "gid": uploaded::T, "joined": false }) });
             }
             "aria2.addMetalink" => return ok(lists::add(&mut e, &params[2])),
             "aria2.getGlobalOption" => return ok(json!({})),
@@ -139,6 +155,13 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
                         return no("Not now");
                     }
                     t.flag = wait == "true";
+                }
+                if let Some(stopped) = o["pathweft-file-pause"].as_str() {
+                    t.stopped = stopped.into();
+                    // With nothing left to fetch the engine pauses the whole.
+                    if !stopped.is_empty() && files(t).as_array().unwrap().iter().filter(|f| chosen(t, f)).all(|f| has_number(stopped, f["index"].as_str().unwrap().parse().unwrap())) {
+                        t.status = "paused";
+                    }
                 }
                 if let Some(list) = o["select-file"].as_str() {
                     t.list = list.into();

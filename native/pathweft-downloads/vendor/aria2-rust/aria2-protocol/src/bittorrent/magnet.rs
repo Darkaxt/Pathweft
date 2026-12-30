@@ -31,7 +31,7 @@ pub fn is_marked_private(uri: &str) -> bool {
 /// Pathweft: no torrent has more files; a longer list is no choice of files.
 const MOST_FILES: usize = 1_000_000;
 
-/// Pathweft (#732): the files that a magnet names in `so=` (BEP 53), sorted and numbered from 1 as in `select-file`. None: it names none, or
+/// Pathweft (#733): the files that a magnet names in `so=` (BEP 53), sorted and numbered from 1 as in `select-file`. None: it names none, or
 /// not in a way that can be read, and then it means all of them.
 pub fn files_in_link(uri: &str) -> Option<Vec<usize>> {
     let uri = uri.trim();

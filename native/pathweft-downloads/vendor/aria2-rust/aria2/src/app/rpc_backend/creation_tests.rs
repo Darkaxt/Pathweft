@@ -429,7 +429,7 @@ async fn reuse_metadata_on_resume_torrent_keeps_web_seed() {
     );
 }
 
-/// #732: a magnet that names its files starts with exactly these, but a choice beside the link wins.
+/// #733: a magnet that names its files starts with exactly these, but a choice beside the link wins.
 #[tokio::test]
 async fn a_magnet_that_names_its_files_waits_for_no_choice() {
     let app = App::new();
@@ -522,7 +522,7 @@ async fn a_web_seed_given_beside_the_torrent_stays_over_every_retry() {
     let seed = "http://seed.invalid/pub/";
     let added = backend
         .execute(BackendRequest::AddTorrent {
-            data: three_files(),
+            data: three_files("three"),
             additional_uris: vec![seed.to_string()],
             options: HashMap::new(),
             position: None,
@@ -561,7 +561,7 @@ async fn a_tracker_of_a_followed_torrent_is_no_source_after_a_retry() {
         "test",
     );
     let tracker = "http://127.0.0.1:1/announce";
-    let torrent = String::from_utf8(three_files())
+    let torrent = String::from_utf8(three_files("three"))
         .unwrap()
         .replace("8:announce0:", &format!("8:announce{}:{tracker}", tracker.len()));
     let info = CompletedDownloadInfo {

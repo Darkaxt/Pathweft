@@ -48,7 +48,7 @@ internal sealed partial class DownloadProgramsCommand
                     default:
                         all[$"{kind}.{member}"] = (kind, member) switch
                         {
-                            ("settings", "do") => new(Actions), ("change", "queue") => new(Places), ("change", "start") => new(["now"]), ("submit", "start") => new(Starts), ("submit", "torrents") => new(TorrentWays), _ => new(),
+                            ("settings", "do") => new(Actions), ("change", "queue") => new(Places), ("change", "priority") => new(Priorities), ("change", "start") => new(["now"]), ("submit", "start") => new(Starts), ("submit", "torrents") => new(TorrentWays), _ => new(),
                         };
                         break;
                 }

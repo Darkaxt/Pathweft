@@ -414,6 +414,8 @@ internal static partial class DownloadsVerification
                 catch (Exception ex) { Check(false, "The checks of other programs stopped: " + ex); }
                 try { await RunProgramFilesAsync(client, links, profile, Check); }
                 catch (Exception ex) { Check(false, "The checks of torrents and link lists of other programs stopped: " + ex); }
+                try { await RunTorrentFilesAsync(client, profile, Check); }
+                catch (Exception ex) { Check(false, "The checks of the files of a torrent for programs and agents stopped: " + ex); }
                 try { await RunProgramChangesAsync(client, links, profile, fixturePort, Check); }
                 catch (Exception ex) { Check(false, "The checks of changes by other programs stopped: " + ex); }
                 try { await RunProgramListAsync(client, links, profile, fixturePort, Check); }

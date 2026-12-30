@@ -280,6 +280,7 @@ impl Book {
                 told["torbox"] = json!(live.and_then(|l| l.torbox).or(i.torbox));
                 told["download"] = json!(text(gid_of(&i.id)));
                 told["torrent_path"] = json!(i.path_inside());
+                told["priority"] = json!(live.and_then(|l| text(&l.priority)));
             }
             if let Some((file, name, size)) = inside {
                 // The row has the path of the first file.
@@ -555,7 +556,7 @@ impl Links {
             }
             // The engine writes first: noted here and not there, a cut would leave them paused only.
             self.rpc.save_session().await.map_err(|_| UNTOLD)?;
-            self.programs.commit(|b| b.part(&id, part).map(|(p, _)| p.held = true).is_some())?;
+            drop(self.programs.commit(|b| b.part(&id, part).map(|(p, _)| p.held = true).is_some())?);
         }
         Ok(())
     }

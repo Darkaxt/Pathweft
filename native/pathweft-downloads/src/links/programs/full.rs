@@ -47,6 +47,7 @@ pub(super) struct Inside {
     pub(super) done: u64,
     pub(super) chosen: bool,
     pub(super) paused: bool,
+    pub(super) priority: String,
     pub(super) error: String,
     /// Why its copy at another place could not be made.
     pub(super) copy_error: String,
@@ -81,6 +82,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             done: number(&f["completedLength"]),
             chosen: true,
             paused: f["paused"] == true || f["paused"] == "true",
+            priority: f["priority"].as_str().unwrap_or("normal").into(),
             error: f["error"].as_str().unwrap_or("").into(),
             ..Default::default()
         }).collect();
@@ -370,7 +372,8 @@ mod tests {
     #[test]
     fn two_files_of_one_torrent_stand_on_their_own() {
         let mut b = taken(vec![item(1, "a.bin", ""), item(3, "sub/c.bin", "")]);
-        let asked = HashSet::from(["g".to_string()]);
+        // Each by the id of its own.
+        let asked = b.open_ids(None, true);
         let has = torrent("downloading", 0, &[(r"D:\Out\t\a.bin", 10, 10), (r"D:\Out\t\b.bin", 10, 0), (r"D:\Out\t\sub\c.bin", 10, 4)]);
         b.look(&asked, &HashMap::from([("g".to_string(), has)]), Instant::now());
         let i = &b.submissions[0].items;

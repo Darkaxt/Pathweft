@@ -164,6 +164,8 @@ struct Live {
     torbox: Option<bool>,
     /// Its address was fetched with the user's account (#718).
     with_account: bool,
+    /// Of a file inside a torrent: high, normal or low.
+    priority: String,
     /// The engine does not hold this download of a link list for a choice.
     free: bool,
 }
@@ -361,7 +363,10 @@ impl Book {
             }
             let (is, whole) = i.seen_as(has);
             i.done = is.done;
-            let (live, own_error) = i.live_as(has, whole);
+            let (mut live, own_error) = i.live_as(has, whole);
+            if index_of(&i.id).is_some() {
+                live.priority = i.own(has).map(|f| f.priority.clone()).unwrap_or_default();
+            }
             // Paused here only, it runs again because somebody else, the owner in the window, let it go on.
             if i.paused && !running.contains(&i.id) && ["downloading", "waiting"].contains(&has.live.state) && i.runs_in(has) && i.paused_at.is_none_or(|p| has.read.is_some_and(|r| p < r)) {
                 (i.paused, changed) = (false, true);
@@ -621,7 +626,7 @@ impl Links {
                 let first = by.unwrap_or(j);
                 let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: first.speed, torbox: Some(torbox), with_account: !j.account_user.is_empty(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > now() { first.after } else { 0 } };
+                let live = Live { state, speed: first.speed, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > now() { first.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.

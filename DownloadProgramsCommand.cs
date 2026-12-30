@@ -28,7 +28,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
         ["find"] = ["text", "file", "wait", "session", "from", "fresh", "forget", "torbox", "again", "review"], ["pause"] = ["downloads", "all"], ["resume"] = ["downloads", "all"], ["cancel"] = ["downloads", "all", "delete_files"],
-        ["change"] = ["downloads", "all", "take", "options", "queue", "start"],
+        ["change"] = ["downloads", "all", "take", "options", "queue", "start", "priority"],
         ["submit"] = ["text", "file", "session", "take", "keep", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
     /// What answers each request: the only way in, so PROG-26 compares this with the page and with Members.
@@ -328,7 +328,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         foreach (var f in s["files"]!.AsArray().Select(f => f.AsObject()))
         {
             if ((string)f["state"] == "choose_files") (f["state"], f["note"]) = ("paused", "Its files are still to be chosen; ask with \"full\": true.");
-            foreach (string more in new[] { "source", "file", "torbox", "download", "torrent_path" }) f.Remove(more);
+            foreach (string more in new[] { "source", "file", "torbox", "download", "torrent_path", "priority" }) f.Remove(more);
         }
         return a with { Submission = s };
     }

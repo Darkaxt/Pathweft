@@ -1,4 +1,4 @@
-//! One download per torrent (#732), from the request to the files on the disk: the backend, the engine, and a peer and a
+//! One download per torrent (#733), from the request to the files on the disk: the backend, the engine, and a peer and a
 //! tracker on this PC.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

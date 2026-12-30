@@ -11,7 +11,7 @@ const SIZE: u64 = 4;
 /// A torrent "Set" of files `1.bin` to `40.bin`.
 fn bytes() -> Vec<u8> {
     let files: String = (1..=FILES).map(|n| { let name = format!("{n}.bin"); format!("d6:lengthi{SIZE}e4:pathl{}:{name}ee", name.len()) }).collect();
-    let mut b = format!("d4:infod5:filesl{files}e4:name3:Set12:piece lengthi16384e6:pieces20:").into_bytes();
+    let mut b = format!("d8:announce0:4:infod5:filesl{files}e4:name3:Set12:piece lengthi16384e6:pieces20:").into_bytes();
     b.extend_from_slice(&[7; 20]);
     b.extend_from_slice(b"ee");
     b
@@ -52,7 +52,7 @@ impl Engine {
     fn file(&self, n: usize) -> Value {
         let path = self.places().get(&n).cloned().unwrap_or_else(|| format!("{}/Set/{n}.bin", self.dir));
         let done = if self.done.contains(&n) { SIZE } else { 0 };
-        json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n) })
+        json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n), "priority": if n == 3 { "high" } else { "normal" } })
     }
 
     fn row(&self, full: bool) -> Value {
@@ -75,7 +75,8 @@ impl Engine {
         d
     }
 
-    fn add(&mut self, o: &Value, link: Option<&str>) {
+    /// Gives what the engine says of it: the numbers only where the files are known.
+    fn add(&mut self, o: &Value, link: Option<&str>) -> Value {
         let text = |name: &str| o[name].as_str().unwrap_or("").to_string();
         let named = link.and_then(files_in_link).filter(|_| text("select-file").is_empty());
         let choose = named.is_none() && (text("pathweft-choose") == "true" || link.is_some() && text("pause-metadata") == "true");
@@ -88,11 +89,12 @@ impl Engine {
         if !self.there {
             (self.there, self.dir, self.mark, self.select, self.choose) = (true, text("dir").replace('\\', "/"), text("pathweft-mark"), files, choose);
             self.status = if text("pause") == "true" { "paused" } else { "active" }.into();
-            return;
+            return json!({ "gid": "t", "joined": false });
         }
         if choose {
-            return;
+            return json!({ "gid": "t", "joined": true });
         }
+        let (present, added): (Vec<usize>, Vec<usize>) = files.iter().partition(|n| !self.choose && self.select.contains(n));
         let mut places = self.places();
         for line in text("pathweft-file-places").lines() {
             let (n, place) = line.split_once('=').unwrap();
@@ -107,6 +109,7 @@ impl Engine {
         } else {
             self.select.extend(files);
         }
+        if self.known { json!({ "gid": "t", "joined": true, "added": added, "present": present }) } else { json!({ "gid": "t", "joined": true }) }
     }
 
     fn answer(&mut self, method: &str, params: &Value) -> Value {
@@ -114,10 +117,12 @@ impl Engine {
         let running = self.there && self.status == "active";
         self.said.push(method.into());
         match method {
-            "aria2.addTorrent" | "aria2.addUri" if std::mem::take(&mut self.deaf) => json!({}),
-            "aria2.addTorrent" | "aria2.addUri" => {
-                if method == "aria2.addUri" { self.add(&params[2], params[1][0].as_str()) } else { self.add(&params[3], None) }
-                if std::mem::take(&mut self.lost) { json!({}) } else { ok(json!("t")) }
+            "pathweft.addTorrent" | "pathweft.addUri" | "aria2.addTorrent" | "aria2.addUri" if std::mem::take(&mut self.deaf) => json!({}),
+            "pathweft.addTorrent" | "pathweft.addUri" | "aria2.addTorrent" | "aria2.addUri" => {
+                let told = if method.ends_with(".addUri") { self.add(&params[2], params[1][0].as_str()) } else { self.add(&params[3], None) };
+                // The calls of aria2 tell only the id; a program's files go in with those.
+                let told = if method.starts_with("aria2.") { told["gid"].clone() } else { told };
+                if std::mem::take(&mut self.lost) { json!({}) } else { ok(told) }
             }
             "aria2.tellActive" => ok(if running { json!([self.row(false)]) } else { json!([]) }),
             "aria2.tellWaiting" if params[1] == 0 && self.there && self.status == "paused" => ok(json!([self.row(false)])),
@@ -247,6 +252,9 @@ async fn two_programs_in_the_same_second_get_one_download_with_both_choices() {
     assert_eq!(v["submission"]["files"][0]["path"].as_str(), two.join("Set").join("3.bin").to_str());
     assert_eq!(v["submission"]["files"][0]["download"], "t");
     assert_eq!(e.lock().unwrap().adds, 2);
+    // The number inside the torrent, for what is changed of one file, and its priority there.
+    let v = (&v["submission"]["files"][0]["priority"], &l.program_downloads(&b, &[]).await.unwrap()["downloads"][0]["file"]) == (&json!("high"), &json!(3));
+    assert!(v);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
