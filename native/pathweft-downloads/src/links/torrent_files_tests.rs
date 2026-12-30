@@ -6,6 +6,9 @@ use crate::links::torrent_copies::PARTS;
 use crate::links::torrent_files::{FileId, Want};
 use crate::settings::FolderRule;
 
+#[path = "list_files_tests.rs"]
+mod lists;
+
 /// `Set` with files of so many bytes, each named `N.bin`.
 async fn set_of(count: usize, length: usize, allow: usize) -> Swarm {
     let files: String = (1..=count).map(|n| format!("n{n}.bin")).map(|name| format!("d6:lengthi{length}e4:pathl{}:{name}ee", name.len())).collect();
