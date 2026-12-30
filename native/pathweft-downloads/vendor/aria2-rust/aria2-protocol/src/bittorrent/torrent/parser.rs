@@ -427,7 +427,11 @@ impl TorrentMeta {
             if layer.len() != piece_count {
                 return Err("v2 piece layer has the wrong number of hashes".to_string());
             }
-            if !crate::bittorrent::torrent::merkle::verify_piece_layer(&root, layer) {
+            if !crate::bittorrent::torrent::merkle::verify_piece_layer(
+                &root,
+                layer,
+                info.piece_length as usize,
+            ) {
                 return Err("v2 piece layer does not match pieces root".to_string());
             }
         }

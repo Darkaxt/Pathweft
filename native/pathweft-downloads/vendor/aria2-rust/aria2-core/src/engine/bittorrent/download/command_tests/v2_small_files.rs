@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use aria2_protocol::bittorrent::bencode::codec::BencodeValue;
-use aria2_protocol::bittorrent::torrent::merkle::{file_root, piece_root, root_from_piece_layer};
+use aria2_protocol::bittorrent::torrent::merkle::{file_root, piece_root};
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -69,11 +69,9 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
             }
             wire_pieces.push(piece_buf);
         } else {
-            let mut layer_hashes = Vec::new();
             let mut layer_bytes = Vec::new();
             for chunk in data.chunks(PIECE_LEN) {
                 let pr = piece_root(chunk, PIECE_LEN).unwrap();
-                layer_hashes.push(pr);
                 layer_bytes.extend_from_slice(&pr);
                 // The last file of the torrent: no padding after it.
                 if hybrid {
@@ -81,7 +79,8 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
                 }
                 wire_pieces.push(chunk.to_vec());
             }
-            let root = root_from_piece_layer(&layer_hashes).unwrap();
+            // Three pieces: #829.
+            let root = file_root(data);
             attr.insert(b"pieces root".to_vec(), BencodeValue::Bytes(root.to_vec()));
             piece_layers.insert(root.to_vec(), BencodeValue::Bytes(layer_bytes));
             if hybrid {
