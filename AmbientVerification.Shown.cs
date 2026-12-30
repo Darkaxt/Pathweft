@@ -46,7 +46,7 @@ public partial class MainWindow
     /// The picture without the lights over it, as only this picture shows it.
     async Task VerifyAmbientBare(FakeLightProgram fake, AmbientPage page, Action<bool, string> check)
     {
-        await AmbientDrawn();
+        double down = await AmbientTop(page);
         var (canvas, leds, look) = (page.PictureForVerification, page.OverPictureForVerification, Settings.AmbientMap);
         var spot = AmbientSpot(canvas, "l1");
         Color Seen()
@@ -69,7 +69,7 @@ public partial class MainWindow
         bool own = page.MapForVerification.CanvasForVerification.Shown != MapShown.Nothing && Settings.AmbientMap == look && !AmbientDrafts.Shared.Changed;
         page.Select(AmbientTab.Lights); await AmbientDrawn();
         AmbientTick(leds); await AmbientDrawn();
-        check(began && with != without && named == null && without != Colors.Black && canvas.HasPicture && asked >= 3 && own && Seen() == with, $"AMB-65 the switch LEDs leaves the bare picture, which goes on, and changes nothing of the light map: {with}, {without}, {asked} pictures");
+        check(began && with != without && named == null && without != Colors.Black && canvas.HasPicture && asked >= 3 && own && Seen() == with, $"AMB-65 the switch LEDs leaves the bare picture, which goes on, and changes nothing of the light map: {with}, {without}, {asked} pictures; it was {down:0} down");
     }
 
     /// The values that do not count with what is chosen are told, gray and without a control.
@@ -179,6 +179,20 @@ public partial class MainWindow
             var whole = (FrameworkElement)Content;
             LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), "ambient-front-1330x800");
             check(page.FrontForVerification.Wide && title.ActualHeight < 30 && parts.All(p => p.Left >= -0.5 && p.Right <= card.ActualWidth + 0.5 && p.Bottom <= card.ActualHeight + 0.5) && parts[3].Height > 100, $"AMB-65 the heading of the picture has its room in a narrow column: {string.Join(" ", parts.Select(p => $"{p.X:0},{p.Y:0},{p.Width:0}x{p.Height:0}"))} of {card.ActualWidth:0}");
+
+            foreach (int wide in new[] { 1400, 1440 })
+            {
+                (Width, Height) = (wide, 850);
+                await AmbientDrawn(); await AmbientDrawn();
+                TextBlock[] names = [.. AmbientDrafts.Shared.Map.Lights.Select(l => page.RowForVerification(l.Id)?.Name).Where(n => n?.IsVisible == true)];
+                static double Needs(TextBlock name)
+                {
+                    var free = new TextBlock { Text = name.Text, FontSize = name.FontSize, FontFamily = name.FontFamily, FontWeight = name.FontWeight };
+                    free.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+                    return free.DesiredSize.Width;
+                }
+                check(names.Length > 3 && names.All(n => n.ActualWidth >= Needs(n) - 1), $"AMB-65 the names of the lights are not cut at {wide}: {string.Join(", ", names.Select(n => $"{n.Text} {n.ActualWidth:0} of {Needs(n):0}"))}");
+            }
         }
         finally { (Width, Height) = (width, height); await AmbientDrawn(); }
     }
@@ -190,7 +204,7 @@ public partial class MainWindow
         await page.RefreshAsync(); await AmbientDrawn();
         var map = AmbientDrafts.Shared.Map;
         var (shelf, single, beside) = (page.RowForVerification("l2"), page.RowForVerification("l6"), page.RowForVerification("l4"));
-        bool closed = shelf.Unfold.IsVisible && shelf.Parts.Text == "24 LEDs\n4 groups \u25BE" && !shelf.Groups.IsVisible && !single.Unfold.IsVisible && single.Leds is { IsVisible: true, Text: "40 LEDs" };
+        bool closed = shelf.Unfold.IsVisible && shelf.Parts.Text == "24 LEDs, 4 groups \u25BE" && !shelf.Groups.IsVisible && !single.Unfold.IsVisible && single.Leds is { IsVisible: true, Text: "40 LEDs" };
         Size before = page.PictureForVerification.RenderSize;
         double low = beside.Root.ActualHeight;
         AmbientClick(shelf.Unfold); await AmbientDrawn();

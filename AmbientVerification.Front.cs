@@ -13,6 +13,15 @@ public partial class MainWindow
 {
     static async Task<bool> AmbientPictured(AmbientPage page, string generation = FakeLightProgram.Generation) => await AmbientUntil(() => page.PictureForVerification.HasPicture && page.FeedForVerification.Generation == generation && AmbientDrafts.Shared.Map.Lights.Count == page.State.Levels.Lights.Length);
 
+    /// Back to the top of the first tab, where the picture is; gives how far down an earlier check had left it.
+    async Task<double> AmbientTop(AmbientPage page)
+    {
+        var scroll = (ScrollViewer)((FrameworkElement)page.FrontForVerification.Parent).Parent;
+        double down = scroll.VerticalOffset;
+        scroll.ScrollToTop(); await AmbientDrawn();
+        return down;
+    }
+
     /// Where the light's first LED is in the picture.
     static Point AmbientSpot(AmbientMapCanvas canvas, string light)
     {
@@ -68,6 +77,7 @@ public partial class MainWindow
 
         // who asks for the picture
         async Task<int> Asks(int ms) { int before = fake.Pictures; await Task.Delay(ms); return fake.Pictures - before; }
+        double down = await AmbientTop(page);
         int seen = await Asks(1200);
         page.Select(AmbientTab.Day); await Task.Delay(300);
         int other = await Asks(1200);
@@ -78,7 +88,7 @@ public partial class MainWindow
         WindowState = WindowState.Minimized; await Task.Delay(300);
         int minimized = await Asks(1200);
         WindowState = state; await AmbientDrawn();
-        check(seen >= 3 && other == 0 && onMap is >= 3 and <= 8 && minimized == 0, $"AMB-65 AMB-09 the picture is asked for only while it is seen, by one tab: {seen}, {other}, {onMap}, {minimized}");
+        check(seen >= 3 && other == 0 && onMap is >= 3 and <= 8 && minimized == 0, $"AMB-65 AMB-09 the picture is asked for only while it is seen, by one tab: {seen}, {other}, {onMap}, {minimized}; it was {down:0} down");
 
         fake.Change(s => s["preview_error"] = "no picture yet");
         await page.FeedForVerification.ReadyAsync();

@@ -230,8 +230,9 @@ public partial class MainWindow
                 foreach (bool light in new[] { false, true })
                 {
                     TrayLink.Dress(menu, light);
-                    var (told, chosen, lines) = TrayPicture(menu, $"tray-awake-{host}-{(light ? "light" : "dark")}");
+                    var (told, chosen, arrows, lines) = TrayPicture(menu, $"tray-awake-{host}-{(light ? "light" : "dark")}");
                     check(lines > 0 && told >= 4.5 && chosen > told + 1, $"AMB-54 the {lines} gray lines of the {host}'s menu can be read on the {(light ? "light" : "dark")} look, and differ from those that can be chosen: contrast {told:0.0} at least, against {chosen:0.0}");
+                    check(arrows >= 4.5, $"AMB-54 the arrows beside the submenus of the {host}'s menu can be seen on the {(light ? "light" : "dark")} look: contrast {arrows:0.0} at least");
                 }
                 var next = until.AddDays(host == "window" ? 1 : 2);
                 string retried = AmbientRefusedTime(fake, next, Under(menu, "Keep awake").First(i => i.Text.StartsWith("Until a time", StringComparison.Ordinal)).PerformClick);
@@ -241,8 +242,8 @@ public partial class MainWindow
         AmbientClient.UseForVerification(() => null);
     });
 
-    /// The menu with its Keep awake beside it. Told, Chosen: the least contrast of the text as it is drawn, of the lines that only tell something and of the others.
-    static (double Told, double Chosen, int Lines) TrayPicture(Forms.ContextMenuStrip menu, string name)
+    /// The menu with its Keep awake beside it. Told, Chosen: the least contrast of the text as it is drawn, of the lines that only tell something and of the others. Arrows: that of the arrows.
+    static (double Told, double Chosen, double Arrows, int Lines) TrayPicture(Forms.ContextMenuStrip menu, string name)
     {
         var item = menu.Items.OfType<Forms.ToolStripMenuItem>().First(i => i.Text == "Keep awake");
         foreach (var part in new Forms.ToolStripDropDown[] { menu, item.DropDown }) { part.CreateControl(); part.Size = part.GetPreferredSize(System.Drawing.Size.Empty); part.PerformLayout(); }
@@ -265,10 +266,10 @@ public partial class MainWindow
                     if (Light(bitmap.GetPixel(x, y)) is var here) most = Math.Max(most, (Math.Max(here, back) + 0.05) / (Math.Min(here, back) + 0.05));
             return most;
         }
-        var lines = menu.Items.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, At: i.Bounds))
-            .Concat(item.DropDownItems.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, At: new System.Drawing.Rectangle(i.Bounds.X + menu.Width, i.Bounds.Y + item.Bounds.Top, i.Bounds.Width, i.Bounds.Height))))
-            .Select(i => (i.Enabled, Contrast: Contrast(i.At))).ToArray();
-        return (lines.Where(l => !l.Enabled).Min(l => l.Contrast), lines.Where(l => l.Enabled).Min(l => l.Contrast), lines.Count(l => !l.Enabled));
+        var lines = menu.Items.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, i.HasDropDownItems, At: i.Bounds))
+            .Concat(item.DropDownItems.OfType<Forms.ToolStripMenuItem>().Select(i => (i.Enabled, i.HasDropDownItems, At: new System.Drawing.Rectangle(i.Bounds.X + menu.Width, i.Bounds.Y + item.Bounds.Top, i.Bounds.Width, i.Bounds.Height))))
+            .Select(i => (i.Enabled, Contrast: Contrast(i.At), Arrow: i.HasDropDownItems ? Contrast(new(i.At.Right - 20, i.At.Top, 20, i.At.Height)) : double.MaxValue)).ToArray();
+        return (lines.Where(l => !l.Enabled).Min(l => l.Contrast), lines.Where(l => l.Enabled).Min(l => l.Contrast), lines.Min(l => l.Arrow), lines.Count(l => !l.Enabled));
     }
 
     static async Task VerifyAmbientEndedTile(Action<bool, string> check)

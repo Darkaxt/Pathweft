@@ -448,6 +448,12 @@ internal sealed class DarkMenuRenderer : MenuRenderer
         base.OnRenderItemText(e);
     }
 
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        if (e.Item?.Enabled != false) e.ArrowColor = Color.White; // black by itself, on every background
+        base.OnRenderArrow(e);
+    }
+
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
         var r = e.ImageRectangle;

@@ -175,7 +175,7 @@ internal sealed partial class AmbientPage : Border
     {
         var row = new LevelRow
         {
-            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12),
+            Root = new Grid { Margin = new(-6, 3, 0, 3) }, Name = Words(name, 12),
             Value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true),
             Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
@@ -188,9 +188,15 @@ internal sealed partial class AmbientPage : Border
         row.Sign.Visibility = Visibility.Collapsed;
         var named = new DockPanel();
         if (id != AllLights) Following(row, id, named);
-        named.Children.Add(row.Sign); named.Children.Add(row.Name);
+        named.Children.Add(row.Sign);
+        if (row.Leds == null) named.Children.Add(row.Name);
+        else
+        {
+            row.Name.Margin = new(6, 0, 0, 0);
+            named.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { row.Name, row.Leds, row.Unfold } }); // below each other: the name has the room
+        }
         row.Slider.Margin = new(4, 0, 4, 0);
-        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
+        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumnSpan(named, 2); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
         foreach (var part in new UIElement[] { row.Mute, named, row.Slider, row.Value }) row.Root.Children.Add(part);
         row.Slider.ValueChanged += (_, e) =>

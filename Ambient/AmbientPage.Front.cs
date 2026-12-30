@@ -100,17 +100,16 @@ internal sealed partial class AmbientPage
         row.Follows = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(6, 0, 0, 2), Visibility = Visibility.Collapsed };
         row.Follows.Click += (_, _) => drafts.Map.Enable(id, null, row.Follows.IsChecked == true);
         row.Leds = Words("", 11);
-        row.Leds.Margin = new(8, 0, 4, 2);
+        row.Leds.Margin = new(6, 0, 0, 0);
         row.Leds.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         row.Parts = Words("", 11);
-        row.Parts.TextAlignment = TextAlignment.Right;
         row.Parts.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        row.Unfold = new() { Content = row.Parts, Padding = new(4, 0, 3, 0), Margin = new(4, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        row.Unfold = new() { Content = row.Parts, Padding = new(4, 0, 4, 0), Margin = new(1, -1, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
         row.Unfold.SetResourceReference(StyleProperty, "Ghost");
         row.Unfold.Click += (_, _) => { row.Open = !row.Open; ShowFollowing(); };
         row.Map = ToMap(id, null);
-        DockPanel.SetDock(row.Map, Dock.Right); DockPanel.SetDock(row.Leds, Dock.Right); DockPanel.SetDock(row.Unfold, Dock.Right);
-        foreach (var part in new UIElement[] { row.Map, row.Leds, row.Unfold, row.Follows }) to.Children.Add(part);
+        DockPanel.SetDock(row.Map, Dock.Right);
+        foreach (var part in new UIElement[] { row.Map, row.Follows }) to.Children.Add(part);
         row.Groups = new() { Margin = new(6, 0, 0, 4), Visibility = Visibility.Collapsed };
         Grid.SetRow(row.Groups, 2); Grid.SetColumn(row.Groups, 1); Grid.SetColumnSpan(row.Groups, 2);
         row.Root.Children.Add(row.Groups);
@@ -135,7 +134,7 @@ internal sealed partial class AmbientPage
         (row.Leds.Visibility, row.Unfold.Visibility) = many ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
         row.Groups.Visibility = row.Open ? Visibility.Visible : Visibility.Collapsed;
         if (!many) return;
-        row.Parts.Text = $"{row.Leds.Text}\n{groups.Length} groups {(row.Open ? "\u25B4" : "\u25BE")}";
+        row.Parts.Text = $"{row.Leds.Text}, {groups.Length} groups {(row.Open ? "\u25B4" : "\u25BE")}";
         row.Unfold.ToolTip = row.Open ? "Fold the groups" : "Show the groups";
         AutomationProperties.SetName(row.Unfold, $"{light.Name}: {row.Leds.Text}, {groups.Length} groups");
         AutomationProperties.SetItemStatus(row.Unfold, row.Open ? "Unfolded" : "Folded");
@@ -172,7 +171,7 @@ internal sealed partial class AmbientPage
             (row.Root.Parent as Panel)?.Children.Remove(row.Root);
             to.Children.Add(row.Root);
         }
-        row.Root.Margin = new(-6, 4, Between, 4);
+        row.Root.Margin = new(-6, 3, Between, 3);
         foreach (var part in new UIElement[] { row.Mute, row.Slider, row.Value }) part.Visibility = there ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetColumnSpan((UIElement)row.Name.Parent, 2);
         foreach (var words in new[] { row.Name, row.Sign }) words.SetResourceReference(TextBlock.ForegroundProperty, there ? "Palette.E8EEF6" : "Muted");
