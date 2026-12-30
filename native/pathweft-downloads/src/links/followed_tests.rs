@@ -303,7 +303,7 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
     let file = |name: &str, size: usize, url: String| format!("<file name=\"{name}\"><size>{size}</size><url>{url}</url></file>");
     let list = format!(
         "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}</metalink>",
-        file("ftp.bin", ftp.len(), "ftp://192.0.2.1/by-address.bin".into()),
+        file("ftp.bin", ftp.len(), "ftp://192.0.2.1/ftp.bin".into()),
         file("web.bin", web.len(), format!("{mirror}/by-address.bin")),
     );
     let folder = s.out.join("list");
@@ -334,6 +334,7 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
         let row = until("it ends", async || s.rpc.tell_status(gid).await.ok().filter(|row| row["status"] == "complete" || row["status"] == "error")).await;
         assert_eq!(row["status"], "complete", "{row}");
     }
+    until("the parts are gone", async || parts().is_empty().then_some(())).await;
     until("only the files are left", async || (names_in(&folder) == ["ftp.bin", "web.bin"]).then_some(())).await;
     assert!(std::fs::read(folder.join("ftp.bin")).unwrap() == ftp);
     assert!(std::fs::read(folder.join("web.bin")).unwrap() == web);
