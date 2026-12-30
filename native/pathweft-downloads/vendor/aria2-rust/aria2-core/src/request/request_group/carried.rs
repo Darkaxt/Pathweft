@@ -28,6 +28,8 @@ pub(super) struct Carried {
     changed_files: BTreeMap<usize, Vec<String>>,
     /// The web seeds to tell while there is such a change and the files are not known.
     told_seeds: Vec<String>,
+    /// See `RequestGroup::list_name`. The session has it as the output name.
+    list_name: Option<String>,
 }
 
 #[cfg(feature = "bittorrent")]
@@ -53,6 +55,16 @@ fn read<T: DeserializeOwned + Default>(options: &HashMap<String, String>, key: &
 }
 
 impl Carried {
+    /// #915: tells the name of the list as `out`, so that whoever adds the download anew with these settings keeps it.
+    pub(super) fn tell_list_name(&self, options: &mut HashMap<String, serde_json::Value>) {
+        let given = |value: &serde_json::Value| value.as_str().is_some_and(|name| !name.is_empty());
+        if let Some(name) = &self.list_name
+            && !options.get("out").is_some_and(given)
+        {
+            options.insert("out".to_string(), name.as_str().into());
+        }
+    }
+
     #[cfg(feature = "bittorrent")]
     pub(super) fn web_seeds(&self) -> &[String] {
         &self.web_seeds
@@ -195,10 +207,18 @@ impl RequestGroup {
         }
     }
 
+    /// #915: the name a link list gives this file. The output name of a magnet is only what its address calls it.
+    pub(super) fn list_name(&self) -> Option<String> {
+        let magnet = self.uris.first().and_then(|uri| uri.split_once(':')).is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("magnet") || scheme.eq_ignore_ascii_case("bt")
+        });
+        self.output_name().filter(|_| !magnet && !self.is_torrent())
+    }
+
     /// What the result of this download, the session and a download in its place take over.
     pub(super) fn carried(&self) -> Carried {
-        #[cfg_attr(not(feature = "bittorrent"), allow(unused_mut))]
         let mut carried = self.carried.recover().clone();
+        carried.list_name = self.list_name();
         #[cfg(feature = "bittorrent")]
         {
             carried.web_seeds = self.web_seeds();
@@ -209,8 +229,13 @@ impl RequestGroup {
         carried
     }
 
-    /// Goes on in the place of the download that ended so.
+    /// Goes on in the place of the download that ended so. A name of its own goes before that of the list.
     pub fn take_over(&self, ended: &super::DownloadResult) {
+        if let Some(name) = &ended.carried().list_name
+            && self.options.out.as_ref().is_none_or(String::is_empty)
+        {
+            self.set_output_name(name.as_str());
+        }
         *self.carried.recover_mut() = ended.carried().clone();
     }
 

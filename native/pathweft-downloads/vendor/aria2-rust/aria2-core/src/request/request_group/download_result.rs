@@ -243,6 +243,7 @@ impl DownloadResult {
         if self.attrs.get("pathweftPrivate").is_some_and(|value| value == "true") {
             super::RequestGroup::off_if_private(&mut options);
         }
+        self.carried.tell_list_name(&mut options);
         options
     }
 
