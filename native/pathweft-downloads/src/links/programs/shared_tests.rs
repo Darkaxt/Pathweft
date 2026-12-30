@@ -117,9 +117,11 @@ impl Engine {
         let running = self.there && self.status == "active";
         self.said.push(method.into());
         match method {
-            "pathweft.addTorrent" | "pathweft.addUri" if std::mem::take(&mut self.deaf) => json!({}),
-            "pathweft.addTorrent" | "pathweft.addUri" => {
-                let told = if method == "pathweft.addUri" { self.add(&params[2], params[1][0].as_str()) } else { self.add(&params[3], None) };
+            "pathweft.addTorrent" | "pathweft.addUri" | "aria2.addTorrent" | "aria2.addUri" if std::mem::take(&mut self.deaf) => json!({}),
+            "pathweft.addTorrent" | "pathweft.addUri" | "aria2.addTorrent" | "aria2.addUri" => {
+                let told = if method.ends_with(".addUri") { self.add(&params[2], params[1][0].as_str()) } else { self.add(&params[3], None) };
+                // The calls of aria2 tell only the id; a program's files go in with those.
+                let told = if method.starts_with("aria2.") { told["gid"].clone() } else { told };
                 if std::mem::take(&mut self.lost) { json!({}) } else { ok(told) }
             }
             "aria2.tellActive" => ok(if running { json!([self.row(false)]) } else { json!([]) }),
