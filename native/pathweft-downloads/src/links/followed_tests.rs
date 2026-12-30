@@ -1,0 +1,168 @@
+//! #868: what the engine starts for the contents of a torrent or a link list goes on in the chosen folder after a restart.
+
+use super::*;
+use aria2_core::session::bt_metadata_store::BT_PRIVATE_KEY;
+use aria2_core::session::session_entry::SessionEntry;
+use sha2::{Digest, Sha256};
+
+/// A web server that gives the start of its file and then waits until it may go on.
+async fn held(body: Vec<u8>) -> (String, watch::Sender<bool>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (go, wait) = watch::channel(false);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (body, mut wait) = (body.clone(), wait.clone());
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                if request.starts_with(b"HEAD") {
+                    return;
+                }
+                let _ = stream.write_all(&body[..1000]).await;
+                let _ = wait.wait_for(|go| *go).await;
+                let _ = stream.write_all(&body[1000..]).await;
+            });
+        }
+    });
+    (address, go)
+}
+
+/// One that is interrupted, and what has to be in its saved row besides the folder.
+struct Case {
+    folder: &'static str,
+    gid: String,
+    name: &'static str,
+    data: Vec<u8>,
+    kept: Vec<(&'static str, String)>,
+}
+
+/// What was asked for with the address counts for the contents.
+const ASKED: [(&str, &str); 3] = [("select-file", "1"), ("max-upload-limit", "4096"), ("seed-time", "0")];
+
+/// Adds this address and gives the last download that was made of what it brought: of a torrent in a link list that is the torrent itself.
+async fn follow(s: &Service, address: String, folder: &str, how: &str) -> String {
+    let mut options = json!({ "dir": s.out.join(folder).to_string_lossy(), "follow-torrent": how, "follow-metalink": how });
+    for (name, value) in ASKED {
+        options[name] = json!(value);
+    }
+    let parent = s.rpc.call("aria2.addUri", vec![json!([address]), options]).await.unwrap();
+    let parent = parent.as_str().unwrap();
+    until("it is followed", async || s.rpc.tell_status(parent).await.ok()?["followedBy"].as_array()?.last()?.as_str().map(str::to_string)).await
+}
+
+fn rows(dir: &Scratch) -> Vec<SessionEntry> {
+    let session = dir.0.join("session.txt");
+    session_serializer::load_from_bytes(&session, &std::fs::read(&session).unwrap()).unwrap()
+}
+
+/// What the saved row of each lacks.
+fn lacks(dir: &Scratch, cases: &[Case], when: &str) -> Vec<String> {
+    let rows = rows(dir);
+    let mut lacks = Vec::new();
+    for case in cases {
+        // A torrent of a link list is saved under the id of its description while that belongs to it.
+        let its = |row: &&SessionEntry| format!("{:016x}", row.gid) == case.gid || row.options.get("aria2-rust-payload-gid") == Some(&case.gid);
+        let Some(row) = rows.iter().find(its) else {
+            lacks.push(format!("{when}, {}: its row", case.folder));
+            continue;
+        };
+        let folder = ("dir", dir.out().join(case.folder).to_string_lossy().into_owned());
+        for (name, value) in std::iter::once(&folder).chain(&case.kept) {
+            if row.options.get(*name) != Some(value) {
+                lacks.push(format!("{when}, {}: {name} is {:?}", case.folder, row.options.get(*name)));
+            }
+        }
+    }
+    lacks
+}
+
+#[tokio::test]
+async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart() {
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+    let mut engine = engine_options(&dir, port);
+    engine.insert("max-concurrent-downloads".into(), "20".into());
+    let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+    // Of each the peer gives one of the two blocks, and of one not even the description.
+    let swarm = async |described: &str, allow| swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), allow).await;
+    let asked = || ASKED.map(|(name, value)| (name, value.to_string())).to_vec();
+    let (mut cases, mut swarms) = (Vec::new(), Vec::new());
+
+    for (folder, how, described) in [("memory", "mem", "7:privatei1e6:source1:a"), ("disk", "true", "6:source1:b"), ("failed", "mem", "6:source1:c")] {
+        let fails = folder == "failed";
+        let swarm = swarm(described, if fails { ALL } else { 1 }).await;
+        if fails {
+            // A folder stands where its file goes.
+            std::fs::create_dir_all(s.out.join(folder).join(NAME)).unwrap();
+        }
+        let page = local_swarm::site(Some(swarm.torrent.clone())).await;
+        let gid = follow(&s, format!("{page}/set.torrent"), folder, how).await;
+        let mut kept = asked();
+        if folder == "memory" {
+            kept.push((BT_PRIVATE_KEY, "true".into()));
+        }
+        cases.push(Case { folder, gid, name: NAME, data: swarm.seed.data.clone(), kept });
+        swarms.push(swarm);
+    }
+
+    // A link list: the name of its file is not the one in the address, and it has a checksum.
+    let data = content(40 * KIB);
+    let (mirror, go) = held(data.clone()).await;
+    let sum = hex::encode(Sha256::digest(&data));
+    let list = |inside: String| format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{inside}</metalink>").into_bytes();
+    let page = local_swarm::site(Some(list(format!("<file name=\"list.bin\"><size>{}</size><hash type=\"sha-256\">{sum}</hash><url>{mirror}/by-address.bin</url></file>", data.len())))).await;
+    let gid = follow(&s, format!("{page}/set.meta4"), "list", "true").await;
+    let mut kept = asked();
+    kept.extend([("aria2-rust-output-name", "list.bin".to_string()), ("checksum", format!("sha-256={sum}"))]);
+    cases.push(Case { folder: "list", gid, name: "list.bin", data, kept });
+
+    let inner = swarm("6:source1:d", 1).await;
+    let torrent = local_swarm::site(Some(inner.torrent.clone())).await;
+    let page = local_swarm::site(Some(list(format!("<file name=\"{NAME}\"><size>{LENGTH}</size><metaurl mediatype=\"torrent\">{torrent}/in.torrent</metaurl></file>")))).await;
+    let gid = follow(&s, format!("{page}/set.meta4"), "torrent of a list", "mem").await;
+    cases.push(Case { folder: "torrent of a list", gid, name: NAME, data: inner.seed.data.clone(), kept: asked() });
+    swarms.push(inner);
+
+    for (folder, described, allow) in [("magnet", "6:source1:e", 1), ("early magnet", "6:source1:f", 0)] {
+        let swarm = swarm(described, allow).await;
+        let gid = add(&s, &swarm.magnet, folder).await;
+        cases.push(Case { folder, gid, name: NAME, data: swarm.seed.data.clone(), kept: Vec::new() });
+        swarms.push(swarm);
+    }
+
+    for case in &cases {
+        until(case.folder, async || {
+            let row = s.rpc.tell_status(&case.gid).await.ok()?;
+            let done = row["completedLength"] == json!(BLOCK.to_string());
+            let there = match case.folder {
+                "failed" => row["status"] == "error",
+                "list" | "early magnet" => row["status"] == "active",
+                _ => row["status"] == "active" && done,
+            };
+            there.then_some(())
+        })
+        .await;
+    }
+    s.rpc.save_session().await.unwrap();
+    let mut missing = lacks(&dir, &cases, "running");
+    s.end().await;
+    missing.extend(lacks(&dir, &cases, "stopped"));
+    assert!(missing.is_empty(), "the saved rows lack:\n{}", missing.join("\n"));
+
+    std::fs::remove_dir(dir.out().join("failed").join(NAME)).unwrap();
+    swarms.iter().for_each(|swarm| drop(swarm.seed.allow.send_replace(ALL)));
+    go.send_replace(true);
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+    for case in &cases {
+        until(case.folder, async || s.rpc.tell_status(&case.gid).await.ok().filter(|row| row["status"] == "complete")).await;
+        assert!(std::fs::read(s.out.join(case.folder).join(case.name)).unwrap() == case.data, "{}", case.folder);
+    }
+    for name in [NAME, "list.bin", "by-address.bin", "in.torrent"] {
+        for folder in [std::env::current_dir().unwrap(), s.out.clone()] {
+            assert!(!folder.join(name).exists(), "{name} is in {}", folder.display());
+        }
+    }
+    s.end().await;
+}

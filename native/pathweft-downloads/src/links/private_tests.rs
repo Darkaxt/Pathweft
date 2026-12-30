@@ -10,6 +10,11 @@ use tokio::net::UdpSocket;
 #[path = "../../vendor/aria2-rust/aria2-core/tests/fixtures/local_swarm.rs"]
 mod local_swarm;
 
+#[path = "followed_tests.rs"]
+mod followed;
+#[path = "logged_tests.rs"]
+mod logged;
+
 use local_swarm::{ALL, BLOCK, NAME, SHORT, Swarm, swarm_with};
 
 const LENGTH: usize = 2 * BLOCK - SHORT;
@@ -305,7 +310,7 @@ async fn a_private_torrent_stays_known_over_a_restart() {
             for (gid, swarm, private) in &pages {
                 links.push(tells(&s, gid, state, *private, swarm).await);
             }
-            // The followed ones know their folder no more, so they must not start.
+            // They must not start while the same torrents are added again.
             for gid in [private, &pages[0].0, &pages[1].0] {
                 s.rpc.call("aria2.remove", vec![json!(gid)]).await.unwrap();
             }
