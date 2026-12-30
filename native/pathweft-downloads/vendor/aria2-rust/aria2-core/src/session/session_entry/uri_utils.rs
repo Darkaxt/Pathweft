@@ -27,6 +27,45 @@ pub fn strip_uri_userinfo(uri: &str) -> String {
     format!("{}{}", &uri[..authority_start], &rest[at_pos + 1..])
 }
 
+/// What a line of the log says of an address (Pathweft #871): its site. The path and the query of a tracker or a file host can hold the user's key.
+pub fn uri_for_log(uri: impl AsRef<str>) -> String {
+    let uri = uri.as_ref();
+    if is_magnet(uri) {
+        "magnet".to_string()
+    } else if uri.contains("://") {
+        aria2_protocol::http::redirect::url_origin_for_logging(uri)
+    } else {
+        "<invalid URL>".to_string()
+    }
+}
+
+/// The same for a text with addresses in it, as those of errors. A blank ends an address.
+pub fn text_for_log(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    let mut said = String::with_capacity(text.len());
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end_matches(|c: char| c.is_whitespace() || "\"')]}>,;:.".contains(c));
+        let scheme = bare.find("://").map(|at| {
+            let before = bare[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "+-.".contains(c));
+            before.len()
+        });
+        let magnet = (0..bare.len()).find(|at| bare.is_char_boundary(*at) && is_magnet(&bare[*at..]));
+        match scheme.into_iter().chain(magnet).min() {
+            Some(start) => {
+                said.push_str(&bare[..start]);
+                said.push_str(&uri_for_log(&bare[start..]));
+                said.push_str(&word[bare.len()..]);
+            }
+            None => said.push_str(word),
+        }
+    }
+    said
+}
+
+fn is_magnet(uri: &str) -> bool {
+    uri.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("magnet:"))
+}
+
 /// Unescapes special characters previously escaped by [`escape_uri()`].
 pub fn unescape_uri(s: &str) -> String {
     let mut result = String::with_capacity(s.len());

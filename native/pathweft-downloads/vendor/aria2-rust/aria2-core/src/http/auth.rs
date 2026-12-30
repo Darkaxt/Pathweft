@@ -358,7 +358,7 @@ impl AuthConfigFactory {
             self.find_basic_cred_mut(host, port, path, |cred| {
                 cred.activate();
             });
-            info!("Activated existing BasicCred for {}:{}{}", host, port, path);
+            info!("Activated existing BasicCred for {}:{}", host, port);
             true
         } else {
             // Try to resolve from chain
@@ -374,15 +374,15 @@ impl AuthConfigFactory {
                         true,
                     ));
                     info!(
-                        "Created and activated BasicCred for {}:{}{}",
-                        host, port, path
+                        "Created and activated BasicCred for {}:{}",
+                        host, port
                     );
                     true
                 }
                 None => {
                     warn!(
-                        "Cannot activate BasicCred for {}:{}{} — no credentials found",
-                        host, port, path
+                        "Cannot activate BasicCred for {}:{} — no credentials found",
+                        host, port
                     );
                     false
                 }

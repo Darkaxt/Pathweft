@@ -360,7 +360,7 @@ impl BtDependency {
                 .store(true, std::sync::atomic::Ordering::Release);
             tracing::warn!(
                 payload_gid = payload.recover().gid().value(),
-                error = %reason,
+                error = %crate::session::session_entry::text_for_log(&reason),
                 fallback_count = self.fallback_uris.len(),
                 "Torrent metadata failed; falling back to direct Metalink mirrors"
             );

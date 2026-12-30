@@ -38,7 +38,7 @@ impl super::super::RequestGroup {
             .unwrap_or_default();
         for (key, value) in changes {
             if let Err(error) = self.try_update_option(&key, value) {
-                tracing::warn!(%key, %error, "Deferred runtime option was rejected");
+                tracing::warn!(%key, error = %crate::session::session_entry::text_for_log(&error), "Deferred runtime option was rejected");
             }
         }
     }

@@ -225,14 +225,9 @@ impl App {
                 }
             }
 
-            let logged_uris: Vec<String> = entry
-                .uris
-                .iter()
-                .map(|u| aria2_core::session::session_entry::strip_uri_userinfo(u))
-                .collect();
             info!(
-                "Restoring download task: GID={:x}, URIs={:?}, progress={}/{}",
-                entry.gid, logged_uris, entry.completed_length, entry.total_length
+                "Restoring download task: GID={:x}, URIs={}, progress={}/{}",
+                entry.gid, entry.uris.len(), entry.completed_length, entry.total_length
             );
 
             // Add group through RequestGroupMan

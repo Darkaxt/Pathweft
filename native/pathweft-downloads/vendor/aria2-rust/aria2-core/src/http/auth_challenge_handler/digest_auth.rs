@@ -76,8 +76,8 @@ pub fn handle_digest_challenge(
         Some(ac) => ac,
         None => {
             warn!(
-                "No credentials available for Digest auth at {}:{}{}",
-                host, port, path
+                "No credentials available for Digest auth at {}:{}",
+                host, port
             );
             return AuthChallengeResult::NoCredentials {
                 status_code: if challenge.is_proxy { 407 } else { 401 },
@@ -112,8 +112,8 @@ pub fn handle_digest_challenge(
 
     let auth_header = response.to_header_value();
     info!(
-        "Computed Digest auth for {}:{}{} (nc={})",
-        host, port, path, nc
+        "Computed Digest auth for {}:{} (nc={})",
+        host, port, nc
     );
 
     AuthChallengeResult::RetryWithAuth {

@@ -191,7 +191,7 @@ pub fn run_post_download_processing_with_allocator(
                 Err(e) => {
                     warn!(
                         handler = handler.name(),
-                        error = %e,
+                        error = %crate::session::session_entry::text_for_log(&e),
                         "Post-download handler failed to create child groups"
                     );
                     // Continue to next handler on error, matching C++ behavior

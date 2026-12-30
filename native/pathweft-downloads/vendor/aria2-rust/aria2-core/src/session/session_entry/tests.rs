@@ -952,6 +952,33 @@ fn test_download_options_to_map_preserves_disabled_continue_option() {
     assert!(!restored.continue_download);
 }
 
+/// Pathweft (#871)
+#[test]
+fn the_log_names_only_the_site_of_an_address() {
+    use crate::session::session_entry::{text_for_log, uri_for_log};
+    for (address, said) in [
+        ("https://u:p@site.example:8443/key/f?token=key", "https://site.example:8443/"),
+        ("udp://tracker.example:80/key", "udp://tracker.example:80/"),
+        ("MAGNET:?xt=urn:btih:00&tr=http%3A%2F%2Ft%2Fkey", "magnet"),
+        ("/key/f", "<invalid URL>"),
+    ] {
+        assert_eq!(uri_for_log(address), said, "{address}");
+    }
+    for (text, said) in [
+        ("no address: 5 of 6", "no address: 5 of 6"),
+        (
+            "error for url (http://site.example/key?a=key): refused",
+            "error for url (http://site.example/): refused",
+        ),
+        (
+            "\"http://a.example/key\", then magnet:?xt=key and http://b.example/key.",
+            "\"http://a.example/\", then magnet and http://b.example/.",
+        ),
+    ] {
+        assert_eq!(text_for_log(text), said);
+    }
+}
+
 #[test]
 fn test_download_options_to_map_preserves_enabled_metadata_options() {
     let opts = DownloadOptions {

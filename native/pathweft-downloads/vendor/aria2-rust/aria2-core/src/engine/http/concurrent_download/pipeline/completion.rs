@@ -183,7 +183,7 @@ pub(super) async fn handle(
             } else {
                 error
             };
-            tracing::warn!(segment_index, mirror_idx, error = %error, "Pooled segment download failed");
+            tracing::warn!(segment_index, mirror_idx, error = %crate::session::session_entry::text_for_log(&error), "Pooled segment download failed");
 
             let current_limit = scheduler::current_authority_range_size_limit(
                 context.uri_authorities,

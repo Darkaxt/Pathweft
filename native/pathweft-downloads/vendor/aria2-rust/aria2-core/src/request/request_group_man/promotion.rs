@@ -162,7 +162,7 @@ impl super::RequestGroupMan {
                     other => {
                         warn!(
                             gid = gid.value(),
-                            ?other,
+                            other = %crate::session::session_entry::text_for_log(format!("{other:?}")),
                             "Unexpected status in reserved queue, skipping"
                         );
                         false

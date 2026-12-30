@@ -59,7 +59,7 @@ impl MetalinkDownloadCommand {
                     direct_failed = true;
                     warn!(
                         path = %command.output_path.display(),
-                        error = %error,
+                        error = %crate::session::session_entry::text_for_log(&error),
                         "Shared Metalink direct mirror failed"
                     );
                 }
@@ -106,7 +106,7 @@ impl MetalinkDownloadCommand {
             .iter()
             .filter(|m| m.mediatype == MediaType::Torrent)
         {
-            info!(url = %mu.url, "Downloading torrent from Metalink metaurl");
+            info!(url = %crate::session::session_entry::uri_for_log(&mu.url), "Downloading torrent from Metalink metaurl");
             match self.download_metadata_url_with_retry(&mu.url).await {
                 Ok(torrent_bytes) => {
                     // Persist metadata beside the payload so the dependency
@@ -175,7 +175,7 @@ impl MetalinkDownloadCommand {
                     return Ok(());
                 }
                 Err(e) => {
-                    warn!(url = %mu.url, error = %e, "Torrent metaurl failed");
+                    warn!(url = %crate::session::session_entry::uri_for_log(&mu.url), error = %crate::session::session_entry::text_for_log(&e), "Torrent metaurl failed");
                     if matches!(
                         e,
                         Aria2Error::Recoverable(RecoverableError::MaxFileNotFound)
@@ -257,7 +257,7 @@ impl MetalinkDownloadCommand {
 
         let mut last_err = None;
         for metadata_uri in meta_urls {
-            info!(url = %metadata_uri, "Downloading shared torrent from Metalink metaurl");
+            info!(url = %crate::session::session_entry::uri_for_log(&metadata_uri), "Downloading shared torrent from Metalink metaurl");
             match self.download_metadata_url_with_retry(&metadata_uri).await {
                 Ok(torrent_bytes) => {
                     let metadata_path = self.output_path.with_extension("torrent");
@@ -319,7 +319,7 @@ impl MetalinkDownloadCommand {
                     return Ok(());
                 }
                 Err(error) => {
-                    warn!(url = %metadata_uri, error = %error, "Shared torrent metaurl failed");
+                    warn!(url = %crate::session::session_entry::uri_for_log(&metadata_uri), error = %crate::session::session_entry::text_for_log(&error), "Shared torrent metaurl failed");
                     if matches!(
                         error,
                         Aria2Error::Recoverable(RecoverableError::MaxFileNotFound)

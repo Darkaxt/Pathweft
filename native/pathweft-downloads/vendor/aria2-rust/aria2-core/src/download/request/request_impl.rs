@@ -162,7 +162,11 @@ impl Request {
                 true
             }
             Err(e) => {
-                tracing::warn!("Failed to parse URI '{}': {}", without_fragment, e);
+                tracing::warn!(
+                    "Failed to parse URI '{}': {}",
+                    crate::session::session_entry::uri_for_log(without_fragment),
+                    e
+                );
                 false
             }
         }

@@ -161,7 +161,7 @@ impl Links {
         }
         match &job.work {
             Work::Magnet { .. } | Work::Torrent { .. } if job.asked.as_ref().is_some_and(|a| a.upload) => {
-                tracing::info!("TorBox refused program torrent ({}): {}", job.id, message);
+                tracing::info!("TorBox refused program torrent ({}): {}", job.id, aria2_core::session::session_entry::text_for_log(message));
                 self.start_here(job, job.asked.as_ref().unwrap()).await;
                 self.edit(&job.id, |j| if j.step != Step::Failed { j.remote = None; j.after = now() + 3; j.note = note; });
             }

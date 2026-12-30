@@ -78,14 +78,14 @@ impl MagnetDownloadCommand {
                 let path = match url.to_file_path() {
                     Ok(path) => path,
                     Err(()) => {
-                        warn!(source = %source, "Magnet exact-source file URL has no local path");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), "Magnet exact-source file URL has no local path");
                         continue;
                     }
                 };
                 match tokio::fs::read(&path).await {
                     Ok(body) => body,
                     Err(error) => {
-                        warn!(source = %source, path = %path.display(), %error, "Magnet exact-source file read failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), path = %path.display(), %error, "Magnet exact-source file read failed");
                         continue;
                     }
                 }
@@ -97,13 +97,13 @@ impl MagnetDownloadCommand {
                 {
                     Ok(response) => response,
                     Err(error) => {
-                        warn!(source = %source, %error, "Magnet exact-source request failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), error = %crate::session::session_entry::text_for_log(&error), "Magnet exact-source request failed");
                         continue;
                     }
                 };
                 if !response.status().is_success() {
                     warn!(
-                        source = %source,
+                        source = %crate::session::session_entry::uri_for_log(&source),
                         status = %response.status(),
                         "Magnet exact-source request returned an error status"
                     );
@@ -113,18 +113,18 @@ impl MagnetDownloadCommand {
                 match response.bytes().await {
                     Ok(body) => body.to_vec(),
                     Err(error) => {
-                        warn!(source = %source, %error, "Magnet exact-source response read failed");
+                        warn!(source = %crate::session::session_entry::uri_for_log(&source), error = %crate::session::session_entry::text_for_log(&error), "Magnet exact-source response read failed");
                         continue;
                     }
                 }
             };
             match Self::metadata_matches_magnet(magnet, &body) {
                 Ok(()) => {
-                    info!(source = %source, bytes = body.len(), "Loaded magnet metadata from exact source");
+                    info!(source = %crate::session::session_entry::uri_for_log(&source), bytes = body.len(), "Loaded magnet metadata from exact source");
                     return Some(body);
                 }
                 Err(error) => {
-                    warn!(source = %source, %error, "Ignoring exact-source metadata with mismatched info-hash");
+                    warn!(source = %crate::session::session_entry::uri_for_log(&source), %error, "Ignoring exact-source metadata with mismatched info-hash");
                 }
             }
         }

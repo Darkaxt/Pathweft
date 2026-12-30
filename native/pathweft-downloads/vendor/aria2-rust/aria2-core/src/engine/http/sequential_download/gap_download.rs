@@ -48,7 +48,7 @@ impl SequentialDownloader {
         let gaps = Self::find_all_gaps(completed_ranges, total_length);
         tracing::info!(
             "Starting sequential download with gaps: uri={}, total={}, gaps={:?}",
-            uri,
+            crate::session::session_entry::uri_for_log(uri),
             total_length,
             gaps
         );
@@ -490,8 +490,8 @@ impl SequentialDownloader {
             tracing::info!(
                 status_code,
                 redirect_count = redirect_count + 1,
-                from = %current_url,
-                to = %target_url,
+                from = %crate::session::session_entry::uri_for_log(&current_url),
+                to = %crate::session::session_entry::uri_for_log(&target_url),
                 "HTTP Range redirect while filling a gap"
             );
             self.group

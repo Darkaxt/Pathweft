@@ -34,7 +34,7 @@ impl TrackerAnnouncer {
                 Err(error) => {
                     warn!(
                         tracker = %aria2_protocol::http::redirect::url_origin_for_logging(tracker_url),
-                        %error,
+                        error = %crate::session::session_entry::text_for_log(&error),
                         "Failed to resolve UDP tracker using the outbound network policy"
                     );
                     self.last_failure_kind = Some(TrackerFailureKind::Network);

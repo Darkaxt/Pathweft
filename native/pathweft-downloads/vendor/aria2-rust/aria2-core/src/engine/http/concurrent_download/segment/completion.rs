@@ -167,7 +167,7 @@ pub(super) async fn handle(
             } else {
                 error
             };
-            tracing::warn!(segment_index, error = %error, "Segment download failed");
+            tracing::warn!(segment_index, error = %crate::session::session_entry::text_for_log(&error), "Segment download failed");
             let is_capacity_limited = super::super::is_capacity_limited_error(&error);
             if !is_capacity_limited {
                 state.adaptive.record_failure(completion.is_http2);
@@ -305,7 +305,7 @@ pub(super) async fn handle(
                     || failure_ratio >= FALLBACK_THRESHOLD_RATIO;
                 if threshold_exceeded {
                     tracing::warn!(
-                        uri = state.uri,
+                        uri = %crate::session::session_entry::uri_for_log(state.uri),
                         consecutive_416 = *state.consecutive_416_count,
                         failure_ratio,
                         "Fallback to sequential mode triggered due to RangeNotSatisfiable errors"

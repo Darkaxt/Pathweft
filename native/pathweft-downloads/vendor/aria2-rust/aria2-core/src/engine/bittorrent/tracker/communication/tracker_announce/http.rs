@@ -212,7 +212,7 @@ impl TrackerAnnouncer {
                                         aria2_protocol::http::redirect::url_origin_for_logging(
                                             tracker_url
                                         ),
-                                        reason
+                                        crate::session::session_entry::text_for_log(&reason)
                                     );
                                     self.last_failure_kind =
                                         Some(TrackerFailureKind::TrackerRejected);
@@ -254,7 +254,7 @@ impl TrackerAnnouncer {
                                             aria2_protocol::http::redirect::url_origin_for_logging(
                                                 tracker_url
                                             ),
-                                            e
+                                            crate::session::session_entry::text_for_log(&e)
                                         );
                                         self.last_failure_kind =
                                             Some(TrackerFailureKind::MalformedResponse);

@@ -107,7 +107,7 @@ pub(crate) fn spawn_download_task(
                 failed_task_result(Aria2Error::Recoverable(recoverable), connection_context)
             }
             Err(e) => {
-                warn!(gid = gid.value(), error = %e, "Download task failed");
+                warn!(gid = gid.value(), error = %crate::session::session_entry::text_for_log(&e), "Download task failed");
                 failed_task_result(e, connection_context)
             }
         };

@@ -252,7 +252,7 @@ impl Links {
                 None => continue, // the engine did not answer
             };
             if !over && let Err(e) = self.resume_row(&a.id, false).await {
-                tracing::info!("After {} was allowed: {e}", a.name);
+                tracing::info!("After {} was allowed: {}", a.name, aria2_core::session::session_entry::text_for_log(&e));
                 continue;
             }
             let _ = self.change_names(|s| {
