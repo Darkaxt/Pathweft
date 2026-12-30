@@ -265,7 +265,9 @@ impl Service {
         let at_once = engine.remove("max-concurrent-downloads").map(|n| n.parse().unwrap());
         let mut settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, engine, ..Default::default() };
         settings.max_concurrent = at_once.unwrap_or(settings.max_concurrent);
-        let port = crate::pick_free_loopback_port().unwrap();
+        // It is free until the engine takes it. Two tests that were given the same one would share an engine.
+        static GIVEN: Mutex<std::collections::BTreeSet<u16>> = Mutex::new(std::collections::BTreeSet::new());
+        let port = std::iter::repeat_with(|| crate::pick_free_loopback_port().unwrap()).find(|port| GIVEN.lock().unwrap().insert(*port)).unwrap();
         // The log file is one for the whole process, which other tests need.
         let argv = settings.build_aria2_argv(port, "s", &dir.0, None, &Default::default(), true).into_iter().filter(|a| !a.starts_with("--log"));
         let cli = aria2::app::cli::CliArgs::try_parse_from(argv).unwrap();
