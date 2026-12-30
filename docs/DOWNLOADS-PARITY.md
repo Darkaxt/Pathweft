@@ -166,7 +166,7 @@ Checked by the downloads scenario on this PC only, with made-up services.
 | Row | What a person can do or see | Values | A program in 1.1.290 | Requirement |
 | --- | --- | --- | --- | --- |
 | ORDER-1 | Choose start mode when adding ("Start now", "Start next", "Add paused") | `now`, `next`, `paused`; default `now` | no | PROG-18 |
-| ORDER-2 | Force start a waiting or paused download (context menu "Force start") | Selected waiting/paused non-job rows; by-speed uses `pathweft.forceStart`, by-number moves those with a place to pos 0 and pauses/resumes last active; the rest stay | no | PROG-19 |
+| ORDER-2 | Force start a waiting or paused download (context menu "Force start") | Selected waiting/paused non-job rows; by-speed uses `pathweft.forceStart`, by-number moves those with a place to pos 0, pausing the last active | no | PROG-19 |
 | ORDER-3 | Move waiting download(s) to top of queue (context menu "Move to top") | `pos = 0, how = "POS_SET"` | no | PROG-19 |
 | ORDER-4 | Move waiting download(s) up in queue (context menu "Move up" or `Alt+Up`) | `pos = -1, how = "POS_CUR"` | no | PROG-19 |
 | ORDER-5 | Move waiting download(s) down in queue (context menu "Move down" or `Alt+Down`) | `pos = 1, how = "POS_CUR"` | no | PROG-19 |
