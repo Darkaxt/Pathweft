@@ -342,6 +342,36 @@ impl DownloadResult {
     /// Fill in progress stats from the given `RequestGroup`.
     ///
     /// Reads completed-byte counters, `dir`, and `info_hash` from the group.
+    fn effective_option_bool(&self, key: &str, default: bool) -> bool {
+        self.option_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.get(key))
+            .and_then(crate::request::request_group::option_value_to_string)
+            .or_else(|| {
+                self.options_without_snapshot
+                    .as_ref()
+                    .and_then(|map| map.get(key))
+                    .cloned()
+            })
+            .and_then(|value| value.parse::<bool>().ok())
+            .unwrap_or(default)
+    }
+
+    /// Single session-retention decision for both the stopped row and its
+    /// torrent description, falling back to typed options when no snapshot exists (#881).
+    pub(crate) fn should_save_in_session(&self) -> bool {
+        match self.code {
+            DownloadResultCode::Finished | DownloadResultCode::Removed => {
+                self.effective_option_bool("force-save", false)
+            }
+            DownloadResultCode::InProgress => true,
+            DownloadResultCode::ResourceNotFound | DownloadResultCode::MaxFileNotFound => {
+                self.effective_option_bool("save-not-found", true)
+            }
+            _ => true,
+        }
+    }
+
     /// Return the declared output name captured from the group when it stopped.
     pub fn output_name(&self) -> Option<&str> {
         self.output_name.as_deref()
@@ -391,24 +421,7 @@ impl DownloadResult {
                     .map(BittorrentResultMetadata::from_torrent_attribute)
             });
 
-            let option_bool = |name: &str, default: bool| {
-                self.option_snapshot
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.get(name))
-                    .and_then(crate::request::request_group::option_value_to_string)
-                    .and_then(|value| value.parse::<bool>().ok())
-                    .unwrap_or(default)
-            };
-            let resumable_result = match self.code {
-                DownloadResultCode::Finished | DownloadResultCode::Removed => {
-                    option_bool("force-save", false)
-                }
-                DownloadResultCode::ResourceNotFound | DownloadResultCode::MaxFileNotFound => {
-                    option_bool("save-not-found", true)
-                }
-                _ => true,
-            };
-            if resumable_result {
+            if self.should_save_in_session() {
                 self.bt_metadata_data = group.bt_metadata_to_save();
                 if self.bt_metadata_data.is_some() {
                     self.torrent_uris = group.uris().iter().map(|uri| uri.to_string()).collect();

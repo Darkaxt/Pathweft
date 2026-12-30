@@ -686,3 +686,39 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
         "explicit out override must not be shadowed by aria2-rust-output-name"
     );
 }
+
+#[test]
+fn stopped_rows_without_snapshot_follow_force_save_and_save_not_found() {
+    let mut force_opts = DownloadOptions::default();
+    force_opts.force_save = true;
+    let mut finished_group = RequestGroup::new(
+        GroupId::new(8811),
+        vec!["https://example.test/done.bin".to_string()],
+        force_opts,
+    );
+    finished_group.mark_complete();
+    let finished_result = finished_group.create_download_result();
+    assert!(finished_result.option_snapshot().is_none());
+    assert!(
+        super::serialize::should_save_download_result(&finished_result),
+        "force-save=true without snapshot must keep completed row"
+    );
+
+    let mut not_found_opts = DownloadOptions::default();
+    not_found_opts.save_not_found = false;
+    let not_found_group = RequestGroup::new(
+        GroupId::new(8812),
+        vec!["https://example.test/missing.bin".to_string()],
+        not_found_opts,
+    );
+    not_found_group.mark_error_with_code(
+        crate::request::request_group::DownloadResultCode::ResourceNotFound,
+        "404",
+    );
+    let not_found_result = not_found_group.create_download_result();
+    assert!(not_found_result.option_snapshot().is_none());
+    assert!(
+        !super::serialize::should_save_download_result(&not_found_result),
+        "save-not-found=false without snapshot must omit not-found row"
+    );
+}

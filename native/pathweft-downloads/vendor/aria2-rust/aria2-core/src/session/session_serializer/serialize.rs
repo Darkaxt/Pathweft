@@ -339,26 +339,8 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
     }, saved))
 }
 
-fn result_option_bool(result: &DownloadResult, key: &str, default: bool) -> bool {
-    result
-        .option_snapshot()
-        .and_then(|snapshot| snapshot.get(key))
-        .and_then(crate::request::request_group::option_value_to_string)
-        .and_then(|value| value.parse::<bool>().ok())
-        .unwrap_or(default)
-}
-
 pub(crate) fn should_save_download_result(result: &DownloadResult) -> bool {
-    match result.code {
-        DownloadResultCode::Finished | DownloadResultCode::Removed => {
-            result_option_bool(result, "force-save", false)
-        }
-        DownloadResultCode::InProgress => true,
-        DownloadResultCode::ResourceNotFound | DownloadResultCode::MaxFileNotFound => {
-            result_option_bool(result, "save-not-found", true)
-        }
-        _ => true,
-    }
+    result.should_save_in_session()
 }
 
 fn graph_metadata_info(
