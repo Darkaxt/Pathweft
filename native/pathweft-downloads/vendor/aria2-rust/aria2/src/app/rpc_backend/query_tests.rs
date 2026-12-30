@@ -327,7 +327,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
     use aria2_core::session::active_session::ActiveSessionManager;
     use std::collections::HashMap;
 
-    let mut torrent = b"d4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 
@@ -367,7 +367,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
     {
         let g = group.recover();
         let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
-        assert_eq!(st.total_length, "4096");
+        assert_eq!(st.total_length, Some(4096));
         assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
     }
 
@@ -395,7 +395,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
         assert_eq!(g.status(), DownloadStatus::Paused);
         assert!(g.waits_for_choice());
         let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
-        assert_eq!(st.total_length, "4096");
+        assert_eq!(st.total_length, Some(4096));
         assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
     }
 
@@ -427,7 +427,10 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
 
     // (d) restored entry saved with error/timeout status + pause-metadata=true still comes back paused and waiting
     let saved_text = std::fs::read_to_string(&session_path).expect("read session");
-    let errored_text = saved_text.replace(" pause=true", " pause=false");
+    let errored_text = saved_text
+        .replace(" PAUSE=true\n", "")
+        .replace(" STATUS=paused\n", " STATUS=error\n");
+    assert!(!errored_text.contains("PAUSE=true") && errored_text.contains(" STATUS=error\n"));
     std::fs::write(&session_path, errored_text).expect("write modified session");
 
     let restored_again = App::new();
@@ -457,7 +460,7 @@ async fn wait_for_choice_restores_all_four_states_without_starting_any() {
     use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
     use aria2_core::session::active_session::ActiveSessionManager;
 
-    let mut torrent = b"d4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 
@@ -608,4 +611,110 @@ async fn wait_for_choice_restores_all_four_states_without_starting_any() {
         permits.grant(gid);
     }
     assert!(with_list.request_man.fill_from_reserver().is_empty());
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emits_only_changed() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::engine::engine_command::EngineCommand;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_rpc::backend::{BackendEvent, BackendRequest, RpcBackend};
+    use std::collections::HashMap;
+
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
+        d6:lengthi1024e4:pathl5:a.binee\
+        d6:lengthi2048e4:pathl5:b.binee\
+        d6:lengthi1024e4:pathl5:c.binee\
+        e4:name5:three12:piece lengthi4096e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let group_man = Arc::new(aria2_core::request::request_group_man::RequestGroupMan::new());
+    let (sender, mut receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&group_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(
+            aria2_core::config::ConfigManager::new(),
+        )),
+        None,
+        "test",
+    );
+
+    let gid_held = GroupId::new(921);
+    let gid_queued = GroupId::new(922);
+    let gid_plain = GroupId::new(923);
+
+    for gid in [gid_held, gid_queued] {
+        let opts = DownloadOptions {
+            pause_metadata: gid == gid_held,
+            index_out: Some("2=custom/second.bin".to_string()),
+            ..DownloadOptions::default()
+        };
+        group_man
+            .add_group_with_gid(gid, vec![format!("bt://{}", gid.to_hex_string())], opts.clone())
+            .unwrap();
+        let g = group_man.find_group(gid).unwrap();
+        prepare_group_metadata(Arc::clone(&g), &torrent, &opts, None, &[]).unwrap();
+        g.recover_mut().set_bt_metadata_data(torrent.clone());
+    }
+    group_man.pause_group(gid_held).unwrap();
+
+    group_man
+        .add_group_with_gid(
+            gid_plain,
+            vec!["https://example.test/plain.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man.pause_group(gid_plain).unwrap();
+
+    // #782: choosing file 2 of 3 on held (paused) and queued (waiting) shows only file 2 immediately,
+    // even while another caller holds a clone of the context Arc, preserving index-out paths.
+    let summary_mode = StatusFileMode::from_keys(&["pathweftFiles".to_string()]);
+    for gid in [gid_held, gid_queued] {
+        let _held_arc = group_man
+            .find_group(gid)
+            .unwrap()
+            .recover()
+            .get_download_context()
+            .expect("context present");
+        group_man
+            .change_group_options(
+                &gid.to_hex_string(),
+                HashMap::from([("select-file".to_string(), serde_json::json!("2"))]),
+            )
+            .unwrap();
+        let g = group_man.find_group(gid).unwrap();
+        let g = g.recover();
+        let files = build_file_infos(&g, 0);
+        assert_eq!(files.len(), 3);
+        assert!(!files[0].selected && files[1].selected && !files[2].selected);
+        assert!(files[1].path.ends_with("second.bin"));
+
+        if gid == gid_queued {
+            let st = CoreRpcBackend::status_from_group_mode(&g, &gid.to_hex_string(), summary_mode);
+            let sel = st.pathweft_files.as_ref().unwrap().selected.as_ref().unwrap();
+            assert_eq!(sel.len(), 1);
+            assert_eq!(sel[0].index, 2);
+        }
+    }
+
+    // #765/#772: UnpauseAll emits DownloadStart only for gid_plain (not gid_held), and sends Wake.
+    let res = backend.execute(BackendRequest::UnpauseAll).await.unwrap();
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_plain.to_hex_string())]
+    );
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(
+        group_man.find_group(gid_held).unwrap().recover().status(),
+        DownloadStatus::Paused
+    );
+    assert_eq!(
+        group_man.find_group(gid_plain).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
 }

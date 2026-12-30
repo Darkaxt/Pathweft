@@ -34,9 +34,16 @@ struct Says {
     gone: Vec<usize>,
     /// Files of the torrent that it did not have before.
     new: Vec<(usize, String, u64)>,
+    /// Of a torrent it waited to choose from, how many files that has: each keeps its number, chosen or not.
+    #[serde(default, skip_serializing_if = "none")]
+    count: usize,
 }
 
 impl Choice {
+    pub(super) fn names_rows_of(&self, id: &str) -> bool {
+        self.says.iter().any(|s| s.id == id)
+    }
+
     pub(super) fn and_start(mut self, start: bool) -> Self {
         self.start = start;
         self
@@ -66,7 +73,7 @@ impl Book {
         let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it) || unchosen(s)).collect();
         let only = of.len() == 1 && !of[0].items.iter().any(|i| i.id == gid && i.shared);
         let says = of.iter().map(|s| {
-            let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new() };
+            let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new(), count: 0 };
             let mut has = HashSet::new();
             for (at, i) in s.items.iter().enumerate().filter(|(_, i)| i.id == gid && i.file > 0 && !i.alone) {
                 let Some(n) = i.own(&row).map(|f| f.index) else { continue };
@@ -79,7 +86,9 @@ impl Book {
             }
             // A torrent in a link list numbers its files in its own way. One that waited for the choice has none of them yet.
             if row.holds == 0 && (unchosen(s) || by == Some(s.id.as_str()) || by.is_none() && only) {
-                says.new = named(d).into_iter().filter(|(n, ..)| wanted.contains(n) && !has.contains(n)).collect();
+                let all = named(d);
+                says.count = if unchosen(s) { waiting::most(&all) } else { 0 };
+                says.new = all.into_iter().filter(|(n, ..)| wanted.contains(n) && !has.contains(n)).collect();
             }
             says
         }).collect();
@@ -128,12 +137,13 @@ impl Book {
                     i.error.clear();
                 }
             }
+            if let Some(at) = place {
+                s.arrange(at, says.count.max(waiting::most(&says.new)));
+            }
+            let mut given = s.given();
             for (file, name, size) in says.new.into_iter().filter(|(file, ..)| !gone && !has.contains(file)) {
                 let new = Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() };
-                match place.take() {
-                    Some(at) => s.items[at] = new,
-                    None => s.items.push(new),
-                }
+                s.put(place.take(), new, &mut given);
             }
             for i in s.items.iter().filter(|i| i.id == c.gid) {
                 if let Some(p) = s.parts.get_mut(i.part) {
@@ -188,6 +198,8 @@ impl Links {
         self.select(gid, &choice.list, start).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
         if start {
             self.go_on(gid).await?;
+        } else {
+            self.waits_no_more(gid).await??;
         }
         self.rpc.save_session().await.map(|_| ()).map_err(|_| "The files are chosen, but the downloads service could not write that down; after a restart the earlier choice may be back".into())
     }
@@ -225,6 +237,7 @@ impl Links {
                 if b.choices.len() == before {
                     return Err(LATER.into());
                 }
+                b.shorten();
                 drop(b);
                 let _ = self.programs.save();
                 return Err(super::super::plain_error(&e));
@@ -238,7 +251,9 @@ impl Links {
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            self.programs.book().settle(key);
+            let mut b = self.programs.book();
+            b.settle(key);
+            b.shorten();
         }
         self.programs.save()?;
         went
@@ -257,16 +272,35 @@ impl Links {
     async fn let_go(&self, key: &str) -> Result<Result<(), String>, String> {
         // No pause comes between the look and the start.
         let _go = self.programs.go.lock().await;
-        let Some(c) = self.chosen_now(key).filter(|c| c.start) else { return Ok(Ok(())) };
+        let Some(c) = self.chosen_now(key) else { return Ok(Ok(())) };
+        if !c.start {
+            return self.waits_no_more(&c.gid).await;
+        }
         let held = |d: Value| d["status"] == "paused";
         if !held(self.rpc.tell_status(&c.gid).await.map_err(|_| LATER)?) {
             return Ok(Ok(()));
         }
         match self.rpc.call_checked("aria2.unpause", vec![json!(c.gid)]).await {
             Ok(_) => Ok(Ok(())),
-            Err(CallError::Rejected(e)) => Ok(Err(super::super::plain_error(&e))),
+            Err(CallError::Rejected(e)) => {
+                let _ = self.waits_no_more(&c.gid).await;
+                Ok(Err(super::super::plain_error(&e)))
+            }
             // Only a download that is seen to run counts as started; one that cannot be read does not.
             Err(CallError::Uncertain(_)) if self.rpc.tell_status(&c.gid).await.is_ok_and(|d| !held(d)) => Ok(Ok(())),
+            Err(CallError::Uncertain(_)) => Err(LATER.into()),
+        }
+    }
+
+    /// Its files are chosen and it stays paused: from now on it is only that, also when the list is the same or its start was taken back (#771).
+    async fn waits_no_more(&self, gid: &str) -> Result<Result<(), String>, String> {
+        let d = self.rpc.tell_status(gid).await.map_err(|_| LATER)?;
+        if d["status"] != "paused" || d["pathweftChoose"] != "true" {
+            return Ok(Ok(()));
+        }
+        match self.rpc.call_checked("aria2.changeOption", vec![json!(gid), json!({ "pause-metadata": "false" })]).await {
+            Ok(_) => Ok(Ok(())),
+            Err(CallError::Rejected(e)) => Ok(Err(super::super::plain_error(&e))),
             Err(CallError::Uncertain(_)) => Err(LATER.into()),
         }
     }

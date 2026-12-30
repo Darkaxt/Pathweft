@@ -9,6 +9,8 @@ struct Torrent {
     /// The engine itself holds it for a choice.
     flag: bool,
     known: bool,
+    /// Its files have nothing in them.
+    empty: bool,
     files: usize,
     list: String,
 }
@@ -19,23 +21,31 @@ struct Engine {
     said: Vec<String>,
     /// It does not take the mark of one that waits.
     refuses: bool,
+    /// It does not give the files of a torrent.
+    unread: bool,
+    /// Once all are started, it does not tell what waits.
+    silent: bool,
 }
 
 type Shared = Arc<Mutex<Engine>>;
 
 fn paused(files: usize, flag: bool) -> Torrent {
-    Torrent { status: "paused", flag, known: true, files, list: String::new() }
+    Torrent { status: "paused", flag, known: true, files, ..Default::default() }
 }
 
 fn files(t: &Torrent) -> Value {
-    (1..=t.files).map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/Set/sub/{n}.bin"), "length": "4", "completedLength": "0", "selected": "true" })).collect()
+    (1..=t.files).map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/Set/sub/{n}.bin"), "length": if t.empty { "0" } else { "4" }, "completedLength": "0", "selected": "true" })).collect()
 }
 
 /// All downloads are of one torrent.
 fn row(gid: &str, t: &Torrent) -> Value {
-    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known { (t.files * 4).to_string() } else { "0".into() },
-        "infoHash": "00112233445566778899aabbccddeeff00112233", "bittorrent": { "info": { "name": "Set" } },
+    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
+        "infoHash": "00112233445566778899aabbccddeeff00112233",
         "pathweftFiles": { "count": t.files, "selectedCount": t.files, "first": { "index": "1", "path": "D:/Out/Set/sub/1.bin", "length": "4", "completedLength": "0" } } });
+    // As the engine has it: both only with the description.
+    if t.known {
+        d["bittorrent"] = json!({ "announceList": [], "mode": "multi", "info": { "name": "Set" } });
+    }
     if t.flag && t.known && t.status == "paused" {
         d["pathweftChoose"] = json!("true");
     }
@@ -53,6 +63,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
         let gid = params[1].as_str().unwrap_or("").to_string();
         match method {
             "aria2.tellActive" => return ok(list(&e, &["active"])),
+            "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
             "aria2.tellStopped" => return ok(json!([])),
             "aria2.unpauseAll" => {
@@ -64,6 +75,9 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             _ => {}
         }
         let refuses = e.refuses;
+        if e.unread && method == "aria2.getFiles" {
+            return no("Not now");
+        }
         let Some(t) = e.rows.get_mut(&gid) else { return no("GID is not found") };
         match method {
             "aria2.tellStatus" => {
@@ -160,6 +174,34 @@ async fn a_waiting_torrent_shows_its_files_and_keeps_no_copy() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #780: nothing in any file is not "no description".
+#[tokio::test]
+async fn a_torrent_of_empty_files_offers_them_and_a_magnet_without_its_description_does_not() {
+    // One that the engine holds for the choice, one that it only knows as paused, and one that is not described yet.
+    let empty = |flag| Torrent { empty: true, ..paused(3, flag) };
+    let (l, dir, e) = engine(&[("held", empty(true)), ("old", empty(false)), ("new", Torrent { known: false, ..paused(3, true) })]).await;
+    ["held", "old", "new"].iter().for_each(|g| submit(&mut l.programs.book(), g, true));
+    l.finish_lists().await;
+    for gid in ["held", "old"] {
+        let v = l.program_status(&format!("sub-{gid}")).await.unwrap()["submission"].clone();
+        assert_eq!((v["state"].as_str(), v["files"].as_array().map(Vec::len)), (Some("choose_files"), Some(3)), "{gid}");
+        assert_eq!((&v["files"][1]["name"], &v["files"][1]["size"]), (&json!("sub/2.bin"), &Value::Null));
+    }
+    let v = l.program_status("sub-new").await.unwrap()["submission"].clone();
+    assert_eq!(v["files"].as_array().map(Vec::len), Some(1));
+    let early = l.program_take("sub-new", &[("s".into(), vec![2])]).await.unwrap();
+    assert_eq!(early["refused"], "not_ready");
+    // The magnet goes on to its description; the others are left alone.
+    let v = l.resume_many(&["held", "old", "new"].map(String::from)).await.unwrap();
+    assert_eq!((&v["left"], ["held", "old", "new"].map(|g| status(&e, g))), (&json!(["held", "old"]), ["paused", "paused", "active"]));
+    assert_eq!(l.program_take("sub-held", &[("s".into(), vec![2])]).await.unwrap()["errors"], json!([]));
+    assert_eq!((rows(&l, 0), status(&e, "held"), e.lock().unwrap().rows["held"].list.clone()), (vec![(2, State::Open)], "active", "2".to_string()));
+    // Everything at once: the one that is only paused is held for the choice first.
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
+    assert_eq!(status(&e, "old"), "paused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn many_submissions_of_a_large_torrent_stay_small() {
     let gids: Vec<String> = (0..35).map(|n| format!("t{n:02}")).collect();
@@ -231,11 +273,22 @@ async fn resume_all_leaves_what_waits_for_a_choice() {
     assert!(l.resume_all().await.unwrap_err().contains("Not now"));
     assert!(status(&e, "c") == "paused" && e.lock().unwrap().said.is_empty(), "nothing starts when one cannot be held back");
     e.lock().unwrap().refuses = false;
-    assert_eq!(l.resume_all().await, Ok((Vec::new(), 2)));
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(2))));
     assert_eq!(["a", "b", "c", "d"].map(|g| status(&e, g)), ["paused", "paused", "active", "active"]);
     // One row by itself is the owner's own start.
     l.resume("a").await.unwrap();
     assert_eq!(status(&e, "a"), "active");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #781: what could not be read is not "none".
+#[tokio::test]
+async fn resume_all_does_not_make_up_how_many_still_wait() {
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("c", paused(3, false))]).await;
+    e.lock().unwrap().silent = true;
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), None)));
+    assert_eq!((status(&e, "a"), status(&e, "c")), ("paused", "active"));
+    assert_eq!(e.lock().unwrap().said, ["all"], "started once");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -249,7 +302,7 @@ async fn resume_all_leaves_the_files_of_torbox_that_wait_for_a_choice() {
     }
     let other = crate::links::Job { id: "job-2".into(), paused: true, ..crate::links::hand_over_tests::job(&[]) };
     l.store().jobs = vec![crate::links::Job { paused: true, ..crate::links::hand_over_tests::job(&[]) }, other];
-    assert_eq!(l.resume_all().await, Ok((Vec::new(), 1)));
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
     assert_eq!(l.store().jobs.iter().map(|j| j.paused).collect::<Vec<_>>(), [true, false]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -262,6 +315,10 @@ fn a_list_of_an_earlier_version_is_shortened() {
     submit_whole(&mut b, "t", 5_000);
     submit_whole(&mut b, "chosen", 2);
     b.submissions[1].parts[0].choose = false;
+    // A choice that a cut left open names the rows of its own submission by their places; the others don't wait for it (#779).
+    submit_whole(&mut b, "open", 4);
+    let choice = b.choice("open", &row("open", &paused(4, true)), &[2], Some("sub-open"));
+    b.choices.push(choice);
     let file = dir.join("programs.json");
     write_json_atomic(&file, &b).unwrap();
     let before = std::fs::metadata(&file).unwrap().len();
@@ -269,9 +326,37 @@ fn a_list_of_an_earlier_version_is_shortened() {
     let b = p.book();
     assert_eq!((b.submissions[0].items.len(), b.submissions[0].items[0].file, b.submissions[1].items.len()), (1, 0, 2));
     assert!(b.submissions[0].holds_place(&b.submissions[0].items[0]));
+    assert_eq!((b.submissions[2].items.len(), b.choices.len()), (4, 1));
     let after = std::fs::metadata(&file).unwrap().len();
     assert!(before > 500_000 && after < 10_000, "{before} {after}");
     drop(b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #779: the choice names the files of "a" by their places; those of "b" become one row once it is carried out, and that is written down.
+#[tokio::test]
+async fn a_submission_with_an_open_choice_is_shortened_after_it() {
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("b", paused(3, true))]).await;
+    {
+        let mut b = l.programs.book();
+        submit_two(&mut b);
+        let s = &mut b.submissions[0];
+        let both = s.items.clone();
+        s.items = both.iter().flat_map(|i| (1..=3).map(|n| Item { file: n, name: format!("sub/{n}.bin"), size: 4, ..i.clone() })).collect();
+        let mut d = row("a", &paused(3, true));
+        d["files"] = files(&paused(3, true));
+        let choice = b.choice("a", &d, &[2], Some("sub-two")).and_start(true);
+        b.choices.push(choice);
+        assert!(!b.shorten());
+    }
+    l.programs.save().unwrap();
+    l.finish_lists().await;
+    let now = vec![(1, State::Cancelled), (2, State::Open), (3, State::Cancelled), (0, State::Open)];
+    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 4, 0));
+    assert_eq!((status(&e, "a"), status(&e, "b")), ("active", "paused"));
+    // The second file of "b" is still the fifth.
+    assert_eq!(l.programs.book().submissions[0].number(3), 4);
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[4], (5, "s-b".to_string(), 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -343,10 +428,11 @@ fn the_engine_is_told_which_torrents_still_wait_before_it_starts() {
     (i.state, i.error) = (State::Failed, "InfoHash 0011 is already registered".into());
     submit(&mut b, "d-paused-by-its-program", true);
     b.submissions[3].parts[0].paused = true;
-    // Not these: a choice on its way, one that was chosen, cancelled ones, and jobs.
+    // A choice that was written down and may not have reached the engine (#776).
     submit(&mut b, "x-choosing", false);
     let choice = b.choice("x-choosing", &row("x-choosing", &paused(3, true)), &[1], Some("sub-x-choosing"));
     b.choices.push(choice);
+    // Not these: one that was chosen, cancelled ones, and jobs.
     submit(&mut b, "x-chosen", false);
     b.submissions[5].parts[0].choose = false;
     submit(&mut b, "x-cancelled", true);
@@ -355,7 +441,7 @@ fn the_engine_is_told_which_torrents_still_wait_before_it_starts() {
     let file = dir.join("programs.json");
     write_json_atomic(&file, &b).unwrap();
     let told = waiting_for_choice(&dir).unwrap();
-    assert_eq!(told, ["a-whole", "b-magnet", "c-failed", "d-paused-by-its-program"]);
+    assert_eq!(told, ["a-whole", "b-magnet", "c-failed", "d-paused-by-its-program", "x-choosing"]);
     // The failed one is open again once the service has its list.
     assert_eq!(Programs::open(&dir).unwrap().book().submissions[2].items[0].state, State::Open);
     // There and not readable: an error, with which the engine is not started.
@@ -363,4 +449,259 @@ fn the_engine_is_told_which_torrents_still_wait_before_it_starts() {
     std::fs::create_dir(&file).unwrap();
     assert!(waiting_for_choice(&dir).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn several_that_are_resumed_together_leave_what_waits_for_a_choice() {
+    // One that waits, one that the engine only knows as paused, and one that is only paused.
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("b", paused(3, false)), ("c", paused(3, false))]).await;
+    {
+        let mut b = l.programs.book();
+        submit(&mut b, "job-1", false);
+        let one = Item { file: 1, alone: true, ..b.submissions[0].items[0].clone() };
+        b.submissions[0].items = vec![one.clone(), Item { id: "job-2".into(), file: 2, ..one }];
+        submit(&mut b, "b", false);
+    }
+    l.store().jobs = ["job-1", "job-2", "job-3"].map(|id| crate::links::Job { id: id.into(), paused: true, ..crate::links::hand_over_tests::job(&[]) }).into();
+    let halted = || l.store().jobs.iter().map(|j| j.paused).collect::<Vec<_>>();
+    let ids = |all: &[&str]| all.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    // Both files of one torrent: they stay, and that is one torrent.
+    let v = l.resume_many(&ids(&["job-1", "job-2"])).await.unwrap();
+    assert_eq!((v, halted()), (json!({ "errors": [], "waiting": 1, "left": ["job-1", "job-2"], "ids": {} }), vec![true, true, true]));
+    let v = l.resume_many(&ids(&["job-2", "job-3", "a", "b", "c", "gone"])).await.unwrap();
+    assert_eq!((&v["waiting"], &v["left"], halted()), (&json!(3), &json!(["job-2", "a", "b"]), vec![true, true, false]));
+    assert_eq!((v["errors"].as_array().map(Vec::len), &v["errors"][0]["id"]), (Some(1), &json!("gone")), "{v}");
+    assert_eq!(["a", "b", "c"].map(|g| status(&e, g)), ["paused", "paused", "active"]);
+    // The list says which rows belong together.
+    let v = l.view(vec![], vec![]).await.unwrap();
+    assert_eq!([0, 1, 2].map(|n| v["jobs"][n]["chooses"].clone()), [json!("sub-job-1:0"), json!("sub-job-1:0"), Value::Null]);
+    // One that is named alone is the owner's own start.
+    l.resume("job-1").await.unwrap();
+    assert_eq!(halted(), [false, true, false]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #767: Resume all comes while a job of TorBox becomes the files that are still to be chosen.
+#[tokio::test]
+async fn resume_all_meets_a_job_that_becomes_its_files_with_them() {
+    let (l, dir, _) = engine(&[]).await;
+    submit(&mut l.programs.book(), "job-1", false);
+    let mut store = l.store();
+    let all = Arc::clone(&l);
+    let resumed = std::thread::spawn(move || all.pause(None, false));
+    // Time to read what waits too early.
+    std::thread::sleep(Duration::from_millis(200));
+    store.jobs = vec![crate::links::Job { id: "job-a".into(), paused: true, ..crate::links::hand_over_tests::job(&[]) }];
+    {
+        let mut b = l.programs.book();
+        let i = &mut b.submissions[0].items[0];
+        (i.id, i.file, i.alone) = ("job-a".into(), 1, true);
+    }
+    drop(store);
+    assert_eq!(resumed.join().unwrap(), Ok(0));
+    assert!(l.store().jobs[0].paused);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One submission "sub-two" of the torrents "a" and "b", whose links are "s-a" and "s-b".
+fn submit_two(b: &mut Book) {
+    submit(b, "a", false);
+    submit(b, "b", false);
+    let mut second = b.submissions.pop().unwrap();
+    second.items[0].part = 1;
+    let s = &mut b.submissions[0];
+    s.id = "sub-two".into();
+    s.items.append(&mut second.items);
+    s.parts.append(&mut second.parts);
+    (s.parts[0].source, s.parts[1].source) = ("s-a".into(), "s-b".into());
+}
+
+/// Each file of an answer: its number, its link and its number inside that.
+fn told(v: &Value) -> Vec<(u64, String, u64)> {
+    let of = |f: &Value| (f["number"].as_u64().unwrap(), f["source"].as_str().unwrap().to_string(), f["file"].as_u64().unwrap_or(0));
+    v["submission"]["files"].as_array().unwrap().iter().map(of).collect()
+}
+
+fn named(list: &[(u64, &str, u64)]) -> Vec<(u64, String, u64)> {
+    list.iter().map(|(n, s, f)| (*n, s.to_string(), *f)).collect()
+}
+
+fn restart(l: &Links) {
+    let p = Programs::open(l.programs.file.parent().unwrap()).unwrap();
+    let kept = std::mem::take(&mut *p.book());
+    *l.programs.book() = kept;
+}
+
+#[tokio::test]
+async fn a_number_that_was_given_out_never_means_another_file() {
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("b", paused(3, true))]).await;
+    submit_two(&mut l.programs.book());
+    let before = named(&[(3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3), (6, "s-b", 1), (7, "s-b", 2), (8, "s-b", 3)]);
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap()), before);
+    let v = l.program_take("sub-two", &[("s-b".into(), vec![2, 3])]).await.unwrap();
+    assert_eq!((&v["errors"], told(&v)), (&json!([]), named(&[(3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3), (7, "s-b", 2), (8, "s-b", 3)])));
+    for _ in 0..2 {
+        // The second of a, by its number from the first answer; also after a restart.
+        let v = l.program_change("sub-two", "cancel", &[4]).await.unwrap();
+        assert_eq!(v["errors"], json!([{ "number": 4, "message": CHOOSE_FIRST }]));
+        // What was not chosen, and what the links were called before their files were known.
+        for (n, why) in [(6, "File 6 was not chosen."), (1, "The submission has no file of the number 1."), (2, "The submission has no file of the number 2.")] {
+            let v = l.program_change("sub-two", "cancel", &[n, 7]).await.unwrap();
+            assert_eq!((&v["refused"], &v["message"]), (&json!("unknown_submission"), &json!(why)));
+        }
+        assert_eq!((status(&e, "b"), e.lock().unwrap().rows["b"].list.clone()), ("active", "2,3".to_string()));
+        restart(&l);
+    }
+    let v = l.program_take("sub-two", &[("s-a".into(), vec![3])]).await.unwrap();
+    assert_eq!(told(&v), named(&[(5, "s-a", 3), (7, "s-b", 2), (8, "s-b", 3)]));
+    // One more file later has the number it was shown with.
+    let v = l.program_take("sub-two", &[("s-b".into(), vec![1, 3])]).await.unwrap();
+    assert_eq!(told(&v), named(&[(5, "s-a", 3), (6, "s-b", 1), (7, "s-b", 2), (8, "s-b", 3)]));
+    assert!(!e.lock().unwrap().said.iter().any(|m| m.starts_with("remove")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_numbers_of_a_list_of_1_1_296_stay_or_are_not_used_again() {
+    // Two torrents, whose files stood one after the other, and two magnets, whose further files came at the end.
+    for magnets in [false, true] {
+        let (l, dir, e) = engine(&[("a", paused(3, false)), ("b", paused(3, false))]).await;
+        {
+            let mut b = l.programs.book();
+            submit_two(&mut b);
+            let s = &mut b.submissions[0];
+            let row = |part: usize, file: usize| Item { file, name: format!("sub/{file}.bin"), size: 4, ..s.items[part].clone() };
+            let order = if magnets { [(0, 1), (1, 1), (0, 2), (0, 3), (1, 2), (1, 3)] } else { [(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)] };
+            s.items = order.map(|(part, file)| row(part, file)).into();
+        }
+        l.programs.save().unwrap();
+        restart(&l);
+        assert_eq!(l.programs.book().submissions[0].items.len(), 2);
+        let from = if magnets { 7 } else { 1 };
+        let v = l.program_status("sub-two").await.unwrap();
+        assert_eq!(told(&v).iter().map(|f| f.0).collect::<Vec<_>>(), (from..from + 6).collect::<Vec<_>>());
+        assert_eq!(told(&v)[1], (from + 1, "s-a".to_string(), 2));
+        l.program_take("sub-two", &[("s-b".into(), vec![2, 3])]).await.unwrap();
+        let v = l.program_change("sub-two", "cancel", &[2]).await.unwrap();
+        if magnets { assert_eq!(v["refused"], "unknown_submission") } else { assert_eq!(v["errors"], json!([{ "number": 2, "message": CHOOSE_FIRST }])) }
+        assert_eq!((status(&e, "b"), e.lock().unwrap().rows["b"].list.clone()), ("active", "2,3".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn the_chosen_file_of_one_torrent_keeps_its_number() {
+    let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
+    submit(&mut l.programs.book(), "t", false);
+    let v = l.program_take("sub-t", &[("s".into(), vec![3])]).await.unwrap();
+    assert_eq!(told(&v), named(&[(3, "s", 3)]));
+    assert_eq!(l.program_downloads("sub-t", &[3]).await.unwrap()["downloads"][0]["id"], "t");
+    assert_eq!(l.program_downloads("sub-t", &[1]).await.unwrap()["message"], "File 1 was not chosen.");
+    // One wrong number beside a good one: nothing is changed.
+    assert_eq!(l.program_change("sub-t", "pause", &[1, 3]).await.unwrap()["message"], "File 1 was not chosen.");
+    assert_eq!(status(&e, "t"), "active");
+    assert_eq!(l.program_change("sub-t", "pause", &[3]).await.unwrap()["errors"], json!([]));
+    assert_eq!(status(&e, "t"), "paused");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Chosen in Details, before anybody asked for the submission.
+    let (l, dir, _) = engine(&[("a", paused(3, true)), ("b", paused(3, true))]).await;
+    submit_two(&mut l.programs.book());
+    l.choose_files("b", &[2], false).await.unwrap();
+    // The row of b was the last one, so its files go on from there; those of a come above them.
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap()), named(&[(3, "s-b", 2), (5, "s-a", 1), (6, "s-a", 2), (7, "s-a", 3)]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_number_means_nothing_while_the_files_could_not_be_read() {
+    let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
+    submit(&mut l.programs.book(), "t", false);
+    e.lock().unwrap().unread = true;
+    for action in ["pause", "resume", "cancel"] {
+        for n in [1, 2] {
+            let v = l.program_change("sub-t", action, &[n]).await.unwrap();
+            assert_eq!((&v["refused"], &v["message"]), (&json!("not_ready"), &json!(UNREAD)), "{action} {n}");
+        }
+    }
+    // Options and "Remove and delete files" ask this first.
+    assert_eq!(l.program_downloads("sub-t", &[1]).await.unwrap()["message"], UNREAD);
+    assert!(e.lock().unwrap().said.is_empty() && !l.programs.book().submissions[0].parts[0].paused);
+    assert_eq!(rows(&l, 0), [(0, State::Open)]);
+    // Without a number it is the torrent.
+    assert_eq!(l.program_downloads("sub-t", &[]).await.unwrap()["downloads"][0]["whole"], true);
+    assert_eq!(l.program_change("sub-t", "cancel", &[]).await.unwrap()["errors"], json!([]));
+    assert_eq!(e.lock().unwrap().said, ["remove t"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_stop_between_a_choice_and_the_engine_starts_nothing_whole() {
+    let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
+    submit(&mut l.programs.book(), "t", false);
+    {
+        let mut b = l.programs.book();
+        let choice = b.choice("t", &{ let mut d = row("t", &paused(3, true)); d["files"] = files(&paused(3, true)); d }, &[2], Some("sub-t")).and_start(true);
+        b.choices.push(choice);
+    }
+    l.programs.save().unwrap();
+    // The engine is told to hold it, and has none of the choice.
+    assert_eq!(waiting_for_choice(l.programs.file.parent().unwrap()), Ok(vec!["t".to_string()]));
+    restart(&l);
+    l.finish_lists().await;
+    assert_eq!((status(&e, "t"), e.lock().unwrap().rows["t"].list.clone(), rows(&l, 0)), ("active", "2".to_string(), vec![(2, State::Open)]));
+    assert_eq!(waiting_for_choice(l.programs.file.parent().unwrap()), Ok(Vec::new()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_choice_of_the_same_files_ends_the_waiting_of_one_that_stays_paused() {
+    let (l, dir, e) = engine(&[("t", Torrent { list: "1,2,3".into(), ..paused(3, true) }), ("own", Torrent { list: "1,2,3".into(), ..paused(3, true) })]).await;
+    submit(&mut l.programs.book(), "t", false);
+    l.programs.book().submissions[0].parts[0].paused = true;
+    // With a submission, and without one.
+    for gid in ["t", "own"] {
+        l.choose_files(gid, &[1, 2, 3], false).await.unwrap();
+        assert_eq!((status(&e, gid), e.lock().unwrap().rows[gid].flag), ("paused", false), "{gid}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #778: a new proxy pauses what runs for a moment. A torrent whose files came meanwhile is held for the choice, and stays so.
+#[tokio::test]
+async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
+    for (held, said) in [(true, vec!["aria2.pause"]), (false, vec!["aria2.pause", "aria2.unpause"])] {
+        let state = Arc::new(Mutex::new(("active", Vec::new())));
+        let of = Arc::clone(&state);
+        let rpc = mock_rpc(move |method, _| {
+            let mut s = of.lock().unwrap();
+            let row = |status: &str| json!({ "gid": "t", "status": status, "pathweftChoose": (held && status == "paused").then_some("true") });
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            match method {
+                "aria2.tellActive" => ok(if s.0 == "active" { json!([row("active")]) } else { json!([]) }),
+                "aria2.tellWaiting" => ok(json!([])),
+                "aria2.tellStatus" => ok(row(s.0)),
+                // The answer to the pause is lost: it may have been refused.
+                "aria2.pause" => {
+                    s.0 = "paused";
+                    s.1.push(method.to_string());
+                    json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -32603, "message": "lost" } })
+                }
+                "aria2.unpause" => {
+                    s.0 = "active";
+                    s.1.push(method.to_string());
+                    ok(json!("t"))
+                }
+                _ => ok(json!("OK")),
+            }
+        }).await;
+        let dir = std::env::temp_dir().join(format!("pathweft-waiting-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut proxy = crate::proxy_sync::ProxySync::new(&dir, &BTreeMap::new());
+        let new = BTreeMap::from([("all-proxy".to_string(), "http://127.0.0.1:9".to_string())]);
+        proxy.follow(&rpc, &new).await.unwrap();
+        assert_eq!(state.lock().unwrap().1, said);
+        assert!(!dir.join("proxy-held.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

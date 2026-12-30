@@ -228,15 +228,17 @@ internal sealed partial class DownloadsClient
     }
 
     /// Takes back a pause of ours. The engine refuses to resume what has not paused yet, so a pause that lands late is waited for:
-    /// 10 seconds, or until the download ended. True when it goes on.
+    /// 10 seconds, or until the download ended. True when it goes on. One that waits for the choice of its files by now stays as it is (#778).
     internal async Task<bool> ResumeAfterOwnPauseAsync(string gid)
     {
         for (int i = 0; i < 40; i++)
         {
             try
             {
-                if (await UnpauseAsync(gid, CancellationToken.None) != null) return true;
-                if ((await EngineStatusAsync(gid, CancellationToken.None))?.Status is null or "waiting" or "complete" or "error" or "removed") return false;
+                var now = await EngineStatusAsync(gid, CancellationToken.None);
+                if (now is { Status: "waiting" or "complete" or "error" or "removed" } || now != null && WaitsForChoice(now)) return false;
+                // Until a torrent has stopped, its description can still come.
+                if (now is { Status: "paused" } && !(now.Stopping && now.InfoHash is { Length: > 0 }) && await UnpauseAsync(gid, CancellationToken.None) != null) return true;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
             await Task.Delay(250);

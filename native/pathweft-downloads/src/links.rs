@@ -550,8 +550,13 @@ impl Links {
 
     /// DL-24: what waits for its files to be chosen, by the engine's own word.
     pub async fn paused_metadata_notes(&self) -> BTreeMap<String, String> {
-        let waiting = self.rpc.tell_waiting_all_keys(&["gid", "pathweftChoose"]).await.unwrap_or_default();
-        waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| Some((item["gid"].as_str()?.to_string(), "Choose files".to_string()))).collect()
+        self.wait_for_choice().await.unwrap_or_default().into_iter().map(|gid| (gid, "Choose files".to_string())).collect()
+    }
+
+    /// The same by their ids. An error is not "none" (#781).
+    async fn wait_for_choice(&self) -> Result<Vec<String>, String> {
+        let waiting = self.rpc.tell_waiting_all_keys(&["gid", "pathweftChoose"]).await?;
+        Ok(waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| item["gid"].as_str().map(str::to_string)).collect())
     }
 
     /// What TorBox can take now; its host list is asked for every six hours when `account` is allowed.
@@ -602,6 +607,7 @@ impl Links {
         let turn = self.turn();
         let s = self.store();
         let on_the_way = self.on_the_way();
+        let chooses = self.programs.torbox_waits();
         let returning = self.returning(&s, &failed, &complete, &stopped);
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
@@ -612,6 +618,8 @@ impl Links {
                 "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
                 "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
                 "withAccount": !j.account_user.is_empty(),
+                // CHO-2: the torrent whose files are still to be chosen, the same for each of its files.
+                "chooses": chooses.get(&j.id),
             }))
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
@@ -647,13 +655,22 @@ impl Links {
 
     /// Pause, resume, or try a failed one again; None for every job. Nothing is changed when it cannot be written down (#476).
     pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
+        let one = id.map(|id| vec![id.to_string()]);
+        self.pause_these(one.as_deref(), paused, id.is_none()).map(|(changed, _)| changed.len())
+    }
+
+    /// CHO-2: resumed `together`, those whose files are still to be chosen stay. Gives the ids that changed, and those that wait with their torrents.
+    pub(super) fn pause_these(&self, ids: Option<&[String]>, paused: bool, together: bool) -> Result<(Vec<String>, HashMap<String, String>), String> {
         let mut changed = Vec::new();
-        // CHO-2: resumed all together, those whose files are still to be chosen stay.
-        let unchosen = if id.is_none() && !paused { self.programs.torbox_waits() } else { HashSet::new() };
         let mut s = self.store();
+        // In this order, as in `part_job`: a job that becomes its files meanwhile is met with them (#767).
+        let unchosen = if together && !paused { self.programs.torbox_waits() } else { HashMap::new() };
         let before = (s.jobs.clone(), s.names.clone());
-        s.names.left_to_the_user(id);
-        for j in s.jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id) && !unchosen.contains(&j.id)) {
+        match ids {
+            Some(ids) => ids.iter().filter(|i| !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),
+            None => s.names.left_to_the_user(None),
+        }
+        for j in s.jobs.iter_mut().filter(|j| ids.is_none_or(|i| i.contains(&j.id)) && !unchosen.contains_key(&j.id)) {
             if j.step == Step::Failed && paused {
                 continue;
             }
@@ -672,7 +689,7 @@ impl Links {
             s.names.by_hand.extend(changed.iter().cloned());
         }
         if changed.is_empty() && s.names == before.1 {
-            return Ok(0);
+            return Ok((changed, unchosen));
         }
         if let Err(e) = self.write(&mut s) {
             tracing::warn!("{e}");
@@ -684,7 +701,7 @@ impl Links {
             changed.iter().for_each(|id| self.cancel_in_flight(id));
         }
         self.wake_all();
-        Ok(changed.len())
+        Ok((changed, unchosen))
     }
 
     pub(super) fn wake_all(&self) {

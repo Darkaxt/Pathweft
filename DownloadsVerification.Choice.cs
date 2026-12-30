@@ -1,0 +1,168 @@
+#if DEBUG
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace FileExplorer;
+
+// docs/DOWNLOADS-PROGRAMS.md, "Waiting for a choice of files": a file is its number, not its place in the answer (#768, #769, #770).
+internal static partial class DownloadsVerification
+{
+    static async Task VerifyChoiceNumbersAsync(Action<bool, string> check)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-choice-" + Guid.NewGuid().ToString("N")), outDir = Path.Combine(scratch, "out");
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            var client = new DownloadsClient(scratch);
+            client.Enabled = true;
+            var (me, key) = new AllowedPrograms(client).Allow(null, "Chooser", @"C:\Made up\made-up.exe", outDir);
+            var command = new DownloadProgramsCommand(client, ("made-up.exe", @"C:\Made up\made-up.exe"));
+
+            // One torrent of three files that waits; the service gives the chosen ones their numbers.
+            int[] chosen = null;
+            bool unread = false;
+            var said = new List<string>();
+            int[] There() => unread ? [1] : chosen ?? [1, 2, 3];
+            JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+            object Submission() => new
+            {
+                id = "sub-1", key = "k", program = me.Id, name = "Chooser", folder = outDir, created = 1, state = chosen == null ? "choose_files" : "downloading",
+                files = There().Select(n => new { number = n, url = "magnet:?xt=urn:btih:00", name = $"{n}.bin", state = unread ? "waiting" : chosen == null ? "choose_files" : "downloading", size = 4, done = 0, source = "s", file = n, path = Path.Combine(outDir, $"{n}.bin") }).ToArray(),
+            };
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                var a = Json(args ?? new { });
+                int[] files = a.TryGetProperty("files", out var given) && given.ValueKind == JsonValueKind.Array ? [.. given.EnumerateArray().Select(n => n.GetInt32())] : [];
+                switch (method)
+                {
+                    case "pathweft.checkOptions": return Task.FromResult(Json(new { errors = new { } }));
+                    case "pathweft.programStatus": return Task.FromResult(Json(new { submission = Submission() }));
+                    case "pathweft.programTake":
+                        chosen = [.. a.GetProperty("take")[0].GetProperty("files").EnumerateArray().Select(n => n.GetInt32())];
+                        said.Add("take " + string.Join(",", chosen));
+                        return Task.FromResult(Json(new { submission = Submission(), errors = Array.Empty<string>() }));
+                    case "pathweft.programDownloads":
+                        if (unread && files.Length > 0) return Task.FromResult(Json(new { refused = "not_ready", message = "Its files could not be read; ask again" }));
+                        int[] there = There();
+                        if (files.Except(there).Any()) return Task.FromResult(Json(new { refused = "unknown_submission", message = $"File {files.Except(there).First()} was not chosen." }));
+                        return Task.FromResult(Json(new { downloads = there.Where(n => files.Length == 0 || files.Contains(n)).Select(n => new { number = n, id = "0000000000000001", whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { "0000000000000001" } }));
+                    case "pathweft.programChange":
+                        said.Add(a.GetProperty("action").GetString() + " " + string.Join(",", files));
+                        return Task.FromResult(Json(new { submission = Submission(), errors = Array.Empty<string>() }));
+                    default: return Task.FromResult(Json(new { }));
+                }
+            };
+            client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<string>()));
+            client.RpcWriteOverrideForVerification = (method, args) => { said.Add(method + " " + args[0]); return Task.FromResult<JsonElement?>(Json("OK")); };
+            async Task<JsonObject> Change(int[] files, bool take)
+            {
+                chosen = null;
+                said.Clear();
+                var o = new JsonObject
+                {
+                    ["protocol"] = 1, ["request"] = "change", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key }, ["review"] = "never",
+                    ["submission"] = "sub-1", ["options"] = new JsonObject { ["download_limit_kb"] = 20 },
+                };
+                if (files.Length > 0) o["files"] = new JsonArray([.. files.Select(n => JsonValue.Create(n))]);
+                if (take) o["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(3) });
+                var (_, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(o)).WaitAsync(TimeSpan.FromSeconds(60));
+                return JsonNode.Parse(text)!.AsObject();
+            }
+
+            // The third file, chosen and limited in one request: it is the only one in the list then, and still number 3.
+            var third = await Change([3], take: true);
+            check((string)third["state"] == "ok" && third["errors"]!.AsArray().Count == 0 && said.SequenceEqual(["take 3", "aria2.changeOption 0000000000000001"]),
+                $"#770 a file that is chosen and gets an option in one request keeps its number: {string.Join("; ", said)} {third.ToJsonString()}");
+            var both = await Change([1, 3], take: true);
+            check((string)both["state"] == "ok" && both["errors"]!.AsArray() is { Count: 1 } one && (int)one[0]["number"] == 1 && said.SequenceEqual(["take 3", "aria2.changeOption 0000000000000001"]),
+                $"#770 a number that the same request did not choose is an error of its own, and the other gets its option: {string.Join("; ", said)} {both.ToJsonString()}");
+            var none = await Change([4], take: true);
+            check((string)none["state"] == "refused" && said.Count == 0, $"#770 a number that is not there is refused before anything is chosen: {string.Join("; ", said)} {none.ToJsonString()}");
+
+            unread = true;
+            var early = await Change([1], take: false);
+            check((string)early["reason"] == "not_ready" && said.Count == 0, $"#769 while its files could not be read a number changes nothing: {string.Join("; ", said)} {early.ToJsonString()}");
+            var whole = await Change([], take: false);
+            check((string)whole["state"] == "ok" && said.SequenceEqual(["aria2.changeOption 0000000000000001"]), $"#769 without numbers the torrent is meant: {string.Join("; ", said)} {whole.ToJsonString()}");
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
+
+    /// DL-25, #778: Force start by number pauses a running torrent to make room, while that gets its description and waits for a choice of its files.
+    static async Task VerifyMakingRoomAsync(Action<bool, string> check)
+    {
+        const string One = "0000000000000001", Room = "0000000000000002";
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-room-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            var client = new DownloadsClient(scratch);
+            client.Enabled = true;
+            JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+            object Row(string gid, string status, bool held) => new
+            {
+                gid, status, dir = scratch, infoHash = "00112233445566778899aabbccddeeff00112233", pathweftChoose = held ? "true" : "false",
+                pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = Path.Combine(scratch, gid + ".bin"), length = "10", completedLength = "0", uris = Array.Empty<object>() } },
+            };
+            client.ResolverOverrideForVerification = (method, _) => Task.FromResult(Json(method switch
+            {
+                "pathweft.forceStart" => new { started = false },
+                "pathweft.hold" => new { held = 0 },
+                _ => (object)new { jobs = Array.Empty<object>(), notes = new { } },
+            }));
+            // answer: what the engine says to the pause; then: what the paused row and the started one are afterwards.
+            async Task<(string[] Said, List<(string Gid, string Error)> Errors)> StartAsync(Exception answer, (string Status, bool Held) then, string started, bool cameBefore = false)
+            {
+                var said = new List<string>();
+                var rows = new Dictionary<string, (string Status, bool Held)> { [One] = cameBefore ? ("paused", true) : ("waiting", false), [Room] = ("active", false) };
+                client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
+                {
+                    "aria2.getGlobalOption" => Json(new Dictionary<string, string> { ["max-concurrent-downloads"] = "1" }),
+                    "aria2.tellStatus" => Json(Row((string)args[0], rows[(string)args[0]].Status, rows[(string)args[0]].Held)),
+                    _ => Json(Array.Empty<object>()),
+                });
+                client.RpcWriteOverrideForVerification = (method, args) =>
+                {
+                    said.Add($"{method} {args[0]}");
+                    if (method == "aria2.changePosition") return Task.FromResult<JsonElement?>(Json(0));
+                    if (method == "aria2.unpause") rows[(string)args[0]] = ("waiting", false);
+                    if (method == "aria2.pause")
+                    {
+                        (rows[Room], rows[One]) = (then, (started, false));
+                        if (answer != null) return Task.FromException<JsonElement?>(answer);
+                    }
+                    return Task.FromResult<JsonElement?>(Json("OK"));
+                };
+                DownloadItem one = DownloadsClient.ParseItemForVerification(Json(Row(One, "waiting", false))), runner = DownloadsClient.ParseItemForVerification(Json(Row(Room, "active", false)));
+                var errors = await client.StartNowAsync([one], [one, runner]);
+                return ([.. said.Where(s => !s.StartsWith("aria2.changePosition", StringComparison.Ordinal))], errors);
+            }
+            string Told((string[] Said, List<(string Gid, string Error)> Errors) r) => string.Join("; ", r.Said) + " | " + string.Join("; ", r.Errors.Select(e => e.Gid + ": " + e.Error));
+            string[] pausedOnly = ["aria2.pause " + Room], takenBack = [.. pausedOnly, "aria2.unpause " + Room];
+
+            var refused = await StartAsync(new InvalidOperationException("It cannot be paused now"), ("paused", true), "active");
+            check(refused.Said.SequenceEqual(pausedOnly) && refused.Errors.Count == 0, "#778 a torrent that waits for a choice by the time it is paused to make room is not started: " + Told(refused));
+            var runs = await StartAsync(new InvalidOperationException("It cannot be paused now"), ("active", false), "waiting");
+            check(runs.Said.SequenceEqual(pausedOnly) && runs.Errors is [var no] && no.Gid == One && no.Error.Contains("could not be paused", StringComparison.Ordinal), "#778 a pause that was refused is not taken back, and no room is told: " + Told(runs));
+            var lost = await StartAsync(new DownloadUncertainOutcomeException("The answer was lost"), ("paused", true), "active");
+            check(lost.Said.SequenceEqual(pausedOnly), "#778 with the answer lost, one that waits for a choice is not started: " + Told(lost));
+            var lostPaused = await StartAsync(new DownloadUncertainOutcomeException("The answer was lost"), ("paused", false), "active");
+            check(lostPaused.Said.SequenceEqual(takenBack), "#778 with the answer lost, one that is only paused goes on: " + Told(lostPaused));
+            var came = await StartAsync(null, ("paused", true), "active");
+            check(came.Said.SequenceEqual(pausedOnly) && came.Errors.Count == 0, "#778 one whose files come after the pause waits for the choice: " + Told(came));
+            var room = await StartAsync(null, ("paused", false), "active");
+            check(room.Said.SequenceEqual(takenBack) && room.Errors.Count == 0, "DL-25 one that made room goes on by itself: " + Told(room));
+            var early = await StartAsync(null, ("paused", false), "active", cameBefore: true);
+            check(early.Said.Length == 0 && early.Errors is [var first] && first == (One, DownloadsClient.ChooseFirst), "#778 one whose files came since the list was read is not started with all of them: " + Told(early));
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
+}
+#endif

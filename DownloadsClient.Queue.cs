@@ -141,6 +141,12 @@ internal sealed partial class DownloadsClient
             var one = targetList[i];
             try
             {
+                // CHO-2: its description came since it was looked at. One that was seen to wait is the user's own start.
+                if (!WaitsForChoice(one) && await EngineStatusAsync(one.Gid) is { } now && WaitsForChoice(now))
+                {
+                    errors.Add((one.Gid, ChooseFirst));
+                    continue;
+                }
                 // The service knows which of the two is in force; it may change between two of them.
                 if (await ForceStartAsync(one.Gid)) continue;
                 places ??= await PlacesByNumberAsync();
@@ -188,6 +194,12 @@ internal sealed partial class DownloadsClient
             // Only a paused one can go back to the queue; it then waits behind the one started here.
             if (pauseSent) await WaitPausedAsync(displace.Gid);
         }
+        catch (InvalidOperationException ex)
+        {
+            // Refused: that is no pause of ours, and there is nothing to take back (#778). One that no longer runs has made room all the same.
+            pauseSent = false;
+            if (await StatusIfReadAsync(displace.Gid) is null or { Status: "active" }) noPlace = ex.Message;
+        }
         finally
         {
             if (pauseSent) await GoesOnAfterOwnPauseAsync(displace, await ResumeAfterOwnPauseAsync(displace.Gid), errors);
@@ -201,16 +213,21 @@ internal sealed partial class DownloadsClient
         }
     }
 
+    async Task<DownloadItem> StatusIfReadAsync(string gid)
+    {
+        try { return await EngineStatusAsync(gid); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return null; }
+    }
+
     // By speed nothing that ran may stay behind: when the rule changed meanwhile it gets its start back (#478).
     async Task GoesOnAfterOwnPauseAsync(DownloadItem one, bool resumed, List<(string Gid, string Error)> errors)
     {
         if (!resumed)
         {
             // Not known to be resumed: it may wait all the same when only the answer was lost.
-            DownloadItem now = null;
-            try { now = await EngineStatusAsync(one.Gid); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-            if (now is { Status: "active", Stopping: false } or { Status: "complete" or "error" or "removed" }) return;
+            var now = await StatusIfReadAsync(one.Gid);
+            // Its files came meanwhile: now it waits for the choice, and its row says so (#778).
+            if (now is { Status: "active", Stopping: false } or { Status: "complete" or "error" or "removed" } || now != null && WaitsForChoice(now)) return;
             if (now?.Status != "waiting")
             {
                 errors.Add((one.Gid, "It was paused to make room and may still be paused; press Resume."));

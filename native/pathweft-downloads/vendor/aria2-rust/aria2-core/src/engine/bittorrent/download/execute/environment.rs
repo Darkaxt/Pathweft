@@ -151,8 +151,15 @@ impl BtDownloadCommand {
     }
 
     pub(super) async fn create_zero_length_payload(&self) -> Result<()> {
+        let context = self.group.recover().get_download_context();
         let paths = match self.multi_file_layout.as_ref() {
             Some(layout) => (0..layout.num_files())
+                .filter(|&index| {
+                    context
+                        .as_ref()
+                        .and_then(|ctx| ctx.get_file_entries().get(index))
+                        .is_none_or(|entry| entry.is_requested())
+                })
                 .filter_map(|index| layout.file_absolute_path(index).map(PathBuf::from))
                 .collect(),
             None => vec![self.output_path.clone()],
@@ -243,5 +250,41 @@ mod tests {
         assert!(!files_exist(&[0b1100_0000]));
         std::fs::write(&second, [0u8; 8]).unwrap();
         assert!(files_exist(&[0b1100_0000]));
+    }
+
+    #[tokio::test]
+    async fn create_zero_length_payload_creates_only_selected_files() {
+        let torrent = b"d4:infod5:filesl\
+            d6:lengthi0e4:pathl5:a.binee\
+            d6:lengthi0e4:pathl5:b.binee\
+            d6:lengthi0e4:pathl5:c.binee\
+            e4:name5:empty12:piece lengthi16384e6:pieces0:ee";
+        let dir = tempfile::tempdir().expect("temp dir");
+        let options = DownloadOptions {
+            select_file: Some("2".to_string()),
+            ..DownloadOptions::default()
+        };
+        let command = BtDownloadCommand::new(
+            GroupId::new(73_102),
+            torrent,
+            &options,
+            dir.path().to_str(),
+        )
+        .expect("zero-length multi-file torrent should construct");
+
+        command
+            .create_zero_length_payload()
+            .await
+            .expect("zero-length payload should be created");
+
+        let root = dir.path().join("empty");
+        assert!(!root.join("a.bin").exists());
+        assert_eq!(
+            std::fs::metadata(root.join("b.bin"))
+                .expect("selected empty file created")
+                .len(),
+            0
+        );
+        assert!(!root.join("c.bin").exists());
     }
 }

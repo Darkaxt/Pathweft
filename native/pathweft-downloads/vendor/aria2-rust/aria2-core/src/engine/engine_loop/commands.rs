@@ -277,6 +277,10 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 mark_session_dirty(ctx);
             }
 
+            EngineCommand::Wake => {
+                mark_session_dirty(ctx);
+            }
+
             EngineCommand::HaltAll { reason } => {
                 let man = &ctx.group_man;
                 man.halt_all(reason);

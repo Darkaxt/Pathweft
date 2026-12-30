@@ -173,6 +173,9 @@ pub struct RequestGroup {
     /// Reason why the download was halted.
     pub halt_reason: std::sync::RwLock<HaltReason>,
 
+    /// Token shared with in-flight file allocation entries for this run.
+    pub(super) alloc_cancel: std::sync::RwLock<Arc<AtomicBool>>,
+
     /// Last error code recorded for this download.
     pub last_error_code: std::sync::RwLock<DownloadResultCode>,
 
@@ -321,6 +324,7 @@ impl RequestGroup {
             lifecycle_notify: Arc::new(Notify::new()),
             activity_signal: OnceLock::new(),
             halt_reason: std::sync::RwLock::new(HaltReason::None),
+            alloc_cancel: std::sync::RwLock::new(Arc::new(AtomicBool::new(false))),
             last_error_code: std::sync::RwLock::new(DownloadResultCode::UnknownError),
             last_error_message: std::sync::RwLock::new(String::new()),
             connection_contexts: std::sync::RwLock::new(Vec::new()),

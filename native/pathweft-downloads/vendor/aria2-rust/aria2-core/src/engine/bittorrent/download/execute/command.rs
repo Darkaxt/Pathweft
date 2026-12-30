@@ -162,7 +162,10 @@ impl Command for BtDownloadCommand {
             use crate::filesystem::file_allocation_man;
             let strategy = AllocationStrategy::from_str(&self.file_allocation);
             if strategy != AllocationStrategy::None {
-                let gid = self.group.recover().gid().value();
+                let (gid, cancel) = {
+                    let group = self.group.recover();
+                    (group.gid().value(), group.allocation_cancel_token())
+                };
                 let man = file_allocation_man::shared();
                 let selected_files = self.allocation_files(total_size);
                 let allocation_files = if self.hash_check_completed {
@@ -187,22 +190,24 @@ impl Command for BtDownloadCommand {
                         .into_iter()
                         .map(|file| (file.path, file.length))
                         .collect();
-                    file_allocation_man::enqueue_multi(
+                    file_allocation_man::enqueue_multi_with_cancel(
                         &man,
                         files,
                         strategy,
                         self.secure_falloc,
                         gid,
+                        cancel,
                     )
                     .await?;
                 } else {
-                    file_allocation_man::enqueue_path(
+                    file_allocation_man::enqueue_path_with_cancel(
                         &man,
                         &self.output_path,
                         total_size,
                         strategy,
                         self.secure_falloc,
                         gid,
+                        cancel,
                     )
                     .await?;
                 }

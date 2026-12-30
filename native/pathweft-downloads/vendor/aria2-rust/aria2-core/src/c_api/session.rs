@@ -410,13 +410,8 @@ impl Aria2RustSession {
         } else {
             self.request_man.pause_all();
         }
-        let command = if force {
-            EngineCommand::ForcePauseAll
-        } else {
-            EngineCommand::PauseAll
-        };
         self.command_tx
-            .send(command)
+            .send(EngineCommand::Wake)
             .map(|_| 0)
             .unwrap_or_else(|error| self.fail(error.to_string(), INTERNAL_ERROR))
     }
@@ -424,7 +419,7 @@ impl Aria2RustSession {
     pub(super) fn unpause_all(&mut self) -> i32 {
         self.request_man.unpause_all();
         self.command_tx
-            .send(EngineCommand::UnpauseAll)
+            .send(EngineCommand::Wake)
             .map(|_| 0)
             .unwrap_or_else(|error| self.fail(error.to_string(), INTERNAL_ERROR))
     }

@@ -151,30 +151,33 @@ impl RpcBackend for CoreRpcBackend {
                 Err(BackendError::Unsupported("BitTorrent is disabled".into()))
             }
             BackendRequest::PauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.pause_all();
-                self.send(EngineCommand::PauseAll)?;
+                let gids = self.group_man.pause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadPause).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadPause(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::ForcePauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.force_pause_all();
-                self.send(EngineCommand::ForcePauseAll)?;
+                let gids = self.group_man.force_pause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadPause).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadPause(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::UnpauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.unpause_all();
-                self.send(EngineCommand::UnpauseAll)?;
+                let gids = self.group_man.unpause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadStart).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadStart(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::ChangeUri {

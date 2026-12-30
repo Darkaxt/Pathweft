@@ -365,14 +365,15 @@ async fn engine_cleanup_cancels_only_its_running_gids() {
 #[tokio::test]
 async fn pause_and_remove_cancel_active_file_allocation_and_resume_finishes() {
     use crate::filesystem::file_allocation::AllocationStrategy;
-    use crate::filesystem::file_allocation_man::{enqueue_path, shared};
+    use crate::filesystem::file_allocation_man::{enqueue_path, test_manager};
 
     let temp = tempfile::tempdir().expect("temp dir");
     let target_size: u64 = 64 * 1024 * 1024;
 
     // Pause during active preallocation ends it cleanly, and resuming finishes the file.
     let mut ctx = test_ctx(true);
-    ctx.file_alloc_man = shared();
+    // Not the shared one: tests that run beside this one can have the same GID.
+    ctx.file_alloc_man = test_manager();
     let gid = ctx
         .group_man
         .add_group(
@@ -525,7 +526,7 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
     let ctx = test_ctx(false);
     ctx.group_man.set_max_concurrent(4);
 
-    let mut torrent = b"d4:infod5:filesl\
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
         d6:lengthi4096e4:pathl5:a.binee\
         d6:lengthi4096e4:pathl5:b.binee\
         e4:name4:pair12:piece lengthi8192e6:pieces20:"
@@ -604,4 +605,171 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
             .status,
         DownloadStatus::Complete
     );
+}
+
+#[tokio::test]
+async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
+    use crate::filesystem::file_allocation::AllocationStrategy;
+    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, shared};
+    use tokio::sync::Notify;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let man = shared();
+
+    for mode in ["pause", "remove", "choice"] {
+        let ctx = test_ctx(false);
+        let gid = ctx
+            .group_man
+            .add_group(
+                vec!["http://example.com/pre.bin".to_string()],
+                DownloadOptions::default(),
+            )
+            .unwrap();
+        ctx.group_man.fill_from_reserver();
+        let group = ctx.group_man.find_group(gid).unwrap();
+
+        let entered = Arc::new(Notify::new());
+        let proceed = Arc::new(Notify::new());
+        let path = temp.path().join(format!("never_created_{mode}.bin"));
+        let task = tokio::spawn({
+            let man = Arc::clone(&man);
+            let group = Arc::clone(&group);
+            let entered = Arc::clone(&entered);
+            let proceed = Arc::clone(&proceed);
+            let path = path.clone();
+            async move {
+                let cancel = group.recover().allocation_cancel_token();
+                entered.notify_one();
+                proceed.notified().await;
+                enqueue_path_with_cancel(
+                    &man,
+                    &path,
+                    1024 * 1024,
+                    AllocationStrategy::Prealloc,
+                    false,
+                    gid.value(),
+                    cancel,
+                )
+                .await
+            }
+        });
+
+        entered.notified().await;
+        match mode {
+            "pause" => ctx.group_man.pause_group(gid).unwrap(),
+            "remove" => ctx.group_man.remove_group(gid).unwrap(),
+            "choice" => ctx
+                .group_man
+                .change_group_options(
+                    &gid.to_hex_string(),
+                    std::collections::HashMap::from([
+                        ("select-file".to_string(), serde_json::json!("2")),
+                        ("pathweft-restart".to_string(), serde_json::json!("true")),
+                    ]),
+                )
+                .unwrap(),
+            _ => unreachable!(),
+        }
+        proceed.notify_one();
+
+        let result = task.await.expect("task join");
+        assert!(result.is_err(), "{mode} must cancel before admission");
+        assert!(!path.exists(), "{mode} must not create file on disk");
+
+        // After pause, resume + start() yields a fresh non-cancelled token and allocation succeeds.
+        if mode == "pause" {
+            ctx.group_man.unpause_group(gid).unwrap();
+            group.recover_mut().start().unwrap();
+            let fresh_cancel = group.recover().allocation_cancel_token();
+            let new_path = temp.path().join("after_resume.bin");
+            enqueue_path_with_cancel(
+                &man,
+                &new_path,
+                4096,
+                AllocationStrategy::Prealloc,
+                false,
+                gid.value(),
+                fresh_cancel,
+            )
+            .await
+            .expect("allocation after resume succeeds");
+            assert_eq!(std::fs::metadata(&new_path).unwrap().len(), 4096);
+        }
+    }
+
+    // A reservation queued behind another one ends when the group is paused by pause_all.
+    let local_man = Arc::new(tokio::sync::RwLock::new(FileAllocationMan::new()));
+    let ctx = test_ctx(false);
+    let blocker_gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/blocker.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    let queued_gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/queued.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let blocker_cancel = ctx
+        .group_man
+        .find_group(blocker_gid)
+        .unwrap()
+        .recover()
+        .allocation_cancel_token();
+    let queued_cancel = ctx
+        .group_man
+        .find_group(queued_gid)
+        .unwrap()
+        .recover()
+        .allocation_cancel_token();
+
+    let _blocker_task = tokio::spawn({
+        let man = Arc::clone(&local_man);
+        let path = temp.path().join("blocker.bin");
+        async move {
+            let _ = enqueue_path_with_cancel(
+                &man,
+                &path,
+                4096,
+                AllocationStrategy::Trunc,
+                false,
+                blocker_gid.value(),
+                blocker_cancel,
+            )
+            .await;
+        }
+    });
+    let queued_task = tokio::spawn({
+        let man = Arc::clone(&local_man);
+        let path = temp.path().join("queued.bin");
+        async move {
+            enqueue_path_with_cancel(
+                &man,
+                &path,
+                4096,
+                AllocationStrategy::Trunc,
+                false,
+                queued_gid.value(),
+                queued_cancel,
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !local_man.read().await.is_queued_gid(queued_gid.value()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queued entry enters queue");
+
+    ctx.group_man.pause_all();
+    local_man.write().await.cancel_gid(queued_gid.value());
+    assert!(queued_task.await.expect("join").is_err());
+    local_man.write().await.cancel_all();
 }

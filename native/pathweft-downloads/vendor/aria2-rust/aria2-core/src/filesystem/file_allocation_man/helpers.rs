@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use tokio::sync::oneshot;
 
@@ -18,17 +20,40 @@ pub async fn enqueue_path(
     secure_falloc: bool,
     gid: u64,
 ) -> Result<()> {
+    enqueue_path_with_cancel(
+        manager,
+        path,
+        length,
+        strategy,
+        secure_falloc,
+        gid,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await
+}
+
+/// Queue single-file allocation tied to a group-owned cancellation token.
+pub async fn enqueue_path_with_cancel(
+    manager: &SharedFileAllocationMan,
+    path: &Path,
+    length: u64,
+    strategy: AllocationStrategy,
+    secure_falloc: bool,
+    gid: u64,
+    cancel: Arc<AtomicBool>,
+) -> Result<()> {
     if length == 0 || strategy == AllocationStrategy::None {
         return Ok(());
     }
 
     let (sender, receiver) = oneshot::channel();
-    let entry = FileAllocationEntry::single(
+    let entry = FileAllocationEntry::single_with_cancel(
         gid,
         path.to_path_buf(),
         length,
         strategy,
         secure_falloc,
+        cancel,
         sender,
     );
     manager.write().await.push_entry(entry);
@@ -43,12 +68,33 @@ pub async fn enqueue_multi(
     secure_falloc: bool,
     gid: u64,
 ) -> Result<()> {
+    enqueue_multi_with_cancel(
+        manager,
+        files,
+        strategy,
+        secure_falloc,
+        gid,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await
+}
+
+/// Queue multi-file allocation tied to a group-owned cancellation token.
+pub async fn enqueue_multi_with_cancel(
+    manager: &SharedFileAllocationMan,
+    files: Vec<(PathBuf, u64)>,
+    strategy: AllocationStrategy,
+    secure_falloc: bool,
+    gid: u64,
+    cancel: Arc<AtomicBool>,
+) -> Result<()> {
     if files.is_empty() || strategy == AllocationStrategy::None {
         return Ok(());
     }
 
     let (sender, receiver) = oneshot::channel();
-    let entry = FileAllocationEntry::multi(gid, files, strategy, secure_falloc, sender);
+    let entry =
+        FileAllocationEntry::multi_with_cancel(gid, files, strategy, secure_falloc, cancel, sender);
     manager.write().await.push_entry(entry);
     receiver.await.map_err(|_| cancelled_error())?
 }

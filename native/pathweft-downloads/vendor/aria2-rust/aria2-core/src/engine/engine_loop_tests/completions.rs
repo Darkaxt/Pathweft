@@ -568,6 +568,7 @@ async fn genuine_task_failure_still_marks_error() {
     );
 }
 
+#[cfg(feature = "bittorrent")]
 #[tokio::test]
 async fn magnet_metadata_after_timeout_waits_for_choice() {
     let ctx = test_ctx(false);
@@ -604,4 +605,88 @@ async fn magnet_metadata_after_timeout_waits_for_choice() {
     assert_eq!(g.status(), DownloadStatus::Paused);
     assert!(g.waits_for_choice());
     assert_eq!(g.get_halt_reason(), HaltReason::None);
+}
+
+#[tokio::test]
+async fn pause_remove_unpause_all_then_cancel_stays_removed() {
+    let ctx = test_ctx(false);
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/file.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let group = ctx.group_man.find_group(gid).unwrap();
+    group.recover().inc_commands();
+
+    // Pause, then remove, then Resume all before cancellation drains.
+    ctx.group_man.pause_group(gid).unwrap();
+    ctx.group_man.remove_group(gid).unwrap();
+    let resumed = ctx.group_man.unpause_all();
+    assert!(resumed.is_empty());
+    assert_eq!(group.recover().get_halt_reason(), HaltReason::UserRequest);
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((
+        gid,
+        1,
+        TaskResult::Failed(Aria2Error::DownloadFailed("Download paused".into())),
+    ))
+    .unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    assert!(ctx.group_man.find_group(gid).is_none());
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid.to_hex_string())
+            .expect("removed result")
+            .status,
+        DownloadStatus::Removed
+    );
+}
+
+#[tokio::test]
+async fn pause_all_clears_pending_restart_from_pathweft_restart() {
+    let ctx = test_ctx(false);
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/file.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let group = ctx.group_man.find_group(gid).unwrap();
+    group.recover().inc_commands();
+
+    // Change choice with pathweft-restart on a running group: pauses it with restart intent.
+    ctx.group_man
+        .change_group_options(
+            &gid.to_hex_string(),
+            std::collections::HashMap::from([
+                ("select-file".to_string(), serde_json::json!("2")),
+                ("pathweft-restart".to_string(), serde_json::json!("true")),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(group.recover().status(), DownloadStatus::Paused);
+
+    // Pause all clears the pending restart intent (and does not report already-paused as newly paused).
+    let newly_paused = ctx.group_man.pause_all();
+    assert!(newly_paused.is_empty());
+
+    // When the command ends, the group must stay Paused and not be promoted.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((
+        gid,
+        1,
+        TaskResult::Failed(Aria2Error::DownloadFailed("Download paused".into())),
+    ))
+    .unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    assert_eq!(group.recover().status(), DownloadStatus::Paused);
+    assert!(ctx.group_man.fill_from_reserver().is_empty());
 }

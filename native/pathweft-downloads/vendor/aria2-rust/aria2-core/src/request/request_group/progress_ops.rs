@@ -320,7 +320,10 @@ impl super::RequestGroup {
                 && let Ok(meta) =
                     aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&bytes)
             {
-                return Some(meta.info_hash.as_hex().to_ascii_lowercase());
+                let hex = meta.info_hash.as_hex().to_ascii_lowercase();
+                // Kept: one that waits is asked at every promotion, and a description can have many megabytes.
+                *self.bt_info_hash_hex.recover_mut() = Some(hex.clone());
+                return Some(hex);
             }
             for uri in self.get_all_uris() {
                 if uri.starts_with("magnet:")

@@ -49,22 +49,33 @@ fn places(r: &Running, since_start: Duration, speed: u64, below: u64, limit: u64
     if enough || since_start < if r.flowing { SETTLE } else { STUCK } { r.all } else { r.all + 1 }
 }
 
+fn torrent(d: &Value) -> Option<String> {
+    d["infoHash"].as_str().filter(|h| !h.is_empty()).map(str::to_string)
+}
+
+/// Whether a row takes a place beside those of `torrents`, which it joins then: one torrent runs in one row at a time (#775).
+fn takes_a_place(torrents: &mut HashSet<String>, torrent: Option<&String>) -> bool {
+    torrent.is_none_or(|t| torrents.insert(t.clone()))
+}
+
 /// What runs or has its start already, and the first row that has none. The jobs on their way were read before the engine's rows and its
-/// waiting rows before the running ones: a row only goes that way, so one that moves meanwhile is met, and it counts once (#475).
+/// waiting rows before the running ones: a row only goes that way, so one that moves meanwhile is met, and it counts once (#475). The engine leaves
+/// a torrent that runs in another row waiting whatever it is given, so that one neither starts nor is the next (#775).
 fn sample(on_the_way: HashSet<String>, waiting: &[Value], active: &[Value], permits: &[GroupId]) -> (Running, HashSet<String>, Option<GroupId>) {
     let gid = |d: &Value| d["gid"].as_str().map(str::to_string);
     let mut running: HashSet<String> = active.iter().filter_map(gid).collect();
     let loading: Vec<&Value> = active.iter().filter(|d| d["seeder"] != "true").collect();
-    let (mut starting, mut next) = (on_the_way.len(), None);
-    for g in waiting.iter().filter(|d| d["status"] == "waiting").filter_map(gid).filter(|g| !running.contains(g)).collect::<Vec<_>>() {
-        let Some(id) = GroupId::from_hex_string(&g) else { continue };
-        if permits.contains(&id) {
+    let mut torrents: HashSet<String> = active.iter().filter_map(torrent).collect();
+    let rows: Vec<(String, GroupId, Option<String>)> = waiting.iter().filter(|d| d["status"] == "waiting")
+        .filter_map(|d| { let g = gid(d).filter(|g| !running.contains(g))?; let id = GroupId::from_hex_string(&g)?; Some((g, id, torrent(d))) }).collect();
+    let mut starting = on_the_way.len();
+    for (g, _, t) in rows.iter().filter(|(_, id, _)| permits.contains(id)) {
+        if takes_a_place(&mut torrents, t.as_ref()) {
             starting += 1;
-            running.insert(g);
-        } else if next.is_none() {
-            next = Some(id);
+            running.insert(g.clone());
         }
     }
+    let next = rows.iter().find(|(_, id, t)| !permits.contains(id) && t.as_ref().is_none_or(|t| !torrents.contains(t))).map(|(_, id, _)| *id);
     let flowing = starting == 0 && loading.iter().all(|d| number(&d["downloadSpeed"]) > 0);
     let r = Running { all: active.len() + starting, loading: loading.len() + starting, flowing };
     running.extend(on_the_way);
@@ -147,13 +158,15 @@ impl Links {
         }
         // In this order a row that starts meanwhile is met.
         let (Ok(waiting), Ok(active)) = (
-            self.rpc.tell_waiting_all_keys(&["gid", "status"]).await,
-            self.rpc.tell_active_keys(&["gid", "status"]).await,
+            self.rpc.tell_waiting_all_keys(&["gid", "status", "infoHash"]).await,
+            self.rpc.tell_active_keys(&["gid", "status", "infoHash"]).await,
         ) else { return };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let jobs: HashSet<&String> = in_flight.difference(&asking).collect();
         let theirs = self.rows_of(jobs.iter().copied());
-        let rows: HashSet<&str> = active.iter().chain(waiting.iter().filter(|d| d["status"] == "waiting")).filter_map(|d| d["gid"].as_str()).filter(|g| !theirs.contains(*g)).collect();
+        let mut torrents: HashSet<String> = active.iter().filter_map(torrent).collect();
+        let waits = waiting.iter().filter(|d| d["status"] == "waiting" && takes_a_place(&mut torrents, torrent(d).as_ref()));
+        let rows: HashSet<&str> = active.iter().chain(waits).filter_map(|d| d["gid"].as_str()).filter(|g| !theirs.contains(*g)).collect();
         let busy = rows.len() + jobs.len();
         if busy >= limit {
             return;
@@ -299,6 +312,58 @@ mod tests {
         assert_eq!((r.all, r.loading, r.flowing), (3, 3, false));
         assert_eq!(running, [a, b, "job-1"].map(str::to_string).into());
         assert_eq!(next, GroupId::from_hex_string(c));
+    }
+
+    #[tokio::test]
+    async fn copies_of_a_running_torrent_do_not_hold_up_the_others() {
+        use crate::links::replacement::tests::{mock_rpc, test_links};
+        let row = |n: u64, status: &str, torrent: &str| json!({ "gid": format!("{n:016x}"), "status": status, "infoHash": torrent, "downloadSpeed": "0", "seeder": if status == "active" { "true" } else { "false" } });
+        let running = json!([row(100, "active", "aa")]);
+        let waiting: Value = (1..=20).map(|n| row(n, "waiting", "aa")).chain([row(50, "waiting", "")]).collect();
+        let (l, dir) = test_links(mock_rpc(move |method, params| {
+            let result = match method {
+                "aria2.tellActive" => running.clone(),
+                "aria2.tellWaiting" if params[1] == 0 => waiting.clone(),
+                "aria2.getGlobalStat" => json!({ "downloadSpeed": "0" }),
+                _ => json!([]),
+            };
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
+        }).await);
+        let id = |n: u64| GroupId::from_hex_string(&format!("{n:016x}")).unwrap();
+        l.settings.write().unwrap().concurrent_below_kbps = 5000;
+        l.permits.enable();
+        // One of the copies was given a start already; the engine keeps it for later.
+        l.permits.grant(id(1));
+        l.admit_tick().await;
+        let given = l.permits.list();
+        assert!(given.len() == 2 && given.contains(&id(50)), "{given:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn by_number_copies_of_a_running_torrent_do_not_hold_up_a_job() {
+        use crate::links::replacement::tests::{mock_rpc, test_links};
+        for (copies, starts) in [(true, true), (false, false)] {
+            let row = |n: u64, status: &str, torrent: String| json!({ "gid": format!("{n:016x}"), "status": status, "infoHash": torrent });
+            let running = json!([row(100, "active", "aa".into())]);
+            let waiting: Value = if copies { (1..=20).map(|n| row(n, "waiting", "aa".into())).collect() } else { (1..=3).map(|n| row(n, "waiting", format!("b{n}"))).collect() };
+            let (l, dir) = test_links(mock_rpc(move |method, params| {
+                let result = match method {
+                    "aria2.tellActive" => running.clone(),
+                    "aria2.tellWaiting" if params[1] == 0 => waiting.clone(),
+                    _ => json!([]),
+                };
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
+            }).await);
+            {
+                let mut s = l.settings.write().unwrap();
+                (s.concurrent_below_kbps, s.max_concurrent) = (0, 3);
+            }
+            l.store().jobs.push(crate::links::hand_over_tests::job(&[]));
+            l.admit_tick().await;
+            assert_eq!(l.in_flight.lock().unwrap().contains_key("job-1"), starts, "copies {copies}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

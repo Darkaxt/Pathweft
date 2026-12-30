@@ -90,7 +90,7 @@ internal sealed partial class PerformancePanel
             detailsFileRows.Clear();
         }
         var row = downloadsList.SelectedItem as DownloadRow;
-        detailsFilesChooseMode = string.Equals(row?.Item.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase);
+        detailsFilesChooseMode = row != null && DownloadsClient.WaitsForChoice(row.Item);
 
         detailsFilesLoading = true;
         try

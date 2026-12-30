@@ -344,14 +344,18 @@ impl FtpDownloadCommand {
             && allocation != crate::filesystem::file_allocation::AllocationStrategy::None
             && file_size.unwrap_or(0) > 0
         {
-            let gid = { self.group.recover().gid().value() };
-            crate::filesystem::file_allocation_man::enqueue_path(
+            let (gid, cancel) = {
+                let group = self.group.recover();
+                (group.gid().value(), group.allocation_cancel_token())
+            };
+            crate::filesystem::file_allocation_man::enqueue_path_with_cancel(
                 &crate::filesystem::file_allocation_man::shared(),
                 &self.output_path,
                 file_size.unwrap_or(0),
                 allocation,
                 self.secure_falloc,
                 gid,
+                cancel,
             )
             .await
             .map_err(FtpAttemptError::from)?;
