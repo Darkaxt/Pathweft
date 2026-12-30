@@ -499,24 +499,25 @@ mod tests {
             noted.lock().unwrap().push(method.to_string());
             json!({ "jsonrpc": "2.0", "id": "pathweft", "result": if method.starts_with("aria2.tell") { json!([]) } else { json!("g") } })
         }).await);
+        l.enable_test_torbox("both", &[]);
         let mut f = Found::default();
         (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
         f.torbox = true;
         let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
         let take = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
-        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), Go::Add(None, None)).await.unwrap();
         assert_eq!(none["refused"], "needs_upload");
         let through = Routes { torbox: true, ..Default::default() };
         let told = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Look).await.unwrap();
         assert_eq!((&told["folders"], &told["torbox"]), (&json!([dir.clone()]), &json!(["s"])));
-        let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]))).await.unwrap();
+        let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]), None)).await.unwrap();
         assert_eq!((&other["refused"], l.store().jobs.len()), (&json!("folder_changed"), 0));
         // A number the torrent does not have, beside one that it has: nothing is left out in silence.
         let mut t = Found::default();
         (t.kind, t.torbox, t.name) = (Kind::Torrent(b"t".to_vec()), true, Some("Set".into()));
         t.files = vec![LinkFile { index: 1, path: "a.bin".into(), size: 4 }];
-        let none = l.clone().submission_add(o.clone(), vec![Take { source: "s".into(), found: t, files: vec![1, 9] }], plan.clone(), through, Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), vec![Take { source: "s".into(), found: t, files: vec![1, 9] }], plan.clone(), through, Go::Add(None, None)).await.unwrap();
         assert_eq!((&none["refused"], l.store().jobs.len()), (&json!("not_in_list"), 0));
         // An address that is gone beside a good one: neither is added.
         let direct = |state| {
@@ -525,9 +526,9 @@ mod tests {
             Take { source: "s".into(), found: f, files: Vec::new() }
         };
         use crate::resolver::State as Look;
-        let none = l.clone().submission_add(o.clone(), vec![direct(Look::Unknown), direct(Look::Offline)], plan.clone(), through, Go::Add(None)).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), vec![direct(Look::Unknown), direct(Look::Offline)], plan.clone(), through, Go::Add(None, None)).await.unwrap();
         assert_eq!((&none["refused"], l.programs.book().submissions.len()), (&json!("links_gone"), 0));
-        let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]))).await.unwrap();
+        let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]), Some(vec!["s".into()]))).await.unwrap();
         assert_eq!((&r["submission"]["state"], &r["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
         let mut job = l.store().jobs[0].clone();
         assert!(job.asked.as_ref().is_some_and(|a| !a.upload));

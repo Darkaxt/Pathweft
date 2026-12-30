@@ -13,6 +13,7 @@ fn tb_file(id: u64, name: &str, size: u64) -> TbFile {
 #[tokio::test]
 async fn plain_torbox_split_updates_submission_and_controls() {
     let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    l.enable_test_torbox("both", &["pixeldrain.com"]);
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-1".into(), fingerprint: "fp-859-1".into(), folder: dir.clone() };
@@ -38,6 +39,7 @@ async fn plain_torbox_split_updates_submission_and_controls() {
 #[tokio::test]
 async fn plain_torbox_split_survives_restart_between_split_and_completion() {
     let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    l.enable_test_torbox("both", &["pixeldrain.com"]);
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-2".into(), fingerprint: "fp-859-2".into(), folder: dir.clone() };
@@ -85,6 +87,7 @@ async fn plain_torbox_split_before_registration_is_replayed() {
 #[tokio::test]
 async fn plain_torbox_split_into_two_files() {
     let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    l.enable_test_torbox("both", &["pixeldrain.com"]);
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-4".into(), fingerprint: "fp-859-4".into(), folder: dir.clone() };
@@ -132,9 +135,8 @@ async fn cold_site_list_is_fetched_with_sites_true_and_no_content_lookup() {
 
 #[tokio::test]
 async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() {
-    use crate::resolver::session::Sessions;
+    use crate::resolver::{Request, Sessions};
     use crate::resolver::web::{Req, Resp, Web};
-    use crate::resolver::Request;
     struct NoHashWeb(std::sync::atomic::AtomicUsize);
     #[async_trait::async_trait]
     impl Web for NoHashWeb {
@@ -153,7 +155,7 @@ async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() 
     let sessions = Sessions::default();
     let req = Request { text: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x".into(), ..Default::default() };
     let scope = crate::resolver::TorBoxScope { torrents: true, ..Default::default() };
-    let id = sessions.start(Arc::clone(&web) as Arc<dyn Web>, Arc::clone(&web) as Arc<dyn Web>, req, &[], async move { scope }, |_hashes| async move { None }).unwrap();
+    let id = sessions.start(Arc::clone(&web) as Arc<dyn Web>, Arc::clone(&web) as Arc<dyn Web>, req, &HashSet::new(), async move { scope }, |_hashes| async move { None }).unwrap();
     let s = sessions.get(&id).unwrap();
     for _ in 0..50 {
         if s.done() { break; }
@@ -162,5 +164,48 @@ async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() 
     assert!(s.done());
     assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn submission_recomputes_torbox_eligibility_from_current_settings_and_guards_route_change() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-862".into(), fingerprint: "fp-862".into(), folder: dir.clone() };
+    let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+    let routes = Routes { upload: true, torbox: true };
+
+    // 1. Found with both (torbox=true), switched to hosters only -> NOT through TorBox.
+    l.enable_test_torbox("hosters", &["pixeldrain.com"]);
+    let mut mag = Found::default();
+    (mag.kind, mag.url, mag.torbox) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), true);
+    let look = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: mag.clone(), files: vec![] }], plan.clone(), routes, Go::Look).await.unwrap();
+    assert_eq!(look["torbox"], json!([]));
+
+    // 2. Inverse: found with hosters (torbox=false), switched to both -> through TorBox.
+    l.enable_test_torbox("both", &["pixeldrain.com"]);
+    mag.torbox = false;
+    let look2 = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: mag.clone(), files: vec![] }], plan.clone(), routes, Go::Look).await.unwrap();
+    assert_eq!(look2["torbox"], json!(["s1"]));
+
+    // 3. Route changes between Look (["s1"]) and Add (now hosters only) -> refused with route_changed, adds nothing.
+    l.enable_test_torbox("hosters", &["pixeldrain.com"]);
+    let changed = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: mag, files: vec![] }], plan.clone(), routes, Go::Add(Some(vec![dir.clone()]), Some(vec!["s1".into()]))).await.unwrap();
+    assert_eq!(changed["refused"], "route_changed");
+    assert!(l.store().jobs.is_empty());
+
+    // 4. TorBoxOnly link refused when setting switched to torrents only.
+    l.enable_test_torbox("torrents", &["share.example"]);
+    let mut only = Found::default();
+    (only.kind, only.url, only.torbox) = (Kind::TorBoxOnly, "https://share.example/file.bin".into(), true);
+    let ref_only = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s2".into(), found: only, files: vec![] }], plan, routes, Go::Look).await.unwrap();
+    assert_eq!(ref_only["refused"], "not_supported");
+
+    // 5. Plain program_add recomputes eligibility: host link with stale torbox=true under torrents-only does NOT become Work::Link.
+    let mut host = Found::default();
+    (host.kind, host.url, host.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+    let plain_res = Arc::clone(&l).program_add(Order { key: "k-862-plain".into(), ..o }, vec![Some(host)], true).await.unwrap();
+    assert!(plain_res["refused"].is_null());
+    assert!(matches!(l.store().jobs[0].work, super::super::Work::File { source: super::super::Source::Host { .. } }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 
 

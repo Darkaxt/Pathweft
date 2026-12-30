@@ -142,15 +142,15 @@ internal sealed partial class DownloadProgramsCommand
                 if (why == null)
                 {
                     var added = await AddAsync(order, default);
-                    // Contract 5: a rule for folders has changed since; it is looked at again.
-                    if (added.Refused == "folder_changed" && again < 3) continue;
+                    // Contract 5 / #862: a folder rule or TorBox route has changed since; it is looked at again.
+                    if (added.Refused is "folder_changed" or "route_changed" && again < 3) continue;
                     return Told(Taken(added));
                 }
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 var (rows, count) = Rows(ask, found, take, upload, look);
                 if (site != null) rows.Add($"Saves a sign-in for {site}, as {ask.SignIn.Value.User}");
                 try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, AddAsync); }
-                catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
+                catch (Refusal no) when (no.Reason is "folder_changed" or "route_changed" && !no.Gives && again < 3) { }
 
                 async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
@@ -163,7 +163,7 @@ internal sealed partial class DownloadProgramsCommand
                         var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, checkCancel.Token);
                         checkCancel.Token.ThrowIfCancellationRequested();
                         string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
-                        var added = await client.SubmissionAddAsync(o, id, take, plan, upload, look.Folders, ask.Keep, cancel);
+                        var added = await client.SubmissionAddAsync(o, id, take, plan, upload, look.Folders, ask.Keep, cancel, look.TorBox);
                         keep = added.Refused == null;
                         if (keep && string.IsNullOrEmpty(added.AccountTrouble) && !string.IsNullOrEmpty(signTrouble))
                             added = added.WithAccountTrouble(signTrouble);

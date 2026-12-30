@@ -177,7 +177,7 @@ impl Api {
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
         if p["torrents"] == "start" {
-            if let Err(message) = self.open_lists(session, &mut takes, &whole, torbox).await {
+            if let Err(message) = self.open_lists(session, &mut takes, &whole).await {
                 return Ok(json!({ "refused": "not_added", "message": message }));
             }
         }
@@ -190,13 +190,19 @@ impl Api {
         }
         let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
         let routes = Routes { upload: p["upload"] == true, torbox };
-        let go = if p["check"] == true { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
+        let go = if p["check"] == true {
+            Go::Look
+        } else {
+            let folders = p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect());
+            let torbox_sources = p["torbox_sources"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            Go::Add(folders, torbox_sources)
+        };
         Arc::clone(&self.links).submission_add(order, takes, plan, routes, go).await
     }
 
     /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
     /// is added. `whole`: of which all of them are taken.
-    async fn open_lists(&self, session: &Session, takes: &mut [Take], whole: &[bool], torbox: bool) -> Result<(), String> {
+    async fn open_lists(&self, session: &Session, takes: &mut [Take], whole: &[bool]) -> Result<(), String> {
         for (t, whole) in takes.iter_mut().zip(whole).filter(|(t, _)| opened::starts_more(&t.found)) {
             t.found = match session.opened(&t.source) {
                 Some(f) => f,
@@ -207,7 +213,6 @@ impl Api {
                     f
                 }
             };
-            t.found.torbox &= torbox;
             if *whole {
                 t.files = t.found.files.iter().map(|f| f.index).collect();
             }

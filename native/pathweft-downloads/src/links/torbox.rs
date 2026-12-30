@@ -287,6 +287,20 @@ impl Links {
     }
 }
 
+/// #862: one rule for whether a resolved link may go through TorBox under the current settings and site list.
+pub(crate) fn can_use_torbox(f: &crate::resolver::Found, scope: &crate::resolver::TorBoxScope) -> bool {
+    use crate::resolver::Kind;
+    if f.state == crate::resolver::State::Offline {
+        return false;
+    }
+    match &f.kind {
+        Kind::Magnet | Kind::Torrent(_) => scope.torrents,
+        Kind::Host(_) => Url::parse(&f.url).is_ok_and(|u| scope.has(&u)),
+        Kind::TorBoxOnly => Url::parse(&f.url).is_ok_and(|u| scope.has(&u) || scope.has_stream(&u)),
+        Kind::Metalink(_) | Kind::Direct => false,
+    }
+}
+
 fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
     list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !job.hash.is_empty() && e.hash == job.hash))
 }
@@ -398,6 +412,7 @@ mod tests {
     #[tokio::test]
     async fn plain_program_add_takes_torbox_only_when_allowed() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        l.enable_test_torbox("both", &["share.example"]);
         let mut f = Found::default();
         (f.kind, f.url, f.torbox) = (Kind::TorBoxOnly, "https://share.example/file.bin".into(), true);
         let o1 = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k1".into(), fingerprint: "fp1".into(), folder: dir.clone() };
@@ -432,6 +447,7 @@ mod tests {
             }
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
         }).await);
+        l.enable_test_torbox("both", &[]);
         let bytes = two_file_torrent();
         let files = crate::resolver::opened::files_inside(&bytes);
         let mut f = Found::default();
@@ -440,7 +456,7 @@ mod tests {
         let take = super::super::programs::Take { source: "s1".into(), found: f, files: vec![2] };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), by_program: true, torbox: true, ..Default::default() };
         let routes = super::super::programs::Routes { upload: true, torbox: true };
-        let added = Arc::clone(&l).submission_add(o, vec![take], plan, routes, super::super::programs::Go::Add(None)).await.unwrap();
+        let added = Arc::clone(&l).submission_add(o, vec![take], plan, routes, super::super::programs::Go::Add(None, None)).await.unwrap();
         assert!(added["refused"].is_null(), "unexpected refusal: {added}");
         let job = l.store().jobs[0].clone();
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Too large for plan".into() }).await;
@@ -495,6 +511,7 @@ mod tests {
     #[tokio::test]
     async fn plain_program_add_host_link_refused_by_torbox_falls_back_to_own_host() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        l.enable_test_torbox("both", &["pixeldrain.com"]);
         let mut f = Found::default();
         (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
         let o = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k-plain-ref".into(), fingerprint: "fp-plain-ref".into(), folder: dir.clone() };

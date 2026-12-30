@@ -18,15 +18,15 @@ pub struct Routes {
 
 impl Routes {
     fn through_torbox(self, f: &Found) -> bool {
-        self.torbox && f.torbox || f.kind == Kind::TorBoxOnly
+        self.torbox && f.torbox
     }
 }
 
-/// Only say what would be refused and where the files would go, or add them: into the folders that were told, if any were.
+/// Only say what would be refused and where the files would go, or add them: into the folders and routes that were told, if any were.
 #[derive(Debug, Clone)]
 pub enum Go {
     Look,
-    Add(Option<Vec<PathBuf>>),
+    Add(Option<Vec<PathBuf>>, Option<Vec<String>>),
 }
 
 /// A link that was taken, with the numbers of its files when it is a torrent or a link list.
@@ -142,6 +142,7 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
         Kind::Torrent(_) | Kind::Metalink(_) if f.files.is_empty() => Some(("not_added", f.detail.clone().unwrap_or_else(|| format!("{} has no files that can be read.", name())))),
         Kind::Torrent(_) | Kind::Metalink(_) if t.files.is_empty() => Some(("nothing_chosen", format!("Choose at least one file of {}.", name()))),
         Kind::Torrent(_) | Kind::Magnet if !routes.upload && !routes.through_torbox(f) => Some(("needs_upload", format!("{} is a torrent, and this program may not upload.", name()))),
+        Kind::TorBoxOnly if !f.torbox => Some(("not_supported", format!("{} comes only through TorBox, and TorBox is off or does not cover file hosts.", name()))),
         Kind::TorBoxOnly if !routes.torbox => Some(("needs_torbox", format!("{} comes only through TorBox, and this program may not use it.", name()))),
         Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
@@ -184,6 +185,11 @@ impl Links {
         if takes.is_empty() {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
         }
+        // #862: recompute TorBox eligibility from current settings and site list without refetching sources.
+        let scope = self.scope(routes.torbox).await;
+        for t in &mut takes {
+            t.found.torbox = crate::links::torbox::can_use_torbox(&t.found, &scope);
+        }
         // The numbers that were given are checked before any of them is left out.
         let foreign = |t: &Take| t.files.iter().copied().find(|n| t.found.files.iter().all(|f| f.index != *n)).filter(|_| !t.found.files.is_empty());
         if let Some((t, n)) = takes.iter().find_map(|t| Some((t, foreign(t)?))) {
@@ -217,11 +223,13 @@ impl Links {
                 folders.push(dir);
             }
         }
-        // Contract 5: a rule or the download folder may have changed since the folders were shown.
+        let through_sources: Vec<String> = takes.iter().filter(|t| routes.through_torbox(&t.found)).map(|t| t.source.clone()).collect();
+        // Contract 5 / #862: folders or TorBox routes may have changed since the review was shown.
         match go {
-            Go::Look => return Ok(json!({ "folders": folders, "torbox": takes.iter().filter(|t| routes.through_torbox(&t.found)).map(|t| &t.source).collect::<Vec<_>>() })),
-            Go::Add(Some(told)) if told != folders => return Ok(refused("folder_changed", "The folders for these files have changed meanwhile; nothing was added.")),
-            Go::Add(_) => {}
+            Go::Look => return Ok(json!({ "folders": folders, "torbox": through_sources })),
+            Go::Add(Some(told), _) if told != folders => return Ok(refused("folder_changed", "The folders for these files have changed meanwhile; nothing was added.")),
+            Go::Add(_, Some(told_tb)) if told_tb != through_sources => return Ok(refused("route_changed", "The TorBox route for these files has changed meanwhile; nothing was added.")),
+            Go::Add(_, _) => {}
         }
         plan.settings = Some(settings.clone());
         let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());

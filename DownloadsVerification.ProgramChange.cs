@@ -290,6 +290,17 @@ internal static partial class DownloadsVerification
             var unlistedReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-tbx", ["folder"] = outDir, ["links"] = new JsonArray(magnet) };
             await command.AnswerAsync(Encoding.UTF8.GetBytes(unlistedReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
             check(Rows().Contains("Through TorBox, with your account", StringComparison.Ordinal), "TBX-7 unlisted submit names TorBox in review: " + Rows());
+            // #862: kept find session follows current Use TorBox for setting at submit (both -> hosters -> both).
+            var keptFind = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
+            string keptSession = (string)keptFind.Say["session"], keptSource = (string)keptFind.Say["links"]![0]!["source"];
+            client.UpdateSettings(s => s.TorBox.Use = "hosters");
+            await Task.Delay(2500);
+            var keptOff = await Ask("submit", new() { ["key"] = "kept-862-off", ["folder"] = outDir, ["session"] = keptSession, ["take"] = new JsonArray(new JsonObject { ["source"] = keptSource }), ["review"] = "never" });
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            var keptOn = await Ask("submit", new() { ["key"] = "kept-862-on", ["folder"] = outDir, ["session"] = keptSession, ["take"] = new JsonArray(new JsonObject { ["source"] = keptSource }), ["review"] = "never" });
+            check(Of(keptOff.Say, "state") == "needs_owner" && keptOn.Exit == 0,
+                $"#862 kept session obeys current Use TorBox for at submit: off={keptOff.Say.ToJsonString()} on={keptOn.Say.ToJsonString()}");
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });

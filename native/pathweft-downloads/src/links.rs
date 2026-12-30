@@ -373,6 +373,8 @@ pub struct Links {
     permits: Arc<aria2_core::request::request_group_man::StartPermits>,
     wake: Notify,
     admit_wake: Notify,
+    #[cfg(test)]
+    test_torbox_key: std::sync::atomic::AtomicBool,
 }
 
 fn now() -> u64 {
@@ -424,7 +426,7 @@ impl Links {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
         let accounts = accounts::Accounts::new(downloads_dir, Arc::clone(&settings));
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox_key: std::sync::atomic::AtomicBool::new(false) };
         if migrated {
             let _ = links.save();
         }
@@ -484,8 +486,22 @@ impl Links {
     }
 
     pub fn torbox_account(&self) -> Option<TorBox> {
+        #[cfg(test)]
+        if self.test_torbox_key.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(TorBox::new(Arc::new(RealWeb::new(self.clients(), None)), "test-key".into()));
+        }
         let key = crate::win::read_credential(&OVERRIDES.credential).filter(|k| !k.trim().is_empty())?;
         Some(TorBox::new(Arc::new(RealWeb::new(self.clients(), None)), key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enable_test_torbox(&self, use_for: &str, domains: &[&str]) {
+        self.test_torbox_key.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut s = self.settings.write().unwrap();
+        s.torbox.enabled = true;
+        s.torbox.for_what = use_for.into();
+        let hosters: Vec<Hoster> = domains.iter().map(|d| Hoster { name: (*d).into(), domains: vec![(*d).into()], up: true, stream: false, ..Default::default() }).collect();
+        *self.hosters.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), hosters));
     }
 
     pub fn sites(&self) -> Vec<crate::settings::SiteSignIn> {
