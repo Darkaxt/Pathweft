@@ -13,11 +13,12 @@ public partial class UpdateDialog : Window
     readonly CancellationTokenSource cancel = new();
     Task<Updater.Choice> choice;
     CancellationTokenSource choosing;
+    readonly MainWindow main; // Owner is gone once this window is closed, and the installer waits all the same
 
     public UpdateDialog(Window owner, Updater.Release release=null)
     {
         InitializeComponent();
-        Owner = owner;
+        Owner = owner;main=(MainWindow)owner;
         AuxiliaryWindows.Prepare(this,Root);
 #if DEBUG
         HiddenTrialPresentation.Prepare(this);
@@ -140,7 +141,7 @@ public partial class UpdateDialog : Window
 
     async void Update_Click(object s, RoutedEventArgs e)
     {
-        if(release==null){if(Owner is MainWindow main)await main.CheckForUpdate(manual:true);return;}
+        if(release==null){if(Owner!=null)await main.CheckForUpdate(manual:true);return;}
         // a portable copy isn't installed: its update is the new zip, unpacked over this folder (Data stays as it is)
         if (Settings.Portable != null)
         {
@@ -179,7 +180,7 @@ public partial class UpdateDialog : Window
                 return;
             }
             handedOff=true;
-            Application.Current.Shutdown(); // the installer replaces our files; nothing of ours may stay
+            await HandOffAsync();
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
@@ -189,6 +190,8 @@ public partial class UpdateDialog : Window
         }
         finally{if(installer!=null&&!handedOff)UpdateDownloads.Discard(installer);}
     }
+    /// The installer replaces our files and waits for this process: nothing of ours may stay.
+    internal Task HandOffAsync()=>main.EndForHelperAsync();
     void RestoreButtons()
     {
         CheckState="available"; // offered again (UPDATE-05 checks may refresh it)

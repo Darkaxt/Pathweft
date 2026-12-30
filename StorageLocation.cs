@@ -47,7 +47,7 @@ static class StorageLocation
         var start=new ProcessStartInfo(Environment.ProcessPath){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
         start.ArgumentList.Add("--relocate-profile="+path);
         using var worker=Process.Start(start)??throw new IOException("The storage move could not start.");
-        window.Quit();
+        _ = window.EndForHelperAsync(); // the worker waits for this process
     }
 
     internal static int Run(string requestPath)

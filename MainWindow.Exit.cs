@@ -5,7 +5,7 @@ using FileExplorer.Preview;
 
 namespace FileExplorer;
 
-/// How Pathweft ends, for each way to it: the window's X and Quit. The first Close is always put off:
+/// How Pathweft ends, for each way to it: the window's X, Quit, and a helper that waits for the end. The first Close is always put off:
 /// what would be lost is asked about, the work under way is waited for, and only then the window closes for good.
 public partial class MainWindow
 {
@@ -104,5 +104,27 @@ public partial class MainWindow
     static void DropInput(object sender, PreProcessInputEventArgs e)
     {
         if (e.StagingItem.Input is KeyEventArgs or MouseEventArgs or TextCompositionEventArgs or StylusEventArgs) e.Cancel();
+    }
+
+    /// The longest a helper that was started already waits for what is under way here.
+    static TimeSpan endPatience = TimeSpan.FromSeconds(15);
+
+    /// #912: a helper that waits for this process to end was started, after UpdateInstallationBlocker and LightsBlocker had nothing against it.
+    /// So no question comes up any more, and the end is certain: what does not finish in time is left.
+    internal async Task EndForHelperAsync()
+    {
+        leaving ??= Task.CompletedTask; // a Close meanwhile changes nothing
+        InputManager.Current.PreProcessInput += DropInput;
+        async Task End()
+        {
+            try { await FinishWorkAsync(); await EndOwnPartsAsync(); }
+            catch (Exception error) { HangLog.Doing("exit: work under way ended with " + error.GetType().Name); }
+        }
+        await Task.WhenAny(End(), Task.Delay(endPatience));
+        previewCloseAccepted = quitting = true;
+#if DEBUG
+        if (ShutdownForVerification != null) { ShutdownForVerification(); return; }
+#endif
+        Application.Current.Shutdown();
     }
 }

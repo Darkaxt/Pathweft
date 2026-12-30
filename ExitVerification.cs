@@ -54,6 +54,9 @@ public partial class MainWindow
         }
     }
 
+    /// In place of the end of the process.
+    internal static Action ShutdownForVerification;
+
     /// After a last Close that was refused: as before the exit. The panels stay ended.
     void ResumeForVerification()
     {
@@ -62,8 +65,8 @@ public partial class MainWindow
         StayOpen();
     }
 
-    /// The ways to end (end of the "performance-timeline" scenario, around #891): what is edited while the exit waits is asked about,
-    /// and Quit ends an editor with its question.
+    /// The three ways to end (end of the "performance-timeline" scenario, around #891): what is edited while the exit waits is asked about,
+    /// Quit ends an editor with its question, and a helper that waits for the end gets it without one.
     async Task VerifyExits(string root, Action<bool, string> check)
     {
         async Task<bool> Until(Func<bool> done)
@@ -76,7 +79,7 @@ public partial class MainWindow
         void Stay(object s, CancelEventArgs e) { if (!e.Cancel) last++; e.Cancel = true; }
         void Edit() => drafts.ChangeScreen(all => all["verification"] = drafts.Edits);
         TaskCompletionSource Hold() { var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); driveRefreshWork = work.Task; return work; }
-        var (trayBefore, driveBefore) = (tray, driveRefreshWork);
+        var (trayBefore, driveBefore, patience) = (tray, driveRefreshWork, endPatience);
         await driveBefore;
         using var icon = new System.Windows.Forms.NotifyIcon(); // never shown
         TaskCompletionSource work = null;
@@ -114,14 +117,15 @@ public partial class MainWindow
             drafts.DiscardScreen();
 
             await VerifyExitWithEditor911(root, check, Until, () => last);
+            await VerifyExitForHelper912(check, Hold, Until, () => last);
         }
         finally
         {
             work?.TrySetResult();
             Closing -= Stay;
             drafts.DiscardScreen();
-            LeaveForVerification = null; EditorWindow.LeaveForVerification = null;
-            (tray, driveRefreshWork) = (trayBefore, driveBefore);
+            LeaveForVerification = null; EditorWindow.LeaveForVerification = null; ShutdownForVerification = null;
+            (tray, driveRefreshWork, endPatience) = (trayBefore, driveBefore, patience);
             ResumeForVerification();
         }
         // The run ends with Quit: AppearanceVerification looks whether this editor is gone then.
@@ -146,6 +150,40 @@ public partial class MainWindow
         check(await until(() => closed() > before) && asked == 2 && !EditorWindow.HasOpenWindow && File.ReadAllText(file) == "typed before",
             $"#911 Save there saves, ends the editor and then Pathweft (asked {asked}, closed {closed() - before})");
         ResumeForVerification();
+    }
+
+    async Task VerifyExitForHelper912(Action<bool, string> check, Func<TaskCompletionSource> hold, Func<Func<bool>, Task<bool>> until, Func<int> closed)
+    {
+        int ended = 0, before = closed();
+        bool panelsFirst = false;
+        ShutdownForVerification = () => { ended++; panelsFirst = closingPanels.IsCompleted; };
+        LeaveForVerification = () => throw new InvalidOperationException("A question came up.");
+        var dialog = new UpdateDialog(this); HiddenTrialPresentation.Prepare(dialog); dialog.Show();
+        var panels = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            closingPanels = panels.Task;
+            var work = hold();
+            var handed = dialog.HandOffAsync();
+            Close();
+            await Task.Delay(300);
+            check(ended == 0 && !handed.IsCompleted && closed() == before, "#912 with the installer started, the update waits for the work under way, also when the window is closed meanwhile");
+            work.SetResult();
+            await Task.Delay(300);
+            check(ended == 0, "#912 it waits for the panels too");
+            panels.SetResult();
+            check(await until(() => ended == 1) && panelsFirst && quitting && previewCloseAccepted, "#912 then Pathweft ends, with the notification-area icon too");
+            ResumeForVerification();
+
+            endPatience = TimeSpan.FromMilliseconds(500);
+            work = hold();
+            AmbientDrafts.Shared.ChangeScreen(all => all["verification"] = 1);
+            await dialog.HandOffAsync();
+            check(ended == 2 && !work.Task.IsCompleted, "#912 work that does not come back cannot keep the installer waiting, and nothing is asked");
+            work.SetResult();
+            await Task.Delay(300); // what was left behind ends before the window is used again
+        }
+        finally { panels.TrySetResult(); dialog.Close(); }
     }
 }
 #endif
