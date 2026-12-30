@@ -18,7 +18,7 @@ internal enum DownloadRowKind { Download, Torrent, Set, Folder, File }
 internal sealed record DownloadNode(string Key, DownloadRowKind Kind, DownloadItem Item, DownloadItem Whole = null, DownloadItem[] Members = null, int Depth = 0,
     bool HasChildren = false, bool Open = false, bool Forced = false, string OpenKey = null, string ParentKey = null, string Note = null, int Failed = 0);
 
-/// TORR-03: which lines the list has, without a window.
+/// TORR-04: which lines the list has, without a window.
 internal static class DownloadTree
 {
     /// A file of a torrent. Download: what acting on it acts on.
@@ -239,7 +239,7 @@ internal static class DownloadTree
     }
 }
 
-// DL-05, DL-06, DL-23..DL-26, TORR-03: one row in the Network > Downloads list, updated in place by Gid. A file of a torrent has gid#N, a folder and a TorBox torrent a key of their own.
+// DL-05, DL-06, DL-23..DL-26, TORR-04: one row in the Network > Downloads list, updated in place by Gid. A file of a torrent has gid#N, a folder and a TorBox torrent a key of their own.
 public sealed class DownloadRow : INotifyPropertyChanged
 {
     public string Gid { get; init; }
@@ -364,7 +364,7 @@ internal sealed class DownloadsListView : ListView
     }
 }
 
-// TORR-03, TORR-05: the list as a tree, its search and its order.
+// TORR-04, TORR-05: the list as a tree, its search and its order.
 internal sealed partial class PerformancePanel
 {
     readonly HashSet<string> downloadsOpen = new(StringComparer.OrdinalIgnoreCase);

@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace FileExplorer;
@@ -35,6 +37,7 @@ internal static partial class DownloadsVerification
         try
         {
             await CheckTreePageAsync(Path.Combine(scratch, "page"), check);
+            await CheckTreeAddBoxAsync(Path.Combine(scratch, "box"), check);
             await CheckTreeUnpackAsync(Path.Combine(scratch, "unpack"), check);
         }
         finally
@@ -50,13 +53,13 @@ internal static partial class DownloadsVerification
         var none = DownloadTree.Rows([TreeTorrent("a", "Set") with { TorrentFiles = null, Chooses = "a", ModuleNote = "Choose files" }], open);
         var one = DownloadTree.Rows([TreeTorrent("a", "Set", TreeFile(7, "Set/deep/b.bin", 100, 25))], open);
         check(none is [{ HasChildren: false, Kind: DownloadRowKind.Download }] && Lines(one) == @"Set\deep\b.bin" && one[0] is { HasChildren: false, Key: "a", Item: { TotalLength: 100, CompletedLength: 25, Dir: @"D:\Out\Set\Set\deep" } },
-            "TORR-03 a torrent without a choice is one row, and one chosen file is a line with the torrent's name before it: " + Lines(none) + " / " + Lines(one));
+            "TORR-04 a torrent without a choice is one row, and one chosen file is a line with the torrent's name before it: " + Lines(none) + " / " + Lines(one));
 
         var two = TreeTorrent("a", "Set", TreeFile(1, "b.bin", 100, 100, "complete"), TreeFile(2, "sub/a.bin", 300, 0, "error", "Disk full"));
         var shut = DownloadTree.Rows([two], closed);
         var opened = DownloadTree.Rows([two], open);
         check(Lines(shut) == "Set" && shut[0] is { HasChildren: true, Open: false, Failed: 1, Item: { TotalLength: 400, CompletedLength: 100 } } && Lines(opened) == "Set | >sub | >b.bin" && opened[1] is { HasChildren: true, Open: false, Failed: 1 },
-            "TORR-03 two chosen files are a row that is closed at first, with the sums of the chosen files, and folders stand first: " + Lines(shut) + " / " + Lines(opened));
+            "TORR-04 two chosen files are a row that is closed at first, with the sums of the chosen files, and folders stand first: " + Lines(shut) + " / " + Lines(opened));
         open.Add(TreeHash + "a/sub");
         opened = DownloadTree.Rows([two], open);
         var row = new DownloadRow { Gid = "x" };
@@ -64,16 +67,16 @@ internal static partial class DownloadsVerification
         string torrentSays = row.StatusText;
         row.Update(opened[2], true);
         check(Lines(opened) == "Set | >sub | >>a.bin | >b.bin" && opened[2] is { Key: "a#2", ParentKey: "a/sub", Item.Dir: @"D:\Out\Set\sub" } && torrentSays == "Downloading · 1 file has an error" && row.StatusText == "Error: Disk full" && row is { IsPart: true, Engine.Gid: "a", Indent.Left: 32 },
-            $"TORR-03 a file with an error says it, and its torrent that one has: {Lines(opened)}; {torrentSays}; {row.StatusText}");
+            $"TORR-04 a file with an error says it, and its torrent that one has: {Lines(opened)}; {torrentSays}; {row.StatusText}");
 
         // Search and order.
         DownloadItem[] list = [TreePlain("p", "zebra.zip", 900), two, TreePlain("q", "apple.zip", 5)];
         check(Lines(DownloadTree.Rows(list, closed, "a.bin")) == "Set | >sub | >>a.bin" && Lines(DownloadTree.Rows(list, closed, "zip")) == "zebra.zip | apple.zip" && Lines(DownloadTree.Rows(list, closed, "set")) == "Set"
-            && Lines(DownloadTree.Rows(list, closed)) == "zebra.zip | Set | apple.zip", "TORR-03 the search finds files under a closed torrent and opens it while it stands: " + Lines(DownloadTree.Rows(list, closed, "a.bin")));
+            && Lines(DownloadTree.Rows(list, closed)) == "zebra.zip | Set | apple.zip", "TORR-05 the search finds files under a closed torrent and opens it while it stands: " + Lines(DownloadTree.Rows(list, closed, "a.bin")));
         var three = TreeTorrent("a", "Set", TreeFile(1, "f10.bin", 5), TreeFile(2, "f9.bin", 50), TreeFile(3, "f1.bin", 20));
         string byName = Lines(DownloadTree.Rows([list[0], three, list[2]], open, sort: "Name")), bySize = Lines(DownloadTree.Rows([list[0], three, list[2]], open, sort: "Size", descending: true)), queue = Lines(DownloadTree.Rows([list[0], three, list[2]], open));
         check(byName == "apple.zip | Set | >f1.bin | >f9.bin | >f10.bin | zebra.zip" && bySize == "zebra.zip | Set | >f9.bin | >f1.bin | >f10.bin | apple.zip" && queue == "zebra.zip | Set | >f1.bin | >f9.bin | >f10.bin | apple.zip",
-            $"TORR-03 sorting orders the downloads and the files in each: {byName} / {bySize} / {queue}");
+            $"TORR-05 sorting orders the downloads and the files in each: {byName} / {bySize} / {queue}");
 
         // TORR-10.
         var set = new DownloadSet("7", "Box", "ff");
@@ -95,10 +98,10 @@ internal static partial class DownloadsVerification
         var watch = Stopwatch.StartNew();
         for (int n = 0; n < 10; n++) DownloadTree.Arrange(rows, DownloadTree.Rows([many with { DownloadSpeed = n }], open));
         watch.Stop();
-        check(rows.Count == 511 && events == 0 && before.SequenceEqual(rows) && watch.ElapsedMilliseconds < 1000, $"TORR-03 500 files keep their rows at a refresh ({rows.Count} rows, {events} changes, {watch.ElapsedMilliseconds / 10.0} ms each)");
+        check(rows.Count == 511 && events == 0 && before.SequenceEqual(rows) && watch.ElapsedMilliseconds < 1000, $"TORR-04 500 files keep their rows at a refresh ({rows.Count} rows, {events} changes, {watch.ElapsedMilliseconds / 10.0} ms each)");
         DownloadTree.Arrange(rows, DownloadTree.Rows([TreePlain("n", "new.zip"), many], open, sort: "Name", descending: true));
         check(events > 0 && rows.Count == 512 && before.All(rows.Contains) && rows.Select(r => r.Gid).SequenceEqual(DownloadTree.Rows([TreePlain("n", "new.zip"), many], open, sort: "Name", descending: true).Select(n => n.Key)),
-            "TORR-03 another order moves the same rows");
+            "TORR-05 another order moves the same rows");
     }
 
     static void CheckTreeReading(Action<bool, string> check)
@@ -114,7 +117,7 @@ internal static partial class DownloadsVerification
         check(now.TorrentFiles is [{ State: "paused", Priority: "high", Place: @"E:\Else\a.bin" }, { State: "error", Error: "Disk full" }], "TORR-04 a file has its own place, state, priority and error");
         check(DownloadFileId.TryParse("a1#12", out string gid, out int n) && gid == "a1" && n == 12 && !DownloadFileId.TryParse("a1", out _, out _) && !DownloadFileId.TryParse("a1#0", out _, out _)
             && DownloadFileId.Name("magnet:?xt=urn:btih:ab&so=1&dn=x", [3, 1]) == "magnet:?xt=urn:btih:ab&dn=x&so=0,2" && DownloadFileId.NamedIn("magnet:?xt=urn:btih:ab&so=0,2-4") is { } named && named.SetEquals([1, 3, 4, 5]),
-            "TORR-04 a file's id and a magnet for some files are read and written");
+            "TORR-06, TORR-14 a file's id and a magnet for some files are read and written");
         check(DownloadJoin.Said([new("a", true, [1, 2], []), new("b", false, null, null)]) == "The torrent is in the list already; 2 files were added to it." && DownloadJoin.Said([new("a", true, [], [1])], _ => "\"Set\"") == "\"Set\" is in the list already, with the files you chose."
             && DownloadJoin.Said([new("b", false, [1], [])]) == null, "TORR-02 the line after an add says how many files were added to a torrent that was there");
     }
@@ -135,7 +138,8 @@ internal static partial class DownloadsVerification
         int[] cleared = [3], paused = [];
         bool set = false;
         bool above = false;
-        object Files() => Enumerable.Range(1, 39).Select(n => new { index = n.ToString(), path = $"D:/Out/Set/f{n}.bin", name = $"f{n}.bin", length = "10", completedLength = n < 4 ? "10" : "0", paused = paused.Contains(n), priority = "normal" }).ToArray();
+        string rank = "normal";
+        object Files() => Enumerable.Range(1, 39).Select(n => new { index = n.ToString(), path = $"D:/Out/Set/f{n}.bin", name = $"f{n}.bin", length = "10", completedLength = n < 4 ? "10" : "0", paused = paused.Contains(n), priority = n == 5 ? rank : "normal" }).ToArray();
         object Plain(string gid) => new { gid, status = "waiting", dir = "D:/Out", totalLength = "10", completedLength = "0", pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = $"D:/Out/{gid}.zip", length = "10", completedLength = "0", uris = Array.Empty<object>() } } };
         client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
         {
@@ -158,6 +162,7 @@ internal static partial class DownloadsVerification
             {
                 string[] ids = [.. sent.GetProperty("ids").EnumerateArray().Select(i => i.GetString())];
                 calls.Add($"{sent.GetProperty("action").GetString()} {string.Join("+", ids)}" + (sent.GetProperty("delete").GetBoolean() ? " delete" : "") + (sent.GetProperty("priority").GetString() is { } p ? " " + p : ""));
+                if (sent.GetProperty("action").GetString() == "priority") rank = sent.GetProperty("priority").GetString();
                 return Task.FromResult(Json(new { changed = ids, errors = new { } }));
             }
             if (method == "pathweft.resume") calls.Add("resume " + (sent.TryGetProperty("ids", out var many) ? string.Join("+", many.EnumerateArray().Select(i => i.GetString())) : sent.GetProperty("id").GetString()));
@@ -182,7 +187,7 @@ internal static partial class DownloadsVerification
             bool opened = panel.TreeKeyForVerification(Key.Right) && rows.Count == 40 && First() == "Set | f1.bin | f2.bin" && Row(TreeGid + "#3") == null;
             bool down = panel.TreeKeyForVerification(Key.Right) && ReferenceEquals(list.SelectedItem, Row(TreeGid + "#1")) && !panel.TreeKeyForVerification(Key.Right);
             bool up = panel.TreeKeyForVerification(Key.Left) && ReferenceEquals(list.SelectedItem, Row(TreeGid)) && rows.Count == 40;
-            check(closed && opened && down && up, $"TORR-03 Right opens a torrent and goes to its first file, Left goes back; a cleared file is not shown (closed {closed}, open {opened}, down {down}, up {up}, {rows.Count} rows)");
+            check(closed && opened && down && up, $"TORR-05 Right opens a torrent and goes to its first file, Left goes back; a cleared file is not shown (closed {closed}, open {opened}, down {down}, up {up}, {rows.Count} rows)");
 
             // A refresh with a download that came above.
             var kept = rows.ToArray();
@@ -197,8 +202,8 @@ internal static partial class DownloadsVerification
             list.UpdateLayout();
             double after = panel.DownloadsScrollForVerification;
             check(place == 12 && after == 13 && rows[(int)Math.Max(0, after)].Gid == top && rows.Count == 41 && kept.All(rows.Contains) && list.SelectedItems.OfType<DownloadRow>().Select(r => r.Gid).Order(StringComparer.Ordinal).SequenceEqual([TreeGid + "#5", TreeGid + "#9"]),
-                $"TORR-03 a refresh keeps the rows, the open torrent, the selection and the place ({place} to {after}, {top}, {rows.Count} rows, {list.SelectedItems.Count} selected)");
-            check(panel.DownloadColumnsForVerification is ["Name", ..] headers && headers.All(h => !h.Contains('⌃') && !h.Contains('⌄')), "TORR-03 the third click on a column brings the order of the queue back");
+                $"TORR-05 a refresh keeps the rows, the open torrent, the selection and the place ({place} to {after}, {top}, {rows.Count} rows, {list.SelectedItems.Count} selected)");
+            check(panel.DownloadColumnsForVerification is ["Name", ..] headers && headers.All(h => !h.Contains('⌃') && !h.Contains('⌄')), "TORR-05 the third click on a column brings the order of the queue back");
 
             // What is asked for.
             Choose(TreeGid, TreeGid + "#5", TreeGid + "#9", "00000000000000b0");
@@ -209,7 +214,7 @@ internal static partial class DownloadsVerification
             await panel.PauseSelectedForVerificationAsync();
             string files = string.Join(", ", calls);
             calls.Clear();
-            check(both.Split(", ").Length == 2 && !both.Contains('#') && files == $"pause {TreeGid}#5+{TreeGid}#9", $"TORR-05 a torrent selected with some of its files is paused once, and files alone in one request: {both} / {files}");
+            check(both.Split(", ").Length == 2 && !both.Contains('#') && files == $"pause {TreeGid}#5+{TreeGid}#9", $"TORR-06 a torrent selected with some of its files is paused once, and files alone in one request: {both} / {files}");
             paused = [5];
             await panel.RefreshDownloadsAsync();
             string state = Row(TreeGid + "#5").StatusText;
@@ -223,17 +228,20 @@ internal static partial class DownloadsVerification
             string whole = calls[^1];
             string rest = string.Join(", ", calls.Take(calls.Count - 1));
             check(state == "Paused" && rest == $"resume {TreeGid}#5, remove {TreeGid}#5 delete, clear {TreeGid}#1" && whole.StartsWith($"remove {TreeGid}#1+", StringComparison.Ordinal) && whole.EndsWith(" delete", StringComparison.Ordinal) && !whole.Contains($"{TreeGid}#3+", StringComparison.Ordinal),
-                $"TORR-05 resume, remove and clear go to the file, and removing the torrent leaves alone what was cleared before: {state}; {rest}; {whole.Length} characters");
+                $"TORR-06 resume, remove and clear go to the file, and removing the torrent leaves alone what was cleared before: {state}; {rest}; {whole.Length} characters");
             calls.Clear();
             await panel.ClearFinishedForVerificationAsync();
             check(string.Join(", ", calls) == $"clear {TreeGid}#1+{TreeGid}#2", "TORR-09 Clear finished clears the finished files of a torrent that goes on: " + string.Join(", ", calls));
+
+            calls.Clear();
+            await CheckTreeMenuAsync(panel, calls, Choose, check);
 
             // Details of a file, and closing with a file selected.
             Choose(TreeGid + "#5");
             panel.OpenDetailsForVerification();
             await panel.RefreshDownloadDetailsAsync();
             check(panel.OverviewStateForVerification == "Paused" && panel.OverviewFolderForVerification == @"D:\Out\Set" && panel.OverviewOfWholeForVerification && panel.OverviewSizesForVerification.EndsWith(MainWindow.Fmt(10), StringComparison.Ordinal),
-                $"TORR-05 Details of a file has its own state, folder and size, and names what is of the whole torrent: {panel.OverviewStateForVerification}, {panel.OverviewFolderForVerification}, {panel.OverviewSizesForVerification}");
+                $"TORR-06 Details of a file has its own state, folder and size, and names what is of the whole torrent: {panel.OverviewStateForVerification}, {panel.OverviewFolderForVerification}, {panel.OverviewSizesForVerification}");
             panel.CloseDetailsForVerification();
             panel.DownloadsSearchForVerification.Text = "f39";
             bool found = rows.Count == 2 && rows[1].Name == "f39.bin";
@@ -244,7 +252,7 @@ internal static partial class DownloadsVerification
             check(found && hidden && ReferenceEquals(list.SelectedItem, Row(TreeGid)) && list.SelectedItems.Count == 1 && panel.DownloadsMessageForVerification == "\"Set\" is in the list already; 1 file was added to it.", "TORR-02 adding a torrent that is there shows and selects its row: " + panel.DownloadsMessageForVerification);
             Choose(TreeGid);
             panel.TreeKeyForVerification(Key.Left);
-            check(rows.Count == 3 && ReferenceEquals(list.SelectedItem, Row(TreeGid)), $"TORR-03 Left closes the torrent ({rows.Count} rows)");
+            check(rows.Count == 3 && ReferenceEquals(list.SelectedItem, Row(TreeGid)), $"TORR-05 Left closes the torrent ({rows.Count} rows)");
 
             // TORR-10.
             set = true;
@@ -258,6 +266,105 @@ internal static partial class DownloadsVerification
             check(there.Count == 2 && there[TreeHash].Count == 38 && there[TreeHash].Contains("#5") && !there[TreeHash].Contains("#3") && there["ee"].Contains("a.bin"), $"TORR-02 the Add box knows what the list has of a torrent ({there.Count} torrents)");
         }
         finally { window.Close(); }
+    }
+
+    /// The menu: a priority for files, and what a file has only through its torrent.
+    static async Task CheckTreeMenuAsync(PerformancePanel panel, List<string> calls, Action<string[]> choose, Action<bool, string> check)
+    {
+        var menu = panel.DownloadsListForVerification.ContextMenu;
+        DownloadRow Fifth() => panel.DownloadsRowsForVerification.First(r => r.Gid == TreeGid + "#5");
+        MenuItem Line(string header) => menu.Items.OfType<MenuItem>().First(m => ((string)m.Header).StartsWith(header, StringComparison.Ordinal));
+        string[] OfWhole(params string[] ids) { choose(ids); menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent)); return [.. menu.Items.OfType<MenuItem>().Select(m => (string)m.Header).Where(h => h.Contains("of the whole torrent", StringComparison.Ordinal))]; }
+        string Ticked() => string.Join(",", Line("Priority").Items.OfType<MenuItem>().Select(m => (string)m.Header + (m.IsChecked ? "*" : "")));
+        string[] ofFile = OfWhole(TreeGid + "#5", "00000000000000b0");
+        string first = Ticked();
+        bool offered = Line("Priority").Visibility == Visibility.Visible;
+        Line("Priority").Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await WaitUntilAsync(() => Task.FromResult(Fifth().Engine.TorrentFiles.Any(f => f.Priority == "high")), TimeSpan.FromSeconds(5));
+        OfWhole(TreeGid + "#5");
+        string then = Ticked();
+        string[] ofDownload = OfWhole(TreeGid);
+        bool gone = Line("Priority").Visibility == Visibility.Collapsed;
+        OfWhole(TreeGid, TreeGid + "#5");
+        gone &= Line("Priority").Visibility == Visibility.Collapsed;
+        check(offered && gone && first == "High,Normal*,Low" && then == "High*,Normal,Low" && string.Join(", ", calls) == $"priority {TreeGid}#5 high", $"TORR-06 the Priority menu has three levels with a tick at the present one, and is for files only: {first}; {then}; {string.Join(", ", calls)} (offered {offered}, gone {gone})");
+        check(ofFile.Length == 6 && ofFile.Contains("Limit speed… of the whole torrent") && ofFile.Contains("Move up of the whole torrent\tAlt+Up") && ofDownload.Length == 0 && (string)Line("Move up").Header == "Move up\tAlt+Up",
+            "TORR-06 the menu names what is of the whole torrent while a file is selected, and only then: " + string.Join(", ", ofFile));
+    }
+
+    /// The Add box with a torrent that is in the list, and with magnets that name their files.
+    static async Task CheckTreeAddBoxAsync(string dir, Action<bool, string> check)
+    {
+        Directory.CreateDirectory(dir);
+        const string other = "ffeeddccbbaa99887766554433221100ffeeddcc";
+        var client = new DownloadsClient(dir);
+        string sent = null;
+        int looks = 0;
+        var asked = new Dictionary<string, string>();
+        client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method == "aria2.tellActive" ? Json(new[] { new
+        {
+            gid = TreeGid, status = "active", dir = "D:/Out", infoHash = TreeHash.ToUpperInvariant(), bittorrent = new { info = new { name = "Set" } }, totalLength = "40", completedLength = "0",
+            pathweftFiles = new { count = 4, selectedCount = 2, selected = new[] { 1, 2 }.Select(n => new { index = n.ToString(), path = $"D:/Out/Set/f{n}.bin", name = $"f{n}.bin", length = "10", completedLength = "0" }).ToArray() },
+        } }) : Json(Array.Empty<object>()));
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            var given = Json(args);
+            switch (method)
+            {
+                case "pathweft.resolve":
+                    string id = "list-" + ++looks;
+                    asked[id] = given.GetProperty("text").GetString();
+                    return Task.FromResult(Json(new { id }));
+                case "pathweft.resolveStatus":
+                    string url = asked[given.GetProperty("id").GetString()];
+                    return Task.FromResult(Json(new { state = "done", @checked = 1, total = 1, packages = new[] { new { name = (string)null, links = new[] { new
+                    {
+                        id = 0, name = "Set", folder = "", size = 40, state = "online", host = "Magnet", url, torbox = "no", hash = url.Contains(other, StringComparison.Ordinal) ? other : TreeHash, kind = "magnet", chosen = true,
+                        files = Enumerable.Range(1, 4).Select(n => new { index = n, path = $"f{n}.bin", size = 10 }).ToArray(),
+                    } } } } }));
+                case "pathweft.addResolved":
+                    sent = given.GetProperty("files").GetRawText();
+                    return Task.FromResult(Json(new { gids = new[] { TreeGid }, jobs = Array.Empty<string>(), errors = Array.Empty<object>() }));
+                default:
+                    return Task.FromResult(Json(new { jobs = Array.Empty<object>(), notes = new { }, cancelled = true, waits = false }));
+            }
+        };
+        client.ServiceProcessRunningForVerification = true;
+        client.Enabled = true;
+        static string Ticks(DownloadAddDialog box) => string.Join(" ", box.RowsForVerification.Select(r => (r.Take ? "+" : "-") + r.TorrentFile.Index + (r.CanTake ? "" : "!") + (r.StateText == "In the list" ? "=" : "")));
+        async Task<DownloadAddDialog> BoxAsync(string magnet)
+        {
+            var box = DownloadAddDialog.MakeForVerification(client, @"D:\Out");
+            box.LinksForVerification.Text = magnet;
+            await box.LookForVerification();
+            return box;
+        }
+
+        var there = await BoxAsync("magnet:?xt=urn:btih:" + TreeHash);
+        try
+        {
+            string first = Ticks(there);
+            there.AllForVerification = false;
+            string none = Ticks(there);
+            there.RowsForVerification[2].Take = true;
+            await there.LookForVerification();
+            string again = Ticks(there);
+            await there.AddForVerification();
+            if (there.Request is { } request) await request.AddAsync(client);
+            check(first == "+1!= +2!= -3 -4" && none == first && again == "+1!= +2!= +3 -4" && sent == "{\"0\":[3]}", $"TORR-02 the Add box shows what the list has of a torrent as ticked and fixed, keeps the user's ticks at a second look and sends only the new files: {first} / {none} / {again} / {sent}");
+        }
+        finally { there.Close(); }
+
+        var named = await BoxAsync($"magnet:?xt=urn:btih:{other}&so=1,3");
+        try
+        {
+            string first = Ticks(named);
+            (named.RowsForVerification[0].Take, named.RowsForVerification[1].Take) = (true, false);
+            await named.LookForVerification();
+            string again = Ticks(named);
+            check(first == "-1 +2 -3 +4" && again == "+1 -2 -3 +4", $"TORR-14 a magnet that names files has just those ticked, and the user's own ticks stay at a second look: {first} / {again}");
+        }
+        finally { named.Close(); }
     }
 
     static async Task CheckTreeUnpackAsync(string dir, Action<bool, string> check)

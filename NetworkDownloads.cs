@@ -152,10 +152,10 @@ internal sealed partial class PerformancePanel
         var allow = Item("Allow in Control D…", "allow_domain", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", "details=link", CopySelectedLinkAsync);
         var addAgain = Item("Add again", "find.again", AddAgainSelectedAsync);
-        var priority = new MenuItem { Header = "Priority" }.Does("window:file_priority"); // TORR-05: of files within their torrent
+        var priority = new MenuItem { Header = "Priority" }.Does("change.priority=high change.priority=normal change.priority=low"); // TORR-06: of files within their torrent
         foreach (string level in new[] { "High", "Normal", "Low" })
         {
-            var m = new MenuItem { Header = level }.Does("window:file_priority");
+            var m = new MenuItem { Header = level }.Does("change.priority=" + level.ToLowerInvariant());
             m.Click += async (_, _) => await RunDownloadsCommandAsync(() => SetSelectedPriorityAsync(level.ToLowerInvariant()));
             priority.Items.Add(m);
         }
@@ -196,10 +196,11 @@ internal sealed partial class PerformancePanel
             allow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             copyLink.IsEnabled = addAgain.IsEnabled = one && !DownloadsClient.IsJob(engine.Gid);
             bool part = sel.Any(r => r.IsPart);
-            priority.Visibility = part ? Visibility.Visible : Visibility.Collapsed;
+            var inside = SelectedTargets().Files; // not those of a torrent that is selected itself
+            priority.Visibility = inside.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             string now = PriorityOf(sel);
             foreach (MenuItem level in priority.Items) level.IsChecked = string.Equals((string)level.Header, now, StringComparison.OrdinalIgnoreCase);
-            clear.Visibility = SelectedTargets().Files.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
+            clear.Visibility = inside.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
             NameWhole(ofWhole, part);
         };
         return menu;
@@ -502,7 +503,7 @@ internal sealed partial class PerformancePanel
         if (told.Waiting > 0) said.Add(DownloadsClient.StillWait(told.Waiting));
     }
 
-    /// Each selected download by itself: one that is refused is named, and the others still go on. Files of torrents go in one request (TORR-05).
+    /// Each selected download by itself: one that is refused is named, and the others still go on. Files of torrents go in one request (TORR-06).
     async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action, string fileAction)
     {
         var (whole, files) = SelectedTargets(lines: true);

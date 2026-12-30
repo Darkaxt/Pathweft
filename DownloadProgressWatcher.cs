@@ -125,7 +125,7 @@ internal static class DownloadProgressWatcher
         foreach (var item in result.Items)
         {
             if (item.Status is not ("active" or "waiting" or "paused" or "error")) continue;
-            // TORR-03: each file of a torrent has its own progress and state.
+            // TORR-04: each file of a torrent has its own progress and state.
             if (item.TorrentFiles is { } files && item.TorrentFileCount > 1)
             {
                 foreach (var f in files.Where(f => f.State != "complete"))

@@ -118,7 +118,7 @@ internal sealed partial class PerformancePanel
     // Overview controls and collapsible rows
     readonly TextBlock ovState = new(), ovError = new() { TextWrapping = TextWrapping.Wrap }, ovFolder = new() { TextWrapping = TextWrapping.Wrap };
     readonly TextBlock ovSizes = new(), ovConnections = new(), ovSource = new() { TextWrapping = TextWrapping.Wrap }, ovPiecesLabel = new();
-    /// TORR-05: a file has these only through its torrent.
+    /// TORR-06: a file has these only through its torrent.
     readonly TextBlock ovWhole = new() { Text = "Of the whole torrent", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4), Visibility = Visibility.Collapsed };
     readonly TextBlock detailsWhole = new() { Text = "Of the whole torrent", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0), Visibility = Visibility.Collapsed };
     Grid ovErrorRow, ovConnectionsRow, ovSourceRow;
@@ -434,7 +434,7 @@ internal sealed partial class PerformancePanel
             ovErrorRow.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
             if (hasError) ovError.Text = row.Item.Blocked is { } block ? $"{block.Text}: {block.Domain}" : part || string.IsNullOrEmpty(detail.ErrorCode) ? failed : $"{failed} (code {detail.ErrorCode})";
 
-            // TORR-03: of a torrent's chosen files, as its line has it; the engine counts all files.
+            // TORR-04: of a torrent's chosen files, as its line has it; the engine counts all files.
             bool chosen = row.Node?.Whole != null;
             ovFolder.Text = chosen ? row.Item.Dir : detail.Dir;
             var (done, total) = chosen ? (row.Item.CompletedLength, row.Item.TotalLength) : (detail.CompletedLength, detail.TotalLength);

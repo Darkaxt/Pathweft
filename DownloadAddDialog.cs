@@ -442,7 +442,9 @@ internal sealed class DownloadAddDialog : Window
     /// A torrent that is in the list has ticks for just what it fetches; one from "Add again" of a file, for that file. True the first time.
     bool MarkThere(ResolvedLink link, DownloadLinkRow[] rows, int links)
     {
-        if (link.Hash != null && there.TryGetValue(link.Hash, out var files) && files.Count > 0)
+        // Of a magnet whose files are not known only those it names can be known to be there; else it goes on to be added.
+        bool Known(HashSet<string> has) => link.Files is { Length: > 0 } || link.Kind == "torrent" || DownloadFileId.NamedIn(link.Url) is { } asked && asked.All(n => has.Contains(DownloadFileId.Of("", n)));
+        if (link.Hash != null && there.TryGetValue(link.Hash, out var files) && files.Count > 0 && Known(files))
         {
             foreach (var r in rows)
                 if (link.Files is not { Length: > 1 } || files.Contains(DownloadFileId.Of("", r.TorrentFile.Index)) || files.Contains(r.TorrentFile.Path.Replace('\\', '/'))) r.MarkInList();
