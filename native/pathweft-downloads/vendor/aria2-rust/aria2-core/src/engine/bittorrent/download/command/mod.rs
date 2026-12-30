@@ -207,7 +207,7 @@ pub struct BtDownloadCommand {
 
     /// Exact output paths reserved through the download and seeding lifecycle.
     pub(crate) output_path_reservation:
-        Option<crate::engine::active_output_registry::OutputPathReservation>,
+        Option<Arc<crate::engine::active_output_registry::OutputPathReservation>>,
 
     // BEP 0027 (Private Torrent): when true, DHT/PEX/LPD and public tracker
     // announcement are disabled to enforce the privacy guarantees of the

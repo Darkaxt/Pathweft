@@ -268,6 +268,12 @@ impl Command for BtDownloadCommand {
             }
         }
 
+        #[cfg(windows)]
+        {
+            self.note_files_left_out();
+            self.give_back_reserved_space();
+        }
+
         let mut session = self
             .prepare_torrent_session(&meta, piece_length, total_size, network_info_hash)
             .await?;
@@ -293,6 +299,8 @@ impl Command for BtDownloadCommand {
                 }
                 return Err(error);
             }
+            #[cfg(windows)]
+            self.give_back_reserved_space();
 
             if let Some(actor) = self.tracker_actor.as_ref() {
                 actor.announce_completed().await;

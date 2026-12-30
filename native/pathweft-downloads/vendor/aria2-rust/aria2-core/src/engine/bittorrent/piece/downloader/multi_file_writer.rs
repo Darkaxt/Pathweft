@@ -290,6 +290,16 @@ pub(crate) async fn write_piece_block_to_multi_files_with_budget(
     .await
 }
 
+/// Otherwise NTFS gives the new file all the space before its first byte. Other file systems have only that way.
+#[cfg(windows)]
+fn make_sparse(writer: &PositionedDiskWriter) {
+    if let Some(handle) = writer.raw_handle()
+        && let Err(error) = crate::filesystem::sparse_file::mark(handle)
+    {
+        tracing::debug!(%error, "A file that is not chosen takes its full space");
+    }
+}
+
 async fn write_piece_range_to_multi_files_coalesced_with_limit(
     layout: &MultiFileLayout,
     piece_idx: u32,
@@ -426,6 +436,10 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                     entry.insert(writer)
                 }
             };
+            #[cfg(windows)]
+            if layout.is_left_out(cw.file_idx) && writer.len().await? == 0 {
+                make_sparse(writer);
+            }
             writer
                 .write_bytes_at(cw.file_offset, cw.data.clone())
                 .await

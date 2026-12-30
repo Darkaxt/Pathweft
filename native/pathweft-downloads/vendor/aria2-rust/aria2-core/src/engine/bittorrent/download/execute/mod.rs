@@ -11,6 +11,8 @@ mod peer_session;
 mod pex;
 mod piece_download;
 mod registry;
+#[cfg(windows)]
+mod reserved_space;
 mod start_check;
 mod state;
 
