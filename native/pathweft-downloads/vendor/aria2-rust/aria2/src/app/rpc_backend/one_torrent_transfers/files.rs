@@ -66,7 +66,8 @@ async fn each_file_is_at_its_own_place_and_reported_once() {
     reported.sort_unstable();
     assert_eq!(reported, [0, 2]);
     host.all_done().await;
-    while let Ok(event) = events.try_recv() {
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(100), events.recv()).await
+    {
         let again =
             matches!(&event, DownloadNotification::FileComplete { gid, .. } if *gid == first.gid);
         assert!(!again, "{event:?} came again");

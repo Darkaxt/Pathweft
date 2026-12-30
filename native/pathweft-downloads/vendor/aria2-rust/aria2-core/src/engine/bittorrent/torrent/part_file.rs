@@ -587,6 +587,7 @@ impl PartFile {
         state.pending_slots.remove(&piece_idx);
     }
 
+    #[cfg(test)]
     pub(crate) async fn write_piece_range(
         &self,
         piece_idx: u32,

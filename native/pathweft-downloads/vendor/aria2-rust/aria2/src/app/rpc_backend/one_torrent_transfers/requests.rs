@@ -112,22 +112,24 @@ async fn a_request_for_files_that_are_there_adds_nothing() {
     host.stop().await;
 }
 
-/// Resume of a failed torrent whose hash is in the list again.
+/// Resume of a stopped torrent whose hash is in the list again.
 #[tokio::test]
-async fn resume_of_a_failed_torrent_joins_the_one_in_the_list() {
+async fn resume_of_a_stopped_torrent_joins_the_one_in_the_list() {
     let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 5).await);
-    let failed = host.add_torrent(&swarm.torrent, host.options("1")).await;
+    let stopped = host.add_torrent(&swarm.torrent, host.options("1")).await;
     within("five blocks", || sent(&swarm.seed) == 5).await;
     let man = &host.app.request_man;
-    let group = man.group_by_hex(&failed.gid).unwrap();
-    group.recover().mark_error("a test".into());
-    group.recover().notify_activity_changed();
-    within("the end", || man.find_stopped_result(&failed.gid).is_some()).await;
+    let gid = stopped.gid.clone();
+    host.call(BackendRequest::Remove { gid }).await;
+    within("the end", || {
+        man.find_stopped_result(&stopped.gid).is_some()
+    })
+    .await;
 
     let now = host.add_torrent(&swarm.torrent, host.options("3")).await;
     assert!(!now.joined);
     let mut options = host.options("1");
-    options["pathweft-reuse-metadata"] = json!(failed.gid);
+    options["pathweft-reuse-metadata"] = json!(stopped.gid);
     let resumed = host.add_uri(&swarm.magnet, options).await;
     assert_eq!((resumed.joined, &resumed.gid), (true, &now.gid));
     assert_eq!(resumed.added, Some(vec![1]));

@@ -231,6 +231,7 @@ mod tests {
                 vec!["http://a.example/f".into()],
                 HashMap::from([("gid".to_string(), serde_json::json!(gid))]),
                 None,
+                false,
             )
         };
         let chosen = "0000abcdef012345";
