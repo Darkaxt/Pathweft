@@ -13,11 +13,14 @@ internal enum MapShown { Picked, Groups, All, Nothing }
 
 internal sealed class AmbientMapCanvas : FrameworkElement
 {
-    const double Pad = 12, Grip = 8, TurnAway = 30, TurnSize = 12;
+    const double Grip = 8, TurnAway = 30, TurnSize = 12;
     static readonly Typeface Font = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     static readonly Typeface Symbols = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     readonly AmbientMap map;
+    readonly bool look; // AMB-65: nothing is picked or moved in it, and a click on a light says which
+    double Pad => look ? 1 : 12;
+    int pressedOn = -1;
     ImageSource picture;
     Color[][] colours = [];
     MapArea[][] used = [];
@@ -42,20 +45,26 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal IReadOnlyList<(string Text, Rect At)> LabelsForVerification => drawnLabels;
 #endif
 
-    internal AmbientMapCanvas(AmbientMap map)
+    /// look: only to look at, with every light that is connected.
+    internal AmbientMapCanvas(AmbientMap map, bool look = false)
     {
-        this.map = map;
+        (this.map, this.look) = (map, look);
+        if (look) shown = MapShown.All;
         map.Edited += InvalidateVisual;
-        Focusable = true;
+        Focusable = !look;
         ClipToBounds = true;
         MinHeight = 200;
-        AutomationProperties.SetName(this, "Light map");
+        AutomationProperties.SetName(this, look ? "Picture of the screen" : "Light map");
     }
 
     /// Told when a turned light would not fit into the picture.
     internal event Action TurnRefused;
     /// The middle of the turning effect was put somewhere else.
     internal event Action<Point> MiddleSet;
+    /// The light that was clicked, where it is only to look at.
+    internal event Action<string> Clicked;
+    /// The picture has other proportions now.
+    internal event Action Reshaped;
 
     internal MapShown Shown { get => shown; set { shown = value; InvalidateVisual(); } }
     internal bool ShowGrid { get => grid; set { grid = value; InvalidateVisual(); } }
@@ -72,11 +81,13 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal string Over => over is { } o ? Called(o.Light, o.Led) : null;
 
     internal bool HasPicture => picture != null;
+    double drawnFor;
 
     internal void SetPicture(ImageSource next)
     {
         picture = next;
         if (next is { Width: > 0, Height: > 0 }) map.Aspect = next.Width / next.Height;
+        if (look && drawnFor != map.Aspect) { drawnFor = map.Aspect; InvalidateMeasure(); Reshaped?.Invoke(); }
         InvalidateVisual();
     }
 
@@ -122,6 +133,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     {
         if (light >= map.Lights.Count || led >= map.Lights[light].Areas.Length) return null;
         var of = map.Lights[light];
+        if (look) return of.Name;
         int group = map.GroupOf(light, led);
         string groupName = group >= 0 && of.Groups[group].Name is { Length: > 0 } g && (of.Groups.Length > 1 || g != of.Name) ? ", " + g : "";
         return of.Name + groupName + $", LED {led + 1}" + (led < of.Leds.Length && of.Leds[led] is { Length: > 0 } name ? ": " + name : "")
@@ -130,7 +142,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     bool Online(int light) => light >= online.Length || online[light];
 
-    bool IsShown(int light, int led) => shown switch
+    bool IsShown(int light, int led) => look ? Online(light) : shown switch
     {
         MapShown.All => true,
         MapShown.Nothing => false,
@@ -190,12 +202,18 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         pickedCount = map.Areas().Length;
         drawnLabels.Clear();
         var accent = Look("Accent", Colors.SteelBlue);
+        bool Picked(int light, int led) => look ? over?.Light == light : map.IsPicked(light, led);
         // what is picked lies over the others
         foreach (bool picked in new[] { false, true })
             for (int light = 0; light < map.Lights.Count; light++)
                 for (int led = 0; led < map.Lights[light].Areas.Length; led++)
-                    if (map.IsPicked(light, led) == picked && IsShown(light, led)) DrawLed(dc, place, light, led, picked, accent);
+                    if (Picked(light, led) == picked && IsShown(light, led)) DrawLed(dc, place, light, led, picked, accent);
         dc.Pop();
+        if (look)
+        {
+            if (over is { } on && Called(on.Light, on.Led) is { } called) DrawOver(dc, On(place, map.Lights[on.Light].Areas[on.Led]), called);
+            return;
+        }
         if (pickedCount <= 24)
             for (int light = 0; light < map.Lights.Count; light++)
                 for (int led = 0; led < map.Lights[light].Areas.Length; led++)
@@ -280,13 +298,13 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         // the colours belong to the place the light has until the map is saved
         if (withColours && on && !map.IsMoved(light, led) && light < colours.Length && led < colours[light].Length)
         {
-            dc.PushOpacity(picked ? 0.8 : 0.55);
+            dc.PushOpacity(look || picked ? 0.8 : 0.55);
             dc.DrawRectangle(new SolidColorBrush(colours[light][led]), null, box);
             dc.Pop();
         }
         dc.DrawRectangle(null, new Pen(Brushes.Black, picked ? 3 : 2) { Brush = new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)) }, box);
         dc.DrawRectangle(null, new Pen(picked ? accent : muted, picked ? 1.5 : 1), box);
-        if (!picked) return;
+        if (!picked || look) return;
         if (light < used.Length && led < used[light].Length && used[light][led] != of.Areas[led] && !map.Changed)
             dc.DrawRectangle(null, new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash }, On(place, used[light][led]));
     }
@@ -384,8 +402,11 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     // ---- mouse and keys
 
+    int LightAt(Point p) => In(Picture, p) is var at && map.At(at.X, at.Y, IsShown) is { } hit ? hit.Light : -1;
+
     internal void Press(Point p, ModifierKeys keys)
     {
+        if (look) { pressedOn = LightAt(p); return; }
         Focus();
         var place = Picture;
         (pressed, moved, fresh) = (p, false, false);
@@ -419,8 +440,9 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         if (middling) { middle = new(Math.Clamp(at.X, 0, 1), Math.Clamp(at.Y, 0, 1)); InvalidateVisual(); return; }
         if (!dragging)
         {
-            Cursor = CursorAt(p);
-            PointAt(map.At(at.X, at.Y, IsShown));
+            var hit = map.At(at.X, at.Y, IsShown);
+            Cursor = !look ? CursorAt(p) : hit != null ? Cursors.Hand : Cursors.Arrow;
+            PointAt(hit);
             return;
         }
         // a click that trembles moves nothing
@@ -450,6 +472,14 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         dragging = false;
         map.EndDrag(cancel);
         if (!cancel && !moved && !fresh) PickInside();
+    }
+
+    /// The button is let go where only looking is: a light it was also pressed on was clicked.
+    internal void Let(Point p)
+    {
+        int light = LightAt(p);
+        if (light >= 0 && light == pressedOn) Clicked?.Invoke(map.Lights[light].Id);
+        pressedOn = -1;
     }
 
     /// AMB-39: a click into what is picked goes on to the group under it, then to the LED, and from the LED back to its group.
@@ -482,6 +512,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
         base.OnMouseDown(e);
+        if (look && e.ChangedButton != MouseButton.Left) return;
         if (e.ChangedButton == MouseButton.Middle) { panning = true; panFrom = e.GetPosition(this) - pan; CaptureMouse(); e.Handled = true; }
         else if (e.ChangedButton == MouseButton.Left)
         {
@@ -493,12 +524,13 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); MoveTo(e.GetPosition(this)); }
 
-    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); PointAt(null); }
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); PointAt(null); pressedOn = -1; }
 
     protected override void OnMouseUp(MouseButtonEventArgs e)
     {
         base.OnMouseUp(e);
         if (e.ChangedButton is not (MouseButton.Left or MouseButton.Middle)) return;
+        if (look) { if (e.ChangedButton == MouseButton.Left) Let(e.GetPosition(this)); return; }
         Release();
         ReleaseMouseCapture();
     }
@@ -509,6 +541,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (look) return; // the page scrolls
         ZoomBy(Math.Pow(1.2, e.Delta / 120.0), e.GetPosition(this));
         e.Handled = true;
     }
@@ -517,7 +550,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     internal bool HandleKey(Key key, ModifierKeys keys)
     {
-        if (map.Lights.Count == 0) return false;
+        if (look || map.Lights.Count == 0) return false;
         bool ctrl = keys.HasFlag(ModifierKeys.Control), shift = keys.HasFlag(ModifierKeys.Shift);
         if (key == Key.Escape)
         {
@@ -548,7 +581,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     sealed class Peer(AmbientMapCanvas owner) : FrameworkElementAutomationPeer(owner)
     {
-        protected override string GetNameCore() =>
+        protected override string GetNameCore() => owner.look ? AutomationProperties.GetName(owner) :
             $"Light map: {owner.map.Lights.Count} lights, {string.Join(", ", owner.map.Picked.Select(p => owner.map.Lights[p.Light].Name).Distinct())} selected";
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Custom;
     }

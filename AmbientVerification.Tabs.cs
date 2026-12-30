@@ -91,6 +91,7 @@ public partial class MainWindow
             page.Select(tab);
             await AmbientUntil(() => tab switch
             {
+                AmbientTab.Lights => page.FeedForVerification.Generation == FakeLightProgram.Generation,
                 AmbientTab.Map => page.MapForVerification.GenerationForVerification == FakeLightProgram.Generation && page.MapForVerification.MapForVerification.Lights.Count == page.State.Levels.Lights.Length,
                 AmbientTab.Day => page.DayForVerification.RowsForVerification.State != null && page.DayForVerification.DialForVerification.TimeForChecks > 0,
                 _ => true,

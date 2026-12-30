@@ -19,6 +19,8 @@ internal sealed partial class FakeLightProgram : IDisposable
     /// Every request but the snapshots, without its token and number.
     internal readonly ConcurrentQueue<string> Requests = new();
     internal int Snapshots, Strangers;
+    /// How often the picture of the screen was asked for.
+    internal int Pictures;
     /// Who is connected now; a test of the OpenRGB light program ends when the one who asked for it hangs up.
     internal int Connected;
     /// Refuses the next change with this text.
@@ -122,6 +124,7 @@ internal sealed partial class FakeLightProgram : IDisposable
             if (command == "snapshot")
             {
                 Snapshots++;
+                if (request.Yes("preview")) Pictures++;
                 if (request.Yes("hardware") && RefuseHardware is { } whyHw) { HardwareLooks++; RefuseHardware = null; return Bad(whyHw); }
                 return Good(Snapshot(request));
             }

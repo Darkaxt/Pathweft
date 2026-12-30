@@ -86,7 +86,7 @@ internal sealed partial class AmbientPictures(AmbientExportWish wish)
     }
 
     /// Windows lets no window be larger than the screens are; these may.
-    static IntPtr AnySize(IntPtr window, int message, IntPtr w, IntPtr l, ref bool handled)
+    internal static IntPtr AnySize(IntPtr window, int message, IntPtr w, IntPtr l, ref bool handled)
     {
         const int GetMinMaxInfo = 0x24, Track = 8 * sizeof(int); // after its place for what is reserved, the largest size and its position, and the least
         if (message == GetMinMaxInfo)

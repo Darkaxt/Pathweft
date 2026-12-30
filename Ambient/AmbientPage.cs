@@ -19,7 +19,9 @@ internal sealed partial class AmbientPage : Border
     internal sealed class LevelRow
     {
         internal Grid Root;
-        internal TextBlock Name, Sign;
+        internal TextBlock Name, Sign, Leds;
+        internal CheckBox Follows;
+        internal Button Map;
         internal TextBox Value;
         internal Button Mute;
         internal Slider Slider;
@@ -38,8 +40,8 @@ internal sealed partial class AmbientPage : Border
     readonly Dictionary<string, (int Level, AmbientEndpoint At)> pending = []; // each for the light program that was shown when it was chosen
     static readonly TimeSpan Usual = TimeSpan.FromSeconds(1), Quick = TimeSpan.FromMilliseconds(100);
     readonly DispatcherTimer poll = new() { Interval = Usual };
-    readonly StackPanel lights = new(), switches = new();
-    readonly Grid body = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    readonly StackPanel switches = new();
+    readonly UniformGrid lights = new(), away = new(); // those that are connected, with a slider, and the others
     readonly DockPanel head = new() { MinHeight = 34 };
     readonly AmbientDrafts drafts = AmbientDrafts.Shared;
     readonly AmbientDraftBar bar = new(screen: false, asks: false);
@@ -93,28 +95,12 @@ internal sealed partial class AmbientPage : Border
         lightsSwitch = NewSwitch("Lights", LightsMenu);
         screenSwitch = NewSwitch("Warm screen", ScreenMenu);
         awakeSwitch = NewSwitch("Keep awake", AwakeMenu);
-        var levels = Card("Brightness", all.Root, lights);
-        var states = new StackPanel { Children = { BuildState(), Card("On and off", switches) } };
-        ((Border)states.Children[1]).Margin = new(0, 12, 0, 0);
-        body.ColumnDefinitions.Add(new() { Width = new GridLength(1.4, GridUnitType.Star) }); body.ColumnDefinitions.Add(new());
-        body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        body.Children.Add(levels); body.Children.Add(states);
+        var scroll = BuildFront(Card("Brightness", all.Root, lights, away), BuildState(), Card("On and off", switches));
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         start.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(start, AmbientEnd.Start);
         start.Tag = "on"; // there is nothing else to do then
         start.Click += (_, _) => _ = TurnAsync(true);
-        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
-        // two cards side by side where there is room, one under the other in a narrow window
-        scroll.SizeChanged += (_, e) =>
-        {
-            double room = Math.Max(0, e.NewSize.Width - 14);
-            bool two = room >= 760;
-            body.Width = Math.Min(1400, room);
-            Grid.SetColumn(states, two ? 1 : 0); Grid.SetRow(states, two ? 0 : 1);
-            Grid.SetColumnSpan(levels, two ? 1 : 2); Grid.SetColumnSpan(states, two ? 1 : 2);
-            levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
-        };
         DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(bar.Reason, Dock.Top);
         Child = new DockPanel { Children = { head, bar.Reason, host } };
         BuildTabs(scroll);
@@ -187,7 +173,9 @@ internal sealed partial class AmbientPage : Border
         row.Sign = Icon("", 13);
         row.Sign.Margin = new(6, 0, 0, 2);
         row.Sign.Visibility = Visibility.Collapsed;
-        var named = new DockPanel { Children = { row.Sign, row.Name } };
+        var named = new DockPanel();
+        if (id != AllLights) Following(row, id, named);
+        named.Children.Add(row.Sign); named.Children.Add(row.Name);
         row.Slider.Margin = new(4, 0, 4, 0);
         Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
@@ -232,6 +220,9 @@ internal sealed partial class AmbientPage : Border
         AutomationProperties.SetName(row.Slider, name + " level");
         AutomationProperties.SetName(row.Value, name + " level: value");
         AutomationProperties.SetName(row.Mute, name + ": to 0 or back");
+        if (row.Map == null) return;
+        AutomationProperties.SetName(row.Follows, name + " follows the screen");
+        AutomationProperties.SetName(row.Map, name + ": show on the light map");
     }
 
     SwitchRow NewSwitch(string name, Func<ContextMenu> menu)
@@ -429,6 +420,7 @@ internal sealed partial class AmbientPage : Border
     void Drafted()
     {
         ShowCards();
+        ShowFollowing();
         DevicesTab?.Show(State);
     }
 
@@ -441,16 +433,19 @@ internal sealed partial class AmbientPage : Border
         {
             SetLevel(AllLights, State.Levels.All);
             var ids = State.Levels.Lights.Select(l => l.Id).ToHashSet();
-            foreach (string gone in rows.Keys.Where(k => k != AllLights && !ids.Contains(k)).ToArray()) { lights.Children.Remove(rows[gone].Root); rows.Remove(gone); }
+            foreach (string gone in rows.Keys.Where(k => k != AllLights && !ids.Contains(k)).ToArray()) { (rows[gone].Root.Parent as Panel)?.Children.Remove(rows[gone].Root); rows.Remove(gone); }
             foreach (var light in State.Levels.Lights)
             {
-                if (!rows.TryGetValue(light.Id, out var row)) lights.Children.Add((row = NewRow(light.Id, light.Name)).Root);
+                if (!rows.TryGetValue(light.Id, out var row)) row = NewRow(light.Id, light.Name);
                 else if (row.Name.Text != light.Name) Named(row, light.Name);
                 var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id));
                 (row.Sign.Text, row.Sign.ToolTip, row.Sign.Visibility) = (glyph, kind, Visibility.Visible);
-                row.Root.Visibility = light.Online ? Visibility.Visible : Visibility.Collapsed;
+                Place(row, light.Online);
                 SetLevel(light.Id, light.Level);
             }
+            ShowFollowing();
+            FitLevels();
+            values.Know(State);
             lightsSwitch.State.Text = State.LightsSay;
             screenSwitch.State.Text = State.Screen.Say;
             awakeSwitch.State.Text = State.AwakeSay;

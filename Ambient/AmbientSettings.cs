@@ -475,7 +475,7 @@ internal sealed partial class AmbientSettings : ContentControl
         filling = true;
         try
         {
-            if (!State.Levels.Lights.Select(l => l.Id).SequenceEqual(nightIds)) BuildNightRows(State.Levels.Lights);
+            if (show.HasFlag(AmbientParts.Night) && !State.Levels.Lights.Select(l => l.Id).SequenceEqual(nightIds)) BuildNightRows(State.Levels.Lights);
             night.Visibility = nightIds.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             foreach (var list in lists) list(State);
             foreach (var (key, show) in bindings) if (!later.ContainsKey(key) && !sending.Contains(key)) show(State);

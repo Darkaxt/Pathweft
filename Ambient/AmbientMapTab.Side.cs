@@ -20,7 +20,7 @@ internal sealed partial class AmbientMapTab
     Button turn, reverse, along, reset, identify;
     string listed = "", offered = "";
     (int Light, int Group) rangeFrom = (0, -1);
-    bool[] there = [];
+    bool[] there => feed.There;
 
     (string Light, string Group)? wantedPick; // asked for before the map was read
 
@@ -64,7 +64,7 @@ internal sealed partial class AmbientMapTab
         string[] names = ["Left", "Top", "Width", "Height"];
         for (int i = 0; i < 4; i++)
         {
-            var box = numbers[i] = new TextBox { Width = 58, HorizontalAlignment = HorizontalAlignment.Right }.Styled(true);
+            var box = numbers[i] = new TextBox { Width = 54, HorizontalAlignment = HorizontalAlignment.Right }.Styled(true);
             AutomationProperties.SetName(box, names[i] + " in percent of the picture");
             box.LostKeyboardFocus += (_, _) => Typed();
             box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };

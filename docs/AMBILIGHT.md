@@ -54,7 +54,7 @@ Outcome: everything Ambilight does today is done by Pathweft, looks like Pathwef
 | AMB-35 | The engine is the only reader of the screen while it runs: it also gives the colours for Pathweft's own Screen colours effect (LN-14, LN-16), which `Thermals/LightScreen.cs` reads itself only while the engine is off. |
 | AMB-34 | Log: starts, sources, rests, devices and errors with times, limited in size, without pictures, window titles, addresses or keys. |
 
-AMB-36 to AMB-64, everything else the old panel can do, are in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md) (owner, 2026-12-26: "I want full feature parity before moving"). Where the two differ, that document counts.
+AMB-36 to AMB-65, everything else the old panel can do, are in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md) (owner, 2026-12-26: "I want full feature parity before moving"). Where the two differ, that document counts.
 
 Not carried over: OpenRGB's SDK server on port 6742, drivers for devices that are not among the lights of AMB-19, and its monthly upstream merge.
 
@@ -157,7 +157,7 @@ One stage is active at a time. Each closes with its own build and checks. Handed
 | Ruling | The four cards under the page are its tabs, and the tab last used stays - the Network view works so - none |
 | Ruling | A draft of the light map conflicts only with another map, not with another setting, and stays when the tab or the page is left - the revision counts every change, and losing a draft costs more than keeping it - none |
 | Ruling | The Day and night tab has the same rows as Settings, not a copy of them - one place for each value's rules - the rows look as they do in Settings |
-| Ruling | The theme's accent and muted colours take the place of the old panel's own; the picture is asked for four times a second and only while the map is visible - AMB-25 - the preview moves less smoothly than the lights |
+| Ruling | The theme's accent and muted colours take the place of the old panel's own; the picture is asked for five times a second and only while the map or the first tab is visible - AMB-25 - the preview moves less smoothly than the lights |
 | Ruling | A Corsair keyboard's own effect is written to its memory only on Apply, once, and never sent again at a start or reconnect - its memory wears - an effect lost in the keyboard has to be chosen again |
 | Ruling | A mouse shows its own effect only while the engine holds it: the choice is kept and given again after sleep, a reconnect and a start; "As stored in the light" lets go of it - nothing is written to its memory - without the engine the mouse shows what is stored in it |
 | Ruling | The laptop keyboard's own effects are Pathweft's own editor, opened from its card; the QMK keyboard has only its own effect, so none is offered - AMB-28 offers what today's program offers - none |

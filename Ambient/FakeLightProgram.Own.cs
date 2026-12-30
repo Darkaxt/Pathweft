@@ -122,7 +122,7 @@ internal sealed partial class FakeLightProgram
         if (!request.Yes("preview") || State["lights"] == null) return State;
         var all = (JsonObject)State.DeepClone();
         bool known = request.Text("preview_generation") == Generation;
-        (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(), Generation, "");
+        (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(), Generation, State.Text("preview_error") ?? "");
         return all;
     }
 

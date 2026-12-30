@@ -166,12 +166,12 @@ public partial class MainWindow
             page.Select(AmbientTab.Map); await Settled();
 
             string opened = null;
-            tab.OpenPageForVerification = path => opened = path;
+            AmbientMapTab.OpenPageForVerification = path => opened = path;
             tab.AnimationsForVerification();
             string beside = opened == null ? "" : Path.GetDirectoryName(opened);
             check(File.Exists(opened) && File.Exists(Path.Combine(beside, "LICENSE")) && !File.ReadAllText(opened).Contains("https://", StringComparison.Ordinal), "AMB-41 the page of moving pictures is there, with its licence, and loads nothing from elsewhere: " + Path.GetFileName(opened));
         }
-        finally { AmbientDraftBar.AskForVerification = null; Settings.AmbientMap = look; Settings.Save(); }
+        finally { AmbientDraftBar.AskForVerification = null; AmbientMapTab.OpenPageForVerification = null; Settings.AmbientMap = look; Settings.Save(); }
     });
 
     static void VerifyAmbientTimes(Action<bool, string> check)

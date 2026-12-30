@@ -22,13 +22,14 @@ namespace FileExplorer.Ambient
             AmbientTab.Map => MapTab.Columns,
             AmbientTab.Day => DayTab.Columns,
             AmbientTab.Devices => DevicesTab.Columns,
-            _ => [.. body.Children.OfType<FrameworkElement>()],
+            _ => body.Heads,
         };
 
         /// The page and the tab that is shown have read what is there now.
         internal async Task ReadyAsync()
         {
             await RefreshAsync();
+            if (tab == AmbientTab.Lights && screenCard.IsVisible) await screenFeed.ReadyAsync();
             if (tab == AmbientTab.Map) await MapTab.ReadyAsync();
             if (tab == AmbientTab.Devices) await DevicesTab.ReadyAsync();
         }
@@ -38,13 +39,9 @@ namespace FileExplorer.Ambient
     {
         internal AmbientMapCanvas Canvas => canvas;
         internal bool HasPicture => canvas.HasPicture;
-        internal FrameworkElement[] Columns => [canvas, side];
+        internal FrameworkElement[] Columns => [listSide, canvas, side];
 
-        internal async Task ReadyAsync()
-        {
-            while (reading) await Task.Delay(20); // it may have asked before
-            await ReadAsync();
-        }
+        internal Task ReadyAsync() => feed.ReadyAsync();
     }
 
     internal sealed partial class AmbientDevicesTab
