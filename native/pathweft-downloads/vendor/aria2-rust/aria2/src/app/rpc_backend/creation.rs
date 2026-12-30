@@ -1,14 +1,17 @@
 use std::collections::HashMap;
-#[cfg(any(feature = "bittorrent", feature = "metalink"))]
 use std::sync::Arc;
 
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
-#[cfg(feature = "metalink")]
+use aria2_core::request::request_group_man::RequestGroupMan;
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{BackendError, BackendEvent, BackendResponse, BackendResult, PositionMode};
 
 use super::CoreRpcBackend;
+
+#[cfg(all(test, feature = "bittorrent"))]
+#[path = "creation_tests.rs"]
+mod tests;
 
 impl CoreRpcBackend {
     pub(super) fn add_group(
@@ -20,20 +23,12 @@ impl CoreRpcBackend {
         torrent_data: Option<Vec<u8>>,
         additional_web_seeds: &[String],
     ) -> Result<String, BackendError> {
-        self.group_man
-            .add_group_with_gid(gid, uris, options)
+        // Complete before it is in a list: from then on anybody can start it, and only one whose files are known waits for a choice.
+        let group = RequestGroupMan::new_group(gid, uris, options)
             .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
-        let group = self
-            .group_man
-            .find_group(gid)
-            .ok_or_else(|| BackendError::Internal("Group not found after insert".into()))?;
         #[cfg(feature = "bittorrent")]
         if let Some(data) = torrent_data.as_deref() {
-            let options = group
-                .read()
-                .map_err(|_| BackendError::Internal("Failed to lock request group".into()))?
-                .options()
-                .clone();
+            let options = group.recover().options().clone();
             if let Err(error) =
                 aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
                     Arc::clone(&group),
@@ -43,7 +38,6 @@ impl CoreRpcBackend {
                     additional_web_seeds,
                 )
             {
-                let _ = self.group_man.remove_group_by_id(gid);
                 let message = error.to_string();
                 return Err(
                     if matches!(&error, aria2_core::error::Aria2Error::BittorrentParse(_)) {
@@ -55,15 +49,16 @@ impl CoreRpcBackend {
             }
         }
         {
-            let mut group = group
-                .write()
-                .map_err(|_| BackendError::Internal("Failed to lock request group".into()))?;
+            let mut group = group.recover_mut();
             group.set_option_snapshot(option_snapshot);
             #[cfg(feature = "bittorrent")]
             if let Some(data) = torrent_data {
                 group.set_bt_metadata_data(data);
             }
         }
+        self.group_man
+            .add_prepared_group(Arc::clone(&group))
+            .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
         self.send(EngineCommand::AddDownload { group })?;
         Ok(gid.to_hex_string())
     }
@@ -111,22 +106,42 @@ impl CoreRpcBackend {
         ))
     }
 
-    /// Pathweft DL-24: the files of a torrent or a link list that is added as a file were known before, so it does not wait
-    /// for a choice; `pause-metadata` is for magnets and for links to such files.
+    /// Pathweft DL-24: whether the caller wants this torrent or link list to wait for a choice of files. It speaks of this one
+    /// add only, so it is taken out here, as `gid` is; the session keeps the hold itself.
     #[cfg(any(feature = "bittorrent", feature = "metalink"))]
-    fn without_choice(
+    fn waits_for_choice(
+        options: &mut HashMap<String, serde_json::Value>,
+    ) -> Result<bool, BackendError> {
+        match options.remove("pathweft-choose") {
+            None => Ok(false),
+            Some(value) => value
+                .as_bool()
+                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+                .ok_or_else(|| Self::invalid("The option pathweft-choose takes true or false")),
+        }
+    }
+
+    /// Pathweft DL-24: the files of a torrent or a link list that is added as a file are known, so `pause-metadata`, which is
+    /// for magnets and for links to such files, does not count here. Only the caller can make it wait.
+    #[cfg(any(feature = "bittorrent", feature = "metalink"))]
+    fn set_choice(
+        waits: bool,
         options: &mut DownloadOptions,
         snapshot: &mut HashMap<String, serde_json::Value>,
     ) {
-        options.pause_metadata = false;
-        snapshot.insert("pause-metadata".to_string(), "false".into());
+        options.pause_metadata = waits;
+        snapshot.insert("pause-metadata".to_string(), waits.to_string().into());
+        if waits {
+            options.pause = true;
+            snapshot.insert("pause".to_string(), "true".into());
+        }
     }
 
     pub(super) async fn add_torrent(
         &self,
         data: Vec<u8>,
         additional_uris: Vec<String>,
-        options: HashMap<String, serde_json::Value>,
+        #[allow(unused_mut)] mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     ) -> Result<BackendResult, BackendError> {
         #[cfg(not(feature = "bittorrent"))]
@@ -140,8 +155,9 @@ impl CoreRpcBackend {
         #[cfg(feature = "bittorrent")]
         {
             Self::validate_torrent_data(&data)?;
+            let waits = Self::waits_for_choice(&mut options)?;
             let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
-            Self::without_choice(&mut download_options, &mut snapshot);
+            Self::set_choice(waits, &mut download_options, &mut snapshot);
             let gid = self.group_man.next_available_gid();
             let uris = vec![format!("bt://{}", gid.to_hex_string())];
             let gid_hex = self.add_group(
@@ -165,7 +181,7 @@ impl CoreRpcBackend {
     pub(super) async fn add_metalink(
         &self,
         data: Vec<u8>,
-        options: HashMap<String, serde_json::Value>,
+        #[allow(unused_mut)] mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     ) -> Result<BackendResult, BackendError> {
         #[cfg(not(feature = "metalink"))]
@@ -176,8 +192,9 @@ impl CoreRpcBackend {
 
         #[cfg(feature = "metalink")]
         {
+            let waits = Self::waits_for_choice(&mut options)?;
             let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
-            Self::without_choice(&mut download_options, &mut snapshot);
+            Self::set_choice(waits, &mut download_options, &mut snapshot);
             let converter =
                 aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup::new();
             let mut gids = std::iter::from_fn(|| Some(self.group_man.next_available_gid()));

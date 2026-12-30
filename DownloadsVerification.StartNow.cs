@@ -10,13 +10,18 @@ internal static partial class DownloadsVerification
 {
     sealed class StartFixture
     {
-        internal const string A = "0000000000000001", B = "0000000000000002", R = "0000000000000003";
+        internal const string A = "0000000000000001", B = "0000000000000002", R = "0000000000000003", S = "0000000000000004";
         internal readonly Dictionary<string, (string Status, bool Held)> Rows = [];
         internal readonly List<string> Said = [];
         internal int? Places = 1;
         internal bool BySpeed;
         /// Its description comes the moment its start is asked for.
         internal string Arrives;
+        /// It runs on whatever is asked.
+        internal string Refuses;
+        /// What the review named, when the program had to be allowed.
+        internal readonly List<string> Reviewed = [];
+        readonly AllowedPrograms programs;
         internal Func<string, JsonElement, object> Service = (_, _) => null;
         readonly DownloadProgramsCommand command;
         readonly string key;
@@ -27,7 +32,7 @@ internal static partial class DownloadsVerification
         internal StartFixture(string scratch)
         {
             var client = new DownloadsClient(scratch) { Enabled = true };
-            var programs = new AllowedPrograms(client);
+            programs = new AllowedPrograms(client);
             var (me, given) = programs.Allow(null, "Starter", @"C:\Made up\made-up.exe", scratch);
             programs.SetRights(me.Id, r => r with { All = true });
             (Program, key) = (me.Id, given);
@@ -53,6 +58,7 @@ internal static partial class DownloadsVerification
                 string gid = (string)args[0];
                 Said.Add(method["aria2.".Length..] + " " + gid);
                 var row = Rows[gid];
+                if (method == "aria2.pause" && gid == Refuses) return Task.FromException<JsonElement?>(new InvalidOperationException("It cannot be paused now"));
                 if (method == "aria2.pause") Rows[gid] = ("paused", false);
                 if (method == "aria2.unpause") Rows[gid] = ("waiting", false);
                 if (method != "aria2.unpauseChosen") return Task.FromResult<JsonElement?>(Json("OK"));
@@ -68,6 +74,7 @@ internal static partial class DownloadsVerification
                 {
                     "pathweft.checkOptions" => new { errors = new { } },
                     "pathweft.hold" => new { held = 0 },
+                    "pathweft.programDownloads" => new { downloads = Array.Empty<object>(), own = Array.Empty<string>() },
                     "pathweft.forceStart" => Forced(a.GetProperty("id").GetString(), a.GetProperty("whole").GetBoolean()),
                     _ => (object)new { jobs = Array.Empty<object>(), notes = new { } },
                 }));
@@ -98,6 +105,24 @@ internal static partial class DownloadsVerification
 
         internal Task<JsonObject> StartAsync(string[] gids, params (string Gid, string Status, bool Held)[] rows) =>
             ChangeAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]) }, rows);
+
+        /// The same request from a program without the right for the whole list; its review is accepted.
+        internal async Task<JsonObject> ReviewedStartAsync(string[] gids, params (string Gid, string Status, bool Held)[] rows)
+        {
+            Reviewed.Clear();
+            var before = DownloadChangeWindow.ShownForVerification;
+            programs.SetRights(Program, r => r with { All = false });
+            DownloadChangeWindow.ShownForVerification = w => { Reviewed.AddRange(w.RowsForVerification); return w.ApplyForVerification(); };
+            try
+            {
+                return await ChangeAsync(new JsonObject { ["downloads"] = new JsonArray([.. gids.Select(g => JsonValue.Create(g))]), ["review"] = "ask" }, rows);
+            }
+            finally
+            {
+                DownloadChangeWindow.ShownForVerification = before;
+                programs.SetRights(Program, r => r with { All = true });
+            }
+        }
 
         internal string Told(JsonObject answer) => $"{string.Join("; ", Said)} | {string.Join(", ", Rows.Select(r => $"{r.Key[^1]} {r.Value.Status}{(r.Value.Held ? " held" : "")}"))} | {answer["errors"]?.ToJsonString() ?? answer.ToJsonString()}";
     }
@@ -138,11 +163,41 @@ internal static partial class DownloadsVerification
             f.Arrives = null;
             var mine = await f.StartAsync([A], (A, "paused", true));
             check(f.Rows[A] == ("waiting", false) && f.Said.SequenceEqual(["unpause " + A]) && ErrorsAre(mine), "CHO-2 the one row that was named alone and seen waiting starts whole: " + f.Told(mine));
+            await OverTheNumberAsync(f, check);
         }
         finally
         {
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
+    }
+
+    /// #786: after the change from by speed two run where one may. Both make room for the first that is started.
+    static async Task OverTheNumberAsync(StartFixture f, Action<bool, string> check)
+    {
+        const string A = StartFixture.A, B = StartFixture.B, R = StartFixture.R, S = StartFixture.S;
+        string[] both = ["unpauseChosen " + A, "pause " + S, "unpauseChosen " + S, "pause " + R, "unpauseChosen " + R];
+        var alone = await f.StartAsync([A], (A, "paused", false), (R, "active", false), (S, "active", false));
+        check(f.Said.SequenceEqual(both) && f.Rows[A].Status == "waiting" && ErrorsAre(alone), "#786 two run at number 1: both make room for the one that is started: " + f.Told(alone));
+        var two = await f.StartAsync([A, B], (A, "paused", false), (B, "paused", false), (R, "active", false), (S, "active", false));
+        check(f.Said.SequenceEqual(both) && f.Rows[B] == ("paused", false) && ErrorsAre(two, (B, "it cannot start now")), "#786 two run at number 1: of two only the first starts, and the second is not touched: " + f.Told(two));
+
+        // What the review names is what is paused then; the one that waits for a choice needs no room in either.
+        string[] Named() => [.. f.Reviewed.Where(r => r.StartsWith("Has to wait for it: ", StringComparison.Ordinal)).Select(r => r["Has to wait for it: ".Length..].Replace(".bin", "")).Order()];
+        string[] Paused() => [.. f.Said.Where(s => s.StartsWith("pause ", StringComparison.Ordinal)).Select(s => s["pause ".Length..]).Order()];
+        var reviewed = await f.ReviewedStartAsync([A, B], (A, "paused", false), (B, "paused", false), (R, "active", false), (S, "active", false));
+        check(Named().SequenceEqual([R, S]) && Paused().SequenceEqual([R, S]), $"#786 the review names both that are paused then ({string.Join(" | ", f.Reviewed)}): " + f.Told(reviewed));
+        f.Places = 2;
+        var choice = await f.ReviewedStartAsync([A, B], (A, "paused", true), (B, "paused", false), (R, "active", false), (S, "active", false));
+        check(Named().SequenceEqual([S]) && Paused().SequenceEqual([S]), $"#786 at the number one makes room, and none for a torrent that waits for a choice ({string.Join(" | ", f.Reviewed)}): " + f.Told(choice));
+        f.Places = 3;
+        var under = await f.StartAsync([A, B], (A, "paused", false), (B, "paused", false), (R, "active", false), (S, "active", false));
+        check(f.Said.SequenceEqual(["unpauseChosen " + A, "unpauseChosen " + B, "pause " + S, "unpauseChosen " + S]) && ErrorsAre(under), "#786 below the number the first takes the free place and one makes room for the second: " + f.Told(under));
+
+        f.Places = 1;
+        f.Refuses = S;
+        var stuck = await f.StartAsync([A], (A, "paused", false), (R, "active", false), (S, "active", false));
+        check(f.Said.SequenceEqual(both[..2]) && f.Rows[R].Status == "active" && ErrorsAre(stuck, (A, S)), "#786 when one of them cannot be paused, no other is, and the message names it: " + f.Told(stuck));
+        f.Refuses = null;
     }
 
     /// #785: a choice of files that failed never lets the rest of the request work on the files the torrent had before.

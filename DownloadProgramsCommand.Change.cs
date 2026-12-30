@@ -121,7 +121,9 @@ internal sealed partial class DownloadProgramsCommand
         if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
         if (client.ReadSettings().ConcurrentBelowKbps > 0) return; // by speed none has to wait for it
         int places = await client.PlacesByNumberAsync() ?? 0;
-        foreach (var i in DownloadsClient.PlanStartByNumber(starting, list, places).Select(s => s.Displace).Where(i => i != null && !own.Contains(i.Gid)))
+        // As the start itself: of several, one that waits for a choice stays. A choice in this same request may end that wait.
+        var ready = ids.Count == 1 || ask.Take != null || ask.Files.Length > 0 ? starting : starting.Where(i => !DownloadsClient.WaitsForChoice(i));
+        foreach (var i in DownloadsClient.PlanStartByNumber(ready, list, places).SelectMany(s => s.Displace).Where(i => !own.Contains(i.Gid)))
             rows.Add("Has to wait for it: " + Public(i.Name));
     }
 

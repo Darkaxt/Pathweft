@@ -3,6 +3,7 @@ use super::super::lists::Part;
 use super::*;
 
 mod settled;
+mod uploaded;
 
 /// A torrent in the engine.
 #[derive(Clone, Default)]
@@ -29,6 +30,8 @@ struct Engine {
     unread: bool,
     /// Once all are started, it does not tell what waits.
     silent: bool,
+    /// Its session cannot be written.
+    unsaved: bool,
     /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys, or after the running
     /// ones were read.
     late: bool,
@@ -82,6 +85,13 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
                 e.rows.insert("t".into(), Torrent { mark, known: false, ..paused(3, o["pause-metadata"] == "true") });
                 return ok(json!("t"));
             }
+            "aria2.addTorrent" => {
+                let o = &params[3];
+                let mark = o["pathweft-mark"].as_str().map(String::from);
+                e.rows.insert(uploaded::T.into(), Torrent { mark, ..paused(3, o["pathweft-choose"] == "true") });
+                return ok(json!(uploaded::T));
+            }
+            "aria2.saveSession" if e.unsaved => return no("The disk is full"),
             "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
             "aria2.tellStopped" => return ok(json!([])),

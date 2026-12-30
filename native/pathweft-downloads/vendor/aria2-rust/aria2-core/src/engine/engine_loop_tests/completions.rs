@@ -649,6 +649,8 @@ async fn pause_remove_unpause_all_then_cancel_stays_removed() {
     );
 }
 
+// A build without torrents and metalinks has no select-file option.
+#[cfg(any(feature = "bittorrent", feature = "metalink"))]
 #[tokio::test]
 async fn pause_all_clears_pending_restart_from_pathweft_restart() {
     let ctx = test_ctx(false);

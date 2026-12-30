@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn method_catalog_is_feature_specific() {
         let base = BackendMetadata::base("test");
-        assert_eq!(base.methods.len(), 36);
+        assert_eq!(base.methods.len(), 37);
         assert!(
             !base
                 .methods
@@ -501,7 +501,7 @@ mod tests {
         );
 
         let bittorrent = base.with_bittorrent();
-        assert_eq!(bittorrent.methods.len(), 44);
+        assert_eq!(bittorrent.methods.len(), 45);
         assert_eq!(bittorrent.methods[1], "aria2.addTorrent");
         assert_eq!(bittorrent.methods[9], "aria2.remove");
     }

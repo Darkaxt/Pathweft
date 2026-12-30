@@ -114,13 +114,13 @@ impl CoreRpcBackend {
             self.group_man
                 .force_pause_group(parsed)
                 .map_err(|error| Self::execution(error.to_string()))?;
-            self.send(EngineCommand::ForcePause { gid: parsed })?;
         } else {
             self.group_man
                 .pause_group(parsed)
                 .map_err(|error| Self::execution(error.to_string()))?;
-            self.send(EngineCommand::Pause { gid: parsed })?;
         }
+        // Done already: a queued pause would undo a start that comes before the engine reads it.
+        self.send(EngineCommand::Wake)?;
         Ok(BackendResult::with_events(
             BackendResponse::Gid(canonical_gid.clone()),
             vec![BackendEvent::DownloadPause(canonical_gid)],

@@ -119,17 +119,8 @@ pub unsafe extern "C" fn aria2_rust_pause(
         let Some(group) = result.ok() else {
             return session.fail(format!("GID {gid} not found"), INVALID_ARGUMENT);
         };
-        let command = if force != 0 {
-            EngineCommand::ForcePause {
-                gid: GroupId::new(gid),
-            }
-        } else {
-            EngineCommand::Pause {
-                gid: GroupId::new(gid),
-            }
-        };
-        // Apply the state transition synchronously, then let the engine wake
-        // the running command and account for its completion.
+        // Apply the state transition here and only wake the engine: queued
+        // again, it would undo a later change that comes before the drain.
         let pause_result = {
             let mut group = group.recover_mut();
             if force != 0 {
@@ -143,7 +134,7 @@ pub unsafe extern "C" fn aria2_rust_pause(
         }
         session
             .command_tx
-            .send(command)
+            .send(EngineCommand::Wake)
             .map(|_| 0)
             .unwrap_or_else(|error| session.fail(error.to_string(), INTERNAL_ERROR))
     })
@@ -167,9 +158,7 @@ pub unsafe extern "C" fn aria2_rust_unpause(session: *mut Aria2RustSession, gid:
         }
         session
             .command_tx
-            .send(EngineCommand::Unpause {
-                gid: GroupId::new(gid),
-            })
+            .send(EngineCommand::Wake)
             .map(|_| 0)
             .unwrap_or_else(|error| session.fail(error.to_string(), INTERNAL_ERROR))
     })

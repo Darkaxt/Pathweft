@@ -622,6 +622,10 @@ async fn pause_remove_or_choice_change_before_enqueue_skips_allocation() {
     let man = shared();
 
     for mode in ["pause", "remove", "choice"] {
+        // A build without torrents and metalinks has no select-file option.
+        if mode == "choice" && !cfg!(any(feature = "bittorrent", feature = "metalink")) {
+            continue;
+        }
         let ctx = test_ctx(false);
         let gid = ctx
             .group_man
@@ -814,11 +818,10 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
     let ctx = test_ctx(false);
     let options = DownloadOptions {
         dir: Some(temp.path().to_string_lossy().into_owned()),
-        file_allocation: "prealloc".to_string(),
+        file_allocation: Some("prealloc".to_string()),
         ..DownloadOptions::default()
     };
-    let gid = ctx
-        .group_man
+    ctx.group_man
         .add_group(vec!["bt://0000000000000935".to_string()], options.clone())
         .unwrap();
     let promoted = ctx.group_man.fill_from_reserver();
@@ -847,10 +850,11 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
 #[tokio::test]
 async fn cancelled_running_allocation_returns_only_after_worker_releases_file() {
     use crate::filesystem::file_allocation::AllocationStrategy;
-    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, shared};
+    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, test_manager};
 
     let temp = tempfile::tempdir().expect("temp dir");
-    let man = shared();
+    // Its own manager: tests that run together can have the same GIDs.
+    let man = test_manager();
     let ctx = test_ctx(false);
     let gid = ctx
         .group_man
