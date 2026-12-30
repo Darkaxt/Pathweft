@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.300 | 2026-12-30 | Torrents keep their folder after a restart
+- **A torrent from a .torrent address** could lose its folder when the PC restarted before it was complete, and its files then went into a folder of the downloads service. It now goes on in the folder you chose.
+- **The log of the downloads service** names the site instead of the whole download or tracker address, as an address can contain your key.
+
 ## 1.1.299 | 2026-12-30 | Programs use TorBox by themselves
 - **Downloads of other programs** go through your TorBox account without the program asking for it, when TorBox is on and you gave the program the TorBox right. It works for torrents, magnet links and file hosts, as when you add them yourself.
 - **When TorBox refuses something,** it is downloaded on this PC instead. A torrent only does so when the program may also upload.
