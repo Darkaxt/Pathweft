@@ -11,6 +11,7 @@ mod peer_session;
 mod pex;
 mod piece_download;
 mod registry;
+mod start_check;
 mod state;
 
 #[cfg(test)]

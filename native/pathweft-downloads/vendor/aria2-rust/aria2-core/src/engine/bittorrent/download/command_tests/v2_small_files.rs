@@ -142,9 +142,13 @@ fn bencode_v1_file(path: Vec<String>, len: usize) -> BencodeValue {
     BencodeValue::Dict(d)
 }
 
+/// The pieces the peer was asked for.
+type Asked = Arc<std::sync::Mutex<std::collections::BTreeSet<usize>>>;
+
 async fn spawn_seed_peer(
     info_hash: [u8; 20],
     pieces: Arc<Vec<Vec<u8>>>,
+    asked: Asked,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -200,6 +204,7 @@ async fn spawn_seed_peer(
                 let index = u32::from_be_bytes(payload[1..5].try_into().unwrap()) as usize;
                 let begin = u32::from_be_bytes(payload[5..9].try_into().unwrap()) as usize;
                 let length = u32::from_be_bytes(payload[9..13].try_into().unwrap()) as usize;
+                asked.lock().unwrap().insert(index);
                 if let Some(piece) = pieces.get(index)
                     && let Some(slice) = piece.get(begin..begin + length)
                 {
@@ -250,7 +255,8 @@ async fn spawn_compact_tracker(peer_addr: SocketAddr) -> (String, tokio::task::J
     (url, handle)
 }
 
-async fn run_v2_or_hybrid_download(hybrid: bool) {
+/// With `on_disk` the files are there and are checked first; one piece is damaged.
+async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dl_dir = tmp.path().join("dl");
     std::fs::create_dir_all(&dl_dir).unwrap();
@@ -262,7 +268,9 @@ async fn run_v2_or_hybrid_download(hybrid: bool) {
     let meta = TorrentMeta::parse(&tmp_bytes).unwrap();
     let network_hash = meta.network_info_hash();
 
-    let (peer_addr, peer_task) = spawn_seed_peer(network_hash, Arc::new(wire_pieces)).await;
+    let asked = Asked::default();
+    let (peer_addr, peer_task) =
+        spawn_seed_peer(network_hash, Arc::new(wire_pieces), Arc::clone(&asked)).await;
     let (tracker_url, tracker_task) = spawn_compact_tracker(peer_addr).await;
     let (torrent_bytes, _, _) = build_torrent(&tracker_url, hybrid);
 
@@ -275,9 +283,18 @@ async fn run_v2_or_hybrid_download(hybrid: bool) {
     options.enable_peer_exchange = false;
     options.enable_public_trackers = false;
     options.file_allocation = Some("none".to_string());
+    options.check_integrity = on_disk;
+    let root_name = if hybrid { "hyb763" } else { "v2763" };
+    if on_disk {
+        write_files(&dl_dir.join(root_name), &file_contents);
+        let damaged = dl_dir.join(root_name).join("two_and_half_mib.bin");
+        let mut data = std::fs::read(&damaged).unwrap();
+        data[PIECE_LEN + 5] ^= 1;
+        std::fs::write(&damaged, data).unwrap();
+    }
 
     let mut cmd = BtDownloadCommand::new(
-        GroupId::new(if hybrid { 7631 } else { 7632 }),
+        GroupId::new(7631 + u64::from(hybrid) + 2 * u64::from(on_disk)),
         &torrent_bytes,
         &options,
         Some(&dl_dir.to_string_lossy()),
@@ -292,7 +309,10 @@ async fn run_v2_or_hybrid_download(hybrid: bool) {
     peer_task.abort();
     tracker_task.abort();
 
-    let root_name = if hybrid { "hyb763" } else { "v2763" };
+    if on_disk {
+        // The file of three pieces has the last ones of seven.
+        assert_eq!(asked.lock().unwrap().iter().collect::<Vec<_>>(), [&5]);
+    }
     for ((name, _), expected) in FILE_SPECS.iter().zip(file_contents.iter()) {
         let actual = std::fs::read(dl_dir.join(root_name).join(name)).unwrap();
         assert_eq!(actual.len(), expected.len(), "size mismatch for {name}");
@@ -300,12 +320,58 @@ async fn run_v2_or_hybrid_download(hybrid: bool) {
     }
 }
 
+fn write_files(folder: &std::path::Path, contents: &[Vec<u8>]) {
+    std::fs::create_dir_all(folder).unwrap();
+    for ((name, _), data) in FILE_SPECS.iter().zip(contents) {
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn issue_763_v2_only_small_and_large_files_download_from_peer() {
-    run_v2_or_hybrid_download(false).await;
+    run_v2_or_hybrid_download(false, false).await;
 }
 
 #[tokio::test]
 async fn issue_763_hybrid_small_and_large_files_download_from_peer() {
-    run_v2_or_hybrid_download(true).await;
+    run_v2_or_hybrid_download(true, false).await;
+}
+
+/// #830: of files that are there only the damaged piece is fetched.
+#[tokio::test]
+async fn existing_v2_files_are_checked_at_the_start() {
+    run_v2_or_hybrid_download(false, true).await;
+}
+
+#[tokio::test]
+async fn existing_hybrid_files_are_checked_at_the_start() {
+    run_v2_or_hybrid_download(true, true).await;
+}
+
+/// #830: a hybrid piece needs both hashes at the start too, as when it is received.
+#[tokio::test]
+async fn the_check_at_the_start_wants_both_hashes_of_a_hybrid_piece() {
+    let (torrent, contents, _) = build_torrent("http://127.0.0.1:1/announce", true);
+    let root = file_root(&contents[0]);
+    let at = torrent
+        .windows(root.len())
+        .position(|part| part == root)
+        .unwrap();
+    let mut other = torrent.clone();
+    other[at] ^= 1;
+    for (gid, torrent, right) in [(8301, torrent, true), (8302, other, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        write_files(&dir.path().join("hyb763"), &contents);
+        let options = DownloadOptions {
+            check_integrity: true,
+            hash_check_only: true,
+            enable_dht: false,
+            ..DownloadOptions::default()
+        };
+        let folder = dir.path().to_string_lossy().into_owned();
+        let mut cmd =
+            BtDownloadCommand::new(GroupId::new(gid), &torrent, &options, Some(&folder)).unwrap();
+        let checked = cmd.execute().await;
+        assert_eq!(checked.is_ok(), right, "{checked:?}");
+    }
 }

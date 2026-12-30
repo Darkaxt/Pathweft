@@ -9,7 +9,8 @@ use crate::engine::bittorrent::piece::selector::build_bitfield_from_completed;
 use crate::error::Result;
 use crate::util::rwlock_ext::RwLockRecover;
 
-use super::checkpoint::initial_bt_progress;
+use super::checkpoint::{completed_piece_bytes, initial_bt_progress};
+use super::start_check::{StartCheck, take_piece_manager};
 
 pub(super) struct IntegrityPreparation {
     pub(super) payload_exists: bool,
@@ -83,7 +84,17 @@ impl BtDownloadCommand {
             IntegrityTrailingGarbageAction::new(integrity_files.clone())
                 .apply()
                 .await?;
-            let task = if self.multi_file_layout.is_some() {
+            let is_v2 = meta.info.meta_version == Some(2);
+            let task = if is_v2 {
+                let hashes =
+                    take_piece_manager(&mut meta.clone(), num_pieces, piece_length, total_size);
+                let check = StartCheck::new(
+                    hashes,
+                    self.multi_file_layout.clone(),
+                    self.output_path.clone(),
+                );
+                payload_exists.then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
+            } else if self.multi_file_layout.is_some() {
                 ci_man::multi_file_task(
                     integrity_files
                         .iter()
@@ -138,16 +149,16 @@ impl BtDownloadCommand {
                         self.bt_hash_check_seed,
                         self.bt_enable_hook_after_hash_check,
                     );
-                self.completed_bytes = verified_piece_indices
-                    .iter()
-                    .filter_map(|&index| {
-                        (index < num_pieces as usize).then_some(
-                            total_size
-                                .saturating_sub(index as u64 * piece_length as u64)
-                                .min(piece_length as u64),
-                        )
-                    })
-                    .sum();
+                self.completed_bytes = match self.multi_file_layout.as_ref().filter(|_| is_v2) {
+                    // Every file starts a piece of its own.
+                    Some(layout) => verified_piece_indices
+                        .iter()
+                        .map(|&index| layout.content_bytes_in_piece(index as u32))
+                        .sum(),
+                    None => {
+                        completed_piece_bytes(&verified_piece_indices, piece_length, total_size)
+                    }
+                };
                 self.progress.set_completed_length(self.completed_bytes);
                 if let Some(checkpoint) = self.checkpoint.as_mut()
                     && let Err(error) = checkpoint
