@@ -64,11 +64,19 @@ namespace FileExplorer.Ambient
         {
             if ((cards.GetValueOrDefault(id) ?? cards.GetValueOrDefault(Beside + id)) is not { } card) return [];
             var program = client();
+            var device = state.Device(id);
             var old = Old is { } all ? (card.Mapped ? all.Lights : all.Others).FirstOrDefault(l => l.Id == id) : null;
-            LightEffectPart[] parts = state is { Own: true } ? state.Device(id) is { Online: true, Effects: true } ? await OwnPartsAsync(program, card) : []
+            var groups = card.Mapped ? Groups(id) : [];
+            var facts = FactsOf(card, device?.Info ?? old?.Info, old, groups);
+            LightEffectPart[] parts = state is { Own: true } ? device is { Online: true, Effects: true } ? await OwnPartsAsync(program, card) : []
                 : old != null && HasEffects(old) ? (await OldPartsAsync(program, card)).Parts : [];
-            var dialogs = parts.Select((part, i) => (part.Name == "" ? "Effect" : part.Name, (Window)new LightEffectDialog(null, card.Name.Text, parts, i))).ToList();
-            if (old != null && AmbientDriverWindow.Has(old)) dialogs.Add(("Set up", new AmbientDriverWindow(null, program, old, card.Name.Text)));
+            var dialogs = new List<(string Part, Window Dialog)>
+            {
+                ("Device", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 0)),
+            };
+            if (parts.Length > 0) dialogs.Add(("Effect", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 1)));
+            if (old?.Zones.Length > 0 || groups.Length > 0) dialogs.Add(("Zones", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 2)));
+            if (old != null && AmbientDriverWindow.Has(old)) dialogs.Add(("Driver", new AmbientLightDialog(null, card.Name.Text, facts, parts, 0, null, program, old, groups, card.Mapped, initialTab: 3)));
             return [.. dialogs];
         }
     }

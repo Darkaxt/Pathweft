@@ -56,8 +56,38 @@ internal static class AmbientTray
     {
         bool ended = Ended;
         if (known == null && !ended && !Thermals.ThermalsSettings.Read().Ambient) return;
+        if (known is { } state)
+        {
+            var lights = new ToolStripMenuItem("Lights");
+            lights.Click += (_, _) => openPage();
+            AmbientMenus.FillForms(lights.DropDownItems, AmbientMenus.Lights(state, change => _ = ChangeAsync(state.At, change), () => _ = TurnAsync(false)));
+            menu.Items.Add(lights);
+            var screen = new ToolStripMenuItem("Warm screen");
+            AmbientMenus.FillForms(screen.DropDownItems, AmbientMenus.Screen(state, change => _ = ChangeAsync(state.At, change)));
+            menu.Items.Add(screen);
+            var awake = new ToolStripMenuItem("Keep awake");
+            AmbientMenus.FillForms(awake.DropDownItems, AmbientMenus.Awake(state, change => _ = ChangeAsync(state.At, change), () => AskAwake(state)));
+            menu.Items.Add(awake);
+            menu.Items.Add(AmbientEnd.End, null, (_, _) => _ = TurnAsync(false));
+            return;
+        }
         menu.Items.Add("Lights", null, (_, _) => openPage());
         menu.Items.Add(ended ? AmbientEnd.Start : AmbientEnd.End, null, (_, _) => _ = TurnAsync(ended));
+    }
+
+    static async Task ChangeAsync(AmbientEndpoint at, Func<AmbientClient, Task> change)
+    {
+        try { await change(AmbientClient.For(at)); }
+        catch (InvalidOperationException error) { TrayLink.Notice("Could not change the lights", error.Message, ToolTipIcon.Warning); }
+        looked = 0;
+        await LookAsync(null);
+    }
+
+    static void AskAwake(AmbientState state)
+    {
+        if (state?.Awake is not { } awake) return;
+        DateTime? until = System.Windows.Application.Current is { Dispatcher: { } d } ? d.Invoke(() => AmbientWhen.Ask(null, awake)) : AmbientWhen.Ask(null, awake);
+        if (until is { } chosen) _ = ChangeAsync(state.At, c => c.AwakeAsync("expiration", until: new DateTimeOffset(chosen).ToUnixTimeMilliseconds()));
     }
 
     static async Task TurnAsync(bool start)

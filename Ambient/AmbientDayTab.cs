@@ -1,5 +1,5 @@
 // AMB-27 (docs/AMBILIGHT.md), AMB-42 (docs/AMBILIGHT-PARITY.md): the Day and night tab of the Lights page: the day as a ring with what
-// can be done about the screen now, and the warm screen's and the lights' night levels, which are the same rows as in Settings.
+// can be done about the screen now, and beside it the five subjects (Day and night, Lights, Schedule, Behaviour, Shortcuts) sharing the same rows as Settings.
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -10,16 +10,32 @@ namespace FileExplorer.Ambient;
 
 internal sealed class AmbientDayTab : ScrollViewer
 {
+    static readonly (string Key, string Label)[] Subjects =
+    [
+        ("screen", "Day and night"),
+        ("night", "Lights"),
+        ("schedule", "Schedule"),
+        ("behaviour", "Behaviour"),
+        ("shortcuts", "Shortcuts"),
+    ];
+
     readonly Func<Func<AmbientClient, Task>, Task> run;
     readonly Func<string> refused;
     readonly AmbientSundial dial = new() { HorizontalAlignment = HorizontalAlignment.Center };
-    readonly AmbientSettings warm = new(AmbientParts.Screen), night = new(AmbientParts.Night);
+    readonly AmbientSettings settings = new(AmbientParts.Screen | AmbientParts.Night, apart: true);
+    readonly AmbientDraftBar screenBar = new(screen: true, asks: true);
+    readonly StackPanel[] sections = new StackPanel[Subjects.Length];
+    readonly Button[] subjectButtons = new Button[Subjects.Length];
+    readonly Grid subjectsHost = new();
+    readonly TextBlock secondHeading = new() { Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed };
     readonly StackPanel commands = new() { Margin = new(0, 10, 0, 0) };
     readonly Grid facts = new() { Margin = new(0, 10, 0, 0) };
     readonly TextBlock problem = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     readonly Dictionary<string, TextBlock> offsets = [];
     readonly Button pause, preview, reset;
     readonly List<Button> steps = [];
+    int activeSubject;
+    bool twoSubjects;
 
     /// run: sends a change to the light program that is shown; refused: what the last one was refused for.
     internal AmbientDayTab(Func<Func<AmbientClient, Task>, Task> run, Func<ContextMenu> pauses, Func<string> refused)
@@ -30,6 +46,7 @@ internal sealed class AmbientDayTab : ScrollViewer
         Focusable = false;
         AutomationProperties.SetName(this, "Day and night");
         problem.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        secondHeading.SetResourceReference(StyleProperty, "AuxiliaryHeading");
 
         foreach (var pair in AmbientPage.ScreenSteps.Chunk(2))
         {
@@ -67,22 +84,53 @@ internal sealed class AmbientDayTab : ScrollViewer
         foreach (var button in new[] { pause, preview }) button.Margin = new(0, 0, 6, 0);
         facts.ColumnDefinitions.Add(new() { Width = new GridLength(72) }); facts.ColumnDefinitions.Add(new());
 
-        Border ring = Card(new StackPanel { Children = { dial, commands, facts, problem } }), screenCard = Card(warm), nightCard = Card(night);
-        var body = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Children = { ring, screenCard, nightCard } };
-        for (int i = 0; i < 3; i++) { body.ColumnDefinitions.Add(new()); body.RowDefinitions.Add(new() { Height = GridLength.Auto }); }
+        var tabsBar = new WrapPanel { Margin = new(0, 0, 0, 8) };
+        for (int i = 0; i < Subjects.Length; i++)
+        {
+            int idx = i;
+            var btn = new Button { Content = Subjects[i].Label, MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(0, 0, 6, 4) };
+            btn.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(btn, Subjects[i].Label);
+            btn.Click += (_, _) => SelectSubject(idx);
+            subjectButtons[i] = btn;
+            tabsBar.Children.Add(btn);
+            sections[i] = settings.Take(Subjects[i].Key);
+            AmbientSettings.Fit(sections[i]);
+        }
+
+        var head = new DockPanel();
+        DockPanel.SetDock(screenBar, Dock.Right);
+        head.Children.Add(screenBar);
+        head.Children.Add(tabsBar);
+
+        subjectsHost.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        subjectsHost.ColumnDefinitions.Add(new() { Width = new GridLength(0) });
+        subjectsHost.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        subjectsHost.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Grid.SetColumn(secondHeading, 1);
+        subjectsHost.Children.Add(secondHeading);
+        foreach (var section in sections) subjectsHost.Children.Add(section);
+
+        // Keep settings attached so its polling, draft bindings, refusals and warnings stay visible.
+        Border ring = Card(new StackPanel { Children = { dial, commands, facts, problem } });
+        Border subjectsCard = Card(new StackPanel { Children = { head, screenBar.Reason, settings, subjectsHost } });
+        var body = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Children = { ring, subjectsCard } };
+        body.ColumnDefinitions.Add(new()); body.ColumnDefinitions.Add(new());
+        body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
         SizeChanged += (_, e) =>
         {
             double room = Math.Max(0, e.NewSize.Width - 14);
-            int columns = room >= 1200 ? 3 : room >= 800 ? 2 : 1;
-            body.Width = Math.Min(columns == 1 ? 620 : 1500, room);
-            body.ColumnDefinitions[0].Width = columns == 1 ? new(1, GridUnitType.Star) : new(350);
-            body.ColumnDefinitions[1].Width = columns == 1 ? new(0) : new(1, GridUnitType.Star);
-            body.ColumnDefinitions[2].Width = columns == 3 ? new(1, GridUnitType.Star) : new(0);
-            Grid.SetRowSpan(ring, columns == 2 ? 2 : 1);
-            Grid.SetColumn(screenCard, columns == 1 ? 0 : 1); Grid.SetRow(screenCard, columns == 1 ? 1 : 0);
-            Grid.SetColumn(nightCard, columns - 1); Grid.SetRow(nightCard, 3 - columns);
+            bool sideBySide = room >= 800;
+            bool pair = room >= 1320;
+            body.Width = Math.Min(sideBySide ? 1680 : 620, room);
+            body.ColumnDefinitions[0].Width = sideBySide ? new(350) : new(1, GridUnitType.Star);
+            body.ColumnDefinitions[1].Width = sideBySide ? new(1, GridUnitType.Star) : new(0);
+            Grid.SetColumn(subjectsCard, sideBySide ? 1 : 0);
+            Grid.SetRow(subjectsCard, sideBySide ? 0 : 1);
+            if (twoSubjects != pair) { twoSubjects = pair; LayoutSubjects(); }
         };
         Content = body;
+        SelectSubject(0);
     }
 
     internal AmbientSundial Dial => dial;
@@ -90,13 +138,52 @@ internal sealed class AmbientDayTab : ScrollViewer
 
 #if DEBUG
     internal AmbientSundial DialForVerification => dial;
-    internal AmbientSettings RowsForVerification => warm;
-    internal AmbientSettings NightForVerification => night;
+    internal AmbientSettings RowsForVerification => settings;
+    internal AmbientSettings NightForVerification => settings;
+    internal AmbientDraftBar ScreenBarForVerification => screenBar;
+    internal Button[] SubjectButtonsForVerification => subjectButtons;
+    internal void SelectSubjectForVerification(int index) => SelectSubject(index);
     /// Warmer, Cooler, Brighter, Dimmer, then Pause, Preview a day and Reset.
     internal Button[] CommandsForVerification => [.. steps, pause, preview, reset];
     internal string[] OffsetsForVerification => [.. offsets.Values.Select(v => v.Text)];
     internal string[] FactsForVerification => [.. facts.Children.OfType<TextBlock>().Chunk(2).Select(p => p[0].Text + ": " + p[1].Text)];
 #endif
+
+    void SelectSubject(int index)
+    {
+        activeSubject = Math.Clamp(index, 0, Subjects.Length - 1);
+        LayoutSubjects();
+    }
+
+    void LayoutSubjects()
+    {
+        int companion = (activeSubject + 1) % Subjects.Length;
+        subjectsHost.ColumnDefinitions[1].Width = twoSubjects ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        secondHeading.Text = Subjects[companion].Label;
+        secondHeading.Margin = new(16, 0, 0, 6);
+        secondHeading.Visibility = twoSubjects ? Visibility.Visible : Visibility.Collapsed;
+        for (int i = 0; i < Subjects.Length; i++)
+        {
+            subjectButtons[i].Tag = i == activeSubject ? "on" : null;
+            if (i == activeSubject)
+            {
+                sections[i].Visibility = Visibility.Visible;
+                sections[i].Margin = new(0);
+                Grid.SetColumn(sections[i], 0);
+                Grid.SetRow(sections[i], 0);
+                Grid.SetRowSpan(sections[i], 2);
+            }
+            else if (twoSubjects && i == companion)
+            {
+                sections[i].Visibility = Visibility.Visible;
+                sections[i].Margin = new(16, 0, 0, 0);
+                Grid.SetColumn(sections[i], 1);
+                Grid.SetRow(sections[i], 1);
+                Grid.SetRowSpan(sections[i], 1);
+            }
+            else sections[i].Visibility = Visibility.Collapsed;
+        }
+    }
 
     static Button Command(string text, Action click)
     {

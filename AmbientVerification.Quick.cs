@@ -125,8 +125,9 @@ public partial class MainWindow
 
         // the lights: a slider for all and one for each connected light, the newest value only, then the times
         await Open("Ambient lights");
-        var sliders = ((StackPanel)((ScrollViewer)panel.BodyForVerification).Content).Children.OfType<DockPanel>().Select(row => row.Children.OfType<Slider>().Single()).ToArray();
+        var sliders = All<Slider>().Where(s => s.IsVisible && AutomationProperties.GetName(s)?.EndsWith(" level", StringComparison.Ordinal) == true).ToArray();
         check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
+        check(AmbientKindIcons.Picture("keyboard") != null && AmbientKindIcons.Picture("mouse") != null && AmbientKindIcons.Picture("laptop") != null && AmbientKindIcons.Picture("strip") != null && AmbientKindIcons.Picture("light-bars") != null && AmbientKindIcons.Picture("desk-strip") != null && AmbientKindIcons.Picture("lamp") == null, "AMB-30 kind pictures load for the six kinds and lamp falls back to sign");
         Picture("quick-ambient-lights");
         check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "80%") && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Ambient lights: ", StringComparison.Ordinal)), "AMB-48 the levels are in percent, and the heading says how the lights are");
         Click(Named("Keyboard: to 0 or back"));
@@ -167,10 +168,13 @@ public partial class MainWindow
         string steps = await Pick("Warmer") + await Pick("Dimmer");
         check(steps == """{"command":"screen","action":"offset","name":"temperature_offset","delta":-100}{"command":"screen","action":"offset","name":"brightness_offset","delta":-0.05}""" && panel.ActiveChevronTileId == "ambient.screen" && Named("Back to the schedule") != null,
             "AMB-30 steps one after another: " + steps);
+        double prevMax = panel.MaxHeight;
+        panel.MaxHeight = 320; await Laid();
         var list = (ScrollViewer)panel.BodyForVerification;
         list.ScrollToVerticalOffset(60); await Laid();
         await Pick("Back to the schedule");
         check(Named("Back to the schedule") == null && ((ScrollViewer)panel.BodyForVerification).VerticalOffset == 60, "AMB-30 back to the schedule, and the list stays where it was scrolled to: " + ((ScrollViewer)panel.BodyForVerification).VerticalOffset);
+        panel.MaxHeight = prevMax; await Laid();
         await Back();
 
         // keep awake

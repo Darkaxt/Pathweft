@@ -129,7 +129,15 @@ public partial class MainWindow
         await AmbientTray.LookAsync(null);
         string lit = AmbientTray.Tip("Pathweft");
         string[] Entries() { using var menu = new Forms.ContextMenuStrip(); AmbientTray.AddTo(menu, () => { }); return [.. menu.Items.Cast<Forms.ToolStripItem>().Select(i => i.Text)]; }
-        check(lit == "Pathweft\nLights: on, 80%\nWarm screen: on, 5200 K, 95%" && Entries().SequenceEqual(["Lights", AmbientEnd.End]), $"AMB-54 the icon tells of the lights and its menu leads to them: {lit.Replace('\n', '/')}; {string.Join(", ", Entries())}");
+        check(lit == "Pathweft\nLights: on, 80%\nWarm screen: on, 5200 K, 95%" && Entries().SequenceEqual(["Lights", "Warm screen", "Keep awake", AmbientEnd.End]), $"AMB-54 the icon tells of the lights and its menu has Lights, Warm screen and Keep awake: {lit.Replace('\n', '/')}; {string.Join(", ", Entries())}");
+        using (var trayMenu = new Forms.ContextMenuStrip())
+        {
+            AmbientTray.AddTo(trayMenu, () => { });
+            var awakeSub = trayMenu.Items.Cast<Forms.ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Keep awake");
+            var screenSub = trayMenu.Items.Cast<Forms.ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Warm screen");
+            var lightsSub = trayMenu.Items.Cast<Forms.ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Lights");
+            check(lightsSub?.DropDownItems.Count > 0 && screenSub?.DropDownItems.Count > 0 && awakeSub?.DropDownItems.Cast<Forms.ToolStripItem>().OfType<Forms.ToolStripMenuItem>().Any(i => i.Checked) == true, "AMB-54 tray submenus have choices and tick the present one");
+        }
         fake.Change(s => s["screen"]["managed"] = false);
         AmbientTray.ForgetForVerification(); await AmbientTray.LookAsync(null);
         string cold = AmbientTray.Tip("Pathweft");

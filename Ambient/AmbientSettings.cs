@@ -297,7 +297,7 @@ internal sealed partial class AmbientSettings : ContentControl
             var row = Range(nightRows, "night:" + id, "Level at night", 0, 100, 1, Percent, Shown, null, live: (c, v) => c.NightLevelAsync(id, (int)v));
             AutomationProperties.SetName(controls["follow:" + id], light.Name + ": follow the screen at night");
             AutomationProperties.SetName(controls["night:" + id], light.Name + ": level at night");
-            Only(row, s => Now(s).Night != null, "night:" + id);
+            bindings.Add(("night:" + id, s => row.IsEnabled = Now(s).Night != null));
         }
     }
 
@@ -340,9 +340,9 @@ internal sealed partial class AmbientSettings : ContentControl
             v => Warm(j => j["ConfigurationTransitionDuration"] = TimeSpan.FromMinutes(Math.Round(v)).ToString("hh\\:mm\\:ss")));
         Option("IsConfigurationSmoothingEnabled", "Smooth changes");
         Option("IsPauseWhenFullScreenEnabled", "Pause in fullscreen programs");
+        BuildScreenDetails(); BuildLeftOut();
         if (all)
         {
-            BuildScreenDetails(); BuildLeftOut();
             var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
             preview.SetResourceReference(StyleProperty, "Tab");
             Bind("preview", preview, "Preview of a day on the screen", s => preview.Content = s.Screen.Preview ? "Stop the preview" : "Preview a day");
@@ -351,7 +351,7 @@ internal sealed partial class AmbientSettings : ContentControl
             Only(preview, s => s.Screen.Managed);
         }
         screen.Children.Add(screenOptions);
-        if (all) { BuildShortcuts(); screen.Children.Add(shortcuts); }
+        BuildShortcuts(); screen.Children.Add(shortcuts);
     }
 
     void BuildAwake()

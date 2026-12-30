@@ -310,7 +310,7 @@ public partial class MainWindow
             var hidden = keys.Where(k => Get<FrameworkElement>(k) is not { IsVisible: true, ActualWidth: > 0 }).ToArray();
             check(hidden.Length == 0, "AMB-06 every setting is on the page: missing " + string.Join(", ", hidden));
             check(Get<Slider>("NightT").Value == 3900 && Get<Slider>("saturation").Value == 120 && Get<Slider>("fullscreen").Value == 60 && Get<TextBox>("ManualSunsetTime").Text == "16:30" && Get<Slider>("transition").Value == 40
-                && ((AmbientSettings.Choice)Get<ComboBox>("standby").SelectedItem).Id == "hold" && !Get<Slider>("night:l3").IsVisible && Get<Slider>("night:l1").Value == 25, "AMB-06 the page shows the stored values");
+                && ((AmbientSettings.Choice)Get<ComboBox>("standby").SelectedItem).Id == "hold" && Get<Slider>("night:l3") is { IsVisible: true, IsEnabled: false } && Get<Slider>("night:l1").Value == 25, "AMB-06 the page shows the stored values");
             double edge = keys.Max(k => { var c = Get<FrameworkElement>(k); return c.TransformToAncestor(page).Transform(new Point(c.ActualWidth, 0)).X; });
             check(edge <= page.ActualWidth + 0.5, $"AMB-06 nothing runs past the edge of the page: {edge:0} of {page.ActualWidth:0}");
             WholePagePicture(settings, "settings-ambient");

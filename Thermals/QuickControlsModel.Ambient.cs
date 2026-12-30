@@ -3,8 +3,8 @@ using FileExplorer.Ambient;
 
 namespace FileExplorer.Thermals;
 
-/// A slider among a tile's choices, 0 to 100. Sign: a picture of the kind, and its name.
-internal sealed record QuickControlLevel(string Id, string Label, int Value, Func<int, Task> SetAsync, (string Glyph, string Kind)? Sign = null);
+/// A slider among a tile's choices, 0 to 100. Sign: a picture of the kind, and its name. KindKey: embedded kind picture when known.
+internal sealed record QuickControlLevel(string Id, string Label, int Value, Func<int, Task> SetAsync, (string Glyph, string Kind)? Sign = null, string KindKey = null);
 
 /// A line with a day and a time among a tile's choices. Start: what it begins with.
 internal sealed record QuickControlTime(string Label, bool Selected, DateTime Start, Func<DateTime, CancellationToken, Task> ApplyAsync);
@@ -65,8 +65,8 @@ internal sealed partial class QuickControlsController
         }
         var at = state.At;
         QuickControlChoice Choice(string id, string label, bool selected, Func<AmbientClient, Task> change) => new(id, label, selected, _ => ChangeAmbientAsync(at, change));
-        QuickControlLevel Level(string device, string label, double value, (string, string)? sign = null)
-            => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(at, c => c.LevelAsync(device, level)), sign);
+        QuickControlLevel Level(string device, string label, double value, (string, string)? sign = null, string kindKey = null)
+            => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(at, c => c.LevelAsync(device, level)), sign, kindKey);
         // the times can also be chosen while it is off: they then count from now
         QuickControlChoice[] PauseChoices(string what, AmbientPause pause, bool on, Func<AmbientClient, Task> turnOn) =>
         [
@@ -82,7 +82,11 @@ internal sealed partial class QuickControlsController
         all.Add(Tile("ambient.lights", "\uEA80", "Ambient lights", state.Levels.All > 0 || state.LightsSay != "On" ? state.LightsSay : "Level 0", state.Lit,
             c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state)).Append(new("end", AmbientEnd.End, false, _ => TurnAmbientAsync(false))).ToArray()) with
         {
-            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l => Level(l.Id, l.Name, l.Level, AmbientDevicesTab.Sign(l, state.Device(l.Id))))],
+            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l =>
+            {
+                var dev = state.Device(l.Id);
+                return Level(l.Id, l.Name, l.Level, AmbientDevicesTab.Sign(l, dev), AmbientKindIcons.Key(l, dev));
+            })],
         });
 
         var screen = state.Screen;
