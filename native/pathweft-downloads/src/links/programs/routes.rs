@@ -172,8 +172,11 @@ impl Links {
             }
             let files = named(&row);
             if !files.is_empty() {
-                self.programs.book().name(&id, part, &files);
-                changed = true;
+                // Not written down, they have no names yet, and the next round goes on.
+                drop(self.programs.commit(|b| {
+                    b.name(&id, part, &files);
+                    true
+                }));
             }
         }
         if changed {

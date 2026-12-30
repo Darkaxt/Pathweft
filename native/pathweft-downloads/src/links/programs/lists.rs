@@ -215,10 +215,13 @@ impl Links {
             if b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked) && !b.take_over(id, part, &rows, last) {
                 return;
             }
-            b.shorten();
             rows
         };
-        if self.programs.save().is_err() {
+        let done = self.programs.commit(|b| {
+            b.shorten();
+            true
+        }).is_ok();
+        if !done {
             return;
         }
         if !self.programs.book().part(id, part).is_some_and(|(p, _)| p.released) {

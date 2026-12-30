@@ -122,17 +122,16 @@ impl Submission {
     }
 
     /// The files of the torrent that this row stands for get their numbers, for good: from the row's own on, or above all others when some were
-    /// given since. Gives what stood there before, None when nothing changes.
-    pub(super) fn arrange(&mut self, at: usize, most: usize) -> Option<(usize, usize, usize)> {
+    /// given since. False when nothing changes.
+    pub(super) fn arrange(&mut self, at: usize, most: usize) -> bool {
         let (part, own) = (self.items[at].part, self.number(at));
         let given = self.given();
-        let p = self.parts.get_mut(part).filter(|p| p.count < most)?;
-        let before = (p.from, p.count, self.items[at].number);
+        let Some(p) = self.parts.get_mut(part).filter(|p| p.count < most) else { return false };
         let (from, had) = if p.count > 0 { (p.from, p.count) } else { (own, 1) };
         p.from = if most == had || from + had - 1 == given { from } else { given + 1 };
         p.count = most;
         self.items[at].number = p.from;
-        Some(before)
+        true
     }
 
     /// A row for a file, in the place of another or at the end. `given`: the highest number so far.
@@ -157,6 +156,26 @@ impl Book {
         // Without their numbers they are not shown.
         let numbers = s.parts.get(i.part).map_or(0, |p| p.count);
         if s.holds_place(i) { self.shown.of(&i.id).filter(|l| most(l) <= numbers) } else { None }
+    }
+
+    /// Of these files that were read of torrents that wait in this submission some have no number yet.
+    fn lacks_numbers(&self, id: &str, read: &[Known]) -> bool {
+        let lacks = |s: &Submission, i: &Item| s.holds_place(i) && read.iter().any(|k| k.gid == i.id && s.parts[i.part].count < most(&k.files));
+        self.submissions.iter().find(|s| s.id == id).is_some_and(|s| s.items.iter().any(|i| lacks(s, i)))
+    }
+
+    /// They get their numbers. True when some had none.
+    fn give_numbers(&mut self, id: &str, read: &[Known]) -> bool {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return false };
+        let mut any = false;
+        for k in read {
+            for at in 0..s.items.len() {
+                if s.items[at].id == k.gid && s.holds_place(&s.items[at]) {
+                    any |= s.arrange(at, most(&k.files));
+                }
+            }
+        }
+        any
     }
 
     /// What stands under each number of a submission, in their order: the place of its row, and of a torrent that waits the file. A number that
@@ -335,6 +354,21 @@ impl Programs {
         self.book().awaited().contains(gid)
     }
 
+    /// Changes the submissions and choices and writes that down before anybody else can see it. After an error they are as they were. False from
+    /// `change`: nothing is to be written.
+    pub(super) fn commit(&self, change: impl FnOnce(&mut Book) -> bool) -> Result<MutexGuard<'_, Book>, String> {
+        let mut b = self.book();
+        let before = (b.submissions.clone(), b.choices.clone());
+        if change(&mut b)
+            && let Err(e) = write_json_atomic(&self.file, &*b)
+        {
+            tracing::warn!("{e}");
+            (b.submissions, b.choices) = before;
+            return Err(e);
+        }
+        Ok(b)
+    }
+
     /// CHO-2: the jobs that are left alone when several downloads are resumed, each with its torrent.
     pub(in crate::links) fn torbox_waits(&self) -> HashMap<String, String> {
         self.book().torbox_waits()
@@ -342,21 +376,22 @@ impl Programs {
 }
 
 impl Links {
-    /// Reads the files of the torrents that wait in this submission, once for each torrent.
+    /// Reads the files of the torrents that wait in this submission, once for each torrent. They are shown when all are read and their numbers are
+    /// written down, never before: after a restart such a number could be another file's (#770).
     pub(super) async fn read_files(&self, id: &str, rows: &[Value]) {
         let gids: Vec<String> = {
             let b = self.programs.book();
             b.submissions.iter().filter(|s| s.id == id).flat_map(|s| s.items.iter().filter(move |i| s.holds_place(i))).map(|i| i.id.clone()).collect()
         };
-        let mut new = Vec::new();
+        let mut read: Vec<Known> = Vec::new();
         for gid in &gids {
             let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && described(d)) else { continue };
             let torrent = torrent(d).unwrap_or(gid);
-            let there = {
+            let shown = {
                 let b = self.programs.book();
                 b.shown.0.iter().find(|k| k.gid == *gid || k.torrent == torrent).map(|k| Arc::clone(&k.files))
             };
-            let files = match there {
+            let files = match shown.or_else(|| read.iter().find(|k| k.torrent == torrent).map(|k| Arc::clone(&k.files))) {
                 Some(files) => files,
                 None => {
                     let Ok(files) = self.rpc.call("aria2.getFiles", vec![json!(gid)]).await else { continue };
@@ -365,30 +400,16 @@ impl Links {
                     Arc::new(routes::named(&row))
                 }
             };
-            if files.is_empty() {
-                continue;
-            }
-            let mut b = self.programs.book();
-            let Some(s) = b.submissions.iter_mut().find(|s| s.id == id) else { return };
-            for at in 0..s.items.len() {
-                if s.items[at].id == *gid && s.holds_place(&s.items[at]) {
-                    new.extend(s.arrange(at, most(&files)).map(|before| (at, before)));
-                }
-            }
-            if b.shown.of(gid).is_none() {
-                b.shown.keep(Known { gid: gid.clone(), torrent: torrent.into(), files }, &gids);
+            if !files.is_empty() {
+                read.push(Known { gid: gid.clone(), torrent: torrent.into(), files });
             }
         }
-        if new.is_empty() || self.programs.save().is_ok() {
-            return;
-        }
-        // Nobody sees a number that is not written down: after a restart it could be another file's.
-        let mut b = self.programs.book();
-        let Some(s) = b.submissions.iter_mut().find(|s| s.id == id) else { return };
-        for (at, (from, count, number)) in new.into_iter().rev() {
-            if s.holds_place(&s.items[at]) {
-                let part = s.items[at].part;
-                (s.parts[part].from, s.parts[part].count, s.items[at].number) = (from, count, number);
+        let lacks = self.programs.book().lacks_numbers(id, &read);
+        let numbered = if lacks { self.programs.commit(|b| b.give_numbers(id, &read)) } else { Ok(self.programs.book()) };
+        let Ok(mut b) = numbered else { return };
+        for k in read {
+            if b.shown.of(&k.gid).is_none() {
+                b.shown.keep(k, &gids);
             }
         }
     }

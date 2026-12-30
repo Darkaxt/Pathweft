@@ -231,16 +231,17 @@ impl Links {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
-                let mut b = self.programs.book();
-                let before = b.choices.len();
-                b.choices.retain(|now| now.key != key || now.gid != c.gid);
-                if b.choices.len() == before {
-                    return Err(LATER.into());
-                }
-                b.shorten();
-                drop(b);
-                let _ = self.programs.save();
-                return Err(super::super::plain_error(&e));
+                let mut found = false;
+                let done = self.programs.commit(|b| {
+                    let before = b.choices.len();
+                    b.choices.retain(|now| now.key != key || now.gid != c.gid);
+                    found = b.choices.len() != before;
+                    if found {
+                        b.shorten();
+                    }
+                    found
+                }).is_ok();
+                return Err(if found && done { super::super::plain_error(&e) } else { LATER.into() });
             }
             Err(CallError::Uncertain(_)) => return Err(LATER.into()),
         }
@@ -251,11 +252,16 @@ impl Links {
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            let mut b = self.programs.book();
-            b.settle(key);
-            b.shorten();
+            let done = self.programs.commit(|b| {
+                b.settle(key);
+                b.shorten();
+                true
+            });
+            // It cannot be written: the choice stays open, and a later round goes on with it.
+            if done.is_err() {
+                return Err(LATER.into());
+            }
         }
-        self.programs.save()?;
         went
     }
 

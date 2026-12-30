@@ -729,6 +729,97 @@ async fn a_number_means_nothing_before_the_files_of_a_magnet_are_known() {
     }
 }
 
+/// A folder in the place of the list: it cannot be written. And back.
+fn block(l: &Links, closed: bool) {
+    if closed {
+        let _ = std::fs::remove_file(&l.programs.file);
+        std::fs::create_dir_all(l.programs.file.join("x")).unwrap();
+    } else {
+        std::fs::remove_dir_all(&l.programs.file).unwrap();
+        l.programs.save().unwrap();
+    }
+}
+
+/// #770: one asks for the state and waits for the files of "b"; another asks meanwhile and gets those of "a" only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_number_is_seen_before_it_is_written_down() {
+    let bare = named(&[(1, "s-a", 0), (2, "s-b", 0)]);
+    let first = named(&[(2, "s-b", 0), (3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3)]);
+    let all = named(&[(3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3), (6, "s-b", 1), (7, "s-b", 2), (8, "s-b", 3)]);
+    for closed in [true, false] {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (wait, inside) = (Mutex::new(Some(wait)), Arc::new(tokio::sync::Notify::new()));
+        let there = Arc::clone(&inside);
+        let (l, dir) = test_links(mock_rpc(move |method, params| {
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            let t = paused(3, true);
+            // Two torrents.
+            let of = |gid: &str| { let mut d = row(gid, &t); d["infoHash"] = json!(gid); d };
+            match method {
+                "aria2.tellWaiting" => ok(if params[1] == 0 { json!([of("a"), of("b")]) } else { json!([]) }),
+                "aria2.tellActive" | "aria2.tellStopped" => ok(json!([])),
+                "aria2.getFiles" if params[1] == "b" => {
+                    let waits = wait.lock().unwrap().take();
+                    let Some(waits) = waits else { return json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "Not now" } }) };
+                    there.notify_one();
+                    let _ = waits.recv_timeout(Duration::from_secs(20));
+                    ok(files(&t))
+                }
+                "aria2.getFiles" => ok(files(&t)),
+                _ => ok(json!("OK")),
+            }
+        }).await);
+        submit_two(&mut l.programs.book());
+        l.programs.save().unwrap();
+        if closed {
+            block(&l, true);
+        }
+        let other = Arc::clone(&l);
+        let slow = tokio::spawn(async move { other.program_status("sub-two").await });
+        inside.notified().await;
+        assert_eq!(told(&l.program_status("sub-two").await.unwrap()), if closed { bare.clone() } else { first.clone() });
+        if !closed {
+            let kept = saved(&l);
+            assert_eq!((kept.submissions[0].parts[0].from, kept.submissions[0].parts[0].count), (3, 3), "what was seen is written down");
+        }
+        go.send(()).unwrap();
+        assert_eq!(told(&slow.await.unwrap().unwrap()), if closed { bare.clone() } else { all.clone() });
+        if closed {
+            {
+                let b = l.programs.book();
+                assert!(b.shown.0.is_empty() && b.submissions[0].parts.iter().all(|p| (p.from, p.count) == (0, 0)));
+            }
+            block(&l, false);
+            assert_eq!(told(&l.program_status("sub-two").await.unwrap()), first);
+        }
+        // After a restart, with the files of "b" not to be had, the third is still the first file of "a".
+        restart(&l);
+        assert!(told(&l.program_status("sub-two").await.unwrap()).contains(&(3, "s-a".to_string(), 1)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #770: the engine has the choice, but the list cannot be written: nothing of it is seen, and the next round goes on.
+#[tokio::test]
+async fn a_choice_that_cannot_be_written_down_stays_open() {
+    let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
+    submit(&mut l.programs.book(), "t", false);
+    let mut d = row("t", &paused(3, true));
+    d["files"] = files(&paused(3, true));
+    {
+        let mut b = l.programs.book();
+        let choice = b.choice("t", &d, &[2], Some("sub-t")).and_start(true);
+        b.choices.push(choice);
+    }
+    block(&l, true);
+    l.finish_lists().await;
+    assert_eq!((e.lock().unwrap().rows["t"].list.clone(), rows(&l, 0), l.programs.book().choices.len()), ("2".to_string(), vec![(0, State::Open)], 1));
+    block(&l, false);
+    l.finish_lists().await;
+    assert_eq!((status(&e, "t"), rows(&l, 0), saved(&l).choices.len()), ("active", vec![(2, State::Open)], 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_stop_between_a_choice_and_the_engine_starts_nothing_whole() {
     let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
