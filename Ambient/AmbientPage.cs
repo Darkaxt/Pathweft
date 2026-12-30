@@ -32,6 +32,7 @@ internal sealed partial class AmbientPage : Border
     {
         internal DockPanel Root;
         internal TextBlock State;
+        internal CheckBox Turn;
         internal Button Menu;
     }
 
@@ -42,6 +43,7 @@ internal sealed partial class AmbientPage : Border
     readonly DispatcherTimer poll = new() { Interval = Usual };
     readonly StackPanel switches = new();
     readonly UniformGrid lights = new(), away = new(); // those that are connected, with a slider, and the others
+    readonly TextBlock gone = Words("Not connected", 11.5); // over the others
     readonly DockPanel head = new() { MinHeight = 34 };
     readonly AmbientDrafts drafts = AmbientDrafts.Shared;
     readonly AmbientDraftBar bar = new(screen: false, asks: false);
@@ -92,10 +94,10 @@ internal sealed partial class AmbientPage : Border
         head.Children.Add(title);
 
         var all = NewRow(AllLights, "All lights");
-        lightsSwitch = NewSwitch("Lights", LightsMenu);
-        screenSwitch = NewSwitch("Warm screen", ScreenMenu);
+        lightsSwitch = NewSwitch("Lights", LightsMenu, TurnLights);
+        screenSwitch = NewSwitch("Warm screen", ScreenMenu, TurnScreen);
         awakeSwitch = NewSwitch("Keep awake", AwakeMenu);
-        var scroll = BuildFront(Card("Brightness", all.Root, lights, away), BuildState(), Card("On and off", switches));
+        var scroll = BuildFront(Card("Brightness", all.Root, lights, gone, away), BuildState());
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         start.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(start, AmbientEnd.Start);
@@ -126,10 +128,20 @@ internal sealed partial class AmbientPage : Border
 
     static Border Card(string heading, params UIElement[] parts)
     {
-        var words = new TextBlock { Text = heading };
-        words.SetResourceReference(StyleProperty, "AuxiliaryHeading");
-        var stack = new StackPanel { Children = { words } };
+        var stack = new StackPanel { Children = { HeadingOf(heading) } };
         foreach (var part in parts) stack.Children.Add(part);
+        return Card(stack);
+    }
+
+    static TextBlock HeadingOf(string text)
+    {
+        var words = new TextBlock { Text = text };
+        words.SetResourceReference(StyleProperty, "AuxiliaryHeading");
+        return words;
+    }
+
+    static Border Card(UIElement stack)
+    {
         var card = new Border { Child = stack, VerticalAlignment = VerticalAlignment.Top };
         card.SetResourceReference(StyleProperty, "AuxiliaryCard");
         return card;
@@ -225,9 +237,9 @@ internal sealed partial class AmbientPage : Border
         AutomationProperties.SetName(row.Map, name + ": show on the light map");
     }
 
-    SwitchRow NewSwitch(string name, Func<ContextMenu> menu)
+    SwitchRow NewSwitch(string name, Func<ContextMenu> menu, Action<bool> turn = null)
     {
-        var row = new SwitchRow { Root = new DockPanel { Margin = new(0, 3, 0, 3) }, State = Words("", 12), Menu = new Button { Padding = new(10, 4, 10, 4) } };
+        var row = new SwitchRow { Root = new DockPanel { Margin = new(0, 1, 0, 1) }, State = Words("", 12), Menu = new Button { Padding = new(8, 4, 8, 4) } };
         row.Menu.Content = "Change \u25BE";
         row.Menu.SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(row.Menu, name + ": change");
@@ -242,9 +254,43 @@ internal sealed partial class AmbientPage : Border
         caption.Width = 96;
         row.State.SetResourceReference(TextBlock.ForegroundProperty, "Palette.B4BFCE");
         DockPanel.SetDock(row.Menu, Dock.Right); DockPanel.SetDock(caption, Dock.Left);
-        row.Root.Children.Add(row.Menu); row.Root.Children.Add(caption); row.Root.Children.Add(row.State);
+        row.Root.Children.Add(row.Menu);
+        if (turn != null)
+        {
+            row.Turn = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(6, 0, 4, 0) };
+            AutomationProperties.SetName(row.Turn, name);
+            row.Turn.Click += (_, _) => turn(row.Turn.IsChecked == true);
+            DockPanel.SetDock(row.Turn, Dock.Right);
+            row.Root.Children.Add(row.Turn);
+        }
+        row.Root.Children.Add(caption); row.Root.Children.Add(row.State);
         switches.Children.Add(row.Root);
         return row;
+    }
+
+    static void ShowSwitch(SwitchRow row, string say, bool on = false)
+    {
+        row.State.Text = say;
+        row.State.ToolTip = say;
+        if (row.Turn == null) return;
+        row.Turn.IsChecked = on;
+        row.Turn.ToolTip = on ? "Turn off until turned on again" : "Turn on";
+    }
+
+    /// The menu's own requests: off is until it is turned on again.
+    void TurnLights(bool on)
+    {
+        if (State is not { } now) return;
+        _ = RunAsync(async c =>
+        {
+            if (!on || now.Screen.Lights.Active) await c.PauseAsync("lighting", on ? "enable" : "forever");
+            if (on && !now.Settings.Yes("enabled", true)) await c.SaveOutputAsync("enabled", true);
+        }, now.At);
+    }
+
+    void TurnScreen(bool on)
+    {
+        if (State is { } now) _ = RunAsync(c => on ? now.Screen.Managed ? c.PauseAsync("screen", "enable") : AmbientControls.WarmAsync(c) : c.PauseAsync("screen", "forever"), now.At);
     }
 
     // ---- menus
@@ -446,10 +492,9 @@ internal sealed partial class AmbientPage : Border
             ShowFollowing();
             FitLevels();
             values.Know(State);
-            lightsSwitch.State.Text = State.LightsSay;
-            screenSwitch.State.Text = State.Screen.Say;
-            awakeSwitch.State.Text = State.AwakeSay;
-            awakeSwitch.State.ToolTip = State.AwakeSay;
+            ShowSwitch(lightsSwitch, State.LightsSay, !State.Screen.Lights.Active && State.Settings.Yes("enabled", true));
+            ShowSwitch(screenSwitch, State.Screen.Say, State.Screen is { Managed: true, Pause.Active: false });
+            ShowSwitch(awakeSwitch, State.AwakeSay);
             ShowDoing();
         }
         // the light program has gone: the first tab says so; a draft of the map stays where it is

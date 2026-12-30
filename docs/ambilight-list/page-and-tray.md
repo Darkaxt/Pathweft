@@ -156,7 +156,7 @@ Verdicts: **same**, **better, replaces it**, **differs** (something is less), **
 | A-100 | "Reduce interface motion", default off; "Could not save panel preferences" when that fails | OfficePanelViews.inc:116; OfficeControl.cpp:481 | AmbientSundial checks Motion.On (which follows Pathweft's Animations setting), and Pathweft settings write errors are reported in words via AmbientPlace.Keep (AmbientSundial.cs Show; AmbientPlace.cs Keep) | - | same |
 | A-101 | Hint on sign-in and Exit | OfficePanelViews.inc:117 | Help, "Lights that follow the screen" | AMB-10 | same |
 | A-102 | "Recover / resume lighting" | OfficePanelViews.inc:117-118; OfficeAmbience.cpp:929-937 | State, "Start again", tooltip "Look for the picture and the lights anew" | AMB-37 | same |
-| A-103 | "Pause / resume output" | OfficePanelViews.inc:117; OfficeAmbience.cpp:938 | Lights tab, On and off, Lights, "Change"; also the tile in quick controls | AMB-04 | same |
+| A-103 | "Pause / resume output" | OfficePanelViews.inc:117; OfficeAmbience.cpp:938 | Lights tab, State, Lights, the switch or "Change"; also the tile in quick controls | AMB-04 | same |
 | A-104 | "Open logs" | OfficePanelViews.inc:117 | State, "Open the log"; "There is no log yet." without one | AMB-37 | same |
 | A-105 | About: name, version, one sentence | OfficePanelViews.inc:119 | Settings, About, and Help | - | same |
 | A-106 | About: credit for the interface and the animations, by EDAmbilight | OfficePanelViews.inc:119 | SettingsWindow About credits EDAmbilight 1.2.0 by Stefano Indraccolo (MIT license) with a link, alongside the Animations landing page (SettingsWindow.xaml; vendor/EDAmbilight/index.html) | AMB-41 | same |

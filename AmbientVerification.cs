@@ -39,6 +39,8 @@ public partial class MainWindow
             await Part(() => VerifyAmbientTabs(check));
             await Part(() => VerifyAmbientFront(check));
             await Part(() => VerifyAmbientFrontSizes(check));
+            await Part(() => VerifyAmbientDesk(check));
+            await Part(() => VerifyAmbientTurns(check));
             await Part(() => VerifyAmbientDoing(check));
             await Part(() => VerifyAmbientDay(check));
             await Part(() => VerifyAmbientMapTools(check));
@@ -219,7 +221,7 @@ public partial class MainWindow
             check(await AmbientUntil(() => fake.Snapshots >= before + 3), "AMB-09 an open page asks about once a second");
             await Settled();
             var (all, desk, keys) = (panel.RowForVerification(null), panel.RowForVerification("l1"), panel.RowForVerification("l3"));
-            check(all.Slider.Value == 80 && desk.Value.Text == "90%" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2") is { Slider.Visibility: Visibility.Collapsed, Root.IsVisible: true } gone && gone.Leds.Text.EndsWith("not connected", StringComparison.OrdinalIgnoreCase), "AMB-03 AMB-65 one slider for all lights and one for each connected light, with its level; the others are listed without one");
+            check(all.Slider.Value == 80 && desk.Value.Text == "90%" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2") is { Slider.Visibility: Visibility.Collapsed, Root.IsVisible: true } && panel.GoneForVerification.IsVisible, "AMB-03 AMB-65 one slider for all lights and one for each connected light, with its level; the others are listed without one");
             check(panel.SwitchesForVerification.All(s => s.State.Foreground is System.Windows.Media.SolidColorBrush { Color: { R: > 120, G: > 120, B: > 120 } }), "AMB-04 the states are readable on the dark page");
             Picture("ambient-page");
 

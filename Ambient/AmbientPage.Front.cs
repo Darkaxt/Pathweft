@@ -1,8 +1,9 @@
 // AMB-65 (docs/AMBILIGHT-PARITY.md): the first tab of the Lights page: the picture of the screen with the lights' colours, the levels, how the
-// lights are doing, the switches, and the values of the output, which are the same rows and the same draft as in Settings.
+// lights are doing with the switches, and the values of the output, which are the same rows and the same draft as in Settings.
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace FileExplorer.Ambient;
 
@@ -12,6 +13,7 @@ internal sealed partial class AmbientPage
     readonly TextBlock screenSays = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     readonly AmbientSettings values = new(AmbientParts.Output, apart: true);
     readonly Button animations = new() { Content = "Animations", MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly Button toPrograms = new() { Content = "Levels by program", MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(8, 0, -8, 0), VerticalAlignment = VerticalAlignment.Center };
     AmbientFeed screenFeed;
     Border screenCard;
     AmbientColumns body;
@@ -22,11 +24,15 @@ internal sealed partial class AmbientPage
     internal AmbientSettings ValuesForVerification => values;
     internal string PictureSaysForVerification => screenSays.Visibility == Visibility.Visible ? screenSays.Text : null;
     internal AmbientColumns FrontForVerification => body;
+    internal TextBlock GoneForVerification => gone;
+    internal Button ToProgramsForVerification => toPrograms;
 #endif
 
-    ScrollViewer BuildFront(Border levels, Border state, Border turns)
+    ScrollViewer BuildFront(Border levels, Border state)
     {
         screenSays.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        gone.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        gone.Margin = new(36, 4, 0, 0);
         var title = new TextBlock { Text = "Screen" };
         title.SetResourceReference(StyleProperty, "AuxiliaryHeading");
         (title.Margin, title.VerticalAlignment) = (new(0, 0, 12, 0), VerticalAlignment.Center);
@@ -53,14 +59,22 @@ internal sealed partial class AmbientPage
             screenSays.Visibility = screenSays.Text == "" ? Visibility.Collapsed : Visibility.Visible;
         };
 
-        Border Values(string section, string heading)
+        StackPanel Rows(string section)
         {
             var rows = values.Take(section);
             AmbientSettings.Fit(rows);
-            return Card(heading, rows);
+            return rows;
         }
-        Border colours = Values("colours", "Colours"), output = Values("output", "Brightness of the output"), changes = Values("changes", "Changes"), programs = Values("programs", "Levels in fullscreen programs");
-        body = new([screenCard, state, turns, levels, colours, output, changes, programs], levels, [state, turns, output, changes]) { HorizontalAlignment = HorizontalAlignment.Left };
+        Border programs = Card("Levels in fullscreen programs", Rows("programs")), rest = Card("Brightness and standby", Rows("rest"));
+        toPrograms.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        toPrograms.ToolTip = "Levels of their own for fullscreen programs";
+        AutomationProperties.SetName(toPrograms, (string)toPrograms.ToolTip);
+        toPrograms.Click += (_, _) => { programs.BringIntoView(); programs.MoveFocus(new(FocusNavigationDirection.First)); };
+        var follows = HeadingOf("Colours and changes");
+        (follows.Margin, follows.VerticalAlignment) = (new(0), VerticalAlignment.Center);
+        DockPanel.SetDock(toPrograms, Dock.Right);
+        var follow = Card(new StackPanel { Children = { new DockPanel { Margin = new(0, -4, 0, 2), Children = { toPrograms, follows } }, Rows("follow") } });
+        body = new([screenCard, state, levels, follow, rest, programs], levels, [state, follow, rest]) { HorizontalAlignment = HorizontalAlignment.Left };
         screenPicture.Reshaped += () => body.Aspect = AmbientDrafts.Shared.Map.Aspect;
         levels.SizeChanged += (_, _) => FitLevels();
         var scroll = new ScrollViewer { Content = new StackPanel { Children = { values, body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
@@ -77,6 +91,7 @@ internal sealed partial class AmbientPage
     /// Two levels side by side where the card is wide enough.
     void FitLevels()
     {
+        gone.Visibility = away.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         int most = lights.ActualWidth >= 480 ? 2 : 1;
         foreach (var list in new[] { lights, away }) (list.Columns, list.Margin) = (Math.Clamp(list.Children.Count, 1, most), new(0, 0, -Between, 0));
     }
@@ -124,7 +139,8 @@ internal sealed partial class AmbientPage
             row.Follows.ToolTip = on == true ? "Follows the screen" : "Left alone";
             int leds = now.Device(light.Id) is { Leds: > 0 } device ? device.Leds : now.Leds(light.Id);
             string count = leds == 0 ? "" : leds == 1 ? "1 LED" : $"{leds} LEDs";
-            row.Leds.Text = light.Online ? count : count == "" ? "Not connected" : count + ", not connected";
+            row.Leds.Text = count;
+            AutomationProperties.SetHelpText(row.Follows, light.Online ? "" : "Not connected");
         }
     }
 }

@@ -11,7 +11,7 @@ namespace FileExplorer;
 // FakeLightProgram.
 public partial class MainWindow
 {
-    static async Task<bool> AmbientPictured(AmbientPage page) => await AmbientUntil(() => page.PictureForVerification.HasPicture && page.FeedForVerification.Generation == FakeLightProgram.Generation && AmbientDrafts.Shared.Map.Lights.Count == page.State.Levels.Lights.Length);
+    static async Task<bool> AmbientPictured(AmbientPage page, string generation = FakeLightProgram.Generation) => await AmbientUntil(() => page.PictureForVerification.HasPicture && page.FeedForVerification.Generation == generation && AmbientDrafts.Shared.Map.Lights.Count == page.State.Levels.Lights.Length);
 
     /// Where the light's first LED is in the picture.
     static Point AmbientSpot(AmbientMapCanvas canvas, string light)
@@ -60,7 +60,7 @@ public partial class MainWindow
 
         // every light with its switch, its LEDs and the way to the map
         var (desk, gone) = (page.RowForVerification("l1"), page.RowForVerification("l2"));
-        bool listed = desk.Follows.IsChecked == true && desk.Slider.IsVisible && desk.Leds.Text == "8 LEDs" && gone.Root.IsVisible && gone.Follows.IsVisible && gone.Map.IsVisible && !gone.Slider.IsVisible && gone.Leds.Text == "8 LEDs, not connected";
+        bool listed = desk.Follows.IsChecked == true && desk.Slider.IsVisible && desk.Leds.Text == "8 LEDs" && gone.Root.IsVisible && gone.Follows.IsVisible && gone.Map.IsVisible && !gone.Slider.IsVisible && gone.Leds.Text == "8 LEDs" && page.GoneForVerification.IsVisible;
         AmbientTick(desk.Follows); await AmbientDrawn();
         bool drafted = map.Enabled("l1") == false && page.BarForVerification.IsVisible && fake.Read(s => s["layout"][0]).Yes("enabled", true);
         map.Undo(); await AmbientDrawn();
@@ -96,23 +96,23 @@ public partial class MainWindow
     });
 
     /// What of the light map is seen at once.
-    async Task AmbientMapSizes(AmbientPage page, int wide, int high, Action<bool, string> check)
+    async Task AmbientMapSizes(AmbientPage page, string desk, int wide, int high, Action<bool, string> check)
     {
         page.Select(AmbientTab.Map);
         var tab = page.MapForVerification;
         await AmbientUntil(() => tab.CanvasForVerification.HasPicture);
-        AmbientDrafts.Shared.Map.Pick(0, 1);
+        AmbientDrafts.Shared.Map.Pick(desk == "" ? 0 : 2, desk == "" ? 1 : 0);
         await AmbientDrawn(); await AmbientDrawn();
         Rect Of(FrameworkElement part) => part.TransformToAncestor(tab).TransformBounds(new(part.RenderSize));
         Rect list = Of(tab.ListForVerification), picture = Of(tab.CanvasForVerification), inspector = Of(tab.SelectionForVerification);
         var tools = tab.ToolsForVerification.Where(t => t.Content is not ("Grid" or "Snap")).Select(Of).ToArray();
         string places = $"list {list}, picture {picture}, inspector {inspector}, tools {tools.Min(t => t.Top):0} to {tools.Max(t => t.Top):0}, of {tab.RenderSize}";
         bool seen = inspector.Top >= 0 && inspector.Bottom <= tab.ActualHeight + 0.5 && inspector.Right <= tab.ActualWidth + 0.5;
-        if (wide == 1000) check(seen && inspector.Bottom <= list.Top && picture.Width >= 300, "AMB-65 in a narrow window the inspector stands over the lights: " + places);
+        if (wide == 1000) check(seen && inspector.Bottom <= list.Top && picture.Width >= 300, $"AMB-65 {desk}in a narrow window the inspector stands over the lights: " + places);
         else check(seen && list.Right <= picture.Left && picture.Right <= inspector.Left && picture.Width > list.Width + inspector.Width && tools.Max(t => t.Top) - tools.Min(t => t.Top) < 2 && CompleteView(tab.StepsForVerification) && CompleteView(tab.BlurForVerification),
-            $"AMB-65 at {wide} x {high} the lights, the picture and the inspector are seen together, under one row of tools: {places}");
+            $"AMB-65 {desk}at {wide} x {high} the lights, the picture and the inspector are seen together, under one row of tools: {places}");
         var whole = (FrameworkElement)Content;
-        LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-map-{wide}x{high}");
+        LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-map-{desk}{wide}x{high}");
         page.Select(AmbientTab.Lights);
         await AmbientDrawn();
 
@@ -120,7 +120,54 @@ public partial class MainWindow
     }
 
     /// The first tab at the three sizes of the export.
-    Task VerifyAmbientFrontSizes(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    Task VerifyAmbientFrontSizes(Action<bool, string> check) => WithOwnLights((fake, page) => AmbientFrontSizes(fake, page, "", check));
+
+    /// The same with the lights of a whole desk and a wide screen.
+    Task VerifyAmbientDesk(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    {
+        fake.MakeDesk();
+        await page.RefreshAsync();
+        await AmbientFrontSizes(fake, page, "desk-", check);
+    });
+
+    /// One click turns the lights or the warm screen off and on, with one request as the menu sends it.
+    Task VerifyAmbientTurns(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    {
+        var (lights, screen) = (page.SwitchesForVerification[0], page.SwitchesForVerification[1]);
+        async Task<string> Turn(CheckBox box)
+        {
+            fake.Take();
+            AmbientTick(box);
+            await AmbientUntil(() => page.QuietForVerification && !fake.Requests.IsEmpty);
+            await page.RefreshAsync(); await AmbientDrawn();
+            return string.Join(" ", fake.Take());
+        }
+        static string Asks(string what, string mode) => $$"""{"command":"screen","action":"pause","target":"{{what}}","mode":"{{mode}}"}""";
+        foreach (var (row, what) in new[] { (lights, "lighting"), (screen, "screen") })
+        {
+            bool began = row.Turn.IsChecked == true;
+            string off = await Turn(row.Turn);
+            bool dark = row.Turn.IsChecked == false && row.State.Text == "Off";
+            string on = await Turn(row.Turn);
+            check(began && dark && off == Asks(what, "forever") && on == Asks(what, "enable") && row.Turn.IsChecked == true && row.State.Text != "Off", $"AMB-65 one click turns it off until it is turned on again, and one turns it on: {off} {on}");
+        }
+        fake.Refuse = "not now";
+        await Turn(lights.Turn);
+        check(lights.Turn.IsChecked == true && page.MessageForVerification != null, "AMB-65 a switch that was refused stands as it was, and why is said: " + page.MessageForVerification);
+        fake.Change(s => s["settings"]["enabled"] = false);
+        await page.RefreshAsync(); await AmbientDrawn();
+        bool shown = lights.Turn.IsChecked == false;
+        await Turn(lights.Turn);
+        check(shown && lights.Turn.IsChecked == true && fake.Read(s => s["settings"]).Yes("enabled"), "AMB-65 the switch turns on lights that are off in Settings");
+        fake.Change(s => s["screen"]["managed"] = false);
+        await page.RefreshAsync(); await AmbientDrawn();
+        shown = screen.Turn.IsChecked == false;
+        await Turn(screen.Turn);
+        check(shown && screen.Turn.IsChecked == true && fake.Read(s => s["screen"]).Yes("managed"), "AMB-65 the switch takes the warm screen into use");
+        check(page.SwitchesForVerification[2].Turn == null, "AMB-65 Keep awake has its menu only");
+    });
+
+    async Task AmbientFrontSizes(FakeLightProgram fake, AmbientPage page, string desk, Action<bool, string> check)
     {
         var (width, height) = (Width, Height);
         var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
@@ -130,37 +177,51 @@ public partial class MainWindow
             foreach (var (wide, high) in new[] { (1000, 700), (1440, 900), (1920, 1080) })
             {
                 (Width, Height) = (wide, high);
-                await AmbientDrawn(); await AmbientPictured(page);
+                await AmbientDrawn(); bool pictured = await AmbientPictured(page, fake.Pictured);
                 await page.RefreshAsync(); await AmbientDrawn(); await AmbientDrawn();
                 var front = page.FrontForVerification;
                 var scroll = (ScrollViewer)((FrameworkElement)front.Parent).Parent;
                 scroll.ScrollToTop(); await AmbientDrawn(); // an earlier check can have left it further down
                 Rect Of(FrameworkElement card) => card.TransformToAncestor(scroll).TransformBounds(new(card.RenderSize));
                 var cards = front.Children.OfType<FrameworkElement>().ToArray();
-                await AmbientMapSizes(page, wide, high, check);
+                await AmbientMapSizes(page, desk, wide, high, check);
                 Rect[] at = [.. cards.Select(Of)];
                 string places = string.Join(" ", at.Select(r => $"{r.X:0},{r.Y:0},{r.Width:0}x{r.Height:0}"));
                 var whole = (FrameworkElement)Content;
-                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{wide}x{high}");
-                bool sized = Math.Abs(ActualWidth - wide) < 1 && Math.Abs(ActualHeight - high) < 1;
+                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{desk}{wide}x{high}");
+                bool sized = pictured && Math.Abs(ActualWidth - wide) < 1 && Math.Abs(ActualHeight - high) < 1;
                 if (wide == 1000)
                 {
-                    check(sized && !front.Wide && at.All(r => Math.Abs(r.X - at[0].X) < 1) && at.Zip(at.Skip(1)).All(p => p.Second.Top >= p.First.Bottom), "AMB-65 in a narrow window the cards stand one under the other: " + places);
+                    check(sized && !front.Wide && at.All(r => Math.Abs(r.X - at[0].X) < 1) && at.Zip(at.Skip(1)).All(p => p.Second.Top >= p.First.Bottom), $"AMB-65 {desk}in a narrow window the cards stand one under the other: " + places);
                     scroll.ScrollToEnd(); await AmbientDrawn();
-                    LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{wide}x{high}-end");
+                    LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{desk}{wide}x{high}-end");
                     scroll.ScrollToTop();
                     continue;
                 }
-                bool fits = at[..4].All(r => r.Top >= -0.5 && r.Bottom <= scroll.ActualHeight + 0.5), largest = at.Skip(1).All(r => r.Width * r.Height < at[0].Width * at[0].Height);
+                bool fits = at[..3].All(r => r.Top >= -0.5 && r.Bottom <= scroll.ActualHeight + 0.5), largest = at.Skip(1).Where(r => r.Bottom <= scroll.ActualHeight + 0.5).All(r => r.Width * r.Height < at[0].Width * at[0].Height);
                 double[] ends = [.. at.GroupBy(r => r.X).Select(g => g.Max(r => r.Bottom))];
-                check(sized && front.Wide && fits && largest, $"AMB-65 at {wide} x {high} the picture is the largest card and is seen with the levels, State, and On and off: {places} in {scroll.ActualHeight:0}");
-                check(ends.Length == 2 && ends.All(e => e >= scroll.ActualHeight - 60), $"AMB-65 at {wide} x {high} neither column leaves a large empty place: {string.Join(", ", ends.Select(e => e.ToString("0")))} of {scroll.ActualHeight:0}");
+                check(sized && front.Wide && fits && largest, $"AMB-65 {desk}at {wide} x {high} the picture is the largest card in sight and is seen with the levels and State: {places} in {scroll.ActualHeight:0}");
+                check(ends.Length == 2 && ends.All(e => e >= scroll.ActualHeight - 60), $"AMB-65 {desk}at {wide} x {high} neither column leaves a large empty place: {string.Join(", ", ends.Select(e => e.ToString("0")))} of {scroll.ActualHeight:0}");
+                bool Seen(FrameworkElement part) => part is { IsVisible: true } && Of(part) is var r && r.Top >= -0.5 && r.Bottom <= scroll.ActualHeight + 0.5;
+                FrameworkElement Row(string key) => page.ValuesForVerification.ControlForVerification<FrameworkElement>(key);
+                string[] first = ["fps", "strategy", "black_bar_detect", "saturation", "fullscreen", "smoothing_mode", "smoothing", "scene_cut"];
+                string[] below = [.. first.Where(k => !Seen(Row(k)))];
+                double[] tops = [.. first.Select(k => Row(k) is { } row ? Of(row).Top : 0)];
+                var all = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
+                bool rowsSeen = all.All(r => Seen(r.Root)) && page.SwitchesForVerification.All(s => Seen(s.Root)) && Seen(page.ToProgramsForVerification);
+                check(below.Length == 0 && rowsSeen && tops.SequenceEqual(tops.Order()) && Of(Row("brightness")).Top > tops[^1], $"AMB-65 {desk}at {wide} x {high} what the old program shows at once is seen at once, with all {all.Length} lights: {string.Join(", ", below)}");
+                AmbientDrafts.Shared.ChangeOutput(o => o["strategy"] = "adaptive"); await AmbientDrawn();
+                string[] band = [.. first.Append("adaptive_min").Append("adaptive_max").Where(k => !Seen(Row(k)))];
+                AmbientDrafts.Shared.DiscardLights(); await AmbientDrawn();
+                check(band.Length == 0, $"AMB-65 {desk}at {wide} x {high} the rows for a band that fits the picture are seen too: {string.Join(", ", band)}");
+                AmbientClick(page.ToProgramsForVerification); await AmbientDrawn();
+                check(Seen(cards[^1]), $"AMB-65 {desk}at {wide} x {high} the button leads to the levels by program");
                 scroll.ScrollToEnd(); await AmbientDrawn();
-                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{wide}x{high}-end");
+                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{desk}{wide}x{high}-end");
                 scroll.ScrollToTop();
             }
         }
         finally { source.RemoveHook(AmbientPictures.AnySize); (Width, Height) = (width, height); await AmbientDrawn(); }
-    });
+    }
 }
 #endif

@@ -10,17 +10,16 @@ internal sealed partial class AmbientSettings
     /// The rows of each section by their keys, in the order they have there.
     static readonly Dictionary<string, string[]> Sections = new()
     {
-        ["colours"] = ["strategy", "depth", "adaptive_min", "adaptive_max", "black_bar_detect", "saturation"],
+        ["follow"] = ["fps", "strategy", "depth", "adaptive_min", "adaptive_max", "black_bar_detect", "saturation", "fullscreen", "fullscreen_now", "smoothing_mode", "smoothing", "ema_alpha", "scene_cut"],
         ["blur"] = ["blur"],
-        ["output"] = ["brightness", "min_luminance", "fullscreen", "fullscreen_now", "follow_display_brightness", "display_now"],
-        ["changes"] = ["fps", "smoothing_mode", "smoothing", "ema_alpha", "scene_cut", "standby", "standby_brightness", "effect_center_x", "effect_center_y", "standby_preview", "ready"],
+        ["rest"] = ["brightness", "min_luminance", "follow_display_brightness", "display_now", "standby", "standby_brightness", "effect_center_x", "effect_center_y", "standby_preview", "ready"],
         ["screen"] = ["managed", "imported", "DayT", "DayB", "NightT", "NightB"],
         ["schedule"] = ["IsManualSunriseSunsetEnabled", "ManualSunriseTime", "ManualSunsetTime", "Latitude", "Longitude", "place_now", "transition", "lead"],
         ["behaviour"] = ["IsConfigurationSmoothingEnabled", "gentle", "IsPauseWhenFullScreenEnabled", "IsDefaultToDayConfigurationEnabled", "IsGammaPollingEnabled", Leaving, "left_add"],
     };
 
     /// The section's rows in a panel of their own, taken out of where they stood. They stay bound to the draft, and shown as before.
-    /// colours, blur, output, changes, programs; night, screen, schedule, behaviour, shortcuts.
+    /// follow, blur, rest, programs; night, screen, schedule, behaviour, shortcuts.
     internal StackPanel Take(string section)
     {
         var to = new StackPanel();

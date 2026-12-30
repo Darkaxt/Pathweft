@@ -12,7 +12,10 @@ namespace FileExplorer.Ambient;
 internal sealed partial class FakeLightProgram
 {
     internal const string Generation = "1:1";
-    static string picture;
+    static readonly Dictionary<bool, string> pictures = [];
+    /// The screen is a wide one, with a picture of its own.
+    bool wide;
+    internal string Pictured => wide ? "2:1" : Generation;
 
     /// Which light has been opened for its effects, and what a chosen effect says when it is done.
     internal int Looks;
@@ -72,6 +75,46 @@ internal sealed partial class FakeLightProgram
         });
     }
 
+    /// A whole desk before a wide screen: seven lights with one to four groups, three of them connected, one a keyboard with its keys in rows.
+    internal void MakeDesk()
+    {
+        MakeOwn(7);
+        wide = true;
+        Picture(true);
+        (string Name, string Kind, bool There, (string Name, int Leds)[] Groups)[] desk =
+        [
+            ("Desk mouse", "mouse", true, [("Logo", 6)]), ("Shelf strip", "network", false, [("Left", 5), ("Top", 8), ("Right", 5), ("Bottom", 6)]),
+            ("Laptop keyboard", "keyboard", true, [("Keys", 96), ("Front", 5)]), ("Tower bars", "network", false, [("Left bar", 8), ("Right bar", 8)]),
+            ("Office keyboard", "keyboard", true, [("Keys", 24), ("Light bar", 12), ("Logo", 2)]), ("Desk edge", "network", false, [("Edge", 40)]), ("Travel keyboard", "keyboard", false, [("Keys", 60)]),
+        ];
+        Change(s =>
+        {
+            JsonArray online = [], colours = [], used = [];
+            for (int i = 0; i < desk.Length; i++)
+            {
+                var (name, kind, there, groups) = desk[i];
+                int leds = groups.Sum(g => g.Leds), first = 0;
+                var entry = MapEntry("l" + (i + 1), name, i, leds);
+                var parts = new JsonArray();
+                foreach (var (group, count) in groups) { parts.Add(Group(parts.Count.ToString(), group, first, count)); first += count; }
+                entry["groups"] = parts;
+                if (i == 2) // six rows of keys over the middle of the picture, and a row under them
+                    entry["regions"] = new JsonArray([.. Enumerable.Range(0, leds).Select(n => n < 96 ? (X: 0.25 + n % 16 / 32.0, Y: 0.35 + n / 16 * 0.09, W: 1 / 32.0, H: 0.09) : (X: 0.25 + (n - 96) / 10.0, Y: 0.91, W: 0.1, H: 0.06))
+                        .Select(r => (JsonNode)new JsonArray(r.X, r.Y, r.X + r.W, r.Y + r.H))]);
+                s["layout"][i] = entry;
+                (s["intensity"]["devices"][i]["name"], s["intensity"]["devices"][i]["online"]) = (name, there);
+                var light = s["lights"][i];
+                (light["kind"], light["online"], light["leds"], light["network"], light["shared"]) = (kind, there, leds, null, i == 2);
+                online.Add(there);
+                colours.Add((JsonNode)new JsonArray([.. Enumerable.Range(0, leds).Select(n => (JsonNode)new JsonArray(40 + 180 * n / leds, 90 + 10 * i, 220 - 160 * n / leds))]));
+                used.Add(entry["regions"].DeepClone());
+            }
+            (s["online"], s["colors"], s["effective_regions"], s["default_layout"]) = (online, colours, used, s["layout"].DeepClone());
+            var status = (JsonObject)s["status"];
+            (status["output_fps"], status["device_submissions"], status["display_brightness_factor"], status["display_brightness_error"]) = (14.5, 1234567, 0.85, "");
+        });
+    }
+
     static JsonObject MapEntry(string id, string name, int at, int leds)
     {
         // rows around the edges of the picture, one inside the other
@@ -87,19 +130,20 @@ internal sealed partial class FakeLightProgram
 
     static JsonNode Group(string id, string name, int first, int count) => new JsonObject { ["id"] = id, ["name"] = name, ["first"] = first, ["count"] = count, ["enabled"] = true };
 
-    static string Picture()
+    static string Picture(bool wide = false)
     {
-        if (picture != null) return picture;
+        lock (pictures) if (pictures.TryGetValue(wide, out string before)) return before;
+        int across = wide ? 420 : 320;
         var drawing = new DrawingVisual();
         using (var dc = drawing.RenderOpen())
-            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x20, 0x40, 0x70), Color.FromRgb(0x90, 0x50, 0x30), 30), null, new Rect(0, 0, 320, 180));
-        var bitmap = new RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x20, 0x40, 0x70), Color.FromRgb(0x90, 0x50, 0x30), 30), null, new Rect(0, 0, across, 180));
+        var bitmap = new RenderTargetBitmap(across, 180, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bitmap));
         using var to = new MemoryStream();
         png.Save(to);
-        return picture = Convert.ToBase64String(to.ToArray());
+        lock (pictures) return pictures[wide] = Convert.ToBase64String(to.ToArray());
     }
 
     JsonNode Snapshot(JsonObject request)
@@ -121,8 +165,8 @@ internal sealed partial class FakeLightProgram
         }
         if (!request.Yes("preview") || State["lights"] == null) return State;
         var all = (JsonObject)State.DeepClone();
-        bool known = request.Text("preview_generation") == Generation;
-        (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(), Generation, State.Text("preview_error") ?? "");
+        bool known = request.Text("preview_generation") == Pictured;
+        (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(wide), Pictured, State.Text("preview_error") ?? "");
         return all;
     }
 

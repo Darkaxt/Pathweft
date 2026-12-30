@@ -12,7 +12,7 @@ namespace FileExplorer.Ambient;
 internal sealed partial class AmbientPage
 {
     readonly TextBlock doing = Words("", 13);
-    readonly StackPanel facts = new() { Margin = new(0, 6, 0, 6) };
+    readonly StackPanel facts = new() { Margin = new(0, 0, 0, 4) };
     readonly TextBox details = new() { IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11, MaxHeight = 280, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     Button again, stopTest, openLog, detail, copy;
 
@@ -47,13 +47,17 @@ internal sealed partial class AmbientPage
             ShowDoing();
         });
         copy = Do("Copy", "Copy the details", () => { try { Clipboard.SetText(details.Text); } catch (System.Runtime.InteropServices.COMException) { refused = "Another program holds the clipboard. Try again."; ShowState(); } });
-        return Card("State", doing, facts, new WrapPanel { Margin = new(-10, 0, 0, 0), Children = { again, stopTest, openLog, detail, copy } }, details);
+        var title = HeadingOf("State");
+        (title.Margin, title.VerticalAlignment) = (new(0, 0, 12, 0), VerticalAlignment.Center);
+        doing.VerticalAlignment = VerticalAlignment.Center;
+        var heading = new DockPanel { Margin = new(0, 0, 0, 4), Children = { title, doing } };
+        return Card(new StackPanel { Children = { heading, facts, new WrapPanel { Margin = new(-10, 0, 0, 0), Children = { again, stopTest, openLog, detail, copy } }, details, switches } });
     }
 
     void Fact(string name, string value, bool wrap = false)
     {
         if (string.IsNullOrEmpty(value)) return;
-        var row = new Grid { Margin = new(0, 2, 0, 2) };
+        var row = new Grid { Margin = new(0, 1, 0, 1) };
         row.ColumnDefinitions.Add(new() { Width = new GridLength(96) }); row.ColumnDefinitions.Add(new());
         var label = Words(name, 12);
         label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");

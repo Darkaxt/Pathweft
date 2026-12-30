@@ -44,7 +44,7 @@ internal sealed class AmbientColumns : Panel
             {
                 under.Measure(new(left, double.PositiveInfinity));
                 tall = Math.Max(LeastPicture, view - Gap - under.DesiredSize.Height);
-                left = Math.Clamp((tall - Above) * aspect + Around, both * 0.5, both * 0.66);
+                left = Math.Clamp((tall - Above) * aspect + Around, both * 0.5, both * 0.625);
             }
         }
         double[] ends = [0, 0];
