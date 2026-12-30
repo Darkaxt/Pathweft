@@ -658,9 +658,9 @@ async fn a_typed_name_is_looked_at_again_when_it_starts() {
             panic!("#831 phase=initial_typed_name failed to read {path:?} (fixture={id}): {e}; out_dir={entries:?}; completed={result_paths:?}");
         });
         assert_eq!(bytes, site.files[id].plain, "#831 phase=initial_typed_name content mismatch for {path:?} (fixture={id})");
+        true
     };
-    has("mine.bin", "CCCCdddd");
-    has("mine (2).bin", "AAAAbbbb");
+    assert!(has("mine.bin", "CCCCdddd") && has("mine (2).bin", "AAAAbbbb"), "two sizes are two files");
 
     // Whole, and begun for another size.
     for (n, begun) in [(3, false), (4, true)] {
