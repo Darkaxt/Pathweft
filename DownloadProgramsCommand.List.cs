@@ -150,14 +150,8 @@ internal sealed partial class DownloadProgramsCommand
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission));
         Own(a, allowed);
-        Known(ask, a);
         var ids = Taken(await client.ProgramDownloadsAsync(ask.Submission, ask.Files)).Downloads.Select(d => d.Id).ToHashSet();
         return await DetailsOfAsync(ids);
-    }
-
-    static void Known(Request ask, ProgramAnswer a)
-    {
-        if (ask.Files.Any(n => n > FilesOf(a).Length)) throw new Refusal(Refused, "refused", "unknown_submission", "The submission has no file of that number.");
     }
 
     async Task<JsonObject> DetailsOfAsync(HashSet<string> ids)
@@ -326,14 +320,21 @@ internal sealed partial class DownloadProgramsCommand
             case "resume" when ask.All && seen == null: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
             case "pause": await Each(CanPause, "Only a download that is running or waiting can be paused.", async i => { if (await client.PauseAsync(i.Gid) == null) throw Silent(); }); break;
             case "resume":
+                const string notResumed = "Only a paused or failed download can be resumed.";
                 // CHO-2: one that is named alone starts, with all of its files.
-                bool several = ask.All || items.Length > 1;
-                await Each(i => CanResume(i) && !(ask.All && DownloadsClient.WaitsForChoice(i)), "Only a paused or failed download can be resumed.", async i =>
+                if (!ask.All && items.Length == 1)
                 {
-                    if (several && DownloadsClient.WaitsForChoice(i)) throw new InvalidOperationException(DownloadsClient.ChooseFirst);
-                    ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid);
+                    await Each(CanResume, notResumed, async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid));
+                    break;
+                }
+                if (!ask.All) foreach (var i in items.Where(i => !CanResume(i))) Fail(i.Gid, notResumed);
+                await TryAsync(null, async () =>
+                {
+                    var told = await client.ResumeManyAsync([.. items.Where(CanResume).Select(i => i.Gid)]);
+                    foreach (var (id, error) in told.Errors) Fail(id, error);
+                    ids.UnionWith(told.Now.Values);
+                    Left(ask, told, Fail);
                 });
-                if (ask.All && items.Count(DownloadsClient.WaitsForChoice) is > 0 and var still) Fail(null, DownloadsClient.StillWait(still));
                 break;
             case "cancel":
                 // Contract 6: what another submission or the owner uses too keeps its files, with the third right as well.

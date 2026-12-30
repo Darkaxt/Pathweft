@@ -69,9 +69,10 @@ impl Book {
             }
             // Its files were not known before: the first takes the row that is there, the others follow at the end.
             let one = s.items[first].clone();
+            let mut given = s.given();
             for (n, f) in p.files.iter().enumerate() {
                 let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
-                if n == 0 { s.items[first] = i } else { s.items.push(i) }
+                s.put((n == 0).then_some(first), i, &mut given);
             }
             if let Some(part) = s.parts.get_mut(one.part) {
                 part.names = false;
@@ -84,9 +85,10 @@ impl Book {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
         let Some(first) = s.items.iter().position(|i| i.part == part) else { return };
         let one = s.items[first].clone();
+        let mut given = s.given();
         for (at, (number, name, size)) in files.iter().enumerate() {
             let i = Item { name: name.clone(), size: *size, file: *number, path: String::new(), done: 0, ..one.clone() };
-            if at == 0 { s.items[first] = i } else { s.items.push(i) }
+            s.put((at == 0).then_some(first), i, &mut given);
         }
         if let Some(p) = s.parts.get_mut(part) {
             p.names = false;

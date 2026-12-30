@@ -41,6 +41,11 @@ pub(super) struct Part {
     /// It goes to the head of the queue before any of it is let go.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) first: bool,
+    /// The numbers of a torrent's files that were to be chosen: file 1 has `from`, and so on for `count` files, chosen or not. 0: each row has its own.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) from: usize,
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) count: usize,
     /// Its downloads were let go in this run; a pause since then stays one while that is written down.
     #[serde(skip)]
     pub(super) released: bool,
@@ -50,6 +55,13 @@ pub(super) struct Part {
     /// It waited for a choice and was seen to run.
     #[serde(skip)]
     pub(super) started: bool,
+}
+
+impl Part {
+    /// The number of this file in the submission.
+    pub(super) fn number(&self, file: usize) -> Option<usize> {
+        (1..=self.count).contains(&file).then(|| self.from + file - 1)
+    }
 }
 
 /// A download that carries the mark of a link.

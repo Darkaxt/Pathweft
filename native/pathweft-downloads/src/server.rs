@@ -325,6 +325,11 @@ impl Api {
                     "accounts": self.links.account_troubles(),
                 }))
             }
+            // CHO-2: several that were named, without the torrents whose files are still to be chosen.
+            "pathweft.resume" if p["ids"].is_array() => {
+                let ids: Vec<String> = p["ids"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                self.links.resume_many(&ids).await
+            }
             "pathweft.resume" => match text("id") {
                 Some(id) => {
                     self.links.started_by_hand(&id);

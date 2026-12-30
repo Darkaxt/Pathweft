@@ -21,7 +21,8 @@ internal sealed record DownloadItem(
     long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
     string Unpack = null, // DL-29: what happened to the archive
     long Uploaded = 0, bool Seeding = false, bool WithAccount = false,
-    int SelectedFileCount = 0, string InfoHash = null)
+    int SelectedFileCount = 0, string InfoHash = null,
+    string Chooses = null) // CHO-2: the torrent whose files are still to be chosen, the same for each of its rows
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -782,10 +783,11 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        if (string.IsNullOrEmpty(note) && Str(el, "pathweftChoose") == "true") note = "Choose files";
+        bool choose = Str(el, "pathweftChoose") == "true";
+        if (string.IsNullOrEmpty(note) && choose) note = "Choose files";
         return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
             From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
-            SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"));
+            SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"), Chooses: choose ? gid : null);
     }
 
     static string Str(JsonElement el, string prop) =>

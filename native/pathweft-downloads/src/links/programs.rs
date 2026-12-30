@@ -62,6 +62,9 @@ struct Item {
     part: usize,
     #[serde(default, skip_serializing_if = "none")]
     file: usize,
+    /// Its number in the submission, 0 while that is its place in the list.
+    #[serde(default, skip_serializing_if = "none")]
+    number: usize,
     /// Where a file of a link list goes: a torrent in it numbers its files in its own way.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place: String,
@@ -174,6 +177,7 @@ impl Item {
             error: CUT_OFF.into(),
             part: 0,
             file: 0,
+            number: 0,
             place: String::new(),
             alone: false,
             shared: false,
@@ -651,18 +655,19 @@ impl Links {
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
         let meant = self.programs.book().meant(id, files);
-        let Some((rows, only_shown)) = meant else { return Ok(refused("unknown_submission", "The submission has no file of that number.")) };
+        let (rows, only_shown) = match meant { Ok(all) => all, Err(why) => return Ok(why) };
+        let number = |at: usize| of.as_ref().map_or(at + 1, |s| s.number(at));
         let (all, files) = (files.is_empty(), &rows[..]);
         let mut errors: Vec<Value> = only_shown.iter().map(|n| json!({ "number": n, "message": waiting::CHOOSE_FIRST })).collect();
         let (mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
-        let named = |at: usize| all || files.contains(&(at + 1));
+        let named = |at: usize| all || files.contains(&at);
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
             let state = lives.get(&i.id).map_or("waiting", |l| l.state);
             let stays = !i.id.is_empty() && items.iter().enumerate().any(|(n, o)| o.id == i.id && !named(n) && !matches!(o.state, State::Cancelled));
             let before = told.get(i.id.as_str()).filter(|_| !i.id.is_empty() && !(action == "cancel" && stays)).cloned();
-            let apart = if action == "cancel" { None } else { touch::not_alone(&items, at, files, action) };
+            let apart = if action == "cancel" { None } else { of.as_ref().and_then(|s| touch::not_alone(s, at, files, action)) };
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
@@ -682,7 +687,7 @@ impl Links {
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
                 ("cancel", _) => match self.cancel_file(id, at, i, stays).await {
-                    Ok(()) => { off.push(at + 1); self.programs.cancelled(id, at, &i.id); Ok(()) }
+                    Ok(()) => { off.push(number(at)); self.programs.cancelled(id, at, &i.id); Ok(()) }
                     Err(e) => Err(e),
                 },
                 _ => Ok(()),
@@ -694,13 +699,13 @@ impl Links {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
                 Ok(()) if action == "pause" => {
                     self.programs.book().paused(id, at);
-                    held.push(at + 1);
+                    held.push(number(at));
                     if i.state == State::Open && state != "paused" && !i.id.starts_with("job-") {
-                        stopped.push(at + 1);
+                        stopped.push(number(at));
                     }
                 }
                 Ok(()) => {}
-                Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
+                Err(message) => errors.push(json!({ "number": number(at), "message": message })),
             }
         }
         // The engine writes first: what the submission calls cancelled must not come back with an older session.
