@@ -53,6 +53,14 @@ pub(crate) trait ProtocolCommandAdapter: Send + Sync {
     ) -> Result<Box<dyn Command>>;
 }
 
+/// The name a file gets when something gave it one: that of its list before the `out` option (Pathweft #915).
+pub(crate) fn output_name(
+    group: &std::sync::RwLock<RequestGroup>,
+    options: &DownloadOptions,
+) -> Option<String> {
+    group.recover().output_name().or_else(|| options.out.clone())
+}
+
 pub(crate) fn is_sftp_uri(uri: &str) -> bool {
     uri.split_once(':')
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("sftp"))

@@ -12,7 +12,6 @@ use crate::error::Result;
 use crate::network::OutboundNetworkPolicy;
 use crate::rate_limiter::RateLimiter;
 use crate::request::request_group::{DownloadOptions, RequestGroup};
-use crate::util::rwlock_ext::RwLockRecover;
 
 use super::client_config::{ResolvedNetworkAddresses, http_proxy_origin};
 use super::download_command::DownloadCommand;
@@ -64,14 +63,13 @@ pub(crate) async fn create_download_command(
     };
 
     let output_dir = options.dir.as_deref();
-    let group_output_name = group.recover().output_name();
-    let output_name = group_output_name.as_deref().or(options.out.as_deref());
+    let output_name = crate::engine::protocol_adapter::output_name(&group, options);
     let mut command = DownloadCommand::new_with_group_and_resolved_network_addresses(
         group,
         uri,
         options,
         output_dir,
-        output_name,
+        output_name.as_deref(),
         ResolvedNetworkAddresses {
             target: resolved_target,
             proxy: resolved_proxy,

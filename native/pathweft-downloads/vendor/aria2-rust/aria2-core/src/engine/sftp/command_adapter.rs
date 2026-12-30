@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::engine::command::Command;
 use crate::engine::protocol_adapter::{
-    ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices,
+    ProtocolCommandAdapter, ProtocolCommandRequest, ProtocolServices, output_name,
 };
 use crate::error::Result;
 
@@ -21,12 +21,13 @@ impl ProtocolCommandAdapter for SftpCommandAdapter {
         request: ProtocolCommandRequest,
         services: &ProtocolServices,
     ) -> Result<Box<dyn Command>> {
+        let output_name = output_name(&request.group, &request.options);
         let mut command = super::download_command::SftpDownloadCommand::new_with_group(
             request.group,
             &request.first_uri,
             &request.options,
             request.options.dir.as_deref(),
-            request.options.out.as_deref(),
+            output_name.as_deref(),
         )?;
         command.set_outbound_network_policy(Arc::clone(&services.outbound_network_policy));
         if request.options.async_dns {

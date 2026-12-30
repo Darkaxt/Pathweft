@@ -12,6 +12,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const KEY: &str = "mArKeR878";
 
+/// One check after the other: a download beside it takes lines away from the one that reads the log.
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Rng;
 
 impl russh::keys::ssh_key::rand_core::TryRng for Rng {
@@ -183,8 +186,67 @@ impl std::io::Write for Said {
     }
 }
 
+/// Lets the engine fetch it; "none" when that went well.
+async fn error_of(group: Arc<std::sync::RwLock<RequestGroup>>) -> String {
+    let (completed, mut completion) = tokio::sync::mpsc::unbounded_channel();
+    let services = super::tests::dependencies(Arc::new(tokio::sync::Mutex::new(DnsCache::new())));
+    spawn_download_task(group, services, 0, completed).expect("it starts");
+    let (_, _, result) =
+        tokio::time::timeout(std::time::Duration::from_secs(20), completion.recv())
+            .await
+            .expect("it ends")
+            .expect("its result");
+    match result {
+        TaskResult::Success => "none".to_string(),
+        TaskResult::Failed(error) | TaskResult::FailedWithContext { error, .. } => {
+            error.to_string()
+        }
+        TaskResult::Cancelled => panic!("it was cancelled"),
+    }
+}
+
+/// #915: the file of a list over SFTP is written under the name of the list, not of the address, also after a restart.
+#[tokio::test]
+async fn a_restored_list_file_over_sftp_is_written_under_the_name_of_the_list() {
+    use crate::session::session_serializer::{
+        group_to_entry, load_from_file, save_to_file_with_entries,
+    };
+
+    let _alone = ALONE.lock().await;
+    let (server, fingerprint) = sftp_server().await;
+    let out = tempfile::tempdir().unwrap();
+    let options = || DownloadOptions {
+        dir: Some(out.path().to_string_lossy().into_owned()),
+        ssh_host_key_md: Some(format!("sha-256={fingerprint}")),
+        max_retries: 1,
+        ..DownloadOptions::default()
+    };
+    let before = RequestGroup::new(
+        GroupId::new(9150),
+        vec![format!("{server}/whole-by-address.bin")],
+        options(),
+    );
+    before.set_output_name("list.bin");
+    let kept = tempfile::tempdir().unwrap();
+    let session = kept.path().join("session.txt");
+    let entry = group_to_entry(&before).expect("it is saved");
+    save_to_file_with_entries(&session, &[entry]).await.unwrap();
+
+    let saved = load_from_file(&session).await.unwrap().remove(0);
+    assert!(!saved.options.contains_key("out"), "{:?}", saved.options);
+    let restored = RequestGroup::new(GroupId::new(9150), saved.uris.clone(), options());
+    restored.set_output_name(saved.options["aria2-rust-output-name"].clone());
+
+    assert_eq!(error_of(Arc::new(std::sync::RwLock::new(restored))).await, "none");
+    let written: Vec<_> =
+        std::fs::read_dir(out.path()).unwrap().map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(written, ["list.bin"]);
+    assert_eq!(std::fs::read(out.path().join("list.bin")).unwrap(), b"data");
+}
+
 #[tokio::test]
 async fn no_line_of_the_log_holds_the_path_or_the_words_of_an_sftp_server() {
+    let _alone = ALONE.lock().await;
     let said = Said::default();
     let written = said.clone();
     let _heard = tracing::subscriber::set_default(
@@ -213,22 +275,7 @@ async fn no_line_of_the_log_holds_the_path_or_the_words_of_an_sftp_server() {
             vec![format!("{server}/{name}-{KEY}.bin")],
             options,
         )));
-        let (completed, mut completion) = tokio::sync::mpsc::unbounded_channel();
-        let services =
-            super::tests::dependencies(Arc::new(tokio::sync::Mutex::new(DnsCache::new())));
-        spawn_download_task(group, services, 0, completed).expect("it starts");
-        let (_, _, result) =
-            tokio::time::timeout(std::time::Duration::from_secs(20), completion.recv())
-                .await
-                .expect("it ends")
-                .expect("its result");
-        errors.push(match result {
-            TaskResult::Success => "none".to_string(),
-            TaskResult::Failed(error) | TaskResult::FailedWithContext { error, .. } => {
-                error.to_string()
-            }
-            TaskResult::Cancelled => panic!("{name} was cancelled"),
-        });
+        errors.push(error_of(group).await);
     }
 
     // Whoever asked still hears all of it. That the first is no regular file is told as "not found".

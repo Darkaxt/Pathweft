@@ -303,7 +303,8 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
     let file = |name: &str, size: usize, url: String| format!("<file name=\"{name}\"><size>{size}</size><url>{url}</url></file>");
     let list = format!(
         "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}</metalink>",
-        file("ftp.bin", ftp.len(), "ftp://192.0.2.1/ftp.bin".into()),
+        // #915: neither address has the name the list gives.
+        file("ftp.bin", ftp.len(), "ftp://192.0.2.1/by-address.bin".into()),
         file("web.bin", web.len(), format!("{mirror}/by-address.bin")),
     );
     let folder = s.out.join("list");
