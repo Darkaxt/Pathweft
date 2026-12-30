@@ -21,6 +21,7 @@ use tokio::sync::{Notify, oneshot, watch};
 use url::Url;
 
 mod accounts;
+pub(crate) use torbox::settle_torbox;
 mod add;
 mod bad_output;
 mod damaged;

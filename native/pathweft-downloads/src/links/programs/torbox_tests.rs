@@ -258,9 +258,9 @@ async fn real_resolver_and_settled_kept_found_agree_for_all_address_types() {
                 return Ok(Resp { status: 404, url: req.url, ..Default::default() });
             }
             if req.url.contains("stream.example") {
-                return Ok(Resp { status: 200, url: req.url, content_type: "text/html".into(), body: b"<html><p>video</p></html>".to_vec(), ..Default::default() });
+                return Ok(Resp { status: 200, url: req.url, headers: vec![("content-type".into(), "text/html".into())], body: b"<html><p>video</p></html>".to_vec(), ..Default::default() });
             }
-            Ok(Resp { status: 200, url: req.url, content_type: "application/octet-stream".into(), length: Some(4096), ..Default::default() })
+            Ok(Resp { status: 200, url: req.url, headers: vec![("content-type".into(), "application/octet-stream".into()), ("content-length".into(), "4096".into())], ..Default::default() })
         }
         fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
         fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
@@ -278,7 +278,7 @@ async fn real_resolver_and_settled_kept_found_agree_for_all_address_types() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(s.done());
-        s.progress().found.into_iter().next().unwrap()
+        s.take(&[0]).into_iter().next().and_then(|(_, f)| f).unwrap()
     }
     let urls = [
         "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=m",

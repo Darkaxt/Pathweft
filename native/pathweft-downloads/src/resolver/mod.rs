@@ -243,7 +243,7 @@ impl Crawl {
         let mut out = self.open(item).await;
         if out.next.is_empty() {
             for f in &mut out.found {
-                crate::links::torbox::settle_torbox(f, &self.torbox);
+                crate::links::settle_torbox(f, &self.torbox);
             }
         }
         out
