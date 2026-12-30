@@ -162,8 +162,8 @@ fn a_restart_for_an_option_survives_what_comes_between() {
     let pauses: [&dyn Fn(); 4] = [
         &|| man.pause_group(gid).unwrap(),
         &|| man.force_pause_group(gid).unwrap(),
-        &|| man.pause_all(),
-        &|| man.force_pause_all(),
+        &|| drop(man.pause_all()),
+        &|| drop(man.force_pause_all()),
     ];
     for (n, pause) in pauses.iter().enumerate() {
         let split = (n + 4).to_string();
