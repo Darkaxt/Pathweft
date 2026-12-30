@@ -246,7 +246,7 @@ async fn reuse_metadata_on_resume_keeps_description_trackers_and_web_seeds() {
 
     // (a) Stopped magnet with peer-fetched description (no announce-list in bytes),
     // one tracker and one web seed in the magnet.
-    let info_only_torrent = b"d4:infod6:lengthi16384e4:name8:item.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
+    let info_only_torrent = b"d8:announce0:4:infod6:lengthi16384e4:name8:item.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec();
     let tracker = "http://tracker.example/announce";
     let web_seed = "https://seed.example/item.bin";
     let magnet = format!(
