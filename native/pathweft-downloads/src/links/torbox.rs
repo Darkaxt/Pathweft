@@ -154,21 +154,23 @@ impl Links {
 
     /// TBX-6: TorBox refused a program's job; fall back to local engine or own host when allowed, never looping back to TorBox.
     async fn refused_by_torbox(&self, job: &Job, message: &str) {
-        let Some(a) = &job.asked else {
+        let note = if message.starts_with("TorBox:") { message.to_string() } else { format!("TorBox: {message}") };
+        if job.asked.is_none() && !self.programs.knows(&job.id) {
             self.edit(&job.id, |j| { j.remote = None; j.fail(message.to_string()); });
             return;
-        };
+        }
         match &job.work {
-            Work::Magnet { .. } | Work::Torrent { .. } if a.upload => {
-                self.start_here(job, a).await;
-                self.edit(&job.id, |j| if j.step != Step::Failed { j.remote = None; j.after = now() + 3; j.note = format!("TorBox: {message}"); });
+            Work::Magnet { .. } | Work::Torrent { .. } if job.asked.as_ref().is_some_and(|a| a.upload) => {
+                tracing::info!("TorBox refused program torrent ({}): {}", job.id, message);
+                self.start_here(job, job.asked.as_ref().unwrap()).await;
+                self.edit(&job.id, |j| if j.step != Step::Failed { j.remote = None; j.after = now() + 3; j.note = note; });
             }
             Work::Link { link, key } => {
                 let own = Url::parse(link).ok().and_then(|u| host_for(&u));
                 self.edit(&job.id, |j| {
                     j.remote = None;
                     match own {
-                        Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone(), key: key.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note = format!("TorBox: {message}"); }
+                        Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone(), key: key.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note = note; }
                         None => j.fail(message.to_string()),
                     }
                 });
@@ -212,7 +214,7 @@ impl Links {
                     continue;
                 };
                 if let Some(error) = &e.error {
-                    self.refused_by_torbox(&job, &format!("TorBox: {error}")).await;
+                    self.refused_by_torbox(&job, error).await;
                 } else if e.ready && !e.files.is_empty() {
                     self.split(&job, section, e);
                 } else {
@@ -487,6 +489,36 @@ mod tests {
         let s = l.store();
         assert!(matches!(s.jobs[0].work, Work::File { source: Source::Host { .. } }) && s.jobs[0].step == Step::Waiting && s.jobs[0].note.contains("Daily limit"));
         assert!(s.jobs[1].step == Step::Failed && s.jobs[1].note == "Daily limit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn plain_program_add_host_link_refused_by_torbox_falls_back_to_own_host() {
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut f = Found::default();
+        (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+        let o = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k-plain-ref".into(), fingerprint: "fp-plain-ref".into(), folder: dir.clone() };
+        let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+        assert!(added["refused"].is_null());
+        let job = l.store().jobs[0].clone();
+        assert!(job.asked.is_none());
+        l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Daily limit".into() }).await;
+        let j = &l.store().jobs[0];
+        assert!(matches!(j.work, Work::File { source: Source::Host { .. } }) && j.step == Step::Waiting && j.note == "TorBox: Daily limit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn owner_add_refused_by_torbox_fails_with_message() {
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut f = Found::default();
+        (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
+        l.add(vec![(0, Some(f))], Plan { dir: Some(dir.clone()), torbox: true, start: "now".into(), ..Default::default() }).await;
+        let job = l.store().jobs[0].clone();
+        l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Daily limit".into() }).await;
+        let j = &l.store().jobs[0];
+        assert_eq!(j.step, Step::Failed);
+        assert_eq!(j.note, "Daily limit");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
