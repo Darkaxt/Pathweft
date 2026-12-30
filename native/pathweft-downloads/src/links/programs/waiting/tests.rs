@@ -267,6 +267,10 @@ fn a_list_of_an_earlier_version_is_shortened() {
     submit_whole(&mut b, "t", 5_000);
     submit_whole(&mut b, "chosen", 2);
     b.submissions[1].parts[0].choose = false;
+    // A choice that a cut left open names the rows of its own submission by their places; the others don't wait for it (#779).
+    submit_whole(&mut b, "open", 4);
+    let choice = b.choice("open", &row("open", &paused(4, true)), &[2], Some("sub-open"));
+    b.choices.push(choice);
     let file = dir.join("programs.json");
     write_json_atomic(&file, &b).unwrap();
     let before = std::fs::metadata(&file).unwrap().len();
@@ -274,9 +278,37 @@ fn a_list_of_an_earlier_version_is_shortened() {
     let b = p.book();
     assert_eq!((b.submissions[0].items.len(), b.submissions[0].items[0].file, b.submissions[1].items.len()), (1, 0, 2));
     assert!(b.submissions[0].holds_place(&b.submissions[0].items[0]));
+    assert_eq!((b.submissions[2].items.len(), b.choices.len()), (4, 1));
     let after = std::fs::metadata(&file).unwrap().len();
     assert!(before > 500_000 && after < 10_000, "{before} {after}");
     drop(b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #779: the choice names the files of "a" by their places; those of "b" become one row once it is carried out, and that is written down.
+#[tokio::test]
+async fn a_submission_with_an_open_choice_is_shortened_after_it() {
+    let (l, dir, e) = engine(&[("a", paused(3, true)), ("b", paused(3, true))]).await;
+    {
+        let mut b = l.programs.book();
+        submit_two(&mut b);
+        let s = &mut b.submissions[0];
+        let both = s.items.clone();
+        s.items = both.iter().flat_map(|i| (1..=3).map(|n| Item { file: n, name: format!("sub/{n}.bin"), size: 4, ..i.clone() })).collect();
+        let mut d = row("a", &paused(3, true));
+        d["files"] = files(&paused(3, true));
+        let choice = b.choice("a", &d, &[2], Some("sub-two")).and_start(true);
+        b.choices.push(choice);
+        assert!(!b.shorten());
+    }
+    l.programs.save().unwrap();
+    l.finish_lists().await;
+    let now = vec![(1, State::Cancelled), (2, State::Open), (3, State::Cancelled), (0, State::Open)];
+    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 4, 0));
+    assert_eq!((status(&e, "a"), status(&e, "b")), ("active", "paused"));
+    // The second file of "b" is still the fifth.
+    assert_eq!(l.programs.book().submissions[0].number(3), 4);
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[4], (5, "s-b".to_string(), 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

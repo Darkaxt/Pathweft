@@ -243,14 +243,12 @@ impl Book {
         self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i)).map(move |i| (i.id.clone(), lists::mark(&s.id, i.part)))).collect()
     }
 
-    /// CHO-5: one row instead of one for each file. True when something changed.
+    /// CHO-5: one row instead of one for each file. True when something changed. A submission whose rows are named by their places, by an open
+    /// choice or while it is being added, has its turn after that (#779).
     pub(super) fn shorten(&mut self) -> bool {
-        // These name rows by their places.
-        if !self.choices.is_empty() || self.adding.is_some() {
-            return false;
-        }
+        let (choices, adding) = (&self.choices, &self.adding);
         let mut any = false;
-        for s in &mut self.submissions {
+        for s in self.submissions.iter_mut().filter(|s| adding.as_ref() != Some(&s.id) && !choices.iter().any(|c| c.names_rows_of(&s.id))) {
             let whole: Vec<usize> = (0..s.parts.len()).filter(|n| s.has_all_rows(*n)).collect();
             if whole.is_empty() {
                 continue;
