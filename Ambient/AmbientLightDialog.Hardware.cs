@@ -1,5 +1,6 @@
-// AMB-59 (docs/AMBILIGHT-PARITY.md, "Hardware"): the sizes of a light's zones and its driver's options, for a light of the OpenRGB
-// program that is not in the light map. After OfficeHardwarePanel.inc of https://github.com/Darkaxt/OpenRGB-Ambient at 2fb7f47.
+// AMB-59, AMB-62 (docs/AMBILIGHT-PARITY.md, "Hardware"): Zones and Driver in the window of a light: its zones with their parts, their sizes
+// and the options of its driver, which can be set for a light of the OpenRGB program that is not in the light map.
+// After OfficeHardwarePanel.inc of https://github.com/Darkaxt/OpenRGB-Ambient at 2fb7f47.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -9,54 +10,96 @@ using System.Windows.Input;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientDriverWindow : Window
+internal sealed partial class AmbientLightDialog
 {
-    readonly AmbientClient client;
-    readonly StackPanel parts = new();
-    readonly TextBlock said = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
-    AmbientOldLight light;
-    bool busy;
+    readonly StackPanel zonesPanel = new(), driverPanel = new();
+    readonly TextBlock zonesNot = ShortLine(""), driverNot = ShortLine("");
 
-    /// There is something to set in it.
-    internal static bool Has(AmbientOldLight light) => light.Zones.Any(z => z.Resizable || AmbientOptions.Read(z.Schema, z.Configuration) != null) || AmbientOptions.Read(light.Schema, light.Configuration) != null;
+    /// There is a size or an option to set in it.
+    internal static bool Sets(AmbientOldLight light) => light.Zones.Any(z => z.Resizable) || HasOptions(light);
 
-    internal AmbientDriverWindow(Window owner, AmbientClient client, AmbientOldLight light, string name)
+    static bool HasOptions(AmbientOldLight light) => light.Options(-1) != null || light.Zones.Any(z => light.Options(z.Index) != null);
+
+    /// The size of one zone, or the options of the light or a zone. Waits: something was chosen in it and is not set yet.
+    sealed record Section(StackPanel View, Func<bool> Waits);
+    readonly Dictionary<string, Section> sections = [];
+
+    /// done: the section that was set. What waits in another one stays there.
+    void ShowHardware(string done = null)
     {
-        (this.client, this.light) = (client, light);
-        (Owner, Title, Width, SizeToContent, MaxHeight, ResizeMode, ShowInTaskbar) = (owner, name, 440, SizeToContent.Height, 720, ResizeMode.NoResize, false);
-        WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
-        Background = System.Windows.Media.Brushes.Transparent;
-        SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
-        said.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        FontFamily = new("Segoe UI Variable Text, Segoe UI"); FontSize = 12;
-        SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(this);
-        var close = Command("Close", "Close", () => { });
-        close.IsCancel = true;
-        close.HorizontalAlignment = HorizontalAlignment.Right;
-        close.Margin = new(0, 14, 0, 0);
-        var all = new DockPanel { Margin = (Thickness)Application.Current.FindResource("AuxiliaryMargin") };
-        DockPanel.SetDock(close, Dock.Bottom); DockPanel.SetDock(said, Dock.Bottom);
-        all.Children.Add(close); all.Children.Add(said);
-        all.Children.Add(new ScrollViewer { Content = parts, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false });
-        var root = new Grid { Background = MainWindow.Tint(), Children = { all } };
-        Content = root;
-        AuxiliaryWindows.Prepare(this, root);
-        Show(light);
+        var light = work.Light;
+        var before = new Dictionary<string, Section>(sections);
+        sections.Clear();
+        zonesPanel.Children.Clear();
+        driverPanel.Children.Clear();
+        void Add(Panel to, string id, Section drawn)
+        {
+            if (id != done && before.TryGetValue(id, out var old) && old.Waits()) drawn = old;
+            sections[id] = drawn;
+            to.Children.Add(drawn.View);
+        }
+
+        List<string[]> lines = [];
+        static string Say(long number) => number.ToString(CultureInfo.CurrentCulture);
+        foreach (var zone in light?.Zones ?? [])
+        {
+            lines.Add([zone.Name, zone.Kind, Say(zone.First + 1), Say(zone.Count), zone.Grid]);
+            foreach (var part in zone.Parts) lines.Add(["   " + part.Name, "Part", Say(zone.First + part.First + 1), Say(part.Count), ""]);
+        }
+        if (lines.Count == 0)
+            foreach (var group in work.Groups)
+            {
+                long count = group.Whole("count", 0);
+                if (count == 0 && work.Groups.Length == 1 && work.Leds > 0) count = work.Leds;
+                lines.Add([group.Text("name") ?? "", "Group", Say(group.Whole("first", 0) + 1), Say(count), ""]);
+            }
+        zonesPanel.Children.Add(lines.Count > 0 ? PartsTable(lines) : ShortLine("This light has no zones."));
+        zonesPanel.Children.Add(zonesNot);
+        if (light != null && !work.Mapped)
+            foreach (var zone in light.Zones.Where(z => z.Resizable)) Add(zonesPanel, $"size {zone.Index}", Size($"size {zone.Index}", zone));
+
+        driverPanel.Children.Add(driverNot);
+        if (light == null || !HasOptions(light)) driverPanel.Children.Add(ShortLine("This driver has no additional options."));
+        else if (!work.Mapped)
+        {
+            if (light.Options(-1) is { } all) Add(driverPanel, "options", Options("options", all, -1, "Driver"));
+            foreach (var zone in light.Zones)
+                if (light.Options(zone.Index) is { } own) Add(driverPanel, $"options {zone.Index}", Options($"options {zone.Index}", own, zone.Index, zone.Name));
+        }
+        UpdateHardware();
     }
 
-#if DEBUG
-    internal Panel PartsForVerification => parts;
-    internal string SaidForVerification => said.Visibility == Visibility.Visible ? said.Text : null;
-    internal bool BusyForVerification => busy;
-#endif
-
-    static Button Command(string text, string name, Action run)
+    /// Whether it can be set now.
+    void UpdateHardware()
     {
-        var button = new Button { Content = text, MinHeight = 28, Padding = new(10, 3, 10, 3) };
-        button.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        AutomationProperties.SetName(button, name);
-        button.Click += (_, _) => run();
-        return button;
+        string not = work.NoSetting();
+        void Say(TextBlock words, bool any, string mapped)
+        {
+            words.Text = !any ? "" : work.Mapped ? mapped : not ?? "";
+            Shown(words, words.Text != "");
+        }
+        Say(zonesNot, work.Light?.Zones.Any(z => z.Resizable) == true, "Zone sizes are fixed while the light is in the light map.");
+        Say(driverNot, work.Light != null && HasOptions(work.Light), "Driver options are fixed while the light is in the light map.");
+        foreach (var section in sections.Values) section.View.IsEnabled = not == null;
+    }
+
+    static Grid PartsTable(List<string[]> lines)
+    {
+        var table = new Grid { Margin = new(0, 0, 0, 8) };
+        lines.Insert(0, ["Name", "Kind", "First LED", "LEDs", lines.Any(l => l[4] != "") ? "Size" : ""]);
+        for (int c = 0; c < 5; c++) table.ColumnDefinitions.Add(new() { Width = c == 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        for (int r = 0; r < lines.Count; r++)
+        {
+            table.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            for (int c = 0; c < 5; c++)
+            {
+                var cell = new TextBlock { Text = lines[r][c], FontSize = 11.5, Margin = new(c == 0 ? 0 : 12, 2, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = c is 2 or 3 ? TextAlignment.Right : TextAlignment.Left };
+                cell.SetResourceReference(TextBlock.ForegroundProperty, r == 0 ? "Muted" : "Palette.E8EEF6");
+                Grid.SetRow(cell, r); Grid.SetColumn(cell, c);
+                table.Children.Add(cell);
+            }
+        }
+        return table;
     }
 
     static TextBlock Heading(string text)
@@ -73,36 +116,12 @@ internal sealed class AmbientDriverWindow : Window
         return new() { Margin = new(0, 3, 0, 3), Children = { control, words } };
     }
 
-    /// The size of one zone, or the options of the light or a zone. Waits: something was chosen in it and is not set yet.
-    sealed record Section(StackPanel View, Func<bool> Waits);
-    readonly Dictionary<string, Section> sections = [];
-
-    /// done: the section that was set. What waits in another one stays there.
-    void Show(AmbientOldLight now, string done = null)
-    {
-        light = now;
-        var before = new Dictionary<string, Section>(sections);
-        sections.Clear();
-        parts.Children.Clear();
-        void Add(string id, Section drawn)
-        {
-            if (id != done && before.TryGetValue(id, out var old) && old.Waits()) drawn = old;
-            sections[id] = drawn;
-            parts.Children.Add(drawn.View);
-        }
-        foreach (var zone in light.Zones.Where(z => z.Resizable)) Add($"size {zone.Index}", Size($"size {zone.Index}", zone));
-        if (light.Options(-1) is { } all) Add("options", Options("options", all, -1, "Driver"));
-        foreach (var zone in light.Zones)
-            if (light.Options(zone.Index) is { } own) Add($"options {zone.Index}", Options($"options {zone.Index}", own, zone.Index, zone.Name));
-        if (parts.Children.Count == 0) parts.Children.Add(new TextBlock { Text = "Its driver has nothing to set.", TextWrapping = TextWrapping.Wrap });
-    }
-
     Section Size(string id, AmbientZone zone)
     {
         var count = new TextBox { Text = zone.Count.ToString(CultureInfo.CurrentCulture), Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
         AutomationProperties.SetName(count, zone.Name + ": number of LEDs");
         int? Typed() => int.TryParse(count.Text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.CurrentCulture, out int n) ? n : null;
-        void Set() => _ = RunAsync(id, () => client.ResizeAsync(light, zone, Typed() ?? throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs.")));
+        void Set() => Start(() => SetAsync(id, () => work.ResizeAsync(zone, Typed() ?? throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs."))));
         count.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Set(); e.Handled = true; } };
         var set = Command("Set", zone.Name + ": set the number of LEDs", Set);
         set.Margin = new(6, 0, 0, 0);
@@ -122,7 +141,7 @@ internal sealed class AmbientDriverWindow : Window
         foreach (var option in options.All)
         {
             if (option.Group != group) view.Children.Add(Heading(group = option.Group));
-            var control = Control(options, option, wrong);
+            var control = OptionControl(options, option, wrong);
             AutomationProperties.SetName(control, option.Name);
             FrameworkElement whole = control;
             if (option.Kind is AmbientOptionKind.Whole or AmbientOptionKind.Number)
@@ -137,17 +156,17 @@ internal sealed class AmbientDriverWindow : Window
             }
             view.Children.Add(Row(option.Name, whole));
         }
-        var apply = Command("Apply", called + ": apply", () => _ = RunAsync(id, async () =>
+        var apply = Command("Apply", called + ": apply", () => Start(() => SetAsync(id, async () =>
         {
             if (wrong.Count > 0) throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.");
-            try { await client.ChangeOptionsAsync(light, zone, [.. Chosen().Select(o => (o, shown[o]))], options); }
+            try { await work.ChangeOptionsAsync(zone, [.. Chosen().Select(o => (o, shown[o]))], options); }
             catch (AmbientChangedException changed)
             {
                 // the next Apply means these as they are now, and only these: nothing was said of any other
                 foreach (var (key, value) in changed.Options) shown[options.All.First(o => o.Key == key)] = value;
                 throw;
             }
-        }));
+        })));
         apply.Tag = "on";
         apply.HorizontalAlignment = HorizontalAlignment.Left;
         apply.Margin = new(0, 6, 0, 4);
@@ -155,7 +174,7 @@ internal sealed class AmbientDriverWindow : Window
         return new(view, () => wrong.Count > 0 || Chosen().Length > 0);
     }
 
-    static FrameworkElement Control(AmbientOptions options, AmbientOption option, Dictionary<AmbientOption, string> wrong)
+    static FrameworkElement OptionControl(AmbientOptions options, AmbientOption option, Dictionary<AmbientOption, string> wrong)
     {
         var now = options.Value(option);
         switch (option.Kind)
@@ -191,26 +210,24 @@ internal sealed class AmbientDriverWindow : Window
         return field;
     }
 
-    /// The light is read again after a change: another size makes it another light for the program. What was refused stays to be corrected.
-    async Task RunAsync(string id, Func<Task> change)
+    /// What was refused stays to be corrected.
+    async Task SetAsync(string id, Func<Task> change)
     {
-        if (busy) return;
-        busy = true;
-        string why = null;
+        string before = work.Light.Identity;
         try
         {
             await change();
-            if ((await client.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == light.Id) is { } now) Show(now, id);
-            else why = "The light is not connected any more.";
+            ShowHardware(id);
         }
         catch (AmbientChangedException changed)
         {
             // what was chosen stays, and the next change means the light that is there now
-            light = changed.Now;
-            why = changed.Message + (changed.Again ? " Apply it again if it is still meant." : "");
+            work.Adopt(changed.Now);
+            if (changed.Now.Identity != before) ShowHardware();
+            Say(changed.Message + (changed.Again ? " Apply it again if it is still meant." : ""));
         }
-        catch (InvalidOperationException error) { why = error.Message; }
-        finally { busy = false; }
-        (said.Text, said.Visibility) = (why ?? "", why == null ? Visibility.Collapsed : Visibility.Visible);
+        catch (InvalidOperationException error) { Say(error.Message); }
+        if (work.Light.Identity != before) (asked, editor, editorHost.Content, parts) = (Asked.No, null, null, []); // its effects are asked for again
+        await work.AfterAsync();
     }
 }

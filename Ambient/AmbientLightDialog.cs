@@ -1,57 +1,46 @@
-// AMB-44, AMB-45, AMB-59 (docs/AMBILIGHT-PARITY.md): one dialog for a light with Device, Effect, Zones and Driver tabs.
+// AMB-44, AMB-45, AMB-59, AMB-62 (docs/AMBILIGHT-PARITY.md): the window of a light with Device, Effect, Zones and Driver. What it asks and
+// writes is in AmbientDevicesTab.Window.cs, its zones and its driver in AmbientLightDialog.Hardware.cs.
 // After OfficeControl.cpp hardwareDialog and OfficeHardwarePanel.inc of https://github.com/Darkaxt/OpenRGB-Ambient at 61e5113.
-using System.Globalization;
-using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using FileExplorer.Thermals;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientLightDialog : Window
+internal sealed partial class AmbientLightDialog : Window
 {
+    internal const int DeviceTab = 0, EffectTab = 1, ZonesTab = 2, DriverTab = 3;
     static readonly string[] TabNames = ["Device", "Effect", "Zones", "Driver"];
 
-    readonly AmbientClient client;
-    readonly bool mapped;
-    readonly JsonNode[] groups;
-    readonly int totalLeds;
+    enum Asked { No, NotNow, Waits, Failed, None, Shown }
+
+    readonly AmbientDevicesTab.LightWork work;
     readonly Button[] tabButtons = new Button[4];
     readonly UIElement[] tabViews = new UIElement[4];
-    readonly StackPanel zonesPanel = new(), driverPanel = new();
+    readonly ContentControl deviceHost = new() { Focusable = false }, editorHost = new() { Focusable = false };
+    readonly TextBlock owner = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) }, line = ShortLine("");
     readonly TextBlock said = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-    readonly Button cancelBtn, applyBtn;
-    readonly LightEffectEditor editor;
-    AmbientOldLight old;
-    LightEffectChoice effectResult;
+    readonly Button follow, again, keep, close, apply;
+    (string Label, string Value)[] facts;
+    LightEffectPart[] parts = [];
+    LightEffectEditor editor;
+    Asked asked;
+    string failure;
     int activeTab;
-    bool busy;
+    bool busy, closed;
 
-    internal AmbientLightDialog(
-        Window owner,
-        string title,
-        (string Label, string Value)[] facts,
-        LightEffectPart[] effectParts,
-        int firstEffectPart,
-        string effectSaid,
-        AmbientClient client,
-        AmbientOldLight old,
-        JsonNode[] groups,
-        bool mapped,
-        int initialTab = 0,
-        int totalLeds = 0)
+    /// Why the light's effects could not be read or the last effect was refused, while that was not done since.
+    internal string Refusal { get; private set; }
+    /// What goes on in it.
+    internal Task Working { get; private set; } = Task.CompletedTask;
+
+    internal AmbientLightDialog(Window owner, AmbientDevicesTab.LightWork work, int initialTab)
     {
-        (this.client, this.old, this.groups, this.mapped, this.totalLeds) = (client, old, groups ?? [], mapped, totalLeds);
-        Owner = owner;
-        Title = title;
-        Width = 500;
-        Height = 520;
-        ResizeMode = ResizeMode.NoResize;
+        this.work = work;
+        (Owner, Title, Width, Height, ResizeMode, ShowInTaskbar) = (owner, work.Name, 500, 520, ResizeMode.NoResize, false);
         WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
         Background = Brushes.Transparent;
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         said.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
@@ -62,67 +51,55 @@ internal sealed class AmbientLightDialog : Window
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 12) };
         for (int i = 0; i < TabNames.Length; i++)
         {
-            int idx = i;
-            var btn = new Button { Content = TabNames[i], MinHeight = 28, Padding = new(12, 4, 12, 4), Margin = new(0, 0, 6, 0) };
-            btn.SetResourceReference(StyleProperty, "AuxiliaryAction");
-            AutomationProperties.SetName(btn, TabNames[i]);
-            btn.Click += (_, _) => SelectTab(idx);
-            tabButtons[i] = btn;
-            tabs.Children.Add(btn);
+            int index = i;
+            tabs.Children.Add(tabButtons[i] = Command(TabNames[i], TabNames[i], () => SelectTab(index)));
+            tabButtons[i].Margin = new(0, 0, 6, 0);
         }
 
-        tabViews[0] = BuildDeviceTab(facts ?? []);
-        if (effectParts is { Length: > 0 })
-        {
-            editor = new LightEffectEditor(this, effectParts, firstEffectPart, effectSaid);
-            tabViews[1] = editor;
-        }
-        else tabViews[1] = ShortLine("This light has no effects to choose here.");
-        tabViews[2] = zonesPanel;
-        tabViews[3] = driverPanel;
-        RebuildHardwareTabs();
+        follow = Command("Follow the screen", "Follow the screen", () => Start(FollowAsync));
+        again = Command("Try again", "Ask for the effects again", () => { asked = Asked.No; Update(); });
+        (again.HorizontalAlignment, again.Margin) = (HorizontalAlignment.Left, new(0, 6, 0, 0));
+        var whose = new DockPanel { Margin = new(0, 0, 0, 8) };
+        DockPanel.SetDock(follow, Dock.Right);
+        whose.Children.Add(follow); whose.Children.Add(this.owner);
+        tabViews[DeviceTab] = deviceHost;
+        tabViews[EffectTab] = new StackPanel { Children = { whose, line, again, editorHost } };
+        tabViews[ZonesTab] = zonesPanel;
+        tabViews[DriverTab] = driverPanel;
+        ShowHardware();
 
         var host = new Grid();
         foreach (var view in tabViews) host.Children.Add(view);
         var scroll = new ScrollViewer { Content = host, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
 
-        cancelBtn = new Button { Content = "Cancel", IsCancel = true };
-        applyBtn = new Button { Content = "Apply", IsDefault = true, Tag = "on", Margin = new(8, 0, 0, 0) };
-        foreach (var b in new[] { cancelBtn, applyBtn }) b.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        AutomationProperties.SetName(cancelBtn, "Cancel");
-        AutomationProperties.SetName(applyBtn, "Apply");
-        applyBtn.Click += (_, _) => { if (editor != null) { effectResult = editor.BuildResult(); DialogResult = true; } };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0), Children = { cancelBtn, applyBtn } };
+        keep = Command("Keep in the light", "Keep in the light", () => Start(KeepAsync));
+        keep.ToolTip = "Writes the effect into the light's own memory";
+        close = Command("Close", "Close", () => { });
+        close.IsCancel = true;
+        apply = Command("Apply", "Apply", () => Start(ApplyAsync));
+        (apply.IsDefault, apply.Tag) = (true, "on");
+        close.Margin = apply.Margin = new(8, 0, 0, 0);
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0), Children = { keep, close, apply } };
 
         var all = new DockPanel { Margin = (Thickness)Application.Current.FindResource("AuxiliaryMargin") };
-        DockPanel.SetDock(tabs, Dock.Top);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        DockPanel.SetDock(said, Dock.Bottom);
-        all.Children.Add(tabs);
-        all.Children.Add(footer);
-        all.Children.Add(said);
-        all.Children.Add(scroll);
-
+        DockPanel.SetDock(tabs, Dock.Top); DockPanel.SetDock(footer, Dock.Bottom); DockPanel.SetDock(said, Dock.Bottom);
+        foreach (UIElement part in new UIElement[] { tabs, footer, said, scroll }) all.Children.Add(part);
         var root = new Grid { Background = MainWindow.Tint(), Children = { all } };
         Content = root;
         AuxiliaryWindows.Prepare(this, root);
+
+        work.Changed += Update;
+        Closed += (_, _) => { closed = true; work.Changed -= Update; work.End(); };
         SelectTab(Math.Clamp(initialTab, 0, TabNames.Length - 1));
     }
 
-    internal (int Part, LightEffectChoice Choice)? ChosenEffect => DialogResult == true && editor != null && effectResult != null ? (editor.SelectedPart, effectResult) : null;
-
-    internal void SelectTab(int index)
+    static Button Command(string text, string name, Action run)
     {
-        activeTab = index;
-        for (int i = 0; i < TabNames.Length; i++)
-        {
-            tabButtons[i].Tag = i == index ? "on" : null;
-            tabViews[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
-        }
-        bool showApply = index == 1 && editor != null;
-        applyBtn.Visibility = showApply ? Visibility.Visible : Visibility.Collapsed;
-        cancelBtn.Content = showApply ? "Cancel" : "Close";
-        AutomationProperties.SetName(cancelBtn, showApply ? "Cancel" : "Close");
+        var button = new Button { Content = text, MinHeight = 28, Padding = new(12, 4, 12, 4) };
+        button.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => run();
+        return button;
     }
 
     static TextBlock ShortLine(string text)
@@ -132,7 +109,153 @@ internal sealed class AmbientLightDialog : Window
         return line;
     }
 
-    static FrameworkElement BuildDeviceTab((string Label, string Value)[] facts)
+    static void Shown(UIElement part, bool shown) => part.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void SelectTab(int index)
+    {
+        activeTab = index;
+        for (int i = 0; i < TabNames.Length; i++)
+        {
+            tabButtons[i].Tag = i == index ? "on" : null;
+            Shown(tabViews[i], i == index);
+        }
+        Update();
+    }
+
+    /// The tab's lights are new, or something was done here.
+    void Update()
+    {
+        if (closed) return;
+        if (work.Facts() is { } now && (facts == null || !now.SequenceEqual(facts))) deviceHost.Content = DeviceView(facts = now);
+        if (work.Found()) ShowHardware();
+        else UpdateHardware();
+        // the light is asked only here: when Effect is chosen first, when that was not possible and is now, and when it is tried again
+        if (activeTab == EffectTab && !busy && (asked == Asked.No || asked == Asked.NotNow && work.NoEffects() == null)) { Start(LoadAsync); return; }
+
+        owner.Text = work.Says;
+        Shown(follow, work.CanFollow);
+        follow.IsEnabled = keep.IsEnabled = editorHost.IsEnabled = !busy;
+        string not = work.NoEffects();
+        line.Text = asked switch
+        {
+            Asked.Waits => "Asking the light for its effects\u2026",
+            Asked.Failed => failure,
+            Asked.None => "This light has no effects to choose here.",
+            Asked.NotNow or Asked.Shown => not ?? "",
+            _ => "",
+        };
+        Shown(line, line.Text != "");
+        Shown(again, asked == Asked.Failed);
+        apply.IsEnabled = !busy && not == null;
+        Shown(apply, activeTab == EffectTab && editor != null);
+        Shown(keep, activeTab == EffectTab && work.CanKeep);
+    }
+
+    void Say(string words)
+    {
+        said.Text = words ?? "";
+        Shown(said, words != null);
+    }
+
+    /// One thing at a time. The page and the light are read again after each.
+    void Start(Func<Task> what)
+    {
+        if (!busy) Working = RunAsync(what);
+    }
+
+    async Task RunAsync(Func<Task> what)
+    {
+        busy = true;
+        Say(null);
+        Update();
+        try { await what(); }
+        finally { busy = false; Update(); }
+    }
+
+    // ---- its effects
+
+    async Task LoadAsync()
+    {
+        if (work.NoEffects() != null) { asked = Asked.NotNow; return; }
+        asked = Asked.Waits;
+        Update();
+        try
+        {
+            var read = await work.ReadAsync();
+            Refusal = null;
+            ShowEffects(read, 0);
+            Say(work.Notice);
+        }
+        catch (InvalidOperationException error) { (asked, failure, Refusal) = (Asked.Failed, error.Message, error.Message); }
+    }
+
+    void ShowEffects(LightEffectPart[] read, int first)
+    {
+        if (work.Notice != null) ShowHardware();
+        parts = read;
+        asked = read.Length == 0 ? Asked.None : Asked.Shown;
+        editorHost.Content = editor = read.Length == 0 ? null : new LightEffectEditor(this, read, first);
+        if (editor != null) editor.Edited += () => { work.Withdraw(); Update(); };
+    }
+
+    /// AMB-62: what was refused is said, and what was chosen stays to be tried again.
+    async Task ApplyAsync()
+    {
+        if (editor == null) return;
+        int part = editor.SelectedPart;
+        var choice = editor.BuildResult();
+        try
+        {
+            await work.ApplyAsync(part, choice);
+            Refusal = null;
+        }
+        catch (InvalidOperationException error)
+        {
+            string called = parts[part].Kinds.FirstOrDefault(k => k.Id == choice.Type)?.Name;
+            Refusal = error.Message;
+            parts[part] = parts[part] with { Now = choice };
+            if (work.Rereads(error)) await ReadAgainAsync(part, choice, called);
+            Say(Refusal);
+        }
+        await work.AfterAsync();
+    }
+
+    async Task ReadAgainAsync(int part, LightEffectChoice choice, string called)
+    {
+        try
+        {
+            var read = await work.ReadAsync();
+            if (part >= read.Length) return; // the choice stays, and is refused again while it does not fit
+            // the same effect, also where it has another number now
+            var kinds = read[part].Kinds;
+            var same = kinds.FirstOrDefault(k => k.Id == choice.Type && k.Name == called) ?? kinds.FirstOrDefault(k => k.Name == called) ?? kinds.FirstOrDefault(k => k.Id == choice.Type);
+            read[part] = read[part] with { Now = choice with { Type = same?.Id ?? choice.Type } };
+            ShowEffects(read, part);
+        }
+        catch (InvalidOperationException) { } // the refusal is said
+    }
+
+    async Task FollowAsync()
+    {
+        try { await work.FollowAsync(); }
+        catch (InvalidOperationException error) { Say(error.Message); }
+        await work.AfterAsync();
+    }
+
+    async Task KeepAsync()
+    {
+        try
+        {
+            await work.KeepAsync();
+            Say("The effect is kept in the light.");
+        }
+        catch (InvalidOperationException error) { Say(error.Message); }
+        await work.AfterAsync();
+    }
+
+    // ---- what it is
+
+    static FrameworkElement DeviceView((string Label, string Value)[] facts)
     {
         if (facts.Length == 0) return ShortLine("This light does not report device details.");
         var grid = new Grid();
@@ -152,204 +275,41 @@ internal sealed class AmbientLightDialog : Window
         return grid;
     }
 
-    void RebuildHardwareTabs()
+    /// For its picture: with its effects, where it has any.
+    internal async Task<bool> ReadyAsync()
     {
-        zonesPanel.Children.Clear();
-        driverPanel.Children.Clear();
-
-        List<string[]> lines = [];
-        foreach (var zone in old?.Zones ?? [])
-        {
-            lines.Add([zone.Name, zone.Kind, (zone.First + 1).ToString(CultureInfo.CurrentCulture), zone.Count.ToString(CultureInfo.CurrentCulture), zone.Grid]);
-            foreach (var part in zone.Parts)
-                lines.Add(["   " + part.Name, "Part", (zone.First + part.First + 1).ToString(CultureInfo.CurrentCulture), part.Count.ToString(CultureInfo.CurrentCulture), ""]);
-        }
-        if (lines.Count == 0)
-            foreach (var group in groups)
-            {
-                long count = group.Whole("count", 0);
-                if (count == 0 && groups.Length == 1 && totalLeds > 0) count = totalLeds;
-                lines.Add([group.Text("name") ?? "", "Group", (group.Whole("first", 0) + 1).ToString(CultureInfo.CurrentCulture), count.ToString(CultureInfo.CurrentCulture), ""]);
-            }
-
-        if (lines.Count > 0) zonesPanel.Children.Add(BuildPartsTable(lines));
-        if (old != null)
-        {
-            var resizable = old.Zones.Where(z => z.Resizable).ToArray();
-            if (resizable.Length > 0)
-            {
-                if (mapped) zonesPanel.Children.Add(ShortLine("Zone sizes are fixed while the light is in the light map."));
-                else foreach (var zone in resizable) zonesPanel.Children.Add(BuildResizeRow(zone));
-            }
-        }
-        if (zonesPanel.Children.Count == 0) zonesPanel.Children.Add(ShortLine("This light has no zones."));
-
-        if (old != null)
-        {
-            bool hasDriver = old.Options(-1) != null || old.Zones.Any(z => old.Options(z.Index) != null);
-            if (hasDriver && mapped) driverPanel.Children.Add(ShortLine("Driver options are fixed while the light is in the light map."));
-            else if (hasDriver)
-            {
-                if (old.Options(-1) is { } all) driverPanel.Children.Add(BuildOptions(all, -1, "Driver"));
-                foreach (var zone in old.Zones)
-                    if (old.Options(zone.Index) is { } own) driverPanel.Children.Add(BuildOptions(own, zone.Index, zone.Name));
-            }
-        }
-        if (driverPanel.Children.Count == 0) driverPanel.Children.Add(ShortLine("This driver has no additional options."));
-    }
-
-    static Grid BuildPartsTable(List<string[]> lines)
-    {
-        var table = new Grid { Margin = new(0, 0, 0, 8) };
-        lines.Insert(0, ["Name", "Kind", "First LED", "LEDs", lines.Any(l => l[4] != "") ? "Size" : ""]);
-        for (int c = 0; c < 5; c++) table.ColumnDefinitions.Add(new() { Width = c == 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
-        for (int r = 0; r < lines.Count; r++)
-        {
-            table.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            for (int c = 0; c < 5; c++)
-            {
-                var cell = new TextBlock { Text = lines[r][c], FontSize = 11.5, Margin = new(c == 0 ? 0 : 12, 2, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = c is 2 or 3 ? TextAlignment.Right : TextAlignment.Left };
-                cell.SetResourceReference(TextBlock.ForegroundProperty, r == 0 ? "Muted" : "Palette.E8EEF6");
-                Grid.SetRow(cell, r); Grid.SetColumn(cell, c);
-                table.Children.Add(cell);
-            }
-        }
-        return table;
-    }
-
-    DockPanel BuildResizeRow(AmbientZone zone)
-    {
-        var count = new TextBox { Text = zone.Count.ToString(CultureInfo.CurrentCulture), Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
-        AutomationProperties.SetName(count, zone.Name + ": number of LEDs");
-        int? Typed() => int.TryParse(count.Text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.CurrentCulture, out int n) ? n : null;
-        void Set() => _ = RunHardwareAsync(() => client.ResizeAsync(old, zone, Typed() ?? throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs.")));
-        count.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Set(); e.Handled = true; } };
-        var set = new Button { Content = "Set", MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(6, 0, 0, 0) };
-        set.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        AutomationProperties.SetName(set, zone.Name + ": set the number of LEDs");
-        set.Click += (_, _) => Set();
-        var field = AmbientSteps.Beside(count, zone.Name, by => count.Text = Math.Clamp((long)(Typed() ?? zone.Count) + by, zone.Least, zone.Most).ToString(CultureInfo.CurrentCulture));
-        field.Children.Add(set);
-        var words = new TextBlock { Text = $"{zone.Name}: LEDs, {zone.Least} to {zone.Most}", TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
-        DockPanel.SetDock(field, Dock.Right);
-        return new() { Margin = new(0, 4, 0, 4), Children = { field, words } };
-    }
-
-    StackPanel BuildOptions(AmbientOptions options, int zone, string called)
-    {
-        var heading = new TextBlock { Text = called, Margin = new(0, 4, 0, 4) };
-        heading.SetResourceReference(StyleProperty, "AuxiliaryHeading");
-        var view = new StackPanel { Children = { heading } };
-        if (!options.Known) { view.Children.Add(ShortLine(AmbientOptions.Foreign)); return view; }
-        Dictionary<AmbientOption, string> wrong = [];
-        var shown = options.All.ToDictionary(o => o, o => options.Value(o)?.DeepClone());
-        AmbientOption[] Chosen() => [.. options.All.Where(o => !AmbientOptions.Same(shown[o], options.Value(o)))];
-        string group = "";
-        foreach (var option in options.All)
-        {
-            if (option.Group != group)
-            {
-                var sub = new TextBlock { Text = group = option.Group, Margin = new(0, 8, 0, 4) };
-                sub.SetResourceReference(StyleProperty, "AuxiliaryHeading");
-                view.Children.Add(sub);
-            }
-            var control = OptionControl(options, option, wrong);
-            AutomationProperties.SetName(control, option.Name);
-            FrameworkElement whole = control;
-            if (option.Kind is AmbientOptionKind.Whole or AmbientOptionKind.Number)
-            {
-                var field = (TextBox)control;
-                double step = option.Kind == AmbientOptionKind.Whole ? 1 : 0.1;
-                whole = AmbientSteps.Beside(field, option.Name, by =>
-                {
-                    double at = AmbientOptions.Typed(option, field.Text) is { } n ? double.Parse(n.ToJsonString(), CultureInfo.InvariantCulture) : option.Least > int.MinValue ? option.Least : 0;
-                    field.Text = Math.Clamp(Math.Round(at + by * step, 6), option.Least, option.Most).ToString(CultureInfo.CurrentCulture);
-                });
-            }
-            var label = new TextBlock { Text = option.Name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
-            DockPanel.SetDock(whole, Dock.Right);
-            view.Children.Add(new DockPanel { Margin = new(0, 3, 0, 3), Children = { whole, label } });
-        }
-        var apply = new Button { Content = "Apply", MinHeight = 28, Padding = new(10, 3, 10, 3), Tag = "on", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 4) };
-        apply.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        AutomationProperties.SetName(apply, called + ": apply");
-        apply.Click += (_, _) => _ = RunHardwareAsync(async () =>
-        {
-            if (wrong.Count > 0) throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.");
-            try { await client.ChangeOptionsAsync(old, zone, [.. Chosen().Select(o => (o, shown[o]))], options); }
-            catch (AmbientChangedException changed)
-            {
-                foreach (var (key, value) in changed.Options) shown[options.All.First(o => o.Key == key)] = value;
-                throw;
-            }
-        });
-        view.Children.Add(apply);
-        return view;
-    }
-
-    static FrameworkElement OptionControl(AmbientOptions options, AmbientOption option, Dictionary<AmbientOption, string> wrong)
-    {
-        var now = options.Value(option);
-        switch (option.Kind)
-        {
-            case AmbientOptionKind.Choice:
-                var choices = option.Choices;
-                var box = new ComboBox { Width = 180, ItemsSource = choices.Select(AmbientOption.Say).ToArray(), SelectedIndex = Array.FindIndex(choices, c => JsonNode.DeepEquals(c, now)) };
-                box.SetResourceReference(StyleProperty, "PreviewClipCombo");
-                box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) options.Set(option, choices[box.SelectedIndex]); };
-                return box;
-            case AmbientOptionKind.Switch:
-                var on = new CheckBox { IsChecked = now is JsonValue v && v.TryGetValue(out bool b) && b };
-                on.Click += (_, _) => options.Set(option, JsonValue.Create(on.IsChecked == true));
-                return on;
-            case AmbientOptionKind.List:
-                return new TextBlock { Text = AmbientOption.Say(now) is { Length: > 0 } list ? list : "None", TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200, ToolTip = "Set in the maker's own program" };
-            case AmbientOptionKind.Text when option.Hidden:
-                var secret = new PasswordBox { Width = 180, Password = AmbientOption.Say(now) };
-                secret.SetResourceReference(StyleProperty, "SettingsSecret");
-                secret.PasswordChanged += (_, _) => options.Set(option, JsonValue.Create(secret.Password));
-                return secret;
-        }
-        bool number = option.Kind != AmbientOptionKind.Text;
-        var field = new TextBox { Width = number ? 90 : 180, VerticalAlignment = VerticalAlignment.Center, TextAlignment = number ? TextAlignment.Right : TextAlignment.Left }.Styled(true);
-        field.Text = number && option.Kind == AmbientOptionKind.Number && double.TryParse(AmbientOption.Say(now), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d.ToString(CultureInfo.CurrentCulture) : AmbientOption.Say(now);
-        field.TextChanged += (_, _) =>
-        {
-            wrong.Remove(option);
-            if (AmbientOptions.Typed(option, field.Text) is { } value) options.Set(option, value);
-            else if (field.Text.Trim() == "") options.Set(option, null);
-            else wrong[option] = field.Text.Trim();
-        };
-        return field;
-    }
-
-    async Task RunHardwareAsync(Func<Task> change)
-    {
-        if (busy || client == null || old == null) return;
-        busy = true;
-        string why = null;
-        try
-        {
-            await change();
-            if ((await client.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == old.Id) is { } now) { old = now; RebuildHardwareTabs(); }
-            else why = "The light is not connected any more.";
-        }
-        catch (AmbientChangedException changed)
-        {
-            old = changed.Now;
-            why = changed.Message + (changed.Again ? " Apply it again if it is still meant." : "");
-        }
-        catch (InvalidOperationException error) { why = error.Message; }
-        finally { busy = false; }
-        (said.Text, said.Visibility) = (why ?? "", why == null ? Visibility.Collapsed : Visibility.Visible);
+        await Working;
+        return editor != null;
     }
 
 #if DEBUG
     internal int ActiveTabForVerification => activeTab;
     internal Button[] TabButtonsForVerification => tabButtons;
     internal LightEffectEditor EditorForVerification => editor;
+    internal LightEffectPart[] PartsForVerification => parts;
     internal Panel ZonesForVerification => zonesPanel;
     internal Panel DriverForVerification => driverPanel;
     internal string SaidForVerification => said.Visibility == Visibility.Visible ? said.Text : null;
+    internal bool BusyForVerification => busy;
+    internal string OwnerForVerification => owner.Text;
+    internal string LineForVerification => line.Visibility == Visibility.Visible ? line.Text : null;
+    internal (Button Follow, Button Again, Button Keep, Button Apply) CommandsForVerification => (follow, again, keep, apply);
+
+    /// Chooses what `pick` says, by the same way as the buttons, until the light takes it or null is said. Its arguments: the light, what
+    /// can be chosen, and why the last choice was refused.
+    internal async Task DriveForVerification(Func<string, LightEffectPart[], string, (int Part, LightEffectChoice Choice)?> pick)
+    {
+        SelectTab(EffectTab);
+        await Working;
+        string why = null;
+        while (editor != null && pick(Title, [.. parts], why) is { } picked)
+        {
+            editor.Put(picked.Part, picked.Choice);
+            Start(ApplyAsync);
+            await Working;
+            if (Refusal == null) return;
+            why = Refusal;
+        }
+    }
 #endif
 }

@@ -1,6 +1,9 @@
 #if DEBUG
 using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
 using FileExplorer.Ambient;
+using FileExplorer.Thermals;
 
 namespace FileExplorer;
 
@@ -65,5 +68,196 @@ public partial class MainWindow
         var strange = AmbientOptions.Read(JsonNode.Parse("""{"type":"object","properties":{"a":{"type":"integer"},"b":{"oneOf":[{"type":"integer"}]}}}"""), new JsonObject());
         check(strange is { Known: false, All.Length: 0 } && strange.Wrong() == AmbientOptions.Foreign && AmbientOptions.Read(null, null) == null && AmbientOptions.Read(new JsonObject(), null) == null, "AMB-59 a description this version does not know whole is not offered");
     }
+
+    // ---- the window of a light (AMB-44, AMB-45, AMB-59, AMB-62)
+
+    /// Opens it with this button and works it; says whether it was there at once.
+    async Task<bool> AmbientLightWindow(AmbientPage page, Button with, Func<AmbientLightDialog, Task> work)
+    {
+        var tab = page.DevicesForVerification;
+        var done = new TaskCompletionSource();
+        bool there = false;
+        tab.WindowForVerification = async window =>
+        {
+            there = true;
+            try { await work(window); done.SetResult(); }
+            catch (Exception error) { done.SetException(error); }
+        };
+        AmbientClick(with);
+        bool atOnce = there;
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        tab.WindowForVerification = null;
+        await AmbientSettled(page);
+        return atOnce;
+    }
+
+    static async Task AmbientEffectTab(AmbientLightDialog window)
+    {
+        AmbientClick(window.TabButtonsForVerification[AmbientLightDialog.EffectTab]);
+        await window.Working;
+    }
+
+    static async Task AmbientApply(AmbientLightDialog window, LightEffectChoice choice = null, int part = 0)
+    {
+        if (choice != null) window.EditorForVerification.Put(part, choice);
+        AmbientClick(window.CommandsForVerification.Apply);
+        await window.Working;
+    }
+
+    Task VerifyAmbientOwnWindow(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    {
+        page.Select(AmbientTab.Devices);
+        var tab = page.DevicesForVerification;
+        AmbientDevicesTab.LightCard Card(string id) => tab.CardForVerification(id);
+        string[] Asked() => [.. fake.Take().Where(r => r.Contains("\"command\":\"hardware\""))];
+        static string Offered(AmbientLightDialog of) => string.Join("|", of.PartsForVerification.Select(p => p.Name + ":" + string.Join(",", p.Kinds.Select(k => k.Id))));
+        LightEffectChoice wave = new("slow_wave", 3, "left", ["FF0000", "00FF00"], false, false, 2);
+        await AmbientSettled(page);
+
+        // AMB-44: Device, Zones and Driver ask the light nothing
+        string one = null, other = null;
+        string[] before = null;
+        fake.Take();
+        bool atOnce = await AmbientLightWindow(page, Card("l1").Hardware, async window =>
+        {
+            foreach (int at in new[] { AmbientLightDialog.ZonesTab, AmbientLightDialog.DriverTab, AmbientLightDialog.DeviceTab }) AmbientClick(window.TabButtonsForVerification[at]);
+            await Task.Delay(400); await page.RefreshAsync();
+            before = Asked();
+            await AmbientEffectTab(window);
+            one = Offered(window);
+        });
+        await AmbientLightWindow(page, Card("l1").Effect, async window => { await window.Working; other = Offered(window); });
+        check(atOnce && before.Length == 0, "AMB-44 the window of a light opens at once, and Device, Zones and Driver ask the light nothing: " + string.Join(" ", before));
+        check(one == ":stored,slow_wave,pulse,leds" && one == other, $"AMB-45 Hardware and Effect offer the same effects: {one}; {other}");
+
+        // a fault is not the same as no effects
+        await AmbientLightWindow(page, Card("l1").Hardware, async window =>
+        {
+            fake.Refuse = "the light sleeps";
+            await AmbientEffectTab(window);
+            string why = window.LineForVerification;
+            bool offered = AmbientShown(window.CommandsForVerification.Again) && window.EditorForVerification == null && !AmbientShown(window.CommandsForVerification.Apply);
+            RenderThemeCaptures((FrameworkElement)window.Content, 500, 480, "ambient-light-failed");
+            AmbientClick(window.CommandsForVerification.Again); await window.Working;
+            check(offered && why?.Contains("the light sleeps", StringComparison.OrdinalIgnoreCase) == true && window.EditorForVerification != null && window.LineForVerification == null && !AmbientShown(window.CommandsForVerification.Again) && window.Refusal == null, "AMB-45 effects that cannot be read are said with the reason, and are asked for again: " + why);
+        });
+
+        // the rules of the card's Effect: not there, and a network light that is left alone and was not asked yet
+        await AmbientLightWindow(page, Card("l2").Hardware, async window =>
+        {
+            fake.Take();
+            await AmbientEffectTab(window);
+            string why = window.LineForVerification;
+            bool none = Asked().Length == 0 && !AmbientShown(Card("l2").Effect);
+            fake.Change(s => s["layout"][1]["enabled"] = false);
+            await page.RefreshAsync(); await window.Working;
+            check(why == "The light is not connected." && none && AmbientShown(Card("l2").Effect) && window.EditorForVerification != null, $"AMB-45 the window asks a light for its effects when its card offers Effect, and not before: {why} {none}");
+        });
+
+        // AMB-62, through Hardware
+        await AmbientLightWindow(page, Card("l1").Hardware, async window =>
+        {
+            await AmbientEffectTab(window);
+            fake.Change(s => s["lights"][0]["identity"] = "another one");
+            fake.Take();
+            await AmbientApply(window, wave);
+            string why = window.SaidForVerification;
+            var kept = window.EditorForVerification.BuildResult();
+            string[] sent = [.. fake.Take().Where(r => r.Contains("\"effect\""))];
+            check(sent.Length == 0 && why?.StartsWith("Another light is there now", StringComparison.Ordinal) == true && kept is { Type: "slow_wave", Speed: 3, Direction: "left", Brightness: 2 }, $"AMB-62 through Hardware too a light that was exchanged while the window was open is not written to, and the choice stays: {why} {string.Join(" ", sent)}");
+        });
+        await AmbientLightWindow(page, Card("l1").Hardware, async window =>
+        {
+            await AmbientEffectTab(window);
+            fake.EffectError = "the light did not take it";
+            await AmbientApply(window, wave);
+            string why = window.SaidForVerification;
+            var kept = window.EditorForVerification.BuildResult();
+            fake.EffectError = null; fake.Take();
+            await AmbientApply(window);
+            string sent = string.Join(" ", fake.Take().Where(r => r.Contains("\"effect\"")));
+            check(why == "The light did not take it." && kept is { Type: "slow_wave", Speed: 3, Direction: "left", Brightness: 2 } && window.SaidForVerification == null && window.EditorForVerification != null && sent.Contains("\"id\":\"slow_wave\"") && sent.Contains("\"identity\":\"another one\""), $"AMB-62 through Hardware too what was refused is said, and the choice is applied again without choosing it anew: {why} {sent}");
+
+            // AMB-44: whose it is, and back to the screen, as the card's switch does it
+            await page.RefreshAsync();
+            string shows = window.OwnerForVerification;
+            bool back = AmbientShown(window.CommandsForVerification.Follow), kept2 = AmbientShown(window.CommandsForVerification.Keep);
+            RenderThemeCaptures((FrameworkElement)window.Content, 500, 480, "ambient-light-effect");
+            fake.Take();
+            AmbientClick(window.CommandsForVerification.Follow); await window.Working;
+            check(shows == "Shows its own effect: Slow wave" && back && !kept2 && Card("l1").Follows.IsChecked != null && tab.CardForVerification("l1").Says.EndsWith("Not saved yet", StringComparison.Ordinal) && window.OwnerForVerification == tab.CardForVerification("l1").Says && !AmbientShown(window.CommandsForVerification.Follow) && fake.Take().All(r => !r.Contains("\"save\"")),
+                $"AMB-44 the window says what the light shows and gives it back to the screen, which waits for Save as on its card: {shows}; {window.OwnerForVerification}");
+        });
+        check(tab.MessageForVerification == null, "AMB-62 a refusal that was followed by an effect is not said on the page: " + tab.MessageForVerification);
+    });
+
+    Task VerifyAmbientOldWindow(Action<bool, string> check) => WithOldLights(async (fake, page) =>
+    {
+        page.Select(AmbientTab.Devices);
+        var tab = page.DevicesForVerification;
+        JsonNode Device(int at) => ((JsonArray)fake.Hardware["devices"])[at];
+        LightEffectChoice breathing = new("1", 4, null, ["FF0000"], false, false, 128);
+        await AmbientSettled(page); await tab.LookForVerification();
+        await AmbientLightWindow(page, tab.CardForVerification("l1").Hardware, async window =>
+        {
+            var (follow, _, keep, _) = window.CommandsForVerification;
+            await AmbientEffectTab(window);
+            bool early = AmbientShown(keep) || AmbientShown(follow);
+            fake.Take();
+            await AmbientApply(window, breathing); await AmbientUntil(() => window.OwnerForVerification == "Shows its own effect: Breathing");
+            string[] sent = fake.Take();
+            bool offered = AmbientShown(keep) && AmbientShown(follow) && window.EditorForVerification != null;
+            RenderThemeCaptures((FrameworkElement)window.Content, 500, 480, "ambient-light-keep");
+            window.EditorForVerification.SpeedForVerification.Value = 7;
+            bool edited = !AmbientShown(keep);
+            await AmbientApply(window);
+            bool again = AmbientShown(keep);
+            fake.Take(); AmbientClick(keep); await window.Working;
+            string saved = string.Join(" ", fake.Take());
+            check(!early && sent.Length == 1 && sent[0].Contains("\"mode\"") && window.OwnerForVerification == "Shows its own effect: Breathing" && offered && edited && again && saved == """{"command":"hardware","action":"save_mode","device":"l1","identity":"identity of l1","mode":1,"name":"Breathing"}""",
+                $"AMB-45 after Apply the window stays and offers to keep the effect in the light, until something else is chosen: {early} {sent.Length} {offered} {edited} {again} {window.OwnerForVerification} {saved}");
+
+            await AmbientApply(window);
+            fake.Refuse = "native write failed";
+            await AmbientApply(window, breathing with { Speed = 6 });
+            check(!AmbientShown(keep) && window.SaidForVerification?.Contains("native write failed", StringComparison.OrdinalIgnoreCase) == true && window.EditorForVerification.BuildResult() is { Type: "1", Speed: 6, Brightness: 128 }, "AMB-62 a mode that was refused through Hardware is said, stays chosen, and is not offered to be kept: " + window.SaidForVerification);
+
+            await AmbientApply(window);
+            bool there = AmbientShown(keep);
+            fake.Change(_ => Device(0)["selection"]["modes"][0]["speed"] = 1);
+            fake.Take(); AmbientClick(keep); await window.Working;
+            check(there && fake.Take().Length == 0 && window.SaidForVerification?.StartsWith("The light shows another effect now", StringComparison.Ordinal) == true && !AmbientShown(keep), "AMB-62 another effect meanwhile is not written into the light: " + window.SaidForVerification);
+
+            await AmbientApply(window);
+            there = AmbientShown(keep);
+            fake.Change(_ => Device(0)["identity"] = "another one");
+            await tab.LookForVerification(); await AmbientUntil(() => !AmbientShown(keep));
+            bool gone = !AmbientShown(keep);
+            fake.Take(); await AmbientApply(window);
+            check(there && gone && fake.Take().Length == 0 && window.SaidForVerification?.StartsWith("Another light is there now", StringComparison.Ordinal) == true && window.EditorForVerification.BuildResult() is { Type: "1", Speed: 6 }, $"AMB-62 a light of this program that was exchanged is not written to either, and nothing is kept in it: {there} {gone} {window.SaidForVerification}");
+
+            fake.Take(); AmbientClick(follow); await window.Working;
+            await AmbientUntil(() => window.OwnerForVerification == "Shows the screen's colours");
+            check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"ambience","device":"l1","identity":"another one"}""" && window.OwnerForVerification == "Shows the screen's colours" && !AmbientShown(follow), "AMB-44 the window gives a light back to the screen: " + window.OwnerForVerification);
+
+            fake.Change(s => s["screen"]["lighting_disabled"] = true); await page.RefreshAsync();
+            bool held = !window.CommandsForVerification.Apply.IsEnabled && window.LineForVerification?.StartsWith("Not while the lights are off", StringComparison.Ordinal) == true;
+            fake.Change(s => s["screen"]["lighting_disabled"] = false); await page.RefreshAsync();
+            check(held && window.CommandsForVerification.Apply.IsEnabled && window.LineForVerification == null, "AMB-36 no effect can be applied while this program refuses it, and the window says why");
+        });
+
+        await AmbientLightWindow(page, tab.CardForVerification("\0native-1").Hardware, async window =>
+        {
+            await AmbientEffectTab(window);
+            string whose = window.OwnerForVerification;
+            fake.Take(); await AmbientApply(window, new("1", 4, "right", [], false, false), part: 1);
+            check(whose == "Not in the light map" && fake.Take().Length == 1 && window.SaidForVerification == null && !AmbientShown(window.CommandsForVerification.Follow) && !AmbientShown(window.CommandsForVerification.Keep), "AMB-59 a light outside the light map says so, and an effect of one zone is not offered to be kept: " + whose);
+        });
+        await AmbientLightWindow(page, tab.CardForVerification("l4").Hardware, async window =>
+        {
+            await AmbientEffectTab(window);
+            check(window.LineForVerification == "This light has no effects to choose here." && !AmbientShown(window.CommandsForVerification.Again) && !AmbientShown(window.CommandsForVerification.Apply), "AMB-45 a light without effects says so: " + window.LineForVerification);
+        });
+    });
 }
 #endif
