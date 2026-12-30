@@ -16,7 +16,6 @@ use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 
 const MAX_MAGNET_TRACKERS_TO_TRY: usize = 10;
-const MAX_MAGNET_TRACKER_PEERS: usize = 50;
 const MAX_MAGNET_METADATA_PEERS_PER_SOURCE: usize = 20;
 
 pub struct MagnetDownloadCommand {

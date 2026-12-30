@@ -7,6 +7,7 @@ use crate::engine::bittorrent::magnet::metadata_exchange::MetadataExchangeConfig
 use crate::engine::bittorrent::magnet::metadata_swarm::{
     MetadataDialer, MetadataPeerSwarm, MetadataSource,
 };
+use crate::engine::bittorrent::magnet::peer_turns::PeerTurns;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::engine::http::client_config::{ProxyTarget, add_reqwest_proxy};
 use crate::error::{Aria2Error, RecoverableError, Result};
@@ -18,7 +19,6 @@ use crate::util::rwlock_ext::RwLockRecover;
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::proxy::{ProxyProtocol, ProxyUrl};
 use futures::stream::{FuturesUnordered, StreamExt};
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -359,9 +359,7 @@ impl MagnetDownloadCommand {
             .and_then(|torrent| Self::metadata_matches_magnet(magnet, &torrent))
             .is_ok()
         };
-        // When each peer was asked last.
-        let mut asked = HashMap::new();
-        let mut turn = 0u64;
+        let mut turns = PeerTurns::default();
         let mut dht_error = None;
         loop {
             if trackers.is_empty() && lookups.is_empty() && swarm.is_idle() {
@@ -398,11 +396,10 @@ impl MagnetDownloadCommand {
                 },
             };
             // Of a long list only some are asked at a time: those that were not asked for the longest time.
-            peers.sort_by_key(|peer| asked.get(peer).copied());
+            turns.sort(&mut peers);
             let dialed = swarm.ask(MetadataSource { kind, number }, peers, &dialer);
             info!(count = dialed.len(), source = ?kind, "Magnet: asking more peers for the description");
-            turn += 1;
-            asked.extend(dialed.into_iter().map(|peer| (peer, turn)));
+            turns.asked(dialed);
         }
     }
 }

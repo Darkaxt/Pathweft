@@ -127,3 +127,20 @@ async fn a_new_peer_takes_over_from_a_silent_one() {
     engine.completes(gid, &swarm).await;
     engine.stop().await;
 }
+
+/// #832: the tracker names the same 51 peers each time; the last is the only one that has the torrent.
+#[tokio::test]
+async fn the_last_of_a_long_list_of_peers_gets_its_turn() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let mut ports = Vec::new();
+    for _ in 0..50 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        ports.push(listener.local_addr().unwrap().port());
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    }
+    ports.push(swarm.port);
+    let tracker = tracker(ports.clone(), ports, 1).await;
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
+    engine.completes(gid, &swarm).await;
+    engine.stop().await;
+}

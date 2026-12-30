@@ -39,21 +39,6 @@ fn tracker_peer_addresses_accept_ipv4_and_ipv6() {
     assert!(tracker_peer_socket_addr("not-an-ip", 6881).is_none());
 }
 
-#[test]
-fn tracker_peer_collection_deduplicates_and_bounds_results() {
-    let mut discovered = Vec::new();
-    let peers = (0..(MAX_MAGNET_TRACKER_PEERS + 5))
-        .map(|offset| SocketAddr::from(([192, 0, 2, 1], 10_000 + offset as u16)))
-        .collect();
-
-    append_unique_tracker_peers(&mut discovered, peers);
-    assert_eq!(discovered.len(), MAX_MAGNET_TRACKER_PEERS);
-
-    let duplicate = discovered[0];
-    append_unique_tracker_peers(&mut discovered, vec![duplicate]);
-    assert_eq!(discovered.len(), MAX_MAGNET_TRACKER_PEERS);
-}
-
 /// Start a real DhtEngine on an ephemeral port for testing.
 ///
 /// Uses `DhtEngineConfig::local()`: an OS-assigned port (avoids conflicts)
