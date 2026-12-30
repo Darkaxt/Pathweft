@@ -398,3 +398,27 @@ async fn delayed_torbox_refusal_recovers_locally_after_engine_read_failure_even_
     assert!(l.store().jobs.is_empty(), "job should be handed off locally and dropped");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn reviewed_full_magnet_with_no_upload_right_returns_route_changed_when_coverage_drops_torrents() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    let mut magnet = Found::default();
+    (magnet.kind, magnet.url, magnet.name) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234873&dn=Pack".into(), Some("Pack".into()));
+    let o = Order { program: "p1".into(), name: "Example".into(), key: "k-873".into(), fingerprint: "fp-873".into(), folder: dir.clone() };
+    let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+    let routes = Routes { upload: false, torbox: true };
+
+    // Preview with both kinds on: magnet routes through TorBox, so no upload right is needed.
+    l.enable_test_torbox("both", &[]);
+    let look = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: magnet.clone(), files: vec![] }], plan.clone(), routes, Go::Look).await.unwrap();
+    assert_eq!(look["torbox"], json!(["s1"]));
+
+    // Coverage changes to hosters before apply: reviewed add must report route_changed (not needs_upload)
+    // so the caller re-previews, and the fresh preview then reports needs_upload.
+    l.enable_test_torbox("hosters", &[]);
+    let add = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s1".into(), found: magnet.clone(), files: vec![] }], plan.clone(), routes, Go::Add(Some(vec![dir.clone()]), Some(vec!["s1".into()]))).await.unwrap();
+    assert_eq!(add["refused"], "route_changed");
+    let re_look = Arc::clone(&l).submission_add(o, vec![Take { source: "s1".into(), found: magnet, files: vec![] }], plan, routes, Go::Look).await.unwrap();
+    assert_eq!(re_look["refused"], "needs_upload");
+    let _ = std::fs::remove_dir_all(&dir);
+}

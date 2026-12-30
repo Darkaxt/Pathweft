@@ -211,6 +211,14 @@ impl Links {
             }
             waits
         }).collect();
+        let through_sources: Vec<String> = takes.iter().filter(|t| routes.through_torbox(&t.found)).map(|t| t.source.clone()).collect();
+        // #873: for reviewed adds, compare the reviewed TorBox route before route-dependent refusals (e.g. needs_upload)
+        // so a changed coverage triggers a fresh preview instead of stopping without a new review.
+        if let Go::Add(_, Some(told_tb)) = &go
+            && told_tb != &through_sources
+        {
+            return Ok(refused("route_changed", "The TorBox route for these files has changed meanwhile; nothing was added."));
+        }
         let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.global_options().await? } else { HashMap::new() };
         if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, plan.plain, routes, &engine)) {
             return Ok(refused(why, &message));
@@ -223,7 +231,6 @@ impl Links {
                 folders.push(dir);
             }
         }
-        let through_sources: Vec<String> = takes.iter().filter(|t| routes.through_torbox(&t.found)).map(|t| t.source.clone()).collect();
         // Contract 5 / #862: folders or TorBox routes may have changed since the review was shown.
         match go {
             Go::Look => return Ok(json!({ "folders": folders, "torbox": through_sources })),
