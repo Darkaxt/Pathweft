@@ -122,10 +122,15 @@ impl super::MetalinkDownloadCommand {
                         self.copy_child_progress(&child_group, &mut last_child_activity);
                     }
                     _ = &mut notified => {
-                        self.relay_lifecycle(&child_group);
-                        // A Metalink lifecycle transition ends this source task.
-                        // The protocol command owns flushing its partial output.
-                        break execution.await;
+                        if self.relay_lifecycle(&child_group) {
+                            // A Metalink lifecycle transition ends this source task.
+                            // The protocol command owns flushing its partial output.
+                            break execution.await;
+                        }
+                        // Pathweft #880: non-terminal notification (e.g. session save);
+                        // rearm so the next stop, pause, or removal is still forwarded.
+                        notified.set(notifier.notified());
+                        notified.as_mut().enable();
                     }
                 }
             }
@@ -177,21 +182,27 @@ impl super::MetalinkDownloadCommand {
         );
     }
 
-    fn relay_lifecycle(&self, child_group: &std::sync::RwLock<RequestGroup>) {
+    fn relay_lifecycle(&self, child_group: &std::sync::RwLock<RequestGroup>) -> bool {
         let parent = self.group.recover();
         let mut child = child_group.recover_mut();
         if parent.is_removed() {
             child.mark_removed();
-        } else if parent.is_paused_flag() {
+            true
+        } else if parent.is_paused_flag() || parent.is_pause_requested() {
             if parent.is_force_halt_requested() {
                 let _ = child.force_pause();
             } else {
                 let _ = child.pause();
             }
+            true
         } else if parent.is_force_halt_requested() {
             child.request_force_halt(HaltReason::UserRequest);
+            true
         } else if parent.is_halt_requested() {
             child.request_halt(HaltReason::UserRequest);
+            true
+        } else {
+            false
         }
     }
 }
@@ -326,5 +337,58 @@ mod tests {
         );
         assert_eq!(options.connect_timeout, None);
         assert!(!options.force_sequential);
+    }
+
+    #[tokio::test]
+    async fn save_signal_does_not_disable_next_stop_on_silent_metalink_transfer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let (sent_tx, sent_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let header = "HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\nhello";
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = sent_tx.send(());
+                // Hold the socket open silently mid-body.
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output_path = dir.path().join("stage.bin");
+        let mut options = DownloadOptions::default();
+        options.dir = dir.path().to_path_buf();
+        options.use_head = false;
+        let uri = format!("http://{addr}/payload.bin");
+        let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+            GroupId::new(8801),
+            vec![uri.clone()],
+            options.clone(),
+        )));
+        let cmd = MetalinkDownloadCommand::new(Arc::clone(&group), options);
+        let task = tokio::spawn(async move { cmd.download_source(&uri, &output_path).await });
+
+        tokio::time::timeout(Duration::from_secs(2), sent_rx)
+            .await
+            .expect("server should send partial body")
+            .expect("sent signal");
+
+        // Trigger a non-terminal control-file save notification first.
+        group.recover().request_control_file_save();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Now request shutdown halt: must still be forwarded and stop promptly.
+        group.recover().request_halt(HaltReason::ShutdownSignal);
+        let result = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("shutdown after save must stop the silent transfer promptly")
+            .expect("task should not panic");
+        assert!(result.is_err());
+        server.abort();
     }
 }
