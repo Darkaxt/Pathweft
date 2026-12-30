@@ -12,7 +12,7 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "torbox_auto", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh", "torrent_paths", "magnet_files", "file_ids"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "torbox_auto", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh", "torrent_paths", "magnet_files", "file_ids", "file_priority"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     /// Given once, with submit.

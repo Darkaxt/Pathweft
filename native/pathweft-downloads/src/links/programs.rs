@@ -164,6 +164,8 @@ struct Live {
     torbox: Option<bool>,
     /// Its address was fetched with the user's account (#718).
     with_account: bool,
+    /// Of a file inside a torrent: high, normal or low.
+    priority: String,
     /// The engine does not hold this download of a link list for a choice.
     free: bool,
 }
@@ -361,7 +363,10 @@ impl Book {
             }
             let (is, whole) = i.seen_as(has);
             i.done = is.done;
-            let (live, own_error) = i.live_as(has, whole);
+            let (mut live, own_error) = i.live_as(has, whole);
+            if index_of(&i.id).is_some() {
+                live.priority = i.own(has).map(|f| f.priority.clone()).unwrap_or_default();
+            }
             // Paused here only, it runs again because somebody else, the owner in the window, let it go on.
             if i.paused && !running.contains(&i.id) && ["downloading", "waiting"].contains(&has.live.state) && i.runs_in(has) && i.paused_at.is_none_or(|p| has.read.is_some_and(|r| p < r)) {
                 (i.paused, changed) = (false, true);

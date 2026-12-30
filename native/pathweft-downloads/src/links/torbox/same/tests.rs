@@ -80,14 +80,16 @@ async fn a_second_add_while_torbox_still_fetches_joins_the_first() {
     assert_eq!((files(&l, &a).await, files(&l, &b).await), (vec![row(1, "waiting"), row(2, "waiting")], vec![row(2, "waiting"), row(3, "waiting")]));
     assert_eq!(files(&l, &c).await, [row(2, "waiting")]);
     // The file that two want in one folder is fetched once, the one for another folder by itself.
-    assert_eq!((l.store().jobs.len(), *account.added.lock().unwrap(), l.store().through.aside.len()), (4, 1, 0));
+    assert_eq!((l.store().jobs.len(), *account.added.lock().unwrap()), (4, 1));
+    assert!(l.store().through.aside.is_empty());
     let sets = Links::torbox_sets(&l.store());
     assert_eq!((&sets["7"]["name"], &sets["7"]["hash"], sets["7"]["files"].as_object().unwrap().len()), (&json!("Set"), &json!(HASH), 4));
     // Paused by one it goes on for the other, and so when one lets go.
     l.program_change(&a, "pause", &[]).await.unwrap();
     assert_eq!((files(&l, &a).await, files(&l, &b).await), (vec![row(1, "paused"), row(2, "paused")], vec![row(2, "waiting"), row(3, "waiting")]));
     l.program_change(&a, "cancel", &[]).await.unwrap();
-    assert_eq!((l.store().jobs.len(), files(&l, &b).await), (3, vec![row(2, "waiting"), row(3, "waiting")]));
+    assert_eq!(files(&l, &b).await, [row(2, "waiting"), row(3, "waiting")]);
+    assert_eq!(l.store().jobs.len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

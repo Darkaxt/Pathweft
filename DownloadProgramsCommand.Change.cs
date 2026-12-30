@@ -74,6 +74,7 @@ internal sealed partial class DownloadProgramsCommand
         if ((string)a.Submission["folder"] is { Length: > 0 } folder) yield return "Folder: " + folder;
         if (ask.Queue != null) yield return "Place in the queue: " + ask.Queue;
         if (ask.StartNow) yield return "Starts at once";
+        if (ask.Priority != null) yield return "Priority inside the torrent: " + ask.Priority;
         if (ask.Plan?.Options != null) yield return "Changes its options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' ')));
         var files = Numbered(a);
         foreach (var t in ask.Take ?? [])
@@ -191,6 +192,8 @@ internal sealed partial class DownloadProgramsCommand
         failures.Add(numbers.Except(found.Select(d => d.Number)), "It has no download in the list");
         var untouched = behind.Where(d => stay.Contains(d.Number)).Select(d => d.Id).ToHashSet();
         found = [.. found.Where(d => !untouched.Contains(d.Id))];
+        if (ask.Priority != null) await RankAsync();
+        if (ask.Plan.Options == null && ask.Queue == null && !ask.StartNow) return;
         // PROG-07: a download takes options and a place as a whole.
         foreach (var d in found.Where(d => d.With.Length > 0))
             failures.Add([d.Number], $"It shares its download with {(d.With.Length == 1 ? "file" : "files")} {string.Join(", ", d.With)}, which would change too. Name {(d.With.Length == 1 ? "it" : "them")} as well, or choose the files with \"take\".");
@@ -205,6 +208,18 @@ internal sealed partial class DownloadProgramsCommand
         // The one download of all that were named; with files chosen in the same request it is never started whole.
         bool alone = ask.Take == null && found.Length == numbers.Length && found.DistinctBy(d => d.Id).Count() == 1;
         await TryAsync(waits, () => PlaceAsync(ask, [.. downloads.Select(d => d.Key)], alone, (id, message) => failures.Add(downloads[id], message)));
+
+        // TORR-06: of each file by itself.
+        async Task RankAsync()
+        {
+            failures.Add(found.Where(d => d.File == 0).Select(d => d.Number), NoPriority);
+            var inside = found.Where(d => d.File > 0).ToLookup(d => $"{d.Id}#{d.File}", d => d.Number);
+            if (inside.Count == 0) return;
+            await TryAsync(inside.SelectMany(d => d), async () =>
+            {
+                foreach (var (id, error) in (await client.ChangeFilesAsync([.. inside.Select(d => d.Key)], "priority", priority: ask.Priority)).Errors) failures.Add(inside[id], error);
+            });
+        }
 
         async Task TryAsync(IEnumerable<int> of, Func<Task> act)
         {
@@ -320,31 +335,33 @@ internal sealed partial class DownloadProgramsCommand
         }
     }
 
-    static readonly string[] Places = ["top", "up", "down", "bottom"];
+    static readonly string[] Places = ["top", "up", "down", "bottom"], Priorities = ["high", "normal", "low"];
+    const string NoPriority = "Only a chosen file inside a torrent has a priority; this is a download of its own, or its files are still to be chosen";
 
     sealed partial class Request
     {
-        internal string Queue;
+        internal string Queue, Priority;
         internal bool StartNow, Delete;
         /// The names of the options as they were given.
         internal string[] Given = [];
         /// Beside a choice of files inside a link, which names its own.
-        internal bool OfFiles => Kind != "change" || Plan.Options != null || Queue != null || StartNow;
+        internal bool OfFiles => Kind != "change" || Plan.Options != null || Queue != null || StartNow || Priority != null;
 
         void ReadChange(JsonElement e)
         {
             ReadTake(e);
             Queue = e.TryGetProperty("queue", out _) ? OneOf(e, "queue", Places) : null;
+            Priority = e.TryGetProperty("priority", out _) ? OneOf(e, "priority", Priorities) : null;
             StartNow = Text(e, "start", 10) switch { null => false, "now" => true, _ => throw new BadRequestException("start can only be now here; pause and resume are requests of their own.") };
             if (OnList)
             {
                 if (Take != null) throw new BadRequestException("take goes with a submission; files chooses the files of one download.");
-                if (Files.Length == 0 && !OfFiles) throw new BadRequestException("Give at least one of files, options, queue and start.");
+                if (Files.Length == 0 && !OfFiles) throw new BadRequestException("Give at least one of files, options, queue, start and priority.");
                 return;
             }
-            if (Take == null && !OfFiles) throw new BadRequestException("Give at least one of take, options, queue and start.");
+            if (Take == null && !OfFiles) throw new BadRequestException("Give at least one of take, options, queue, start and priority.");
             if (Take?.Any(t => t.Files.Length == 0) == true) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one file of each link.");
-            if (!OfFiles && Files.Length > 0) throw new BadRequestException("files goes with options, queue and start; take names its own.");
+            if (!OfFiles && Files.Length > 0) throw new BadRequestException("files goes with options, queue, start and priority; take names its own.");
         }
 
         /// An empty text takes an option away again, as an emptied box in Details does.

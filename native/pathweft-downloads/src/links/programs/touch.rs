@@ -46,6 +46,9 @@ impl Book {
         let mut list: Vec<Value> = s.items.iter().enumerate().filter(|(at, i)| asked(s.number(*at)) && there(i) && !unchosen.contains_key(at)).map(|(at, i)| {
             let whole = s.items.iter().enumerate().all(|(m, o)| gid_of(&o.id) != gid_of(&i.id) || asked(s.number(m)) || o.state == State::Cancelled);
             let mut told = json!({ "number": s.number(at), "id": gid_of(&i.id), "whole": whole, "with": others(s, at, &rows), "shared": self.uses(&i.id, id) });
+            if let Some(n) = index_of(&i.id) {
+                told["file"] = json!(n);
+            }
             if index_of(&i.id).is_some() && !self.others(&i.id, id).0 && !his.contains(&i.id) {
                 told["apart"] = json!(true);
             }

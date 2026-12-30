@@ -164,7 +164,7 @@ internal sealed partial class DownloadProgramsCommand
         foreach (var i in DownloadFileItems.Named(items, ids))
         {
             // Pieces, peers, trackers, options and the like are the whole torrent's.
-            if (DownloadFileItems.IsFile(i.Gid)) { all.Add(Row(i, "").Also("torrent_id", DownloadFileItems.GidOf(i.Gid))); continue; }
+            if (DownloadFileItems.IsFile(i.Gid)) { all.Add(Row(i, "").Also("torrent_id", DownloadFileItems.GidOf(i.Gid)).Also("priority", DownloadFileItems.PriorityOf(items, i.Gid))); continue; }
             var (row, missing) = await DetailAsync(i, state);
             all.Add(row);
             gaps.Names.AddRange(missing.Select(part => i.Gid + "." + part));
@@ -249,7 +249,7 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> OnListAsync(Request ask, AllowedProgram allowed)
     {
-        if (ask.Kind == "change" && ask.Downloads.FirstOrDefault(DownloadFileItems.IsFile) is { } part)
+        if (ask.Kind == "change" && (ask.Plan.Options != null || ask.Queue != null || ask.StartNow || ask.Files.Length > 0) && ask.Downloads.FirstOrDefault(DownloadFileItems.IsFile) is { } part)
             throw new Refusal(Refused, "refused", "whole_torrent", $"Options, the choice of files, the place in the queue and the start at once are the whole torrent's: name {DownloadFileItems.GidOf(part)}.");
         if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
@@ -264,6 +264,7 @@ internal sealed partial class DownloadProgramsCommand
         List<string> rows = [];
         if (ask.Queue != null) rows.Add("Place in the queue: " + ask.Queue);
         if (ask.StartNow) rows.Add("Starts at once");
+        if (ask.Priority != null) rows.Add("Priority inside the torrent: " + ask.Priority);
         if (ask.Files.Length > 0) rows.Add($"Fetches {ask.Files.Length} of its files");
         if (ask.Plan.Options != null) rows.Add("Changes the options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' '))));
         // What is deleted is named, also the program's own.
@@ -322,7 +323,7 @@ internal sealed partial class DownloadProgramsCommand
         }
         bool alone = !ask.All && items.Length == 1;
         string kind = ask.Kind;
-        if (items.Where(i => DownloadFileItems.IsFile(i.Gid)).ToArray() is { Length: > 0 } files)
+        if (kind != "change" && items.Where(i => DownloadFileItems.IsFile(i.Gid)).ToArray() is { Length: > 0 } files)
         {
             await OnFilesAsync(ask, files, Fail, deleted, kept);
             items = [.. items.Except(files)];
@@ -370,6 +371,7 @@ internal sealed partial class DownloadProgramsCommand
                 // Without the choice the rest of the request would be for all of its files (#785).
                 if (ask.Files.Length > 0 && !await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files))) break;
                 if (ask.Plan.Options != null) await Each(i => !DownloadRowEnded(i), "It is finished; its options are no longer used.", async i => { if (!await ChangeOneAsync(ask, i.Gid)) throw new IOException(client.LastError ?? "The options could not be changed"); });
+                if (ask.Priority != null) await TryAsync(null, () => RankFilesAsync(ask, items, Fail));
                 if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: ask.Downloads.Length == 1 && ask.Files.Length == 0, Fail);
                 break;
         }

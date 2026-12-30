@@ -47,6 +47,7 @@ pub(super) struct Inside {
     pub(super) done: u64,
     pub(super) chosen: bool,
     pub(super) paused: bool,
+    pub(super) priority: String,
     pub(super) error: String,
     /// Why its copy at another place could not be made.
     pub(super) copy_error: String,
@@ -81,6 +82,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             done: number(&f["completedLength"]),
             chosen: true,
             paused: f["paused"] == true || f["paused"] == "true",
+            priority: f["priority"].as_str().unwrap_or("normal").into(),
             error: f["error"].as_str().unwrap_or("").into(),
             ..Default::default()
         }).collect();

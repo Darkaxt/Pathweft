@@ -35,6 +35,9 @@ internal static class DownloadFileItems
         return null;
     }
 
+    internal static string PriorityOf(IEnumerable<DownloadItem> list, string id) =>
+        DownloadFileId.TryParse(id, out string gid, out int number) ? list.FirstOrDefault(i => i.Gid == gid)?.TorrentFiles?.FirstOrDefault(f => f.Index == number)?.Priority : null;
+
     /// Of these ids, those that are there.
     internal static IEnumerable<DownloadItem> Named(IReadOnlyCollection<DownloadItem> list, IReadOnlySet<string> ids) =>
         list.Where(i => ids.Contains(i.Gid)).Concat(ids.Where(IsFile).Select(id => Find(list, id, out _)).OfType<DownloadItem>());
@@ -46,12 +49,29 @@ internal static class DownloadFileItems
     /// Of a torrent with chosen files, each with its id.
     internal static JsonArray Listed(DownloadItem i) => i.TorrentFiles is not { Length: > 0 } files ? null : new([.. files.Select(f => (JsonNode)new JsonObject
     {
-        ["id"] = $"{i.Gid}#{f.Index}", ["name"] = f.Name, ["folder"] = Path.GetDirectoryName(f.Place), ["size"] = f.Length, ["done"] = f.Done, ["state"] = f.State,
+        ["id"] = $"{i.Gid}#{f.Index}", ["name"] = f.Name, ["folder"] = Path.GetDirectoryName(f.Place), ["size"] = f.Length, ["done"] = f.Done, ["state"] = f.State, ["priority"] = f.Priority,
     })]);
 }
 
 internal sealed partial class DownloadProgramsCommand
 {
+    /// The priority of files inside their torrent: those named by their ids, or chosen in the same request, or all open ones of a torrent.
+    async Task RankFilesAsync(Request ask, DownloadItem[] items, Action<string, string> fail)
+    {
+        const string Finished = "It is finished";
+        var ids = new List<string>();
+        foreach (var i in items)
+        {
+            string[] open = DownloadFileItems.IsFile(i.Gid) ? i.Status == "complete" ? [] : [i.Gid]
+                : ask.Files.Length > 0 ? [.. ask.Files.Distinct().Select(n => $"{i.Gid}#{n}")]
+                : [.. (i.TorrentFiles ?? []).Where(f => f.State != "complete").Select(f => $"{i.Gid}#{f.Index}")];
+            ids.AddRange(open);
+            if (open.Length == 0 && !ask.All) fail(i.Gid, DownloadFileItems.IsFile(i.Gid) || i.TorrentFiles is { Length: > 0 } ? Finished : NoPriority);
+        }
+        if (ids.Count == 0) return;
+        foreach (var (id, error) in (await client.ChangeFilesAsync([.. ids], "priority", priority: ask.Priority)).Errors) fail(id, error);
+    }
+
     /// Pause, resume and cancel of files by their ids, each torrent told once.
     async Task OnFilesAsync(Request ask, DownloadItem[] files, Action<string, string> fail, JsonArray deleted, JsonArray kept)
     {

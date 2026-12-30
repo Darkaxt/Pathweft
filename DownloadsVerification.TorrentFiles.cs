@@ -27,6 +27,7 @@ internal static partial class DownloadsVerification
             await JoinedAsync(client, me, torrent, outDir, gid, check);
             await ReadAsync(me, gid, check);
             await ChangedAsync(me, gid, check);
+            await RankedAsync(client, me, torrent, outDir, gid, check);
             await RemovedAsync(client, me, gid, check);
         }
         finally
@@ -104,7 +105,7 @@ internal static partial class DownloadsVerification
     static async Task ChangedAsync(ProgramCaller me, string gid, Action<bool, string> check)
     {
         async Task<bool> Are(Func<string, bool> two, Func<string, bool> others) => await WaitUntilAsync(async () =>
-            (await FileStatesAsync(me, gid)).Split(',').Select(f => f.Split(':')).ToArray() is { Length: 3 } f && f.All(x => x[0] == "2" ? two(x[1]) : others(x[1])), TimeSpan.FromSeconds(20));
+            (await FileStatesAsync(me, gid)).Split(',').Select(f => f.Split(':')).ToArray() is { Length: 3 } all && all.All(x => x[0] == "2" ? two(x[1]) : others(x[1])), TimeSpan.FromSeconds(20));
         static bool Paused(string state) => state == "paused";
         static bool Goes(string state) => state is "active" or "waiting";
 
@@ -130,6 +131,32 @@ internal static partial class DownloadsVerification
         var goTool = await ToolAsync("download_resume", new { id = gid });
         goes &= await Whole("active");
         check(stop.Fine && go.Fine && stopped && goes, $"TORR-06 the plain id pauses and resumes the whole torrent: {stop.Text} {go.Text} {stopTool} {goTool}");
+    }
+
+    static async Task RankedAsync(DownloadsClient client, ProgramCaller me, string torrent, string outDir, string gid, Action<bool, string> check)
+    {
+        static string Ranks(IEnumerable<JsonNode> files) => string.Join(",", files.Select(f => (string)f["priority"]));
+        var submitted = await me.Ask("submit", new() { ["key"] = "ranks", ["folder"] = outDir, ["file"] = torrent });
+        string id = (string)submitted.Say["submission"]?["id"];
+        async Task<string> Its() => Ranks((await me.Ask("status", new() { ["submission"] = id })).Say["submission"]?["files"] as JsonArray ?? []);
+        async Task<string> Listed() => Ranks((await me.Ask("list")).List("downloads").FirstOrDefault(r => (string)r["id"] == gid)?["torrent_files"] as JsonArray ?? []);
+        bool joined = await WaitUntilAsync(async () => await Its() == "normal,normal,normal", TimeSpan.FromSeconds(20));
+        var high = await me.Ask("change", new() { ["submission"] = id, ["files"] = new JsonArray(2), ["priority"] = "high" });
+        bool ranked = await WaitUntilAsync(async () => await Its() == "normal,high,normal" && await Listed() == "normal,high,normal", TimeSpan.FromSeconds(20));
+        check(submitted.Fine && joined && high.Fine && ranked, $"TORR-06, PROG-19 a program sets the priority of one file of its submission: {submitted.Text} {high.Text} {await Listed()}");
+        // The last one who sets it counts.
+        var low = await me.Ask("change", new() { ["downloads"] = new JsonArray(gid + "#2"), ["priority"] = "low" });
+        ranked = await WaitUntilAsync(async () => await Its() == "normal,low,normal", TimeSpan.FromSeconds(20));
+        var details = await me.Ask("details", new() { ["downloads"] = new JsonArray(gid + "#2") });
+        check(low.Fine && ranked && details.List("downloads") is [{ } d] && (string)d["priority"] == "low", $"TORR-06, PROG-21 the priority by the id of a file: {low.Text} {details.Text}");
+
+        string alone = await client.AddUriAsync($"http://127.0.0.1:{FreePort()}/alone.bin", new() { ["dir"] = outDir, ["pause"] = "true" });
+        var none = await me.Ask("change", new() { ["downloads"] = new JsonArray(alone), ["priority"] = "high" });
+        var wrong = await me.Ask("change", new() { ["submission"] = id, ["priority"] = "highest" });
+        await client.RemoveAndDeleteAsync(alone, true);
+        check(none.List("errors") is [{ } e] && ((string)e["message"])!.Contains("inside a torrent", StringComparison.Ordinal) && wrong.Exit == 2, $"TORR-06 a download of its own has no such priority, and another word is refused: {none.Text} {wrong.Text}");
+        var cancel = await me.Ask("cancel", new() { ["submission"] = id });
+        check(cancel.Fine && await FileNumbersAsync(me, gid) == "1,2,3", "TORR-08 the end of the submission leaves the files the owner has: " + cancel.Text);
     }
 
     static async Task RemovedAsync(DownloadsClient client, ProgramCaller me, string gid, Action<bool, string> check)
