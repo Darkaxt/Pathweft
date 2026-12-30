@@ -8,6 +8,7 @@ mod multi_file_layout;
 mod multi_file_write;
 mod piece_provider;
 mod private_torrent;
+mod v2_small_files;
 
 #[test]
 fn resumed_bt_command_preserves_uploaded_length() {
