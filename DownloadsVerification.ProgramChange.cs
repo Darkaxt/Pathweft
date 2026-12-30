@@ -277,14 +277,19 @@ internal static partial class DownloadsVerification
                 && plainResumed.Exit == 0 && plainDone && PlainShape(plainEnd.Say) && File.Exists((string)plainEnd.Say["submission"]!["files"]![0]!["path"])
                 && plainCancelled.Exit == 0 && State(plainCancelled.Say) == "cancelled" && PlainShape(plainCancelled.Say),
                 $"TBX-4 plain submit/status/pause/resume/cancel through TorBox keeps plain format: {plainSub.Say.ToJsonString()} {plainEnd.Say?.ToJsonString()}");
-            // #861: unlisted plain and full submit of a page resolving to a magnet make no TorBox hash lookup before review.
+            // #861 / #875: unlisted plain and full submit of a page resolving to a magnet resolve the page normally with zero TorBox hash lookups before review.
             int lookupsBefore = web.CacheLookups;
-            var plainMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-plain-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")), ["review"] = "never" };
+            Close();
+            var plainMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-plain-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")) };
             var (pmExit, pmRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(plainMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var pmSay = JsonNode.Parse(pmRaw)!.AsObject();
+            bool plainResolved = Of(pmSay, "reason") == "not_supported" && pmRaw.Contains("magnet:", StringComparison.OrdinalIgnoreCase);
+            check(pmExit != 0 && plainResolved && web.CacheLookups == lookupsBefore, $"#861/#875 unlisted plain submit resolves page with zero TorBox hash lookups before review: lookups {lookupsBefore} -> {web.CacheLookups} ({pmRaw})");
+            int lookupsBeforeFull = web.CacheLookups;
             Close();
             var fullMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-full-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")) };
-            await command.AnswerAsync(Encoding.UTF8.GetBytes(fullMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
-            check(pmExit != 0 && web.CacheLookups == lookupsBefore, $"#861 unlisted plain and full submit never query TorBox hashes before review: lookups {lookupsBefore} -> {web.CacheLookups} ({pmRaw})");
+            var (fmExit, fmRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(fullMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            check(fmExit != 0 && web.CacheLookups == lookupsBeforeFull, $"#861/#875 unlisted full submit makes zero TorBox hash lookups before review: lookups {lookupsBeforeFull} -> {web.CacheLookups} ({fmRaw})");
             // TBX-7: unlisted submit with omitted torbox follows the setting and names TorBox in the review.
             Close();
             var unlistedReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-tbx", ["folder"] = outDir, ["links"] = new JsonArray(magnet) };
