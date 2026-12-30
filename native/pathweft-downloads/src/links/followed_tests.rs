@@ -269,14 +269,26 @@ fn assert_resumed_torrent(
     );
     assert_eq!(files[0]["selected"], "false", "{label}: file 1 unselected");
     assert_eq!(files[1]["selected"], "true", "{label}: file 2 selected");
-    let uris: Vec<&str> = files
-        .iter()
-        .flat_map(|f| f["uris"].as_array().into_iter().flatten())
-        .filter_map(|u| u["uri"].as_str())
-        .collect();
-    assert!(
-        uris.iter().any(|u| *u == expected_seed),
-        "{label}: expected exact web seed {expected_seed:?} in {uris:?}"
+    let uris_for = |file: &Value| -> Vec<&str> {
+        file["uris"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|u| u["uri"].as_str())
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .collect()
+    };
+    let expected_a = format!("{expected_seed}set/a.bin");
+    let expected_b = format!("{expected_seed}set/b.bin");
+    assert_eq!(
+        uris_for(&files[0]),
+        vec![expected_a.as_str()],
+        "{label}: file 1 must have exact resolved web seed URL without path doubling"
+    );
+    assert_eq!(
+        uris_for(&files[1]),
+        vec![expected_b.as_str()],
+        "{label}: file 2 must have exact resolved web seed URL without path doubling"
     );
     if let Some(tracker) = expected_tracker {
         let tiers: Vec<Vec<&str>> = row["pathweftTrackers"]

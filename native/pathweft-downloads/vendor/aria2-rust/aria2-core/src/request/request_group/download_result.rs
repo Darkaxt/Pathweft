@@ -383,7 +383,9 @@ impl DownloadResult {
         }
     }
 
-    /// Return HTTP/HTTPS web seeds from the stopped download's magnets and file URIs (#824).
+    /// Return base HTTP/HTTPS web seeds from the stopped download's magnets and
+    /// torrent-level URIs (#824). Avoids re-expanding per-file resolved URLs from
+    /// `files[].uris`, which would double multi-file paths in `prepare_group_metadata`.
     #[cfg(feature = "bittorrent")]
     pub fn web_seeds(&self) -> Vec<String> {
         let mut seeds = Vec::new();
@@ -394,17 +396,24 @@ impl DownloadResult {
                 seeds.push(uri);
             }
         };
-        let all_uris = self
-            .torrent_uris
-            .iter()
-            .chain(self.files.iter().flat_map(|f| f.uris.iter()).map(|u| &u.uri));
-        for uri in all_uris {
+        for uri in &self.torrent_uris {
             if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
                 for ws in magnet.ws {
                     push_seed(ws);
                 }
             } else {
                 push_seed(uri.clone());
+            }
+        }
+        // Fallback when `torrent_uris` was not populated (e.g. a stopped magnet
+        // without retained metadata bytes): inspect magnets in `files[].uris`.
+        if self.torrent_uris.is_empty() {
+            for uri in self.files.iter().flat_map(|f| f.uris.iter()).map(|u| &u.uri) {
+                if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
+                    for ws in magnet.ws {
+                        push_seed(ws);
+                    }
+                }
             }
         }
         seeds
