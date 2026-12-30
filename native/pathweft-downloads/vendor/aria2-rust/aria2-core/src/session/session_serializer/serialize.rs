@@ -341,25 +341,27 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
         return None;
     }
 
-    let mut options = result
-        .options_without_snapshot()
-        .cloned()
-        .or_else(|| {
-            result.option_snapshot().map(|snapshot| {
-                let values = snapshot
-                    .iter()
-                    .filter_map(|(key, value)| {
-                        crate::request::request_group::option_value_to_string(value)
-                            .map(|value| (key.clone(), value))
-                    })
-                    .collect::<std::collections::HashMap<_, _>>();
-                download_options_to_map_with_snapshot(
-                    &DownloadOptions::from_option_strings(&values),
-                    Some(snapshot),
-                )
+    let mut options = if let Some(snapshot) = result.option_snapshot() {
+        let values = snapshot
+            .iter()
+            .filter_map(|(key, value)| {
+                crate::request::request_group::option_value_to_string(value)
+                    .map(|value| (key.clone(), value))
             })
-        })
-        .unwrap_or_default();
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut map = download_options_to_map_with_snapshot(
+            &DownloadOptions::from_option_strings(&values),
+            Some(snapshot),
+        );
+        if let Some(extra) = result.options_without_snapshot() {
+            for (k, v) in extra {
+                map.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        map
+    } else {
+        result.options_without_snapshot().cloned().unwrap_or_default()
+    };
     if result.attrs.contains_key("pathweftPrivate") {
         options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
     }

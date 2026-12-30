@@ -104,10 +104,17 @@ impl super::RequestGroup {
 
         let mut result = DownloadResult::new(gid, status, code);
         result.message = message;
-        result.set_option_snapshot(self.effective_option_snapshot());
-        // Pathweft #887: always capture the full session option map (typed + snapshot)
-        // so stopped saves preserve engine settings outside the public RPC projection.
-        result.set_options_without_snapshot(crate::session::session_serializer::options_to_map(self));
+        let snapshot = self.effective_option_snapshot();
+        let mut extra = crate::session::session_serializer::options_to_map(self);
+        if let Some(ref snap) = snapshot {
+            // Pathweft #887/#881: store only entries absent from the snapshot so
+            // large options like `select-file` are never duplicated on stopped rows.
+            extra.retain(|k, _| !snap.contains_key(k));
+        }
+        result.set_option_snapshot(snapshot);
+        if !extra.is_empty() {
+            result.set_options_without_snapshot(extra);
+        }
         result.fill_from_group(self);
 
         // Fill parent-child relationships from RequestGroup fields.
