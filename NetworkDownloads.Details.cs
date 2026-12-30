@@ -118,6 +118,9 @@ internal sealed partial class PerformancePanel
     // Overview controls and collapsible rows
     readonly TextBlock ovState = new(), ovError = new() { TextWrapping = TextWrapping.Wrap }, ovFolder = new() { TextWrapping = TextWrapping.Wrap };
     readonly TextBlock ovSizes = new(), ovConnections = new(), ovSource = new() { TextWrapping = TextWrapping.Wrap }, ovPiecesLabel = new();
+    /// TORR-06: a file has these only through its torrent.
+    readonly TextBlock ovWhole = new() { Text = "Of the whole torrent", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4), Visibility = Visibility.Collapsed };
+    readonly TextBlock detailsWhole = new() { Text = "Of the whole torrent", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0), Visibility = Visibility.Collapsed };
     Grid ovErrorRow, ovConnectionsRow, ovSourceRow;
     readonly DownloadPiecesBar ovPiecesBar = new() { Height = 8, Margin = new Thickness(0, 4, 0, 8) };
     readonly PerformanceGraph ovSpeedGraph = new() { Window = TimeSpan.FromMinutes(5), Height = 72, Margin = new Thickness(0, 4, 0, 0) };
@@ -172,8 +175,10 @@ internal sealed partial class PerformancePanel
             detailsTabButtons[i] = btn;
         }
         var pill = NetworkPill(detailsTabButtons);
-        pill.HorizontalAlignment = HorizontalAlignment.Left;
+        DockPanel.SetDock(pill, Dock.Left);
         header.Children.Add(pill);
+        detailsWhole.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        header.Children.Add(detailsWhole);
         root.Children.Add(header);
 
         detailsTabViews[(int)DetailsTab.Overview] = BuildOverviewTab();
@@ -228,6 +233,8 @@ internal sealed partial class PerformancePanel
         ovErrorRow = Row("Error", ovError, "TransferWarn");
         Row("Folder", ovFolder);
         Row("Sizes", ovSizes);
+        ovWhole.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        stack.Children.Add(ovWhole);
         ovConnectionsRow = Row("Connections", ovConnections);
         ovSourceRow = Row("Source", ovSource);
         ovPiecesLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -311,7 +318,7 @@ internal sealed partial class PerformancePanel
         UpdateDetailsVisibility();
         if (changed && row != null && downloadsDetailsOpen)
         {
-            UpdateApplicableDetailsTabs(row.Item);
+            UpdateApplicableDetailsTabs(row);
             _ = RefreshDownloadDetailsAsync();
         }
     }
@@ -333,9 +340,11 @@ internal sealed partial class PerformancePanel
         if (downloadsDetailsToggle != null) downloadsDetailsToggle.Tag = downloadsDetailsOpen ? "on" : null;
     }
 
-    void UpdateApplicableDetailsTabs(DownloadItem item)
+    void UpdateApplicableDetailsTabs(DownloadRow row)
     {
-        bool isJob = DownloadsClient.IsJob(item.Gid);
+        var item = row.Engine;
+        // Several files that TorBox fetches have no engine's download in common.
+        bool isJob = row.Downloads.Length > 1 || DownloadsClient.IsJob(item.Gid);
         detailsTabButtons[(int)DetailsTab.Overview].Visibility = Visibility.Visible;
         detailsTabButtons[(int)DetailsTab.Files].Visibility = !isJob ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Mirrors].Visibility = item.From?.Mirrors.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -346,6 +355,7 @@ internal sealed partial class PerformancePanel
 
         if (detailsTabButtons[(int)activeDetailsTab].Visibility != Visibility.Visible)
             ApplyActiveDetailsTabVisuals(DetailsTab.Overview);
+        detailsWhole.Visibility = row.IsPart && activeDetailsTab != DetailsTab.Overview ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void ApplyActiveDetailsTabVisuals(DetailsTab tab)
@@ -380,31 +390,57 @@ internal sealed partial class PerformancePanel
         return seeder ? s + " (seeding)" : s;
     }
 
+    /// TORR-10: of all its files together. The engine has no download that is all of them.
+    void ShowTorBoxOverview(DownloadRow row)
+    {
+        ovState.Text = FriendlyState(row.Item.Status, false);
+        string failed = row.Item.Blocked?.Text ?? (row.Node.Failed == 0 ? "" : row.Node.Failed == 1 ? "1 file has an error" : $"{row.Node.Failed:N0} files have an error");
+        ovErrorRow.Visibility = failed.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ovError.Text = failed;
+        ovFolder.Text = row.Item.Dir;
+        ovSizes.Text = row.Item.TotalLength > 0 ? $"{MainWindow.Fmt(row.Item.CompletedLength)} of {MainWindow.Fmt(row.Item.TotalLength)}" : MainWindow.Fmt(row.Item.CompletedLength);
+        ovWhole.Visibility = ovConnectionsRow.Visibility = ovPiecesLabel.Visibility = ovPiecesBar.Visibility = Visibility.Collapsed;
+        ovSourceRow.Visibility = Visibility.Visible;
+        ovSource.Text = DownloadSource.ByTorBox.Tip;
+        ovSpeedGraph.Set([]);
+    }
+
     internal async Task RefreshDownloadDetailsAsync()
     {
         if (!downloadsDetailsOpen || downloadsList.SelectedItem is not DownloadRow row) return;
-        string gid = row.Gid;
-        UpdateApplicableDetailsTabs(row.Item);
+        // The line shown, and the download asked about: a file's is its torrent.
+        string key = row.Gid, gid = row.Engine.Gid;
+        UpdateApplicableDetailsTabs(row);
         long seq = Interlocked.Increment(ref detailsFetchSeq);
         var tab = activeDetailsTab;
 
-        if (tab == DetailsTab.Overview)
+        if (tab == DetailsTab.Overview && row.Downloads.Length > 1)
+        {
+            ShowTorBoxOverview(row);
+        }
+        else if (tab == DetailsTab.Overview)
         {
             var detail = await DownloadsClientInstance.GetStatusDetailAsync(gid);
             (DateTimeOffset Time, double? Down, double? Up)[] speeds = [];
             try { speeds = await DownloadsClientInstance.SpeedsAsync(gid); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal) || detail == null) return;
-            ovState.Text = FriendlyState(detail.Status, detail.Seeder);
+            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal) || detail == null) return;
+            bool part = row.IsPart || row.FileAlone;
+            ovWhole.Visibility = row.IsPart ? Visibility.Visible : Visibility.Collapsed;
+            ovState.Text = part ? FriendlyState(row.Item.Status, false) : FriendlyState(detail.Status, detail.Seeder);
 
-            bool hasError = row.Item.Blocked != null || !string.IsNullOrEmpty(detail.ErrorMessage);
+            string failed = !part ? detail.ErrorMessage : row.Item.Status == "error" ? row.Item.ErrorMessage : row.Node.Failed > 0 ? row.Item.Unpack : "";
+            bool hasError = row.Item.Blocked != null || !string.IsNullOrEmpty(failed);
             ovErrorRow.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
-            if (hasError) ovError.Text = row.Item.Blocked is { } block ? $"{block.Text}: {block.Domain}" : string.IsNullOrEmpty(detail.ErrorCode) ? detail.ErrorMessage : $"{detail.ErrorMessage} (code {detail.ErrorCode})";
+            if (hasError) ovError.Text = row.Item.Blocked is { } block ? $"{block.Text}: {block.Domain}" : part || string.IsNullOrEmpty(detail.ErrorCode) ? failed : $"{failed} (code {detail.ErrorCode})";
 
-            ovFolder.Text = detail.Dir;
-            ovSizes.Text = detail.TotalLength > 0
-                ? $"{MainWindow.Fmt(detail.CompletedLength)} of {MainWindow.Fmt(detail.TotalLength)}" + (detail.UploadLength > 0 ? $" · Uploaded {MainWindow.Fmt(detail.UploadLength)}" : "")
-                : MainWindow.Fmt(detail.CompletedLength);
+            // TORR-04: of a torrent's chosen files, as its line has it; the engine counts all files.
+            bool chosen = row.Node?.Whole != null;
+            ovFolder.Text = chosen ? row.Item.Dir : detail.Dir;
+            var (done, total) = chosen ? (row.Item.CompletedLength, row.Item.TotalLength) : (detail.CompletedLength, detail.TotalLength);
+            ovSizes.Text = total > 0
+                ? $"{MainWindow.Fmt(done)} of {MainWindow.Fmt(total)}" + (detail.UploadLength > 0 && !row.IsPart ? $" · Uploaded {MainWindow.Fmt(detail.UploadLength)}" : "")
+                : MainWindow.Fmt(done);
 
             bool hasConn = detail.Connections > 0 || detail.NumSeeders > 0;
             ovConnectionsRow.Visibility = hasConn ? Visibility.Visible : Visibility.Collapsed;
@@ -432,7 +468,7 @@ internal sealed partial class PerformancePanel
         else if (tab == DetailsTab.Peers)
         {
             var peers = await DownloadsClientInstance.GetPeerDetailsAsync(gid);
-            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
+            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
             var byKey = detailsPeerRows.ToDictionary(r => r.Address, StringComparer.Ordinal);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var p in peers)
@@ -451,7 +487,7 @@ internal sealed partial class PerformancePanel
         else if (tab == DetailsTab.Trackers)
         {
             var trackers = await DownloadsClientInstance.GetTrackersAsync(gid);
-            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
+            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
             var byKey = detailsTrackerRows.ToDictionary(r => r.Uri, StringComparer.Ordinal);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var t in trackers)
@@ -469,7 +505,7 @@ internal sealed partial class PerformancePanel
         else if (tab == DetailsTab.Servers)
         {
             var servers = await DownloadsClientInstance.GetServersAsync(gid);
-            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
+            if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
             var byKey = detailsServerRows.ToDictionary(r => r.Address, StringComparer.Ordinal);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in servers)
@@ -483,11 +519,11 @@ internal sealed partial class PerformancePanel
         }
         else if (tab == DetailsTab.Files)
         {
-            await RefreshDetailsFilesTabAsync(gid, seq);
+            await RefreshDetailsFilesTabAsync(gid, key, seq);
         }
         else if (tab == DetailsTab.Options)
         {
-            await RefreshDetailsOptionsTabAsync(gid, seq);
+            await RefreshDetailsOptionsTabAsync(gid, key, seq);
         }
     }
 
@@ -501,6 +537,8 @@ internal sealed partial class PerformancePanel
     internal void OpenDetailsForVerification() { downloadsDetailsOpen = true; UpdateDetailsVisibility(); }
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }
     internal string OverviewStateForVerification => ovState.Text;
+    internal string OverviewSizesForVerification => ovSizes.Text;
+    internal bool OverviewOfWholeForVerification => ovWhole.Visibility == Visibility.Visible;
     internal string OverviewFolderForVerification => ovFolder.Text;
     internal string OverviewSourceForVerification => ovSource.Text;
     internal DownloadTrackerRow[] DetailsTrackersForVerification => [.. detailsTrackerRows];

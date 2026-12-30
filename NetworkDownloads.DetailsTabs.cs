@@ -77,10 +77,10 @@ internal sealed partial class PerformancePanel
         detailsFilesRoot.Children.Add(footer);
     }
 
-    async Task RefreshDetailsFilesTabAsync(string gid, long seq)
+    async Task RefreshDetailsFilesTabAsync(string gid, string key, long seq)
     {
         var files = await DownloadsClientInstance.GetFilesAsync(gid);
-        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
+        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
 
         bool switched = !string.Equals(detailsFilesGid, gid, StringComparison.Ordinal);
         if (switched)
@@ -90,7 +90,7 @@ internal sealed partial class PerformancePanel
             detailsFileRows.Clear();
         }
         var row = downloadsList.SelectedItem as DownloadRow;
-        detailsFilesChooseMode = row != null && DownloadsClient.WaitsForChoice(row.Item);
+        detailsFilesChooseMode = row != null && DownloadsClient.WaitsForChoice(row.Engine);
 
         detailsFilesLoading = true;
         try
@@ -98,7 +98,7 @@ internal sealed partial class PerformancePanel
             if (detailsFileRows.Count != files.Length)
             {
                 detailsFileRows.Clear();
-                string baseDir = row?.Item.Dir ?? "";
+                string baseDir = row?.Engine.Dir ?? "";
                 foreach (var f in files)
                 {
                     string display = RelativeTorrentPath(f.Path, baseDir, f.Index);
@@ -244,11 +244,11 @@ internal sealed partial class PerformancePanel
         detailsOptionsRoot.Content = stack;
     }
 
-    async Task RefreshDetailsOptionsTabAsync(string gid, long seq)
+    async Task RefreshDetailsOptionsTabAsync(string gid, string key, long seq)
     {
         if (string.Equals(detailsOptionsGid, gid, StringComparison.Ordinal)) return;
         var opts = await DownloadsClientInstance.GetOptionsAsync(gid);
-        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
+        if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
 
         detailsOptionsGid = gid;
         optLoaded.Clear();
@@ -256,7 +256,7 @@ internal sealed partial class PerformancePanel
         optStatus.Text = "";
 
         var row = downloadsList.SelectedItem as DownloadRow;
-        optTorrentSection.Visibility = row?.Item.IsTorrent == true ? Visibility.Visible : Visibility.Collapsed;
+        optTorrentSection.Visibility = row?.Engine.IsTorrent == true ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var (key, box) in optBoxes)
         {

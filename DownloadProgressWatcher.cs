@@ -125,6 +125,13 @@ internal static class DownloadProgressWatcher
         foreach (var item in result.Items)
         {
             if (item.Status is not ("active" or "waiting" or "paused" or "error")) continue;
+            // TORR-04: each file of a torrent has its own progress and state.
+            if (item.TorrentFiles is { } files && item.TorrentFileCount > 1)
+            {
+                foreach (var f in files.Where(f => f.State != "complete"))
+                    if (DownloadsClient.FullOrNull(f.Place) is { } own) next[own] = DownloadTree.FileOf(item, f);
+                continue;
+            }
             foreach (string rawPath in item.Files)
             {
                 if (string.IsNullOrWhiteSpace(rawPath)) continue;
@@ -202,6 +209,7 @@ internal static class DownloadProgressWatcher
         if (item.Status == "paused") return $"Paused ({item.Progress:0.#}%)";
         if (item.Status == "error") return string.IsNullOrEmpty(item.ErrorMessage) ? "Download failed" : "Failed: " + item.ErrorMessage;
         if (item.Status == "waiting") return $"Waiting ({item.Progress:0.#}%)";
+        if (DownloadFileId.TryParse(item.Gid, out _, out _)) return $"Downloading ({item.Progress:0.#}%)"; // only its torrent has a speed
         string speed = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "0 B/s";
         if (item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength)
         {

@@ -41,7 +41,7 @@ internal static partial class DownloadsVerification
         var checks = new List<(string Criterion, bool Passed)>();
         void Check(bool ok, string criterion) => checks.Add((criterion, ok));
 
-        string[] validParts = ["base", "folders", "links", "hosts", "mirrors", "blocked", "details", "atonce", "unpack", "options", "programs", "mega"];
+        string[] validParts = ["base", "folders", "links", "hosts", "mirrors", "blocked", "details", "atonce", "unpack", "options", "programs", "mega", "tree"];
         HashSet<string> selectedParts = null;
         string partsEnv = Environment.GetEnvironmentVariable("PATHWEFT_DOWNLOADS_PARTS");
         if (!string.IsNullOrWhiteSpace(partsEnv))
@@ -394,7 +394,7 @@ internal static partial class DownloadsVerification
             if (Want("folders"))
                 await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
             // The Add box and the Settings page need a UI thread: the MCP review's own.
-            if (Want("links") || Want("hosts") || Want("mirrors") || Want("blocked") || Want("details") || Want("atonce") || Want("unpack") || Want("options"))
+            if (Want("links") || Want("hosts") || Want("mirrors") || Want("blocked") || Want("details") || Want("atonce") || Want("unpack") || Want("options") || Want("tree"))
             await McpReview.Show(async _ =>
             {
                 if (Want("links")) { try { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The link checks stopped: " + ex); } }
@@ -404,6 +404,7 @@ internal static partial class DownloadsVerification
                 if (Want("details")) { try { await RunDetailsAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check); } catch (Exception ex) { Check(false, "The details checks stopped: " + ex); } }
                 if (Want("atonce")) { try { await RunAtOnceAsync(client, profile, fixturePort, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The checks of how many run at once stopped: " + ex); } }
                 if (Want("unpack")) { try { await RunUnpackAsync(client, profile, dlDir, fixturePort, Check); } catch (Exception ex) { Check(false, "The unpacking checks stopped: " + ex); } }
+                if (Want("tree")) { try { await RunTreeAsync(profile, Check); } catch (Exception ex) { Check(false, "The checks of torrents in the list stopped: " + ex); } }
                 if (Want("options")) { try { await RunOptionsAsync(client, profile, Check); } catch (Exception ex) { Check(false, "The option checks stopped: " + ex); } }
                 return true;
             }, CancellationToken.None);

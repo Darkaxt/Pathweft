@@ -22,7 +22,7 @@ internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
 
 /// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached. Ready: what the account said of it, if it did.
 internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
-    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null, bool? Ready = null, bool Chosen = true, bool Taken = false)
+    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null, bool? Ready = null, bool Chosen = true, bool Taken = false, string Hash = null)
 {
     /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
     internal bool Wanted => State != "offline" && !NotAFile;
@@ -122,7 +122,7 @@ internal sealed partial class DownloadsClient
                     Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True,
                     Str(l, "kind") ?? "file", tfiles, l.TryGetProperty("nofile", out var none) && none.ValueKind == JsonValueKind.True,
                     ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source"), l.TryGetProperty("ready", out var ready) && ready.ValueKind is JsonValueKind.True or JsonValueKind.False ? ready.GetBoolean() : null,
-                    !l.TryGetProperty("chosen", out var chosen) || chosen.ValueKind != JsonValueKind.False, l.TryGetProperty("taken", out var taken) && taken.ValueKind == JsonValueKind.True));
+                    !l.TryGetProperty("chosen", out var chosen) || chosen.ValueKind != JsonValueKind.False, l.TryGetProperty("taken", out var taken) && taken.ValueKind == JsonValueKind.True, Str(l, "hash")));
             }
         }
         return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());
@@ -178,7 +178,10 @@ internal sealed partial class DownloadsClient
             unknown |= e.TryGetProperty("uncertain", out var u) && u.ValueKind == JsonValueKind.True;
         }
         if (ids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-        return new(ids.Count + errors.Count, ids, errors, unknown, 0, Str(r, "accountTrouble"));
+        static int[] Numbers(JsonElement of, string name) => of.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Array ? [.. n.EnumerateArray().Select(x => x.GetInt32())] : null;
+        DownloadJoin[] torrents = r.TryGetProperty("torrents", out var told) && told.ValueKind == JsonValueKind.Array
+            ? [.. told.EnumerateArray().Select(t => new DownloadJoin(Str(t, "gid"), t.TryGetProperty("joined", out var j) && j.ValueKind == JsonValueKind.True, Numbers(t, "added"), Numbers(t, "present")))] : null;
+        return new(ids.Count + errors.Count, ids, errors, unknown, 0, Str(r, "accountTrouble"), torrents);
     }
 
     /// What the service keeps beside the engine's rows. Returning: failed and complete rows that go on by themselves, with the reason (DL-46). Moved: old ids and
@@ -192,6 +195,9 @@ internal sealed partial class DownloadsClient
         internal Dictionary<string, string> Unpack { get; init; } = [];
         /// MEGA-R1: engine downloads that used the saved site account.
         internal HashSet<string> WithAccount { get; init; } = [];
+        internal Dictionary<string, KeptTorrent> Torrents { get; init; } = [];
+        /// TORR-10: by job or download.
+        internal Dictionary<string, KeptSet> Sets { get; init; } = [];
         internal static JobsRead Failed(string why) => new([], [], null, [], [], [], why);
     }
 
@@ -254,7 +260,7 @@ internal sealed partial class DownloadsClient
                 foreach (var p in used.EnumerateObject())
                     if (p.Value.ValueKind == JsonValueKind.True) withAccount.Add(p.Name);
             ClickNLoadProblem = Str(r, "clicknload");
-            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null) { Unpack = Words("unpack"), WithAccount = withAccount, GoingOn = r.TryGetProperty("allowed", out var going) && going.ValueKind == JsonValueKind.Array ? [.. going.EnumerateArray().Select(g => g.GetString())] : [] };
+            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null) { Unpack = Words("unpack"), WithAccount = withAccount, Torrents = ReadKeptTorrents(r), Sets = ReadSets(r), GoingOn = r.TryGetProperty("allowed", out var going) && going.ValueKind == JsonValueKind.Array ? [.. going.EnumerateArray().Select(g => g.GetString())] : [] };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
             || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return JobsRead.Failed(Reason(ex)); }
@@ -264,7 +270,8 @@ internal sealed partial class DownloadsClient
     /// Ids the service still knows and the engine does not, asked once.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> forgotten = new(StringComparer.Ordinal);
 
-    static DownloadItem Waiting(DownloadItem ended, string why) => ended with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
+    static DownloadItem Waiting(DownloadItem ended, string why) => ended with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true,
+        TorrentFiles = ended.TorrentFiles?.Select(f => f.State == "error" ? f with { State = "waiting", Error = "" } : f).ToArray() };
 
     /// DL-46, MEGA-R1: enriches one engine row with service state (waiting-on-retry for ended rows, and withAccount for all states).
     async Task<(DownloadItem Item, string Error)> GoesOnAsync(DownloadItem item, CancellationToken cancel)
@@ -275,7 +282,7 @@ internal sealed partial class DownloadsClient
         if (known.Error != null) return ended ? (null, known.Error) : (item, null);
         if (ended) item = known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item;
         if (known.WithAccount.Contains(item.Gid)) item = item with { WithAccount = true };
-        return (item, null);
+        return (WithKept(item, known), null);
     }
 
     /// The engine's rows and the waiting ones as one list. They are read one after the other while downloads move between them: each download is in it
@@ -329,13 +336,13 @@ internal sealed partial class DownloadsClient
             // What the service does not name the engine fetches by itself.
             if (known.Sources != null) i = i with { From = known.Sources.GetValueOrDefault(gid) ?? (i.From == null ? null : i.From with { TorBox = false }) };
             if (known.WithAccount.Contains(gid)) i = i with { WithAccount = true };
-            list.Add(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i);
+            list.Add(WithKept(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i, known));
         }
         // CHO-6: the engine starts it once the other download of that torrent has ended.
         var running = list.Where(i => i.Status == "active" && !string.IsNullOrEmpty(i.InfoHash)).Select(i => i.InfoHash).ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (int n = 0; n < list.Count; n++)
             if (list[n] is { Status: "waiting", ModuleNote.Length: 0, InfoHash.Length: > 0 } i && running.Contains(i.InfoHash)) list[n] = i with { ModuleNote = "Another download of this torrent is running" };
-        list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
+        list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j).Select(j => WithKept(j, known)));
         return (list, error);
     }
 

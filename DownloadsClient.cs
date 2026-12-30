@@ -22,8 +22,14 @@ internal sealed record DownloadItem(
     string Unpack = null, // DL-29: what happened to the archive
     long Uploaded = 0, bool Seeding = false, bool WithAccount = false,
     int SelectedFileCount = 0, string InfoHash = null,
-    string Chooses = null) // CHO-2: the torrent whose files are still to be chosen, the same for each of its rows
+    string Chooses = null, // CHO-2: the torrent whose files are still to be chosen, the same for each of its rows
+    DownloadTorrentFile[] TorrentFiles = null) // TORR-04: the chosen files without those taken off the list; null when it is no torrent or they are not known
 {
+    /// All files of the torrent; 0 when that is not known.
+    internal int TorrentFileCount { get; init; }
+    /// TORR-10: the torrent in TorBox this is a file of, and its path in there.
+    internal DownloadSet Set { get; init; }
+    internal string SetPath { get; init; }
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
     internal double Progress => TotalLength > 0 ? Math.Clamp(CompletedLength * 100.0 / TotalLength, 0, 100) : (Status == "complete" ? 100 : 0);
@@ -607,7 +613,8 @@ internal sealed partial class DownloadsClient
 
     internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default)
     {
-        var (item, err) = await GoesOnAsync(await EngineStatusAsync(gid, cancel), cancel);
+        var read = await EngineStatusAsync(gid, cancel);
+        var (item, err) = await GoesOnAsync(read == null ? null : await WithTorrentFilesAsync(read, cancel), cancel);
         if (err != null) { LastError = err; return null; }
         return item;
     }
@@ -814,7 +821,7 @@ internal sealed partial class DownloadsClient
         bool ofTorrent = isTorrent || Str(el, "infoHash") is { Length: > 0 } || Str(el, "pathweftPrivate") == "true";
         return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
             From: ofTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
-            SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"), Chooses: choose ? gid : null);
+            SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"), Chooses: choose ? gid : null, TorrentFiles: ReadTorrentFiles(el, name, dir)) { TorrentFileCount = CountTorrentFiles(el) };
     }
 
     static string Str(JsonElement el, string prop) =>
