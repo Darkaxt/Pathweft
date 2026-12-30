@@ -301,6 +301,32 @@ internal static partial class DownloadsVerification
             var keptOn = await Ask("submit", new() { ["key"] = "kept-862-on", ["folder"] = outDir, ["session"] = keptSession, ["take"] = new JsonArray(new JsonObject { ["source"] = keptSource }), ["review"] = "never" });
             check(Of(keptOff.Say, "state") == "needs_owner" && keptOn.Exit == 0,
                 $"#862 kept session obeys current Use TorBox for at submit: off={keptOff.Say.ToJsonString()} on={keptOn.Say.ToJsonString()}");
+            // #862: plain unlisted submit whose Use TorBox for changes while review is open re-shows review without TorBox and adds once.
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            int guardPass = 0; bool firstHadTb = false, secondHadTb = false;
+            DownloadChangeWindow.ShownForVerification = async w =>
+            {
+                guardPass++;
+                bool hasTb = w.RowsForVerification.Any(r => r.Contains("Through TorBox", StringComparison.Ordinal));
+                if (guardPass == 1)
+                {
+                    firstHadTb = hasTb;
+                    client.UpdateSettings(s => s.TorBox.Use = "torrents");
+                    await Task.Delay(2500);
+                }
+                else secondHadTb = hasTb;
+                await w.ApplyForVerification();
+            };
+            var guardReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "plain-guard-862", ["folder"] = outDir, ["links"] = new JsonArray("https://www.mediafire.com/file/guardkey/fresh.bin/file") };
+            var (guardExit, guardRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(guardReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var guardSay = JsonNode.Parse(guardRaw)!.AsObject();
+            web.MediaFireOnTorBox = false;
+            client.UpdateSettings(s => s.TorBox.Use = "both");
+            await Task.Delay(2500);
+            await client.TorBoxSitesAsync();
+            check(guardExit == 0 && guardPass == 2 && firstHadTb && !secondHadTb && PlainShape(guardSay),
+                $"#862 plain submit route_changed re-shows review without TorBox and adds once: pass={guardPass} first={firstHadTb} second={secondHadTb} {guardRaw}");
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });

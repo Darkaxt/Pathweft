@@ -178,9 +178,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
                 if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
                 // The mirrors go along; they are no files of the submission (DL-35).
                 int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
-                int[] torboxFiles = torBox ? [.. files.Select((l, i) => (l, i)).Where(x => x.l.TorBox != "no").Select(x => x.i)] : [];
                 // PROG-09: the owner may have changed the list while the sites were asked.
                 if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed, unlistedToo: true); }
+                int[] torboxFiles = torBox ? [.. files.Select((l, i) => (l, i)).Where(x => x.l.TorBox != "no").Select(x => x.i)] : [];
                 if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 try { return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox, torboxFiles); }

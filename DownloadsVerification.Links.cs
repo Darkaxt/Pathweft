@@ -35,7 +35,7 @@ internal static partial class DownloadsVerification
         readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
         internal int Gates(string name) => gates.GetValueOrDefault(name);
         internal int OnceStart = -1; // HOST-13: where the second one-time address was asked to begin
-        internal bool KeySeenElsewhere, TorBoxDown;
+        internal bool KeySeenElsewhere, TorBoxDown, MediaFireOnTorBox;
         internal byte[] ListTorrent = []; // PROG-15: the torrent a link list names
         internal readonly List<string> Created = [];
 
@@ -198,7 +198,7 @@ internal static partial class DownloadsVerification
             switch (path["/v1/api".Length..])
             {
                 case "/user/me": data = new { plan = 2 }; break;
-                case "/webdl/hosters": data = new object[] { new { name = "Fixture host", domains = new[] { "rapid-fixture.example" }, status = true, type = "hoster", note = "Links requiring login will not work.", daily_link_limit = 50, daily_link_used = 2, daily_bandwidth_limit = 1L << 40, daily_bandwidth_used = 0 },
+                case "/webdl/hosters": data = new object[] { new { name = "Fixture host", domains = MediaFireOnTorBox ? new[] { "rapid-fixture.example", "www.mediafire.com" } : new[] { "rapid-fixture.example" }, status = true, type = "hoster", note = "Links requiring login will not work.", daily_link_limit = 50, daily_link_used = 2, daily_bandwidth_limit = 1L << 40, daily_bandwidth_used = 0 },
                     new { name = "Closed host", domains = new[] { "closed-fixture.example" }, status = false, type = "hoster", note = (string)null, daily_link_limit = 0, daily_link_used = 0 },
                     new { name = "Busy host", domains = new[] { "busy-fixture.example" }, status = true, type = "hoster", daily_link_limit = 10, daily_link_used = 12 },
                     new { name = "Video site", domains = new[] { "video-fixture.example" }, status = true, type = "stream", daily_link_limit = 0, daily_link_used = 0 } }; break;
