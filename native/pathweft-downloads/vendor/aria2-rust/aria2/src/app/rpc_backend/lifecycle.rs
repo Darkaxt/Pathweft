@@ -108,14 +108,6 @@ impl CoreRpcBackend {
         }
     }
 
-    pub(super) fn lifecycle_gids(&self) -> Vec<String> {
-        self.group_man
-            .all_groups()
-            .into_iter()
-            .map(|(_, group)| group.recover().gid().to_hex_string())
-            .collect()
-    }
-
     pub(super) fn pause(&self, gid: String, force: bool) -> Result<BackendResult, BackendError> {
         let parsed = self.parse_gid(&gid)?;
         let canonical_gid = parsed.to_hex_string();

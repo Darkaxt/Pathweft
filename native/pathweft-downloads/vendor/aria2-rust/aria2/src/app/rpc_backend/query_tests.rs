@@ -622,7 +622,7 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
     use aria2_rpc::backend::{BackendEvent, BackendRequest, RpcBackend};
     use std::collections::HashMap;
 
-    let mut torrent = b"d4:infod5:filesl\
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
         d6:lengthi1024e4:pathl5:a.binee\
         d6:lengthi2048e4:pathl5:b.binee\
         d6:lengthi1024e4:pathl5:c.binee\
@@ -691,10 +691,8 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
         let g = g.recover();
         let files = build_file_infos(&g, 0);
         assert_eq!(files.len(), 3);
-        assert_eq!(files[0].selected, "false");
-        assert_eq!(files[1].selected, "true");
+        assert!(!files[0].selected && files[1].selected && !files[2].selected);
         assert!(files[1].path.ends_with("second.bin"));
-        assert_eq!(files[2].selected, "false");
 
         if gid == gid_queued {
             let st = CoreRpcBackend::status_from_group_mode(&g, &gid.to_hex_string(), summary_mode);
