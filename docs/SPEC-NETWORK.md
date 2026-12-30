@@ -6,16 +6,16 @@ Part of [`SPECIFICATION.md`](SPECIFICATION.md). Network monitor, Protect, DNS, s
 
 Owner request 2026-12-01/03: replace GlassWire (a subscription network monitor and
 firewall front end) with a Pathweft feature, since everything it does is decided
-locally, and give TailD a stable per-connection traffic source instead of GlassWire's
+locally, and give the removed companion a stable per-connection traffic source instead of GlassWire's
 private database. The requirements NET-01..13 (stage NET1), the architecture, the API
-contract and the later stages NET2 (opt-in firewall control), NET3 (TailD's Windows UI
+contract and the later stages NET2 (opt-in firewall control), NET3 (the removed companion's Windows UI
 as native panels) and NET4 (the Tailscale core as a service module) are in
 [NETWORK-MONITOR.md](NETWORK-MONITOR.md), which is their authority; research and its
 coverage limits are in [research/NETWORK-MONITOR-RESEARCH.md](research/NETWORK-MONITOR-RESEARCH.md).
 Owner decisions carried by every NET stage: no third-party kernel driver; collection
 in its own LocalSystem service module updated like the index service (CORE-42);
 outbound traffic is never blocked by default; DNS is observed, never redirected;
-connection-level rows for TailD's Control D correlation. NET-02 (a recorded live ETW
+connection-level rows for the removed companion's Control D correlation. NET-02 (a recorded live ETW
 measurement) precedes accounting code. This revises MONITOR-04's no-service clause.
 Specification 1.107 (owner request 2026-12-04, after 1.1.148): NET-14..22 (stage S116,
 NETWORK-MONITOR.md section 3a) add a Network toolbar button and a Traffic Monitor,

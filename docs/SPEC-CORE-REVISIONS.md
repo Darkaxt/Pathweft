@@ -124,5 +124,5 @@ Part of [`SPECIFICATION.md`](SPECIFICATION.md). Additional binding requirements 
 | --- | --- |
 | CORE-25 | Consistent action details for New file, Hidden, Terminal, Performance and Delete. Map the icons' blue detail fills/strokes to the existing application accent, retaining neutral outlines, compact geometry, native/fallback support and system high-contrast ink. Verify actual accent changes, rendered artwork, Hidden toggle and existing actions/themes/scales. Commit the verified source; publication remains held by the user's explicit instruction. |
 
-Revised by CORE-25 in the current specification section above.
+This ID was used twice; the other CORE-25 is in SPEC-BROWSING.md and both hold.
 
