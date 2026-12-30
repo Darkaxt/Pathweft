@@ -56,7 +56,8 @@ impl DownloadCommand {
                     let group = self.group.recover();
                     let from_metalink = group.output_name().is_some()
                         || group.following_gid().is_some()
-                        || group.options().pathweft_mark.is_some();
+                        || group.options().pathweft_mark.is_some()
+                        || group.options().out.is_some();
                     from_metalink.then(|| (group.gid().value(), group.uris().len().max(1)))
                 };
                 if let Some((gid, source_count)) = metalink_stage {
