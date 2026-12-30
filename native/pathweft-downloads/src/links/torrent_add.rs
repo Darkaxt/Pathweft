@@ -7,6 +7,7 @@ use super::{Links, key_of};
 use crate::folders::resolve_dir;
 use crate::resolver::{Found, Kind, magnet_hash, text};
 use crate::rpc_client::CallError;
+use aria2_protocol::bittorrent::magnet::files_in_link;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -73,9 +74,13 @@ impl Links {
         }
         let gid = there.as_ref().and_then(|d| d["gid"].as_str()).unwrap_or("");
         let files = there.as_ref().map(chosen).unwrap_or_default();
-        let whole = !plan.by_program && picked.is_empty();
+        // The files that a magnet names (`so=`) are his, not all of them. Their places are the engine's: no list is known yet.
+        let named = if f.kind == Kind::Magnet && picked.is_empty() { files_in_link(&f.url).unwrap_or_default() } else { Vec::new() };
+        let named: Vec<Want> = named.into_iter().map(|index| Want { index, place: None, own: !plan.by_program }).collect();
+        let whole = !plan.by_program && picked.is_empty() && named.is_empty();
         let before = self.keep_torrent(gid, &hash, |t| {
             t.want(&wants, &files);
+            t.want(&named, &files);
             t.whole |= whole;
             if whole {
                 t.own.clear();

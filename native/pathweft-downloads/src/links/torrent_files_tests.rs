@@ -94,6 +94,26 @@ async fn what_the_owner_adds_twice_is_one_download_and_nothing_comes_twice() {
     s.end().await;
 }
 
+/// TORR-14: of a magnet that names its files only these are the owner's.
+#[tokio::test]
+async fn a_magnet_that_names_its_files_makes_only_these_his() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
+    let mut told = Vec::new();
+    for so in ["&so=0,2", "&so=1", ""] {
+        let mut f = crate::resolver::Found::default();
+        (f.kind, f.url) = (crate::resolver::Kind::Magnet, format!("magnet:?xt=urn:btih:{hash}{so}"));
+        let added = s.links.add(vec![(0, Some(f))], Plan { dir: Some(s.out.clone()), start: "now".into(), ..Default::default() }).await;
+        assert!(added.errors.is_empty() && added.torrents.len() == 1, "{added:?}");
+        let view = s.links.view(Vec::new(), Vec::new()).await.unwrap();
+        let of = &view["torrents"][&added.torrents[0].gid];
+        told.push((of["own"].clone(), of["whole"].clone()));
+    }
+    assert_eq!(told, [(json!([1, 3]), json!(false)), (json!([1, 2, 3]), json!(false)), (json!([]), json!(true))]);
+    s.end().await;
+}
+
 #[tokio::test]
 async fn one_of_many_stays_paused_over_a_restart_while_the_others_run() {
     const MANY: usize = 500;

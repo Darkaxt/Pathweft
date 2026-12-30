@@ -429,7 +429,7 @@ async fn reuse_metadata_on_resume_torrent_keeps_web_seed() {
     );
 }
 
-/// #732: a magnet that names its files starts with exactly these, but a choice beside the link wins.
+/// #733: a magnet that names its files starts with exactly these, but a choice beside the link wins.
 #[tokio::test]
 async fn a_magnet_that_names_its_files_waits_for_no_choice() {
     let app = App::new();

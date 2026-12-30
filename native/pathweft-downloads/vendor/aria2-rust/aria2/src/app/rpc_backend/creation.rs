@@ -295,7 +295,7 @@ impl CoreRpcBackend {
         ))
     }
 
-    /// Pathweft #732: a magnet that names its files (`so=`, BEP 53) starts with these and waits for no choice. One that is given beside the link wins.
+    /// Pathweft #733: a magnet that names its files (`so=`, BEP 53) starts with these and waits for no choice. One that is given beside the link wins.
     #[cfg(feature = "bittorrent")]
     fn choose_as_the_link(uris: &[String], options: &mut HashMap<String, serde_json::Value>) {
         let given = options.get("select-file").is_some_and(|v| v.as_str() != Some(""));
