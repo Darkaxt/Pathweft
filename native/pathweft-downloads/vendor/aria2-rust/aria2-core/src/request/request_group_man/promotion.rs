@@ -187,6 +187,7 @@ impl super::RequestGroupMan {
             // Insert into active DashMap.
             let gid_val = gid;
             self.active.insert(gid_val, Arc::clone(&group));
+            self.record_active_order(gid_val);
 
             info!(
                 gid = gid_val.value(),
@@ -256,8 +257,8 @@ impl super::RequestGroupMan {
         // Collect active groups in order, then iterate in reverse so that
         // most recently added groups get paused first — matching C++ which
         // iterates from `requestGroups_.end()`.
-        let entries: Vec<_> = self.active.iter().collect();
-        for entry in entries.into_iter().rev() {
+        let entries = self.ordered_active();
+        for (_gid, entry) in entries.into_iter().rev() {
             if paused >= excess {
                 break;
             }

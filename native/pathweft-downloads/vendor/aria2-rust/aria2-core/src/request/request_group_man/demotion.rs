@@ -80,6 +80,7 @@ impl super::RequestGroupMan {
     ) -> bool {
         let _lifecycle = self.lifecycle_guard();
         if let Some((_, group)) = self.active.remove(&gid) {
+            self.remove_active_order(gid);
             // Release runtime resources (C++ `releaseRuntimeResource()`).
             // In Rust, this means clearing the download context and
             // releasing the rate limiter handle.
@@ -148,6 +149,7 @@ impl super::RequestGroupMan {
             if self.active.remove(&gid).is_none() {
                 continue;
             }
+            self.remove_active_order(gid);
 
             // Release runtime resources (C++ `releaseRuntimeResource()`):
             // drop the rate limiter handle and piece/segment storage so the

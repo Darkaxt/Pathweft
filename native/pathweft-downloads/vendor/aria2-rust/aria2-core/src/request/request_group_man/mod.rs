@@ -61,6 +61,9 @@ pub struct RequestGroupMan {
     /// Uses DashMap for concurrent RPC reads without blocking the engine loop.
     active: DashMap<GroupId, Arc<std::sync::RwLock<RequestGroup>>>,
 
+    /// Stable activation order of active groups (Pathweft #870).
+    active_order: std::sync::Mutex<Vec<GroupId>>,
+
     /// Reserved (waiting) downloads — queued but not yet started.
     pub(super) reserved: ReservedQueue,
 
@@ -115,6 +118,7 @@ impl RequestGroupMan {
         RequestGroupMan {
             groups: DashMap::new(),
             active: DashMap::new(),
+            active_order: std::sync::Mutex::new(Vec::new()),
             reserved: ReservedQueue::new(),
             lifecycle_lock: std::sync::Mutex::new(()),
             stopped: StoppedResults::new(),
@@ -148,6 +152,52 @@ impl RequestGroupMan {
     /// Clear tracked inactivity timeout attempts when a group leaves the manager.
     pub fn clear_timeout_attempts(&self, gid: GroupId) {
         self.timeout_attempts.remove(&gid);
+    }
+
+    pub(super) fn record_active_order(&self, gid: GroupId) {
+        let mut order = self
+            .active_order
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !order.contains(&gid) {
+            order.push(gid);
+        }
+    }
+
+    pub(super) fn remove_active_order(&self, gid: GroupId) {
+        let mut order = self
+            .active_order
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        order.retain(|id| *id != gid);
+    }
+
+    pub(super) fn ordered_active(&self) -> Vec<(GroupId, Arc<std::sync::RwLock<RequestGroup>>)> {
+        let order = self
+            .active_order
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mut result = Vec::with_capacity(self.active.len());
+        let mut seen = std::collections::HashSet::with_capacity(self.active.len());
+        for gid in order {
+            if let Some(entry) = self.active.get(&gid)
+                && seen.insert(gid)
+            {
+                result.push((gid, entry.value().clone()));
+            }
+        }
+        if result.len() < self.active.len() {
+            let mut extras: Vec<_> = self
+                .active
+                .iter()
+                .filter(|entry| seen.insert(*entry.key()))
+                .map(|entry| (*entry.key(), entry.value().clone()))
+                .collect();
+            extras.sort_by_key(|(gid, _)| gid.value());
+            result.extend(extras);
+        }
+        result
     }
 
     pub fn start_permits(&self) -> Arc<StartPermits> {

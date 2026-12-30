@@ -27,19 +27,15 @@ impl RequestGroupMan {
     fn groups_snapshot(&self) -> Vec<(GroupId, Arc<std::sync::RwLock<RequestGroup>>)> {
         let reserved = self.reserved.iter_snapshot();
         let canonical_len = self.groups.len();
-        let active_len = self.active.len();
 
         // Lifecycle transitions remove a group from one scheduling store
         // before inserting it into the next. In the steady state the two
         // stores are complete, so avoid rescanning the canonical index and
         // allocating a deduplication set for every status query.
-        if active_len + reserved.len() == canonical_len {
+        let active = self.ordered_active();
+        if active.len() + reserved.len() == canonical_len {
             let mut snapshot = Vec::with_capacity(canonical_len);
-            snapshot.extend(
-                self.active
-                    .iter()
-                    .map(|entry| (*entry.key(), entry.value().clone())),
-            );
+            snapshot.extend(active);
             snapshot.extend(reserved.into_iter().map(|group| {
                 let gid = group.recover().gid();
                 (gid, group)
@@ -50,10 +46,9 @@ impl RequestGroupMan {
         let mut snapshot = Vec::with_capacity(canonical_len);
         let mut seen = HashSet::with_capacity(self.groups.len());
 
-        for entry in self.active.iter() {
-            let gid = *entry.key();
+        for (gid, group) in active {
             if seen.insert(gid) {
-                snapshot.push((gid, entry.value().clone()));
+                snapshot.push((gid, group));
             }
         }
 
@@ -229,6 +224,7 @@ impl RequestGroupMan {
         let mut count = to_remove.len();
         for gid in &to_remove {
             if self.active.remove(gid).is_some() {
+                self.remove_active_order(*gid);
                 self.unregister_group(*gid);
             }
         }

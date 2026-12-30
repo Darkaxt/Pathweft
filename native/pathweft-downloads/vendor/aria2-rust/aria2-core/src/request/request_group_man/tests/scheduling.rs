@@ -336,3 +336,44 @@ fn test_paused_reserved_group_is_not_promoted_until_unpaused() {
     assert_eq!(promoted.len(), 1, "unpaused group should be promoted");
     assert_eq!(man.active_count(), 1);
 }
+
+#[test]
+fn active_order_is_stable_for_list_groups_and_reduce_to_limit() {
+    let man = RequestGroupMan::new();
+    man.set_max_concurrent(4);
+    let mut gids = Vec::new();
+    for i in 0..5 {
+        let gid = man
+            .add_group(
+                vec![format!("http://example.test/item-{i}.bin")],
+                DownloadOptions::default(),
+            )
+            .unwrap();
+        gids.push(gid);
+    }
+
+    man.fill_from_reserver();
+    let listed: Vec<GroupId> = man
+        .list_groups()
+        .into_iter()
+        .map(|g| g.recover().gid())
+        .collect();
+    assert_eq!(
+        listed, gids,
+        "list_groups must keep active activation order followed by waiting order"
+    );
+
+    // Reducing concurrency from 4 to 2 must pause the two newest active groups (gids[2], gids[3]).
+    man.set_max_concurrent(2);
+    assert_eq!(man.reduce_to_limit(), 2);
+    assert_eq!(
+        man.find_group(gids[0]).unwrap().recover().status(),
+        DownloadStatus::Active
+    );
+    assert_eq!(
+        man.find_group(gids[1]).unwrap().recover().status(),
+        DownloadStatus::Active
+    );
+    assert!(man.find_group(gids[2]).unwrap().recover().status().is_paused());
+    assert!(man.find_group(gids[3]).unwrap().recover().status().is_paused());
+}

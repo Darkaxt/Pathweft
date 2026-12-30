@@ -144,6 +144,7 @@ impl RequestGroupMan {
     pub fn fail_spawned_group(&self, gid: GroupId, message: &str) -> bool {
         let _lifecycle = self.lifecycle_guard();
         if let Some((_, group)) = self.active.remove(&gid) {
+            self.remove_active_order(gid);
             group.recover_mut().mark_error(message.to_string());
             let result = group.recover().create_download_result();
             self.record_stopped_result(result);
