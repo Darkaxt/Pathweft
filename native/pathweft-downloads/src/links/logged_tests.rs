@@ -17,7 +17,12 @@ async fn asked(trackers: &Trackers) -> Vec<usize> {
 /// Everything that is logged until these downloads have failed, each tracker was asked once more than before, and the engine has stopped.
 async fn heard(said: &Said, s: Service, failing: &[String], trackers: &Trackers, before: &[usize]) -> String {
     for gid in failing {
-        until("it fails", async || s.rpc.tell_status(gid).await.ok().filter(|row| row["status"] == "error")).await;
+        until("it fails", async || {
+            let row = s.rpc.tell_status(gid).await.ok()?;
+            println!("{row}");
+            (row["status"] == "error").then_some(())
+        })
+        .await;
     }
     until("the trackers are asked", async || asked(trackers).await.iter().zip(before).all(|(now, before)| now > before).then_some(())).await;
     until("a tracker's answer is logged", async || said.0.lock().unwrap().contains("Initial BitTorrent tracker announce completed").then_some(())).await;
@@ -35,8 +40,10 @@ async fn no_line_of_the_log_holds_the_private_part_of_an_address() {
     engine.extend([("max-tries", "1"), ("max-concurrent-downloads", "20")].map(|(name, value)| (name.to_string(), value.to_string())));
     let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
 
-    // Nobody listens there.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // It hangs up on everybody.
+    let hangs_up = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = hangs_up.local_addr().unwrap();
+    tokio::spawn(async move { while hangs_up.accept().await.is_ok() {} });
     let nowhere = |name: &str| format!("http://{closed}/{KEY}/{name}?token={KEY}");
     let site_that_sends_on = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sends_on = format!("http://{}/{KEY}/f.bin?token={KEY}", site_that_sends_on.local_addr().unwrap());

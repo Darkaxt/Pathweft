@@ -49,7 +49,13 @@ async fn follow(s: &Service, address: String, folder: &str, how: &str) -> String
     }
     let parent = s.rpc.call("aria2.addUri", vec![json!([address]), options]).await.unwrap();
     let parent = parent.as_str().unwrap();
-    until("it is followed", async || s.rpc.tell_status(parent).await.ok()?["followedBy"].as_array()?.last()?.as_str().map(str::to_string)).await
+    until(&format!("{folder} is followed"), async || {
+        let row = s.rpc.tell_status(parent).await.ok()?;
+        println!("{folder}: {row}");
+        assert_ne!(row["status"], "error", "{folder}: {row}");
+        row["followedBy"].as_array()?.last()?.as_str().map(str::to_string)
+    })
+    .await
 }
 
 fn rows(dir: &Scratch) -> Vec<SessionEntry> {
@@ -135,6 +141,7 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     for case in &cases {
         until(case.folder, async || {
             let row = s.rpc.tell_status(&case.gid).await.ok()?;
+            println!("{}: {row}", case.folder);
             let done = row["completedLength"] == json!(BLOCK.to_string());
             let there = match case.folder {
                 "failed" => row["status"] == "error",
@@ -152,7 +159,9 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     assert!(missing.is_empty(), "the saved rows lack:\n{}", missing.join("\n"));
 
     std::fs::remove_dir(dir.out().join("failed").join(NAME)).unwrap();
-    swarms.iter().for_each(|swarm| drop(swarm.seed.allow.send_replace(ALL)));
+    for swarm in &swarms {
+        swarm.seed.allow.send_replace(ALL);
+    }
     go.send_replace(true);
     let s = Service::start_with(&dir, &site, 4, engine).await;
     for case in &cases {
