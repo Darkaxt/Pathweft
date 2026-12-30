@@ -1,5 +1,7 @@
 #if DEBUG
 using System.ComponentModel;
+using System.IO;
+using FileExplorer.Ambient;
 
 namespace FileExplorer;
 
@@ -48,7 +50,77 @@ public partial class MainWindow
         {
             read.TrySetResult();
             Closing -= Stay;
-            tray = trayBefore; quitting = false;
+            tray = trayBefore; ResumeForVerification();
+        }
+    }
+
+    /// After a last Close that was refused: as before the exit. The panels stay ended.
+    void ResumeForVerification()
+    {
+        System.Windows.Input.InputManager.Current.PreProcessInput -= DropInput;
+        previewCloseAccepted = quitting = false;
+        StayOpen();
+    }
+
+    /// The ways to end (end of the "performance-timeline" scenario, around #891): what is edited while the exit waits is asked about.
+    async Task VerifyExits(string root, Action<bool, string> check)
+    {
+        async Task<bool> Until(Func<bool> done)
+        {
+            for (int i = 0; i < 400 && !done(); i++) await Task.Delay(50);
+            return done();
+        }
+        var drafts = AmbientDrafts.Shared;
+        int asked = 0, answer = 2, last = 0;
+        void Stay(object s, CancelEventArgs e) { if (!e.Cancel) last++; e.Cancel = true; }
+        void Edit() => drafts.ChangeScreen(all => all["verification"] = drafts.Edits);
+        TaskCompletionSource Hold() { var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); driveRefreshWork = work.Task; return work; }
+        var (trayBefore, driveBefore) = (tray, driveRefreshWork);
+        await driveBefore;
+        using var icon = new System.Windows.Forms.NotifyIcon(); // never shown
+        TaskCompletionSource work = null;
+        Closing += Stay;
+        try
+        {
+            tray = icon;
+            LeaveForVerification = () => { asked++; return answer; };
+
+            // #910, called off: nothing has ended yet
+            work = Hold();
+            Quit();
+            await Task.Delay(300);
+            check(asked == 0 && leaving != null && last == 0, "#910 Quit without changes to the lights asks nothing and waits for the work under way");
+            Edit();
+            work.SetResult();
+            check(await Until(() => leaving == null) && asked == 1 && last == 0, $"#910 lights edited while Quit waits are asked about before the end (asked {asked}, closed {last})");
+            check(drafts.Changed && IsVisible && !quitting && !closingPreviews && !previewCloseAccepted && !updateChecksStopped && closingPanels == null && performance.DisposalsForVerification == 0,
+                "#910 Cancel there keeps the window, the draft, the previews, the update checks and the panels");
+
+            // #910, discarded, and edited again after that
+            answer = 1; asked = 0;
+            work = Hold();
+            Quit();
+            check(await Until(() => asked == 1), "#910 a draft is asked about at once");
+            await Task.Delay(300);
+            Edit(); answer = 2;
+            work.SetResult();
+            check(await Until(() => leaving == null) && asked == 2 && last == 0 && drafts.Changed, $"#910 a draft edited after Discard is asked about again (asked {asked})");
+            answer = 1; asked = 0;
+            Closing -= Stay;
+            await VerifyExitWithOpenRead891(check); // quits too: the draft is still there
+            Closing += Stay; tray = icon;
+            check(asked == 1, $"#910 a draft that did not change after Discard is asked about once (asked {asked})");
+            drafts.DiscardScreen();
+
+        }
+        finally
+        {
+            work?.TrySetResult();
+            Closing -= Stay;
+            drafts.DiscardScreen();
+            LeaveForVerification = null;
+            (tray, driveRefreshWork) = (trayBefore, driveBefore);
+            ResumeForVerification();
         }
     }
 }

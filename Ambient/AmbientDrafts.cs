@@ -37,6 +37,8 @@ internal sealed class AmbientDrafts
     internal bool LightsChanged => Map.Changed || Output.Changed;
     internal bool ScreenChanged => Screen.Changed;
     internal bool Changed => LightsChanged || ScreenChanged;
+    /// Goes up with each change made here, not with what the light program tells.
+    internal int Edits => Map.Edits + Output.Edits + Screen.Edits;
     internal bool Saving { get; private set; }
     /// Goes up with each save: what was asked for before one says nothing about what is there after it.
     internal int Saves { get; private set; }

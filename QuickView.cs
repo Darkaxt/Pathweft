@@ -24,32 +24,7 @@ public partial class MainWindow
         primary = new PreviewCard(this, Left, UpdatePreviewHeading);
         sidePreview = primary.Session;
         RefreshPreviewHosts();
-        // Await actual owned work before the application's dispatcher exits.
-        Closing += async (_, change) =>
-        {
-            if (previewCloseAccepted) return;
-            closingPreviews = true;
-            foreach(var card in Cards){card.Pinned=false;card.Shown=null;}
-            PreviewSession.ClearAll();
-            quickShown = null;
-            if (change.Cancel) { ResetPreviewHosts();closingPreviews = false; return; } // normal notification-area hide
-            change.Cancel = true;
-            await StopUpdateChecks();
-            await Task.WhenAll(Left.DrainSpaceAndSizesAsync(),Right.DrainSpaceAndSizesAsync());
-            await PreviewSession.DrainAsync();
-            await driveRefreshWork;
-            await Task.WhenAll(Left.driveListingWork,Right.driveListingWork);
-            await Task.WhenAll(jobs.Select(job => job.Completion));
-            // Finished dispatches precede this turn's barrier; drain durable undo
-            // saves before the dispatcher and its completion handlers disappear.
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-            await FinishUndoWork();
-            await ClosePanelsAsync();
-            ResetPreviewHosts();
-            // Only a real exit gets here. Quit has given its mark back since, and the notification area would keep the window without it.
-            previewCloseAccepted = quitting = true;
-            _ = Dispatcher.BeginInvoke(Close);
-        };
+        SetUpExit();
         Closed += (_, _) => { foreach(var card in Cards)card.Session.Dispose(); Archive.ForgetPasswords(); ArchiveContent.ReleaseNested(); }; // nested archives were written back as they changed
     }
     void ApplyPreview()
