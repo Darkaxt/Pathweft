@@ -466,6 +466,9 @@ impl Links {
         }
 
         let uris: Vec<String> = if let Some(magnet) = super::shared::magnet_of(&status) {
+            // Pathweft #824: ask the engine to reuse the stopped torrent's known
+            // metadata (including web seeds) and fall back to the magnet only if absent.
+            o.insert("pathweft-reuse-metadata".into(), json!(gid));
             // Preserve file selection from status if not already in options.
             if !o.contains_key("select-file") {
                 if let Some(files) = status["files"].as_array() {

@@ -93,10 +93,33 @@ impl CoreRpcBackend {
         mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     ) -> Result<BackendResult, BackendError> {
+        // Pathweft #824: when resuming a failed torrent, reuse its retained
+        // metadata inside the engine so web seeds and file layout are kept;
+        // fall back to the magnet URI only when no metadata is available.
+        let reuse_from = options
+            .remove("pathweft-reuse-metadata")
+            .and_then(|v| v.as_str().map(str::to_string));
         let chosen = self.chosen_gid(options.remove("gid"))?;
         let (download_options, snapshot) = self.merged_task_options(options).await?;
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
-        let gid_hex = self.add_group(gid, uris, download_options, snapshot, None, &[])?;
+        #[cfg(feature = "bittorrent")]
+        let reused_meta = reuse_from
+            .as_deref()
+            .and_then(|old_gid| self.group_man.find_stopped_result(old_gid))
+            .and_then(|result| match result.bt_metadata_to_save() {
+                Some(aria2_core::session::bt_metadata_store::SavedBtMetadata::Here(meta)) => {
+                    Some(meta.as_slice().to_vec())
+                }
+                _ => None,
+            });
+        #[cfg(not(feature = "bittorrent"))]
+        let reused_meta: Option<Vec<u8>> = None;
+        let (uris, bt_data) = if let Some(data) = reused_meta {
+            (vec![format!("bt://{}", gid.to_hex_string())], Some(data))
+        } else {
+            (uris, None)
+        };
+        let gid_hex = self.add_group(gid, uris, download_options, snapshot, bt_data, &[])?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
         }
