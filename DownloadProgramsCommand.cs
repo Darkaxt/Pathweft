@@ -168,19 +168,29 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         string id = null;
         try
         {
-            bool torBox = UseTorBox(null, allowed, unlistedToo: true);
-            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: FetchTorBoxSites(null, allowed), lookup: allowed?.Rights.TorBox == true);
-            var files = Files(ask, found);
-            bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || (!torBox && McpTools.OnlyTorBox(l));
-            var foreign = files.Where(Foreign).ToArray();
-            if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
-            // The mirrors go along; they are no files of the submission (DL-35).
-            int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
-            // PROG-09: the owner may have changed the list while the sites were asked.
-            if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed, unlistedToo: true); }
-            if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
-            open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
-            return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox);
+            for (int again = 0; ; again++)
+            {
+                bool torBox = UseTorBox(null, allowed, unlistedToo: true);
+                (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: FetchTorBoxSites(null, allowed), lookup: allowed?.Rights.TorBox == true);
+                var files = Files(ask, found);
+                bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || (!torBox && McpTools.OnlyTorBox(l));
+                var foreign = files.Where(Foreign).ToArray();
+                if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
+                // The mirrors go along; they are no files of the submission (DL-35).
+                int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
+                int[] torboxFiles = torBox ? [.. files.Select((l, i) => (l, i)).Where(x => x.l.TorBox != "no").Select(x => x.i)] : [];
+                // PROG-09: the owner may have changed the list while the sites were asked.
+                if (allowed != null) { why = Why(allowed = Still(ask)); torBox = UseTorBox(null, allowed, unlistedToo: true); }
+                if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers, torBox)));
+                open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
+                try { return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why, torBox, torboxFiles); }
+                catch (Refusal no) when (no.Reason == "route_changed" && !no.Gives)
+                {
+                    if (again >= 3) throw new Refusal(Refused, "refused", "not_added", no.Message);
+                    _ = client.ForgetResolveAsync(id);
+                    id = null;
+                }
+            }
         }
         finally
         {
@@ -221,7 +231,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static bool Instead(ResolvedList found) => found.Links.Any(l => !l.Chosen);
     static Refusal NotThere(ResolvedList found) => new(Refused, "refused", "links_gone", "Nothing was added: " + (found.Note ?? "a linked place in a shared folder is gone."), Links(found.Links.Where(Missing)));
 
-    async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why, bool torBox)
+    async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why, bool torBox, int[] torboxFiles)
     {
         long size = files.Sum(l => l.Size ?? 0);
         var rows = new List<string> { FolderRow(ask.Folder) };
@@ -234,7 +244,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
         if (Instead(found)) rows.Add("Left out: " + found.Note);
-        return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, torBox, cancel));
+        return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, torBox, cancel, torboxFiles));
     }
 
     static string FolderRow(string folder)

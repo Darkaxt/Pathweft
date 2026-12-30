@@ -17,7 +17,7 @@ async fn plain_torbox_split_updates_submission_and_controls() {
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-1".into(), fingerprint: "fp-859-1".into(), folder: dir.clone() };
-    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true, None).await.unwrap();
     let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
     let orig_job = l.store().jobs[0].clone();
     assert!(orig_job.asked.is_some());
@@ -44,12 +44,13 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-r1".into(), fingerprint: "fp-859-r1".into(), folder: dir.clone() };
-    let added = Arc::clone(&l).program_add(o, vec![Some(f.clone())], true).await.unwrap();
+    let added = Arc::clone(&l).program_add(o, vec![Some(f.clone())], true, None).await.unwrap();
     let sub1 = added["submission"]["id"].as_str().unwrap().to_string();
     let orig1 = l.store().jobs[0].clone();
     l.split(&orig1, Section::Webdl, &entry(7, vec![tb_file(1, "after.bin", 100)]));
     // Reopen Links on the same folder after finished registration + real split.
-    let reopened1 = Links::new(rpc.clone(), Arc::new(std::sync::RwLock::new(crate::net::Clients::default())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Arc::new(aria2_core::request::request_group_man::StartPermits::new(2)), &dir, Default::default()).unwrap();
+    let reopen = || Links::new(rpc.clone(), Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Default::default(), &dir, Default::default()).unwrap();
+    let reopened1 = reopen();
     let st1 = reopened1.program_status(&sub1).await.unwrap();
     assert_eq!(st1["submission"]["state"], "waiting");
     assert_eq!(st1["submission"]["files"][0]["name"], "after.bin");
@@ -66,7 +67,7 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     // s.parted must STILL be on disk because no submission took it before program_added!
     assert!(!l.store().parted.is_empty());
     // Restart on the same folder without ever calling program_added.
-    let reopened2 = Links::new(rpc, Arc::new(std::sync::RwLock::new(crate::net::Clients::default())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Arc::new(aria2_core::request::request_group_man::StartPermits::new(2)), &dir, Default::default()).unwrap();
+    let reopened2 = reopen();
     let st2 = reopened2.program_status(&sub2).await.unwrap();
     assert_eq!(st2["submission"]["state"], "waiting");
     assert_eq!(st2["submission"]["files"][0]["name"], "mid.bin");
@@ -101,7 +102,7 @@ async fn plain_torbox_split_into_two_files() {
     let mut f = Found::default();
     (f.kind, f.url, f.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
     let o = Order { program: "p1".into(), name: "Example".into(), key: "k-859-4".into(), fingerprint: "fp-859-4".into(), folder: dir.clone() };
-    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true).await.unwrap();
+    let added = Arc::clone(&l).program_add(o, vec![Some(f)], true, None).await.unwrap();
     let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
     let orig_job = l.store().jobs[0].clone();
     l.split(&orig_job, Section::Webdl, &entry(8, vec![tb_file(1, "a.bin", 10), tb_file(2, "b.bin", 20)]));
@@ -171,7 +172,7 @@ async fn resolve_with_sites_true_and_lookup_false_never_queries_cached_hashes() 
     let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
     let web = Arc::new(CountingTorBoxWeb { cached_calls: Default::default(), hoster_calls: Default::default() });
     l.set_test_torbox_account(crate::torbox::TorBox::new(Arc::clone(&web) as Arc<dyn Web>, "test-key".into()), "both");
-    let api = crate::server::Api::new("sec", Arc::clone(&l), Arc::new(std::sync::RwLock::new(crate::state::ServiceState::default())), String::new());
+    let api = crate::server::Api::new("sec", Arc::clone(&l), Arc::new(std::sync::RwLock::new(crate::server::ServiceState::default())), String::new());
     let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=x";
 
     // lookup: false -> fetches site list, makes ZERO checkcached calls.
@@ -226,13 +227,45 @@ async fn submission_recomputes_torbox_eligibility_from_current_settings_and_guar
     let ref_only = Arc::clone(&l).submission_add(o.clone(), vec![Take { source: "s2".into(), found: only, files: vec![] }], plan, routes, Go::Look).await.unwrap();
     assert_eq!(ref_only["refused"], "not_supported");
 
-    // 5. Plain program_add recomputes eligibility: host link with stale torbox=true under torrents-only does NOT become Work::Link.
+    // 5. Plain program_add recomputes eligibility and guards route_changed when expected torbox_links differs.
     let mut host = Found::default();
     (host.kind, host.url, host.torbox) = (Kind::Host("pixeldrain".into()), "https://pixeldrain.com/u/abc12345".into(), true);
-    let plain_res = Arc::clone(&l).program_add(Order { key: "k-862-plain".into(), ..o }, vec![Some(host)], true).await.unwrap();
+    let plain_changed = Arc::clone(&l).program_add(Order { key: "k-862-plain-chg".into(), ..o.clone() }, vec![Some(host.clone())], true, Some(vec![0])).await.unwrap();
+    assert_eq!(plain_changed["refused"], "route_changed");
+    assert!(l.store().jobs.is_empty());
+    let plain_res = Arc::clone(&l).program_add(Order { key: "k-862-plain".into(), ..o }, vec![Some(host)], true, None).await.unwrap();
     assert!(plain_res["refused"].is_null());
     assert!(matches!(l.store().jobs[0].work, super::super::Work::File { source: super::super::Source::Host { .. } }));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn can_use_torbox_matches_resolver_for_all_kinds_and_states() {
+    use crate::links::torbox::can_use_torbox;
+    use crate::resolver::{State as Look, TorBoxScope};
+    let scope = TorBoxScope { torrents: true, domains: vec!["host.example".into()], streams: vec!["stream.example".into()] };
+    let no_torrents = TorBoxScope { torrents: false, domains: vec!["host.example".into()], streams: vec!["stream.example".into()] };
+    let cases = [
+        (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", Look::Unknown, &scope, true),
+        (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", Look::Unknown, &no_torrents, false),
+        (Kind::Torrent(vec![1]), "https://a.example/x.torrent", Look::Online, &scope, true),
+        (Kind::Torrent(vec![1]), "https://a.example/x.torrent", Look::Offline, &scope, false),
+        (Kind::Host("h".into()), "https://host.example/f", Look::Online, &scope, true),
+        (Kind::Host("h".into()), "https://host.example/f", Look::Offline, &scope, false),
+        // Unreadable host page (Unknown) matches resolver/mod.rs:375 (has || has_stream); Online host only uses has (resolver/mod.rs:387).
+        (Kind::Host("h".into()), "https://stream.example/v", Look::Unknown, &scope, true),
+        (Kind::Host("h".into()), "https://stream.example/v", Look::Online, &scope, false),
+        (Kind::TorBoxOnly, "https://host.example/f", Look::Unknown, &scope, true),
+        (Kind::TorBoxOnly, "https://stream.example/v", Look::Unknown, &scope, true),
+        (Kind::TorBoxOnly, "https://other.example/f", Look::Unknown, &scope, false),
+        (Kind::Metalink(vec![1]), "https://a.example/x.metalink", Look::Online, &scope, false),
+        (Kind::Direct, "https://host.example/f.zip", Look::Online, &scope, false),
+    ];
+    for (kind, url, state, sc, expected) in cases {
+        let mut f = Found::default();
+        (f.kind, f.url, f.state) = (kind, url.into(), state);
+        assert_eq!(can_use_torbox(&f, sc), expected, "url={url} state={state:?}");
+    }
 }
 
 

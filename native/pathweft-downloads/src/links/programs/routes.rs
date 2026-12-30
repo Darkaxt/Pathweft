@@ -487,7 +487,7 @@ mod tests {
         // The files were not known: each gets a row, once.
         let mut b = book(vec![item(0, "m")], Part { names: true, choose: true, ..Default::default() });
         b.claim("sub-x:0", "job-1");
-        let p = Parted { from: "job-1".into(), choose: true, files: vec![file("job-a", "", "a.bin"), file("job-b", "", "sub/b.bin")] };
+        let p = Parted { from: "job-1".into(), mark: None, choose: true, files: vec![file("job-a", "", "a.bin"), file("job-b", "", "sub/b.bin")] };
         b.parted(&p);
         b.parted(&p);
         assert_eq!(rows(&b), [("job-a", "a.bin", 1, State::Open), ("job-b", "sub/b.bin", 2, State::Open)]);
@@ -496,7 +496,7 @@ mod tests {
         // Chosen ones keep their numbers.
         let mut b = book(vec![item(2, "x.bin"), item(5, "sub/y.bin")], Part::default());
         b.claim("sub-x:0", "job-1");
-        b.parted(&Parted { from: "job-1".into(), choose: false, files: vec![file("job-y", "sub/y.bin", "y.bin")] });
+        b.parted(&Parted { from: "job-1".into(), mark: None, choose: false, files: vec![file("job-y", "sub/y.bin", "y.bin")] });
         assert_eq!(rows(&b), [("job-1", "x.bin", 2, State::Failed), ("job-y", "sub/y.bin", 5, State::Open)]);
     }
 

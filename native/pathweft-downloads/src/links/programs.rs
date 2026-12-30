@@ -582,7 +582,7 @@ impl Links {
         }
     }
 
-    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool) -> Result<Value, String> {
+    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool, torbox_links: Option<Vec<usize>>) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -606,6 +606,9 @@ impl Links {
         }
         if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_)) && !(torbox && f.kind == Kind::TorBoxOnly && f.torbox)) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
+        }
+        if torbox_links.is_some_and(|told| files.iter().enumerate().filter(|(_, f)| torbox && f.torbox).map(|(i, _)| i).ne(told)) {
+            return Ok(refused("route_changed", "The TorBox route for these files has changed meanwhile; nothing was added."));
         }
         let mut plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, torbox, ..Default::default() };
         let id = self.programs.book().begin(o, &files);

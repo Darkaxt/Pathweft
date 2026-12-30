@@ -142,8 +142,8 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
         Kind::Torrent(_) | Kind::Metalink(_) if f.files.is_empty() => Some(("not_added", f.detail.clone().unwrap_or_else(|| format!("{} has no files that can be read.", name())))),
         Kind::Torrent(_) | Kind::Metalink(_) if t.files.is_empty() => Some(("nothing_chosen", format!("Choose at least one file of {}.", name()))),
         Kind::Torrent(_) | Kind::Magnet if !routes.upload && !routes.through_torbox(f) => Some(("needs_upload", format!("{} is a torrent, and this program may not upload.", name()))),
-        Kind::TorBoxOnly if !f.torbox => Some(("not_supported", format!("{} comes only through TorBox, and TorBox is off or does not cover file hosts.", name()))),
         Kind::TorBoxOnly if !routes.torbox => Some(("needs_torbox", format!("{} comes only through TorBox, and this program may not use it.", name()))),
+        Kind::TorBoxOnly if !f.torbox => Some(("not_supported", format!("{} comes only through TorBox, and TorBox is off or does not cover file hosts.", name()))),
         Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
         // The server opens these before; one that is still a link would start unseen.

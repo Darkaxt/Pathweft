@@ -87,8 +87,9 @@ impl Api {
                 let chosen = numbers(&p["links"]);
                 let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p, true)?);
                 let torbox = p["torbox"] == true;
+                let torbox_links = p["torbox_links"].as_array().map(|a| a.iter().filter_map(|n| n.as_u64().map(|n| n as usize)).collect());
                 // In a task of its own: a caller that goes away must not leave it half added.
-                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links, torbox)).await.map_err(|e| e.to_string())?;
+                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links, torbox, torbox_links)).await.map_err(|e| e.to_string())?;
                 self.sessions.cancel(&id);
                 r
             }
