@@ -345,6 +345,81 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
     s.end().await;
 }
 
+/// #885: a restored file of a list that fails goes on under a new id, more than once. The last one still removes the part.
+#[tokio::test]
+async fn the_part_of_an_interrupted_list_file_goes_when_the_file_ends_under_another_id() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Gives { Start, Nothing, All }
+    let body = content(90 * KIB);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mirror = format!("http://{}", listener.local_addr().unwrap());
+    let (gives, now) = watch::channel(Gives::Start);
+    let file = body.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (file, mut now) = (file.clone(), now.clone());
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                if *now.borrow() == Gives::Nothing {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    return;
+                }
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len()).as_bytes()).await;
+                if request.starts_with(b"HEAD") {
+                    return;
+                }
+                let _ = stream.write_all(&file[..1000]).await;
+                if now.wait_for(|gives| *gives != Gives::Start).await.is_ok_and(|gives| *gives == Gives::All) {
+                    let _ = stream.write_all(&file[1000..]).await;
+                }
+            });
+        }
+    });
+
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let engine = engine_options(&dir, port);
+    let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+    let list = format!(
+        "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"web.bin\"><size>{}</size><url>{mirror}/web.bin</url></file></metalink>",
+        body.len()
+    );
+    let folder = s.out.join("list");
+    let options = json!({ "dir": folder.to_string_lossy() });
+    s.rpc.add_file(true, STANDARD.encode(&list), options.as_object().unwrap()).await.unwrap();
+    let parts = || {
+        let mut left = if folder.exists() { names_in(&folder) } else { Vec::new() };
+        left.retain(|file| file.contains(".metalink-"));
+        left
+    };
+    let mut gid = until("the file is fetched into a part", async || {
+        let rows = s.rpc.call("aria2.tellActive", vec![]).await.ok()?;
+        rows.as_array()?.iter().find_map(|row| row["gid"].as_str()).filter(|_| !parts().is_empty()).map(str::to_string)
+    })
+    .await;
+    s.end().await;
+
+    gives.send_replace(Gives::Nothing);
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+    for retry in 1..=2 {
+        until("it fails", async || s.rpc.tell_status(&gid).await.ok().filter(|row| row["status"] == "error")).await;
+        assert!(!parts().is_empty(), "retry {retry}: its part is still there");
+        if retry == 2 {
+            gives.send_replace(Gives::All);
+        }
+        let next = s.links.add_again(&gid).await.unwrap();
+        assert_ne!(next, gid);
+        gid = next;
+        let options = s.rpc.get_option(&gid).await.unwrap();
+        let told = |name: &String| name.starts_with("aria2-rust-") || name == "pathweft-reuse-metadata";
+        assert!(!options.keys().any(told), "retry {retry}: {options:?}");
+    }
+    until("it ends", async || s.rpc.tell_status(&gid).await.ok().filter(|row| row["status"] == "complete")).await;
+    until("only the file is left", async || (names_in(&folder) == ["web.bin"]).then_some(())).await;
+    assert!(std::fs::read(folder.join("web.bin")).unwrap() == body);
+    s.end().await;
+}
+
 /// Shared assertion for #824: a resumed torrent (whether originally a peer-fetched
 /// magnet or an uploaded .torrent, resumed via `add_again` or `resume_all`) must
 /// already know its files without asking a peer, keep its destination, file choice,
