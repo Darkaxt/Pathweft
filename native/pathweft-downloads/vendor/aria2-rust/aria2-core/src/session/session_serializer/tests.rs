@@ -672,6 +672,19 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
         "declared metalink name must survive stop with snapshot"
     );
 
+    // #915: also once it has claimed a path.
+    group.set_own_output(Some(std::path::Path::new("/chosen/declared-name.iso")));
+    let files = std::mem::take(&mut result.files);
+    let mut result = group.create_download_result();
+    result.files = files;
+    let entry = download_result_to_entry(&result).expect("stopped entry");
+    assert!(entry.options.contains_key("pathweft-output"));
+    assert_eq!(
+        entry.options.get("aria2-rust-output-name").map(String::as_str),
+        Some("declared-name.iso")
+    );
+    group.set_own_output(None);
+
     // Explicit `out` override takes precedence over the separate declared name.
     group.set_option_snapshot(HashMap::from([
         ("dir".to_string(), serde_json::json!("/chosen")),

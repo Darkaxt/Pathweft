@@ -12,6 +12,9 @@ mod local_swarm;
 
 #[path = "followed_tests.rs"]
 mod followed;
+
+#[path = "list_name_tests.rs"]
+mod list_name;
 #[path = "logged_tests.rs"]
 mod logged;
 
