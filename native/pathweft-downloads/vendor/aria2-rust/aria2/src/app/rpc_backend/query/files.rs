@@ -339,6 +339,7 @@ pub(super) fn build_files_summary_with_bitfield(
                     let effective = file.effective_path();
                     selected_buf.push(PathweftSelectedFile {
                         index: one_based,
+                        name: file.original_name().to_string(),
                         path: resolve_entry_path(group, resolved_ref, index, &effective),
                         length: file.length(),
                         completed_length: completed_length_for_file(
@@ -409,6 +410,7 @@ pub(super) fn build_files_summary_from_result(
             }
             selected_buf.push(PathweftSelectedFile {
                 index: file.index,
+                name: file.name.clone(),
                 path: file.path.clone(),
                 length: file.length,
                 completed_length: file.completed_length,

@@ -168,7 +168,19 @@ impl Links {
             }
         }
         self.share_owned();
+        let mut to = to;
         match self.rpc.add_uri(uris, &options).await {
+            // A torrent joined the download that has it (TORR-12).
+            Ok(there) if there != to => {
+                to = there;
+                let mut s = self.store();
+                if let Some(m) = s.moving.get_mut(gid) {
+                    m.to.clone_from(&to);
+                }
+                if let Err(e) = self.write(&mut s) {
+                    tracing::warn!("{e}");
+                }
+            }
             Ok(_) => {}
             Err(CallError::Rejected(e)) => {
                 self.not_moved(gid);
@@ -309,6 +321,20 @@ impl Links {
         let _ = self.save();
     }
 
+    /// Whether another row that has not ended has the torrent of this one: the move goes there then.
+    async fn joined_instead(&self, gid: &str, m: &Moving) -> bool {
+        if m.row.is_some() {
+            return false;
+        }
+        let Ok(d) = self.rpc.tell_status_of(gid, &["infoHash"]).await else { return false };
+        let Ok(Some(there)) = self.held(d["infoHash"].as_str().unwrap_or("")).await else { return false };
+        let Some(to) = there["gid"].as_str().filter(|to| *to != gid) else { return false };
+        if let Some(m) = self.store().moving.get_mut(gid) {
+            m.to = to.into();
+        }
+        true
+    }
+
     /// Adds whose answer was lost, also in the last run: the engine knows by the chosen id whether they arrived.
     async fn settle_moving(&self) {
         let open: Vec<(String, Moving)> = self.store().moving.iter().map(|(g, m)| (g.clone(), m.clone())).collect();
@@ -321,6 +347,8 @@ impl Links {
                 // It arrived when it has finished since: the engine forgot that at its start (#492). A history not read says neither.
                 Err(CallError::Rejected(e)) if not_there(&e) => match self.finished.has(&m.to) {
                     Ok(true) => self.finish_move(&gid, &m.to).await,
+                    // Its answer was lost, and it joined the download that has the torrent.
+                    Ok(false) if self.joined_instead(&gid, &m).await => {}
                     Ok(false) if now().saturating_sub(m.since) > LATE => match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await {
                         Ok(_) => self.not_moved(&gid),
                         Err(CallError::Rejected(e)) if not_there(&e) => if !self.added_again(&gid, &m).await && !self.starts_over(&gid, &m) { self.not_moved(&gid) },
@@ -466,6 +494,7 @@ impl Links {
         }
 
         let uris: Vec<String> = if let Some(magnet) = super::shared::magnet_of(&status) {
+            self.without_gone(gid, &status, &mut o);
             // Pathweft #824: ask the engine to reuse the stopped torrent's known
             // metadata (including web seeds) and fall back to the magnet only if absent.
             o.insert("pathweft-reuse-metadata".into(), json!(gid));
@@ -595,6 +624,7 @@ impl Store {
             }
             self.downloads.insert(new.to_string(), h);
         }
+        self.torrents.iter_mut().filter(|t| t.gid == old).for_each(|t| t.gid = new.to_string());
         self.note_moved(old, new);
         true
     }

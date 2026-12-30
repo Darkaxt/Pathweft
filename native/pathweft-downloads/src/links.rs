@@ -43,6 +43,10 @@ mod hand_over_tests;
 mod session_file;
 mod shared;
 mod torbox;
+mod torbox_sets;
+mod torrent_add;
+mod torrent_copies;
+mod torrent_files;
 pub use accounts::SignedIn;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;
@@ -51,6 +55,8 @@ pub use programs::{Go, Order, Routes, Take, gone, shown_name, waiting_for_choice
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
 pub use shared::texts;
+pub use torrent_add::Joined;
+pub use torrent_copies::PARTS;
 
 pub(crate) struct PendingCaptcha {
     pub id: String,
@@ -328,6 +334,9 @@ struct Store {
     renamed: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parted: Vec<Parted>,
+    /// What the engine does not know of the files of torrents (torrent_files.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    torrents: Vec<torrent_files::Kept>,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
@@ -365,6 +374,7 @@ pub struct Links {
     accounts: accounts::Accounts,
     finished: finished::Finished,
     shared: shared::Shared,
+    torrents: torrent_files::Torrents,
     /// Jobs currently resolving `direct` in their own task (HOST-04, HOST-05): job id -> cancel tx.
     in_flight: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Pending user CAPTCHAs (HOST-05).
@@ -429,7 +439,7 @@ impl Links {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
         let accounts = accounts::Accounts::new(downloads_dir, Arc::clone(&settings));
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox: Mutex::default() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), torrents: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox: Mutex::default() };
         if migrated {
             let _ = links.save();
         }
@@ -658,7 +668,7 @@ impl Links {
         // One the engine is just taking is still shown as its job (#470).
         let replaced: Vec<&String> = s.replaced.iter().chain(s.adding()).collect();
         let (for_name, allowed) = Self::names_told(&s);
-        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "withAccount": with_account, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed }))
+        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "withAccount": with_account, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed, "torrents": s.torrents_told(), "torboxSets": Self::torbox_sets(&s) }))
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.
@@ -741,12 +751,15 @@ impl Links {
     // --- the task ---
 
     pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        let events = Self::engine_events();
         self.after_restart();
+        let files = tokio::spawn(Arc::clone(&self).torrent_loop(events, shutdown.clone()));
         let admit = tokio::spawn(Arc::clone(&self).admit_loop(shutdown.clone()));
         let speeds = tokio::spawn(Arc::clone(&self).speed_loop(shutdown.clone()));
         self.rounds(shutdown).await;
         let _ = admit.await;
         let _ = speeds.await;
+        let _ = files.await;
         // Waits and CAPTCHAs sit on their own threads: they must not hold up the service's stop.
         let open: Vec<String> = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for id in open {
@@ -781,6 +794,7 @@ impl Links {
                 self.follow_programs().await;
                 if pruned.elapsed() >= Duration::from_secs(600) {
                     self.forget_gone().await;
+                    self.forget_torrents().await;
                     pruned = Instant::now();
                 }
                 self.admit_wake.notify_one(); // not its own wake: the rounds would never pause

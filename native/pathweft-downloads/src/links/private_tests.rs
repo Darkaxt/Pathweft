@@ -14,6 +14,8 @@ mod local_swarm;
 mod followed;
 #[path = "logged_tests.rs"]
 mod logged;
+#[path = "torrent_files_tests.rs"]
+mod torrents;
 
 use local_swarm::{ALL, BLOCK, NAME, SHORT, Swarm, swarm_with};
 

@@ -4,6 +4,7 @@
 use super::mirrors::{CAPTCHA, Mirror, WAIT, exact, folder_and_name, site_name, told};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
 use super::replacement::{Next, OUTPUT, SIZE};
+use super::torrent_files::FileId;
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
@@ -236,6 +237,9 @@ impl Links {
     /// `whole`: the user starts this row, also a torrent that waits for a choice of its files. For anybody else that one is left as it is: true.
     pub(super) async fn resume_row(&self, id: &str, whole: bool) -> Result<(String, bool), String> {
         const GONE: &str = "It is no longer in the list as it was; look at the list again";
+        if let Some(f) = FileId::parse(id) {
+            return self.pause_files(&f.gid, &[f.index], false).await.map(|()| (id.into(), false));
+        }
         if id.starts_with("job-") {
             return if self.pause(Some(id), false)? > 0 { Ok((id.into(), false)) } else { Err(GONE.into()) };
         }
@@ -252,7 +256,10 @@ impl Links {
             }
             Some("complete") => return Err("This download is complete".into()),
             Some("removed") => return Err(GONE.into()),
-            Some("paused") if whole => self.engine_does("aria2.unpause", id).await?,
+            Some("paused") if whole => {
+                self.resume_its_files(id).await?;
+                self.engine_does("aria2.unpause", id).await?
+            }
             Some("paused") => {
                 if self.resume_or_leave(id).await? {
                     return Ok((id.into(), true));

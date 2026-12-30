@@ -45,6 +45,8 @@ pub struct Added {
     pub errors: Vec<(usize, String, bool)>,
     /// Of a program: the links whose file was in the list already, added by the owner.
     pub joined: Vec<usize>,
+    /// What the torrents among them joined.
+    pub torrents: Vec<super::Joined>,
     /// Known account trouble for a host in this add, without making any extra request (#718).
     pub account_trouble: Option<String>,
 }
@@ -193,13 +195,25 @@ impl Links {
                     }
                     // The name is settled above; a torrent's or list's own is the engine's matter.
                     merge_plan_options(&mut o, &plan.options, resolver_headers, single_link && !matches!(f.kind, Kind::Direct));
+                    let mut joined = false;
                     let added = match &f.kind {
-                        Kind::Torrent(b) | Kind::Metalink(b) => self.rpc.add_file(matches!(f.kind, Kind::Metalink(_)), base64::engine::general_purpose::STANDARD.encode(b), &o).await,
+                        Kind::Torrent(_) | Kind::Magnet => self.add_torrent(&f, o, &selected_files, &plan).await.map(|a| {
+                            joined = a.joined;
+                            let gid = a.gid.clone();
+                            out.torrents.push(a);
+                            gid
+                        }),
+                        Kind::Metalink(b) => self.rpc.add_file(true, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                         _ => self.rpc.add_uri(&[f.url.clone()], &o).await,
                     };
                     match added {
                         Ok(gid) => {
-                            if plan.start == "next" {
+                            if joined && !plan.by_program {
+                                self.programs.share(&gid);
+                            } else if joined && !self.programs.knows(&gid) {
+                                out.joined.extend(&numbers);
+                            }
+                            if plan.start == "next" && !joined {
                                 let _ = self.rpc.change_position(&gid, next_pos, "POS_SET").await;
                                 next_pos += 1;
                             }

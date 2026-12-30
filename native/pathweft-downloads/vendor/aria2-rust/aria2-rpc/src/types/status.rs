@@ -337,6 +337,9 @@ pub struct PathweftSelectedFile {
         deserialize_with = "wire::deserialize_string_or_number"
     )]
     pub index: usize,
+    /// Its path inside the torrent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub path: String,
     #[serde(
         serialize_with = "wire::serialize_display_as_string",

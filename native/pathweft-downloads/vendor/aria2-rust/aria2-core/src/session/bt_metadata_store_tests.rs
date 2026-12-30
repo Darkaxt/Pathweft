@@ -104,6 +104,7 @@ async fn roundtrip_ref_missing_damaged_two_same_infohash_prune_and_stopped() {
     stopped.fill_from_group(&g3.read().unwrap());
     stopped.files.push(crate::request::request_group::FileEntry {
         index: 1,
+        name: String::new(),
         path: "a".to_string(),
         length: 1,
         completed_length: 1,
@@ -320,6 +321,7 @@ async fn select_file_survives_session_save_and_reload_for_group_and_stopped_resu
     stopped.fill_from_group(&group.read().unwrap());
     stopped.files.push(crate::request::request_group::FileEntry {
         index: 1,
+        name: String::new(),
         path: "f3".to_string(),
         length: 1,
         completed_length: 1,
@@ -365,6 +367,7 @@ async fn a_stopped_download_keeps_the_reference_of_a_file_that_could_not_be_read
     stopped.fill_from_group(&group);
     stopped.files = vec![crate::request::request_group::FileEntry {
         index: 1,
+        name: String::new(),
         path: "a".to_string(),
         length: 1,
         completed_length: 0,

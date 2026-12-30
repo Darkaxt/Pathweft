@@ -274,7 +274,7 @@ impl Api {
         if a.errors.is_empty() {
             self.sessions.cancel(&id);
         }
-        Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>(), "accountTrouble": a.account_trouble }))
+        Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>(), "accountTrouble": a.account_trouble, "torrents": torrents_told(&a.torrents) }))
     }
 
     pub(crate) async fn call(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value, String> {
@@ -362,7 +362,9 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.chooseFiles" => {
-                self.links.choose_files(&text("id").ok_or("Missing id")?, &numbers(&p["files"]), flag("start")).await?;
+                let (id, files) = (text("id").ok_or("Missing id")?, numbers(&p["files"]));
+                self.links.choose_files(&id, &files, flag("start")).await?;
+                self.links.chosen_by_owner(&id, &files)?;
                 Ok(json!({}))
             }
             "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),
@@ -436,7 +438,11 @@ impl Api {
                 let request = Request { text: a.text, files, password: a.password, ..Default::default() };
                 let sites = p["torbox"] != false;
                 let lookup = p["lookup"].as_bool().unwrap_or(sites);
-                Ok(json!({ "id": self.resolve(request, sites, lookup)?, "folder": a.dir }))
+                Ok(json!({ "id": self.resolve(request, sites, lookup)?, "folder": a.dir, "file": a.index }))
+            }
+            "pathweft.fileChange" => {
+                let ids: Vec<String> = p["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
+                self.links.file_change(&ids, &text("action").unwrap_or_default(), p["delete"] == true, &text("priority").unwrap_or_default()).await
             }
             "pathweft.pending" => Ok(self.from_pages.list()),
             "pathweft.drop" => {
@@ -450,6 +456,19 @@ impl Api {
             _ => Err(UNKNOWN.into()),
         }
     }
+}
+
+/// What each torrent joined: `added` and `present` count from 1 and are left out while its files are not known.
+fn torrents_told(all: &[crate::links::Joined]) -> Value {
+    all.iter().map(|t| {
+        let mut told = json!({ "gid": t.gid, "joined": t.joined });
+        for (name, files) in [("added", &t.added), ("present", &t.present)] {
+            if let Some(files) = files {
+                told[name] = json!(files);
+            }
+        }
+        told
+    }).collect()
 }
 
 const UNKNOWN: &str = "Unknown method";

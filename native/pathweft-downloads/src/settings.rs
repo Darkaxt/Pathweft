@@ -480,6 +480,7 @@ impl Settings {
                 Self::format_limit_kbps(up_kbps)
             ),
             format!("--save-session={}", session_path.to_string_lossy()),
+            format!("--pathweft-part-dir={}", downloads_dir.join(crate::links::PARTS).to_string_lossy()),
             "--save-session-interval=60".to_string(),
             "--continue=true".to_string(),
             format!("--log={}", log_path.to_string_lossy()),

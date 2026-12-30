@@ -2,6 +2,7 @@
 //! speeds of the last five minutes, the notes about unpacking, and what goes on once a name that was allowed can be reached (DL-32, PROG-25).
 
 use super::{Links, Source, Step, Store, Work, now};
+use super::torrent_files::FileId;
 use crate::mega::link::{self, MegaLink};
 use crate::testing::OVERRIDES;
 use aria2_protocol::bittorrent::magnet::{PRIVATE_MARK, is_marked_private};
@@ -76,6 +77,8 @@ pub struct Again {
     pub password: Option<String>,
     pub file: Option<PathBuf>,
     pub dir: PathBuf,
+    /// The one file of a torrent that is meant.
+    pub index: Option<usize>,
 }
 
 fn covers(rule: &str, name: &str) -> bool {
@@ -269,6 +272,18 @@ impl Links {
 
     /// REM-6, Contract 8: what the service itself holds of a download, with what opens it, and the folder it is in.
     pub async fn again(&self, id: &str) -> Result<Again, String> {
+        let Some(f) = FileId::parse(id) else { return self.again_whole(id).await };
+        let gid = self.store().moved.get(&f.gid).map_or_else(|| f.gid.clone(), |(to, _)| to.clone());
+        let mut again = self.again_whole(&gid).await?;
+        let files = self.torrent_files(&gid).await.unwrap_or_default();
+        if let Some(dir) = files.iter().find(|t| t.index == f.index).and_then(|t| t.place.parent()) {
+            again.dir = dir.into();
+        }
+        again.index = Some(f.index);
+        Ok(again)
+    }
+
+    async fn again_whole(&self, id: &str) -> Result<Again, String> {
         let held = {
             let s = self.store();
             let id = s.moved.get(id).map_or(id, |(to, _)| to);
@@ -279,19 +294,19 @@ impl Links {
                     Work::Link { link, .. } => (link.clone(), None),
                     Work::Torrent { path } => (String::new(), Some(path.clone())),
                 };
-                return Ok(Again { text, password: j.password.clone(), file, dir: j.dir.clone() });
+                return Ok(Again { text, password: j.password.clone(), file, dir: j.dir.clone(), index: None });
             }
             s.downloads.get(id).map(|h| (link_of(&h.source), h.password.clone()))
         };
         let d = self.rpc.tell_status(id).await.map_err(|_| "It is no longer in the list; look at the list again".to_string())?;
         let dir = PathBuf::from(d["dir"].as_str().unwrap_or("").replace('/', "\\"));
         if let Some((link, password)) = held {
-            return Ok(Again { text: link?, password, file: None, dir });
+            return Ok(Again { text: link?, password, file: None, dir, index: None });
         }
         // An address of a private torrent that is no magnet is its tracker's, with the user's key (#863).
         let address = || d["files"][0]["uris"][0]["uri"].as_str().filter(|uri| d["pathweftPrivate"] != "true" || is_magnet(uri)).map(|uri| address_of(&d, uri));
         let text = magnet_of(&d).or_else(address).ok_or("No link is available for this download")?;
-        Ok(Again { text, password: None, file: None, dir })
+        Ok(Again { text, password: None, file: None, dir, index: None })
     }
 }
 

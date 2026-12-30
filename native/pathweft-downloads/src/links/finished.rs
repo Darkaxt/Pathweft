@@ -19,6 +19,9 @@ struct Finish {
     size: u64,
     dir: PathBuf,
     gid: String,
+    /// A torrent whose files are listed by themselves; it only says that it has finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_file: bool,
 }
 
 #[derive(Default)]
@@ -57,6 +60,7 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
         size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
         dir,
         gid: d["gid"].as_str()?.into(),
+        by_file: torrent && d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1),
     })
 }
 
@@ -102,6 +106,17 @@ impl Finished {
     /// Path, name and size of what finished under this id.
     pub(super) fn file(&self, gid: &str) -> Result<Option<(String, String, u64)>, String> {
         Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.dir.join(&f.name).to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
+    }
+
+    /// One file of a torrent. `set`: the torrent's name when its state was only read, as one of an earlier version was listed as a whole.
+    pub(super) fn note_file(&self, id: String, place: &Path, size: u64, time: u64, set: Option<&str>) {
+        let (Some(dir), Some(name)) = (place.parent(), place.file_name().and_then(|n| n.to_str())) else { return };
+        let gid = id.split('#').next().unwrap_or("").to_string();
+        let mut state = self.state();
+        if set.is_some_and(|set| state.list.iter().any(|f| !f.by_file && (f.gid == gid || f.name == set && !set.is_empty() && dir.starts_with(&f.dir)))) {
+            return;
+        }
+        state.note(Finish { time, name: name.into(), size, dir: dir.into(), gid: id, by_file: false }, set.is_some());
     }
 
     pub(super) fn flush(&self) {
@@ -170,6 +185,7 @@ impl Links {
             let Ok(stopped) = self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await else { return };
             rows = stopped;
             self.finished.state().counts = counts;
+            self.drop_parts().await;
         }
         // A torrent changes no count when it goes from downloading to seeding.
         if count("numActive") != "0" {
@@ -198,7 +214,7 @@ impl Links {
     /// `pathweft.finished`: what finished since then, the oldest first.
     pub fn finished(&self, since: u64) -> Value {
         let s = self.finished.state();
-        json!({ "finished": s.list.iter().filter(|f| f.time >= since).map(|f| json!({ "time": f.time, "name": f.name, "size": f.size, "dir": f.dir, "id": f.gid })).collect::<Vec<_>>() })
+        json!({ "finished": s.list.iter().filter(|f| f.time >= since && !f.by_file).map(|f| json!({ "time": f.time, "name": f.name, "size": f.size, "dir": f.dir, "id": f.gid })).collect::<Vec<_>>() })
     }
 }
 
@@ -286,6 +302,25 @@ mod tests {
         assert!(history.has("a") == Ok(true) && history.has("b") == Ok(false));
         assert_eq!(saved_ids(&dir).unwrap(), HashSet::from(["a".to_string()]));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_torrent_that_an_older_version_noted_is_not_noted_again_file_by_file() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        let old: Finish = serde_json::from_value(json!({ "time": 1, "name": "Set", "size": 7, "dir": "D:/Out", "gid": "t" })).unwrap();
+        let history = Finished::open(&dir);
+        history.state().note(old, true);
+        let place = Path::new("D:/Out/Set/1.bin");
+        // Its state was read after the update, also under a new id.
+        for id in ["t#1", "u#1"] {
+            history.note_file(id.into(), place, 7, 2, Some("Set"));
+        }
+        assert_eq!(history.state().list.len(), 1);
+        // An event is news, but only once.
+        for _ in 0..2 {
+            history.note_file("u#1".into(), place, 7, 2, None);
+        }
+        assert_eq!(history.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["t", "u#1"]);
     }
 
     #[test]

@@ -110,6 +110,10 @@ impl RpcClient {
         self.call("aria2.tellStatus", vec![json!(gid)]).await
     }
 
+    pub async fn tell_status_of(&self, gid: &str, keys: &[&str]) -> Result<Value, String> {
+        self.call("aria2.tellStatus", vec![json!(gid), json!(keys)]).await
+    }
+
     /// Resumes it, but not a torrent that waits for a choice of its files: true, that one was left as it is. The engine decides in one step (#766).
     pub async fn unpause_chosen(&self, gid: &str) -> Result<bool, CallError> {
         Ok(self.call_checked("aria2.unpauseChosen", vec![json!(gid)]).await?["left"] == true)
@@ -249,6 +253,23 @@ impl RpcClient {
         uris: &[String],
         options: &serde_json::Map<String, Value>,
     ) -> Result<String, CallError> {
+        let val = self.add_uri_by("aria2.addUri", uris, options).await?;
+        val.as_str().map(ToString::to_string).ok_or_else(|| {
+            CallError::Uncertain(format!("aria2.addUri returned unexpected result: {val}"))
+        })
+    }
+
+    #[cfg(test)]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The same, with what a torrent joined: `{ gid, joined, added, present }`.
+    pub async fn add_uri_told(&self, uris: &[String], options: &serde_json::Map<String, Value>) -> Result<Value, CallError> {
+        self.add_uri_by("pathweft.addUri", uris, options).await
+    }
+
+    async fn add_uri_by(&self, method: &str, uris: &[String], options: &serde_json::Map<String, Value>) -> Result<Value, CallError> {
         let mut options = options.clone();
         // #841: the magnet of a torrent that is known to be private; its description, which says so to the engine, comes later.
         if uris.iter().any(|uri| is_marked_private(uri)) {
@@ -256,12 +277,7 @@ impl RpcClient {
                 options.insert(name.into(), json!("false"));
             }
         }
-        let val = self
-            .call_checked("aria2.addUri", vec![json!(uris), Value::Object(options)])
-            .await?;
-        val.as_str().map(ToString::to_string).ok_or_else(|| {
-            CallError::Uncertain(format!("aria2.addUri returned unexpected result: {val}"))
-        })
+        self.call_checked(method, vec![json!(uris), Value::Object(options)]).await
     }
 
     pub async fn remove_download_result(&self, gid: &str) -> Result<(), String> {

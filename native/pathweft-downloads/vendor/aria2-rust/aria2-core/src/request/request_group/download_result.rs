@@ -22,6 +22,9 @@ use crate::segment::piece_storage::BitfieldMan;
 pub struct FileEntry {
     /// File index (1-based, matching C++ convention).
     pub index: usize,
+    /// Its path inside the torrent; empty for any other download.
+    #[serde(default)]
+    pub name: String,
     /// File path relative to download directory.
     pub path: String,
     /// Total file length in bytes.
@@ -569,6 +572,7 @@ impl DownloadResult {
 
                     FileEntry {
                         index: index + 1,
+                        name: file.original_name().to_string(),
                         path,
                         length: file.length(),
                         completed_length,
@@ -588,6 +592,7 @@ impl DownloadResult {
                 .collect();
             vec![FileEntry {
                 index: 1,
+                name: String::new(),
                 path: fallback_path.clone(),
                 length: self.total_length,
                 completed_length: self.completed_length,
@@ -606,6 +611,7 @@ impl DownloadResult {
                 .collect();
             vec![FileEntry {
                 index: 1,
+                name: String::new(),
                 path: fallback_path,
                 length: self.total_length,
                 completed_length: self.completed_length,
