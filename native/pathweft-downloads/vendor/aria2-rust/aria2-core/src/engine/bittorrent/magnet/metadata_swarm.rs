@@ -30,6 +30,8 @@ struct MetadataPeer {
     supports_extended_messaging: bool,
     supports_metadata: bool,
     disconnected: bool,
+    /// It had its chance with the description of this size, or gave a wrong one.
+    given_up: bool,
 }
 
 struct MetadataRequest {
@@ -54,6 +56,8 @@ struct MetadataExchangeState {
     piece_count: u32,
     collector: Option<MetadataCollector>,
     completed_pieces: HashSet<u32>,
+    /// Who sent the completed pieces.
+    senders: HashSet<PeerActorId>,
     in_flight: HashMap<u32, MetadataRequest>,
     attempts: HashMap<(PeerActorId, u32), usize>,
     last_error: String,
@@ -74,6 +78,7 @@ impl MetadataPeerSwarm {
                 piece_count: 0,
                 collector: None,
                 completed_pieces: HashSet::new(),
+                senders: HashSet::new(),
                 in_flight: HashMap::new(),
                 attempts: HashMap::new(),
                 last_error: String::new(),
@@ -177,6 +182,7 @@ impl MetadataPeerSwarm {
                     supports_extended_messaging,
                     supports_metadata: false,
                     disconnected: false,
+                    given_up: false,
                 },
             );
             admitted += 1;
@@ -193,8 +199,10 @@ impl MetadataPeerSwarm {
         Ok(admitted)
     }
 
+    /// Ask the peers for the description until `matches` takes one. Who gave a wrong one is not asked again here.
     pub(crate) async fn fetch_metadata(
         &mut self,
+        matches: impl Fn(&[u8]) -> bool,
     ) -> std::result::Result<Vec<u8>, MetadataExchangeError> {
         if self.state.piece_size == 0 {
             return Err(MetadataExchangeError::InvalidPieceSize { size: 0 });
@@ -214,17 +222,30 @@ impl MetadataPeerSwarm {
                 .as_ref()
                 .is_some_and(MetadataCollector::is_complete)
             {
-                return state
+                let metadata = state
                     .collector
                     .take()
                     .and_then(MetadataCollector::into_bytes)
                     .ok_or(MetadataExchangeError::IncompleteMetadata {
                         expected: u64::from(state.metadata_size.unwrap_or_default()),
                         received: 0,
-                    });
+                    })?;
+                if matches(&metadata) {
+                    return Ok(metadata);
+                }
+                state.last_error = "the description does not match the magnet".to_owned();
+                let senders = std::mem::take(&mut state.senders);
+                state.give_up(|actor_id, _| senders.contains(actor_id));
+                continue;
             }
             if state.is_exhausted() {
-                return Err(state.incomplete_error());
+                let error = state.incomplete_error();
+                let size = state.metadata_size;
+                state.give_up(|_, peer| size.is_some() && peer.metadata_size == size);
+                if state.metadata_size.is_some() {
+                    continue;
+                }
+                return Err(error);
             }
 
             let event = if let Some(deadline) = state.next_deadline() {
@@ -249,6 +270,42 @@ impl MetadataPeerSwarm {
 }
 
 impl MetadataExchangeState {
+    /// Leave these peers out and start again with the description of another, if one has it.
+    fn give_up(&mut self, gone: impl Fn(&PeerActorId, &MetadataPeer) -> bool) {
+        for (actor_id, peer) in &mut self.peers {
+            if gone(actor_id, peer) {
+                peer.given_up = true;
+            }
+        }
+        self.metadata_size = None;
+        self.collector = None;
+        self.completed_pieces.clear();
+        self.senders.clear();
+        self.in_flight.clear();
+        self.attempts.clear();
+        let next = self
+            .peers
+            .values()
+            .filter(|peer| !peer.disconnected && !peer.given_up)
+            .find_map(|peer| peer.metadata_size);
+        if let Some(size) = next {
+            self.start_collecting(size);
+        }
+        for peer in self.peers.values_mut() {
+            peer.supports_metadata = !peer.given_up && next.is_some() && peer.metadata_size == next;
+        }
+    }
+
+    fn start_collecting(&mut self, metadata_size: u32) {
+        let Ok(collector) = MetadataCollector::new(u64::from(metadata_size), self.piece_size)
+        else {
+            return;
+        };
+        self.piece_count = u64::from(metadata_size).div_ceil(u64::from(self.piece_size)) as u32;
+        self.collector = Some(collector);
+        self.metadata_size = Some(metadata_size);
+    }
+
     async fn schedule_requests(&mut self, events: &PeerSwarmEventLease<'_>) {
         if self.metadata_size.is_none() || self.in_flight.len() >= MAX_METADATA_INFLIGHT {
             return;
@@ -368,6 +425,9 @@ impl MetadataExchangeState {
         }
         if let Some(peer) = self.peers.get_mut(&actor_id) {
             peer.handshake_deadline = None;
+            if peer.given_up {
+                return;
+            }
         }
         if ut_metadata_id.is_none_or(|id| id == 0) {
             if let Some(peer) = self.peers.get_mut(&actor_id) {
@@ -401,13 +461,7 @@ impl MetadataExchangeState {
         };
 
         if self.metadata_size.is_none() {
-            let Ok(collector) = MetadataCollector::new(u64::from(metadata_size), self.piece_size)
-            else {
-                return;
-            };
-            self.piece_count = u64::from(metadata_size).div_ceil(u64::from(self.piece_size)) as u32;
-            self.collector = Some(collector);
-            self.metadata_size = Some(metadata_size);
+            self.start_collecting(metadata_size);
         }
         if let Some(peer) = self.peers.get_mut(&actor_id) {
             peer.metadata_size = Some(metadata_size);
@@ -436,6 +490,7 @@ impl MetadataExchangeState {
                         .is_some_and(|collector| collector.add_piece(piece, &data))
                 {
                     self.completed_pieces.insert(piece);
+                    self.senders.insert(actor_id);
                 } else {
                     self.record_failure(actor_id, piece, "invalid ut_metadata data piece");
                 }

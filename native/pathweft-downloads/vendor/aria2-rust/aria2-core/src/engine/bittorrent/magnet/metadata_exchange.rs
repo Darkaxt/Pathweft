@@ -160,7 +160,7 @@ impl MetadataExchangeSession {
                     Arc::clone(&self.outbound_network_policy),
                 )
                 .await?;
-            bootstrap.fetch_metadata().await
+            bootstrap.fetch_metadata(|_| true).await
         }
         .await;
         bootstrap.shutdown().await;
