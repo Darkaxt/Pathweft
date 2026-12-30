@@ -706,7 +706,7 @@ async fn stop_interrupts_silent_initial_response_headers_without_fresh_request()
 
     let dir = tempfile::tempdir().expect("tempdir");
     let mut options = DownloadOptions::default();
-    options.dir = dir.path().to_path_buf();
+    options.dir = Some(dir.path().to_string_lossy().into_owned());
     options.use_head = true;
     let uri = format!("http://{addr}/silent.bin");
     let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
@@ -759,9 +759,9 @@ async fn malformed_redirect_error_omits_rejected_location() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let mut options = DownloadOptions::default();
-    options.dir = dir.path().to_path_buf();
+    options.dir = Some(dir.path().to_string_lossy().into_owned());
     options.use_head = false;
-    options.max_tries = 1;
+    options.max_retries = 1;
     let uri = format!("http://{addr}/redir.bin");
     let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
         GroupId::new(8791),

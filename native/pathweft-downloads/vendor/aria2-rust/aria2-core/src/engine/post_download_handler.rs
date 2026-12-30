@@ -464,10 +464,10 @@ mod tests {
 </metalink>"#;
         std::fs::write(&metalink_path, meta4).expect("write meta4");
 
-        let mut opts = RequestGroupOptions::default();
-        opts.dir = dir.path().to_path_buf();
-        opts.follow_metalink = crate::config::types::FollowMode::True;
-        let group = RequestGroup::with_options(
+        let mut opts = DownloadOptions::default();
+        opts.dir = Some(dir.path().to_string_lossy().into_owned());
+        opts.follow_metalink = Some(FollowMode::Enabled);
+        let group = RequestGroup::new(
             GroupId::new(8691),
             vec!["http://example.test/list.meta4".to_string()],
             opts.clone(),
@@ -490,8 +490,8 @@ mod tests {
 
         // Disabled following must produce no child even with resolved_output_path.
         let mut disabled_opts = opts;
-        disabled_opts.follow_metalink = crate::config::types::FollowMode::False;
-        let disabled_group = RequestGroup::with_options(
+        disabled_opts.follow_metalink = Some(FollowMode::Disabled);
+        let disabled_group = RequestGroup::new(
             GroupId::new(8692),
             vec!["http://example.test/list.meta4".to_string()],
             disabled_opts,

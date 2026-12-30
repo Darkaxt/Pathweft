@@ -341,8 +341,12 @@ mod tests {
 
     #[tokio::test]
     async fn save_signal_does_not_disable_next_stop_on_silent_metalink_transfer() {
+        use std::sync::Arc;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
+        use super::super::MetalinkDownloadCommand;
+        use crate::request::request_group::{DownloadOptions, GroupId, HaltReason, RequestGroup};
+        use crate::util::rwlock_ext::RwLockRecover;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("local_addr");
@@ -362,7 +366,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let output_path = dir.path().join("stage.bin");
         let mut options = DownloadOptions::default();
-        options.dir = dir.path().to_path_buf();
+        options.dir = Some(dir.path().to_string_lossy().into_owned());
         options.use_head = false;
         let uri = format!("http://{addr}/payload.bin");
         let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
@@ -371,7 +375,7 @@ mod tests {
             options.clone(),
         )));
         let cmd = MetalinkDownloadCommand::new(Arc::clone(&group), options);
-        let task = tokio::spawn(async move { cmd.download_source(&uri, &output_path).await });
+        let task = tokio::spawn(async move { cmd.download_source_to_path(&uri, &output_path).await });
 
         tokio::time::timeout(Duration::from_secs(2), sent_rx)
             .await
