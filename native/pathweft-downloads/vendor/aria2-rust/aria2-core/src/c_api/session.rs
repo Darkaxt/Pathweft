@@ -147,7 +147,7 @@ impl Aria2RustSession {
                 .pause()
                 .map_err(|error| error.to_string())?;
         }
-        crate::engine::bittorrent::download::command::prepare_group_metadata(
+        let meta = crate::engine::bittorrent::download::command::prepare_group_metadata(
             Arc::clone(&group),
             &data,
             &options,
@@ -155,7 +155,7 @@ impl Aria2RustSession {
             &web_seed_uris,
         )
         .map_err(|error| error.to_string())?;
-        group.recover().set_bt_metadata_data(data);
+        group.recover().set_parsed_bt_metadata(data, &meta);
         self.request_man.add_group_arc(Arc::clone(&group));
         if let Err(error) = self.command_tx.send(EngineCommand::AddDownload { group }) {
             let _ = self.request_man.remove_group_by_id(gid);

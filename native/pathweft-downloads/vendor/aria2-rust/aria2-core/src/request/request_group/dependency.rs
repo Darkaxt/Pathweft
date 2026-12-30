@@ -426,7 +426,7 @@ impl BtDependency {
         apply_select_file_filter(&mut ctx, select_file.as_deref())
             .map_err(|error| error.to_string())?;
         let payload = payload.recover();
-        payload.set_bt_metadata_data(data);
+        payload.set_parsed_bt_metadata(data, &meta);
         payload.set_bt_metadata(
             meta.num_pieces() as u32,
             meta.info.piece_length,

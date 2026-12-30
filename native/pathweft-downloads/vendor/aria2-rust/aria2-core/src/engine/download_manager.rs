@@ -136,7 +136,7 @@ impl DownloadManager {
                 .map_err(DownloadManagerError::Preparation)?;
         }
 
-        super::bittorrent::download::command::prepare_group_metadata(
+        let meta = super::bittorrent::download::command::prepare_group_metadata(
             Arc::clone(&group),
             &data,
             &options,
@@ -144,7 +144,7 @@ impl DownloadManager {
             &web_seed_uris,
         )
         .map_err(DownloadManagerError::Preparation)?;
-        group.recover().set_bt_metadata_data(data);
+        group.recover().set_parsed_bt_metadata(data, &meta);
         self.group_man.add_group_arc(Arc::clone(&group));
 
         if let Err(error) = self
