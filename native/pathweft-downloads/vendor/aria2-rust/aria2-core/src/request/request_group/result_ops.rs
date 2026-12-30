@@ -105,9 +105,9 @@ impl super::RequestGroup {
         let mut result = DownloadResult::new(gid, status, code);
         result.message = message;
         result.set_option_snapshot(self.effective_option_snapshot());
-        if result.option_snapshot().is_none() {
-            result.set_options_without_snapshot(crate::session::session_serializer::options_to_map(self));
-        }
+        // Pathweft #887: always capture the full session option map (typed + snapshot)
+        // so stopped saves preserve engine settings outside the public RPC projection.
+        result.set_options_without_snapshot(crate::session::session_serializer::options_to_map(self));
         result.fill_from_group(self);
 
         // Fill parent-child relationships from RequestGroup fields.

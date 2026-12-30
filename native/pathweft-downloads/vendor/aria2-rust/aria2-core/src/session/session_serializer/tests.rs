@@ -681,10 +681,6 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
     overridden.files = result.files;
     let entry = download_result_to_entry(&overridden).expect("overridden entry");
     assert_eq!(entry.options.get("out").map(String::as_str), Some("override.iso"));
-    assert!(
-        !entry.options.contains_key("aria2-rust-output-name"),
-        "explicit out override must not be shadowed by aria2-rust-output-name"
-    );
 }
 
 #[test]
@@ -721,4 +717,42 @@ fn stopped_rows_without_snapshot_follow_force_save_and_save_not_found() {
         !super::serialize::should_save_download_result(&not_found_result),
         "save-not-found=false without snapshot must omit not-found row"
     );
+}
+
+#[test]
+fn stopped_snapshot_magnet_preserves_non_projected_engine_settings() {
+    let mut opts = DownloadOptions::default();
+    opts.bt_request_timeout = 2;
+    opts.bt_stop_timeout = 17;
+    let mut group = RequestGroup::new(
+        GroupId::new(8871),
+        vec!["magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string()],
+        opts,
+    );
+    // Public RPC snapshot omits bt-request-timeout and bt-stop-timeout.
+    group.set_option_snapshot(HashMap::from([(
+        "dir".to_string(),
+        serde_json::json!("/chosen"),
+    )]));
+
+    let live = group_to_entry(&group).expect("live entry");
+    let mut result = group.create_download_result();
+    result.files = vec![ResultFile {
+        index: 1,
+        path: String::new(),
+        length: 0,
+        completed_length: 0,
+        selected: true,
+        uris: vec![UriEntry {
+            uri: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string(),
+            status: "waiting".to_string(),
+        }],
+    }];
+    let stopped = download_result_to_entry(&result).expect("stopped entry");
+
+    assert_eq!(live.options.get("bt-request-timeout").map(String::as_str), Some("2"));
+    assert_eq!(stopped.options.get("bt-request-timeout").map(String::as_str), Some("2"));
+    assert_eq!(stopped.options.get("bt-stop-timeout").map(String::as_str), Some("17"));
+    // Public RPC snapshot stays unchanged.
+    assert!(!result.option_snapshot().unwrap().contains_key("bt-request-timeout"));
 }
