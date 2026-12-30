@@ -847,4 +847,15 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
             .await
             .is_err()
     );
+
+    // #788: single-file context keeps its sole entry requested even when select-file=2 is applied live.
+    group_man
+        .change_group_options(
+            &gid_wait.to_hex_string(),
+            std::collections::HashMap::from([("select-file".to_string(), serde_json::json!("2"))]),
+        )
+        .unwrap();
+    let files = build_file_infos(&g_wait.recover(), 0);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].selected, "true");
 }
