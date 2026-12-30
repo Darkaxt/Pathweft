@@ -30,7 +30,7 @@ impl MetalinkDownloadCommand {
         let bytes = tokio::fs::read(&stage_path)
             .await
             .map_err(|error| Aria2Error::FileIo(error.to_string()))?;
-        super::super::transport::discard_stage(&stage_path).await;
+        super::super::transport::discard_stage(&self.group, &stage_path).await;
         Ok(bytes)
     }
 

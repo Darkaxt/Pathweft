@@ -238,6 +238,10 @@ impl App {
                     Ok(()) => {
                         restored_count += 1;
                         info!("Successfully restored task #{}", gid.value());
+                        // Before its files are listed, which need its web seeds.
+                        if let Some(group) = man.find_group(gid) {
+                            group.recover().restore_carried(&entry.options);
+                        }
 
                         // Pathweft DL-24: a torrent that is paused lists its files after a restart too.
                         #[cfg(feature = "bittorrent")]
@@ -432,6 +436,7 @@ impl App {
         if known_private(&entry.options) {
             payload.recover().note_private();
         }
+        payload.recover().restore_carried(&entry.options);
         payload.recover_mut().set_option_snapshot(option_snapshot);
         payload.recover().set_output_name(output_name);
         payload.recover().set_metadata_info(metadata_info.clone());

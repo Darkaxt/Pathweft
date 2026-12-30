@@ -21,7 +21,70 @@ fn look_nowhere_else(options: &mut super::super::DownloadOptions) {
     options.bt_tracker = None;
 }
 
+/// These are about the file that described a followed torrent; the torrent does not use what it got of them.
+const NOT_OF_A_TORRENT: [&str; 3] = ["out", "checksum", "follow-torrent"];
+
+/// Pathweft (#858): the settings of a download that has no list of them, as one that the engine made of a torrent or a
+/// link list: `global` with its `own` in the form of the session. What differs from `global` is told, and what it has at
+/// the default while `global` does not.
+pub(in super::super) fn told_without_snapshot(
+    mut global: HashMap<String, serde_json::Value>,
+    own: &HashMap<String, String>,
+    torrent: bool,
+) -> HashMap<String, serde_json::Value> {
+    let texts = global
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.clone(), super::super::options::option_value_to_string(value)?))
+        })
+        .collect();
+    let of_global = crate::session::session_entry::download_options_to_map(
+        &super::super::DownloadOptions::from_option_strings(&texts),
+    );
+    let registry = crate::config::OptionRegistry::new();
+    let names = own.keys().chain(of_global.keys().filter(|name| !own.contains_key(*name)));
+    for name in names {
+        let Some(definition) = registry.get(name).filter(|_| !name.starts_with("pathweft-")) else {
+            continue;
+        };
+        if of_global.get(name) == own.get(name)
+            || (torrent && NOT_OF_A_TORRENT.contains(&name.as_str()))
+        {
+            continue;
+        }
+        let value =
+            own.get(name).cloned().unwrap_or_else(|| definition.default_value().to_string());
+        if value.is_empty() {
+            global.remove(name);
+        } else {
+            global.insert(name.clone(), value.into());
+        }
+    }
+    global
+}
+
 impl super::super::RequestGroup {
+    /// Pathweft (#858): its effective settings for who asks. `global` counts only where it has no list of its own.
+    pub fn told_options(
+        &self,
+        global: HashMap<String, serde_json::Value>,
+    ) -> HashMap<String, serde_json::Value> {
+        // Pathweft DL-26: what it starts again with counts already.
+        let mut options = self.effective_option_snapshot().unwrap_or_else(|| {
+            let own = crate::session::session_entry::download_options_to_map(&self.options_to_save().0);
+            let mut options = told_without_snapshot(global, &own, self.is_torrent());
+            options.extend(self.runtime_options());
+            options
+        });
+        options.extend(self.pending_options());
+        self.tell_own_trackers_only(&mut options);
+        options
+    }
+
+    fn is_torrent(&self) -> bool {
+        self.info_hash_hex().or_else(|| self.get_bt_info_hash_hex()).is_some()
+    }
+
     pub(crate) fn bt_peer_exchange_enabled(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.bt_peer_exchange_enabled)
     }

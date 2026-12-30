@@ -104,6 +104,7 @@ impl super::MetalinkDownloadCommand {
             )
             .await?;
 
+        self.group.recover().note_metalink_stage(output_path);
         let notifier = self.group.recover().lifecycle_notifier();
         let notified = notifier.notified();
         tokio::pin!(notified);
@@ -140,7 +141,7 @@ impl super::MetalinkDownloadCommand {
         self.group.recover().invalidate_speed_sample();
         if let Some(error) = self.lifecycle_error() {
             if self.group.recover().is_removed() {
-                discard_stage(output_path).await;
+                discard_stage(&self.group, output_path).await;
             }
             return Err(error);
         }
@@ -240,7 +241,16 @@ fn relay_child_progress(
     }
 }
 
-pub(super) async fn discard_stage(path: &Path) {
+/// Pathweft (#885): a download that is complete needs none of the parts its files were fetched into. That is also one that
+/// came out of a session as an ordinary download of any protocol. One that never had a part looks for nothing.
+pub(crate) async fn retire_stages(group: &std::sync::RwLock<RequestGroup>) {
+    let stages = group.recover().metalink_stages();
+    for stage in stages {
+        discard_stage(group, &stage).await;
+    }
+}
+
+pub(super) async fn discard_stage(group: &std::sync::RwLock<RequestGroup>, path: &Path) {
     for candidate in [
         path.to_path_buf(),
         crate::filesystem::control_file::ControlFile::control_path_for(path),
@@ -251,6 +261,7 @@ pub(super) async fn discard_stage(path: &Path) {
             tracing::warn!(path = %candidate.display(), %error, "Failed to remove Metalink staging file");
         }
     }
+    group.recover().forget_metalink_stage(path);
 }
 
 #[cfg(test)]

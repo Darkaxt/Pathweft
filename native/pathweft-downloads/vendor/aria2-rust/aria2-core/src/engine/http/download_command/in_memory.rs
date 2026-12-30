@@ -51,11 +51,7 @@ impl DownloadCommand {
                 &[],
                 allow_origin_auth,
             );
-            let response = request.send().await.map_err(|error| {
-                Aria2Error::Recoverable(crate::error::RecoverableError::TemporaryNetworkFailure {
-                    message: error.to_string(),
-                })
-            })?;
+            let response = self.send_cancellable(request).await?;
             cookie_helper.extract_and_store_cookies(current_url.as_str(), &response);
 
             let status_code = response.status().as_u16();

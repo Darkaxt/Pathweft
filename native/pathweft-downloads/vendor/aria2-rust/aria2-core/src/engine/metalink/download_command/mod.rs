@@ -4,6 +4,7 @@ mod tests;
 mod transport;
 mod types;
 
+pub(crate) use transport::retire_stages;
 pub use types::{select_mirrors_by_priority, try_mirrors_with_failover};
 
 use crate::error::Result;

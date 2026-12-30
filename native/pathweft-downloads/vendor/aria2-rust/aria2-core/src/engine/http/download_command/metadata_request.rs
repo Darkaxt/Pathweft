@@ -1,5 +1,6 @@
 use crate::engine::http::cookie_helper::CookieHelper;
 use crate::engine::http::sequential_download::PreparedHttpResponse;
+use crate::error::{Aria2Error, RecoverableError, Result};
 use crate::http::digest_auth::DigestAuthChallenge;
 use crate::http::request::HttpMethod;
 use crate::http::{
@@ -128,7 +129,7 @@ impl DownloadCommand {
                 allow_origin_auth,
             )
         };
-        let Some(retry_response) = self.send_cancellable(request).await else {
+        let Ok(retry_response) = self.send_cancellable(request).await else {
             return response;
         };
         cookie_helper.extract_and_store_cookies(current_url.as_str(), &retry_response);
@@ -145,26 +146,24 @@ impl DownloadCommand {
     /// Send a metadata HTTP request while observing lifecycle cancellation.
     /// Registers the waiter before checking cancellation so a racing stop is
     /// never missed, and re-arms on non-terminal notifications (such as saves).
-    async fn send_cancellable(
+    pub(super) async fn send_cancellable(
         &self,
         request: reqwest::RequestBuilder,
-    ) -> Option<reqwest::Response> {
+    ) -> Result<reqwest::Response> {
         let notifier = self.group.recover().lifecycle_notifier();
         let mut send = std::pin::pin!(request.send());
         loop {
             let notified = notifier.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.check_cancelled().is_err() {
-                return None;
-            }
+            self.check_cancelled()?;
             tokio::select! {
-                res = &mut send => return res.ok(),
-                _ = &mut notified => {
-                    if self.check_cancelled().is_err() {
-                        return None;
-                    }
-                }
+                res = &mut send => return res.map_err(|error| {
+                    Aria2Error::Recoverable(RecoverableError::TemporaryNetworkFailure {
+                        message: error.to_string(),
+                    })
+                }),
+                _ = &mut notified => self.check_cancelled()?,
             }
         }
     }
@@ -192,7 +191,7 @@ impl DownloadCommand {
                 authorization.as_deref(),
                 allow_origin_auth,
             );
-            let response = self.send_cancellable(request).await?;
+            let response = self.send_cancellable(request).await.ok()?;
             cookie_helper.extract_and_store_cookies(current_url.as_str(), &response);
 
             let status_code = response.status().as_u16();
@@ -244,7 +243,7 @@ impl DownloadCommand {
                 authorization.as_deref(),
                 allow_origin_auth,
             );
-            let mut response = self.send_cancellable(request).await?;
+            let mut response = self.send_cancellable(request).await.ok()?;
             cookie_helper.extract_and_store_cookies(current_url.as_str(), &response);
             response = self
                 .retry_get_after_auth_challenge(

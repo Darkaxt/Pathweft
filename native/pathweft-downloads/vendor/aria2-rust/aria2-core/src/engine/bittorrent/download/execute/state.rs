@@ -93,7 +93,8 @@ impl BtDownloadCommand {
                     self.multi_file_layout.clone(),
                     self.output_path.clone(),
                 );
-                payload_exists.then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
+                self.bt_payload_begun()
+                    .then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
             } else if self.multi_file_layout.is_some() {
                 ci_man::multi_file_task(
                     integrity_files

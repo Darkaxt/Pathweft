@@ -80,7 +80,7 @@ internal sealed partial class DownloadsClient
         return (cleared, errors);
     }
 
-    /// DL-26: what Copy link and Add again use, for the owner alone: a torrent's magnet with its trackers, else the address it is loaded from.
+    /// DL-26: what Copy link and Add again use, for the owner alone: a torrent's magnet with its trackers and web seeds, else the address it is loaded from.
     internal static string LinkOf(DownloadStatusDetail detail)
     {
         bool magnet = detail?.FirstUri?.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase) == true;
@@ -89,10 +89,17 @@ internal sealed partial class DownloadsClient
         if (detail is not { InfoHash.Length: > 0 } || (!detail.IsTorrent && magnet))
         {
             if (detail?.FirstUri is not { Length: > 0 } address) return null;
-            return magnet && detail.Private && !address[8..].Split('&').Contains(PrivateMark) ? address + "&" + PrivateMark : address;
+            if (!magnet) return address;
+            string[] parts = address[8..].Split('&');
+            if (detail.Private && !parts.Contains(PrivateMark)) address += "&" + PrivateMark;
+            var named = parts.Where(p => p.StartsWith("ws=", StringComparison.OrdinalIgnoreCase)).Select(p => Uri.UnescapeDataString(p[3..].Replace('+', ' ')));
+            return address + SeedsOf((detail.WebSeeds ?? []).Except(named));
         }
-        return MagnetOf(detail) + string.Concat((detail.AnnounceUrls ?? []).Select(t => "&tr=" + Uri.EscapeDataString(t)));
+        return MagnetOf(detail) + string.Concat((detail.AnnounceUrls ?? []).Select(t => "&tr=" + Uri.EscapeDataString(t))) + SeedsOf(detail.WebSeeds ?? []);
     }
+
+    /// #864: with them the torrent goes on without peers, also when its description is lost.
+    static string SeedsOf(IEnumerable<string> seeds) => string.Concat(seeds.Select(s => "&ws=" + Uri.EscapeDataString(s)));
 
     /// #841: a private torrent's magnet says so, and the service then asks nobody but its own trackers for peers.
     static string MagnetOf(DownloadStatusDetail detail) =>

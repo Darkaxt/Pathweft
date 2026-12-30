@@ -338,6 +338,7 @@ impl SessionPersistence {
         {
             group.note_private();
         }
+        group.restore_carried(&resume_data.options);
         group.set_total_length(resume_data.total_length);
         group.set_completed_length(resume_data.completed_length);
         group.set_uploaded_length(resume_data.uploaded_length);

@@ -316,7 +316,8 @@ impl MultiFileChunkValidator {
         })
     }
 
-    async fn read_piece(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
+    /// `None` when a file with a part of the piece is not there.
+    async fn read_piece(&self, offset: u64, length: usize) -> Result<Option<Vec<u8>>> {
         let piece_end = offset + length as u64;
         let mut logical_start = 0u64;
         let mut output = Vec::with_capacity(length);
@@ -336,8 +337,16 @@ impl MultiFileChunkValidator {
                 .run(
                     move || {
                         use std::io::{Read, Seek};
-                        let mut file = std::fs::File::open(&path)
-                            .map_err(|e| Aria2Error::Io(format!("open {}: {e}", path.display())))?;
+                        let mut file = match std::fs::File::open(&path) {
+                            Ok(file) => file,
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                            Err(e) => {
+                                return Err(Aria2Error::Io(format!(
+                                    "open {}: {e}",
+                                    path.display()
+                                )));
+                            }
+                        };
                         file.seek(std::io::SeekFrom::Start(file_offset))
                             .map_err(|e| Aria2Error::Io(format!("seek {}: {e}", path.display())))?;
                         let mut buf = vec![0u8; count];
@@ -352,14 +361,17 @@ impl MultiFileChunkValidator {
                             read += n;
                         }
                         buf.truncate(read);
-                        Ok(buf)
+                        Ok(Some(buf))
                     },
                     "multi-file integrity read",
                 )
                 .await?;
+            let Some(data) = data else {
+                return Ok(None);
+            };
             output.extend_from_slice(&data);
         }
-        Ok(output)
+        Ok(Some(output))
     }
 }
 
@@ -380,9 +392,11 @@ impl CheckIntegrityTask for MultiFileChunkValidator {
         }
         let offset = self.current_piece as u64 * self.piece_length;
         let length = (self.total_length - offset).min(self.piece_length) as usize;
-        let data = self.read_piece(offset, length).await?;
-        let actual = hash_bytes_async(self.algo, data).await?;
-        if self.expected.get(self.current_piece) != Some(&actual) {
+        let actual = match self.read_piece(offset, length).await? {
+            Some(data) => Some(hash_bytes_async(self.algo, data).await?),
+            None => None,
+        };
+        if actual.is_none() || self.expected.get(self.current_piece) != actual.as_ref() {
             self.passed = false;
             self.failed_indices.push(self.current_piece);
         } else {

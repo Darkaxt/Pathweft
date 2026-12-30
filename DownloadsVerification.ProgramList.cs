@@ -232,7 +232,7 @@ internal static partial class DownloadsVerification
     /// #863: torrents that have not started: followed, so that their address is their tracker's; the last also with a description that cannot be read.
     static async Task ListTrackersAsync(DownloadsClient client, ProgramCaller me, Action<bool, string> check)
     {
-        const string Mark = "made-up-key-8642", Address = $"http://127.0.0.1/{Mark}/announce";
+        const string Mark = "made-up-key-8642", Address = $"http://127.0.0.1/{Mark}/announce", Seed = $"https://127.0.0.1/{Mark}/pack/";
         string hash = new('c', 40);
         JsonObject Waiting(string gid, bool isPrivate, bool known)
         {
@@ -241,7 +241,7 @@ internal static partial class DownloadsVerification
                 ["gid"] = gid, ["status"] = "waiting", ["dir"] = @"D:\Out", ["totalLength"] = "0", ["completedLength"] = "0",
                 ["files"] = new JsonArray(new JsonObject { ["index"] = "1", ["path"] = @"D:\Out\" + gid + ".bin", ["length"] = "0", ["completedLength"] = "0", ["selected"] = "true", ["uris"] = new JsonArray(new JsonObject { ["uri"] = Address, ["status"] = "waiting" }) }),
             };
-            if (known) (row["infoHash"], row["pathweftTrackers"]) = (hash, new JsonArray(new JsonArray(Address)));
+            if (known) (row["infoHash"], row["pathweftTrackers"], row["pathweftWebSeeds"]) = (hash, new JsonArray(new JsonArray(Address)), new JsonArray(Seed));
             if (isPrivate) row["pathweftPrivate"] = "true";
             return row;
         }
@@ -275,8 +275,12 @@ internal static partial class DownloadsVerification
         check(list.List("downloads").Count == 3 && links.Length == 3 && links[0] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c1.bin&x.private=1" && links[1] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c2.bin" && links[2] == null
             && !list.Text.Contains(Mark, StringComparison.Ordinal) && !details.Text.Contains(Mark, StringComparison.Ordinal),
             $"Contract 8 no answer holds the tracker of a torrent that has not started: {Limit(list.Text, 900)} {Limit(details.Text, 1500)}");
-        check(copied.All(link => link.EndsWith("&tr=" + Uri.EscapeDataString(Address), StringComparison.Ordinal)) && copied[0].Contains("&x.private=1", StringComparison.Ordinal),
-            "DL-26 the link the owner copies of it names its tracker: " + string.Join(" ", copied));
+        check(copied.All(link => link.EndsWith("&tr=" + Uri.EscapeDataString(Address) + "&ws=" + Uri.EscapeDataString(Seed), StringComparison.Ordinal)) && copied[0].Contains("&x.private=1", StringComparison.Ordinal),
+            "DL-26, #864 the link the owner copies of it names its tracker and its web seed: " + string.Join(" ", copied));
+        // Added as a magnet: only the seed that its address does not name yet is put to it.
+        string added = $"magnet:?xt=urn:btih:{hash}&ws={Uri.EscapeDataString(Seed)}";
+        string whole = DownloadsClient.LinkOf(new DownloadStatusDetail("1", "f.bin", "error", "", 0, 0, 0, 0, 0, 0, "", "", false, "", 0, 0, 0, hash, 0, false, "", added, [], false, [Seed, "https://b.example/"]));
+        check(whole == added + "&ws=https%3A%2F%2Fb.example%2F", "#864 a web seed is not named twice in the link the owner copies: " + whole);
     }
 
     /// #822: a partial torrent selection shows the size and progress of the chosen files in window, program and agent, while Details keeps the whole torrent.

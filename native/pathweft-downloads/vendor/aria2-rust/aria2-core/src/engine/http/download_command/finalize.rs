@@ -52,17 +52,6 @@ impl DownloadCommand {
                     self.group.recover().set_checksum_verified(true);
                 }
                 crate::util::pathweft_crypt::verify(&self.group, self.output_path.clone()).await?;
-                let metalink_stage = {
-                    let group = self.group.recover();
-                    let from_metalink = group.output_name().is_some()
-                        || group.following_gid().is_some()
-                        || group.options().pathweft_mark.is_some()
-                        || group.options().out.is_some();
-                    from_metalink.then(|| (group.gid().value(), group.uris().len().max(1)))
-                };
-                if let Some((gid, source_count)) = metalink_stage {
-                    cleanup_owned_metalink_stages(&self.output_path, gid, source_count).await;
-                }
 
                 self.completed = true;
                 let group = self.group.recover();
@@ -84,36 +73,5 @@ impl DownloadCommand {
             self.group.recover_mut().set_own_output(None);
         }
         global_registry().release(&self.output_path).await;
-    }
-}
-
-/// Remove Metalink staging parts (`.<name>.metalink-<gid>-<idx>.part` and its
-/// `.aria2` control file) owned by this task after it completes cleanly, by exact
-/// path without listing the destination directory (#885).
-async fn cleanup_owned_metalink_stages(
-    output_path: &std::path::Path,
-    gid: u64,
-    source_count: usize,
-) {
-    let Some(file_name) = output_path.file_name().and_then(|n| n.to_str()) else {
-        return;
-    };
-    for source_index in 0..source_count {
-        let stage_path =
-            output_path.with_file_name(format!(".{file_name}.metalink-{gid}-{source_index}.part"));
-        for candidate in [
-            stage_path.clone(),
-            crate::filesystem::control_file::ControlFile::control_path_for(&stage_path),
-        ] {
-            if let Err(error) = tokio::fs::remove_file(&candidate).await
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(
-                    path = %candidate.display(),
-                    %error,
-                    "Failed to remove retired Metalink staging file"
-                );
-            }
-        }
     }
 }
