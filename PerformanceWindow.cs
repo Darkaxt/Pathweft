@@ -45,7 +45,7 @@ public partial class MainWindow
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
         Activated+=(_,_)=>performance.OwnerFocusChanged();Deactivated+=(_,_)=>performance.OwnerFocusChanged();
-        // Hidden to the notification area only: the panels live on. A real exit ends them in InitializePreviews.
+        // Hidden to the notification area only: the panels live on. A real exit ends them in EndOwnPartsAsync.
         Closing+=async(_,_)=>{if(tray!=null&&!quitting&&maintenanceVisible)await CloseMaintenance();};
     }
     /// Ends both panels, once, however often the window is asked to close. Awaited before the last Close, so that a read

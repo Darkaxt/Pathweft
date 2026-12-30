@@ -84,6 +84,7 @@ internal sealed class AmbientMap
     internal int Led { get; private set; } = -1;
     internal IReadOnlySet<(int Light, int Group)> Picked => picked;
     internal bool Changed => !ReferenceEquals(now, saved);
+    internal int Edits { get; private set; }
     internal bool CanUndo => undo.Count > 0;
     internal bool CanRedo => redo.Count > 0;
     internal event Action Edited;
@@ -316,6 +317,7 @@ internal sealed class AmbientMap
 
     void Set(MapLight[] next, bool step = true)
     {
+        Edits++;
         if (step) { undo.Add(now); redo.Clear(); }
         // a switch that was set back is no change
         for (int i = 0; i < next.Length && i < saved.Length; i++)
@@ -341,6 +343,7 @@ internal sealed class AmbientMap
     internal void Undo()
     {
         if (drag != null || undo.Count == 0) return;
+        Edits++;
         redo.Add(now); now = undo[^1]; undo.RemoveAt(undo.Count - 1);
         Edited?.Invoke();
     }
@@ -348,6 +351,7 @@ internal sealed class AmbientMap
     internal void Redo()
     {
         if (drag != null || redo.Count == 0) return;
+        Edits++;
         undo.Add(now); now = redo[^1]; redo.RemoveAt(redo.Count - 1);
         Edited?.Invoke();
     }

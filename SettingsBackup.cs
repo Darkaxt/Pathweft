@@ -169,7 +169,7 @@ internal static class SettingsBackup
         start.ArgumentList.Add("--restore-settings=" + path);
         try { using var worker = Process.Start(start) ?? throw new IOException("The restore could not start."); }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { File.Delete(path); throw new IOException(ex.Message, ex); }
-        window.Quit();
+        _ = window.EndForHelperAsync(); // the worker waits for this process
     }
 
     internal static int Run(string requestPath)
