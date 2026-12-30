@@ -361,6 +361,9 @@ async fn delayed_torbox_refusal_recovers_locally_after_engine_read_failure_even_
                 added.fetch_add(1, Ordering::SeqCst);
                 json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "0000000000000866" })
             }
+            "system.multicall" => {
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [[[]], [[]], [[]]] })
+            }
             "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => {
                 json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })
             }
