@@ -36,10 +36,11 @@ public partial class MainWindow
             check(list.Code == 0 && names.Distinct().Count() == names.Length && new[] { "running", "doing", "lights", "level", "level.l1", "night_level.l1", "follows.l1", "follows.l1.0", "effect.l1", "ready_made", "profile", "identify", "look_again",
                 "output.saturation", "output.standby", "warm_screen", "screen.night_temperature", "screen.place", "awake", "awake_display" }.All(names.Contains), "AMB-63 the list names everything the lights have: " + string.Join(" ", names));
 
-            async Task Sets(string name, string value, Func<JsonObject, bool> then, string reads = null)
+            async Task Sets(string name, string value, Func<JsonObject, bool> then, string reads = null, Func<JsonObject, string> stored = null)
             {
                 var set = await SayLights("set", name, value);
                 var got = await SayLights("get", name);
+                if (stored != null) reads = fake.Read(s => stored(s)).GetValue<string>();
                 check(set.Code == 0 && set.Out == (got.Out == "-" ? "The light program took the change." : got.Out) && fake.Read(s => then(s)) is JsonValue ok && ok.GetValue<bool>() && got.Out == (reads ?? value), $"AMB-63 {name} is set to {value}: {set.Code} {set.Out}{set.Err} then {got.Out}");
             }
             await Sets("lights", "off", s => s["screen"].Yes("lighting_disabled"));
@@ -56,7 +57,10 @@ public partial class MainWindow
             await Sets("output.saturation", "150", s => s["settings"].Number("saturation", 0) == 1.5 && s["settings"]["a_later_setting"] != null);
             await Sets("output.adaptive_min", "30", s => s["settings"].Number("adaptive_max", 0) == 30);
             await Sets("output.standby", "aurora", s => s["settings"].Text("standby") == "aurora");
-            await Sets("warm_screen", "30", s => s["screen"].At("screen_pause").Text("kind") == "duration", "off until " + DateTime.Now.AddMinutes(30).ToString(AmbientControls.Moment, CultureInfo.InvariantCulture));
+            fake.Take();
+            await Sets("warm_screen", "30", s => s["screen"].At("screen_pause").Text("kind") == "duration", stored: s => "off until " + DateTimeOffset.FromUnixTimeMilliseconds(s["screen"].At("screen_pause").Whole("until", 0)).LocalDateTime.ToString(AmbientControls.Moment, CultureInfo.InvariantCulture));
+            string length = string.Join(" ", fake.Take());
+            check(length.Contains("\"mode\":\"duration\"") && length.Contains("\"minutes\":30"), "AMB-63 the pause is asked for with its length: " + length);
             await Sets("screen.night_temperature", "3400", s => s["screen"]["settings"]["NightConfiguration"].Number("Temperature", 0) == 3400);
             await Sets("screen.sunrise", "06:45", s => s["screen"]["settings"].Text("ManualSunriseTime") == "06:45:00");
             await Sets("screen.place", "10.5, -20", s => s["screen"]["settings"]["Location"].Number("Longitude", 0) == -20);

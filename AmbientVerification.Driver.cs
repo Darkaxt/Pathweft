@@ -159,6 +159,8 @@ public partial class MainWindow
         check(AmbientExport.Read(["--lights-export", "a", "--allow-unavailable"], out _) is { Unavailable: true, Exercise: false, State: null } && AmbientExport.Read(["--lights-export"], out string first) == null && first.Contains("needs a folder")
             && AmbientExport.Read(["--exercise-editor"], out string second) == null && second.Contains("missing") && AmbientExport.Read(["--lights-export", "a", "--what"], out string third) == null && third.Contains("--what"), "AMB-61 arguments that make no sense are said");
         using var own = new FakeLightProgram(); own.MakeOwn();
+        // left alone: one on the network, that was there when it was let go, and one that is plugged in
+        own.Change(s => { (s["layout"][1]["enabled"], s["layout"][3]["enabled"]) = (false, false); s["lights"][1]["online"] = true; });
         using var old = new FakeLightProgram(); old.MakeOld();
         string shots = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } kept ? kept : Path.Combine(root, "ambient");
         string Told(FakeLightProgram fake, string name) { string folder = Path.Combine(root, "ambient", "told-" + name); fake.Tell(folder); return folder; }
@@ -176,6 +178,9 @@ public partial class MainWindow
         JsonNode mine = JsonNode.Parse(File.ReadAllText(Path.Combine(ownOut, AmbientPictures.FileName))), theirs = JsonNode.Parse(File.ReadAllText(Path.Combine(oldOut, AmbientPictures.FileName)));
         check(mine.Yes("editor_save_roundtrip") && mine.Yes("multi_selection_save_roundtrip") && JsonNode.DeepEquals(before, own.Read(s => s["layout"])) && own.Read(s => s["revision"]).GetValue<long>() == revision + 4,
             $"AMB-61 the light map was changed twice, read back and is as before: {own.Read(s => s["revision"])} after {revision}");
+        string[] opened = [.. own.Requests.Where(r => r.Contains("\"command\":\"hardware\"")).Select(r => JsonNode.Parse(r).Text("device")).Distinct().Order()];
+        string[] effects = [.. (mine["hardware_views"] as JsonArray).Where(v => v.Text("part") == "Effect").Select(v => v.Text("device"))], shown = [.. (mine["hardware_views"] as JsonArray).Where(v => v.Text("part") == "Device").Select(v => v.Text("device"))];
+        check(opened.SequenceEqual(["l1", "l3"]) && effects.SequenceEqual(["l1", "l3"]) && shown.Length == 5, $"AMB-61 the run opens no light: only those that follow the screen are asked for their effects: {string.Join(", ", opened)}; {string.Join(", ", effects)}; {string.Join(", ", shown)}");
         // what a light can show is looked at for its dialog's picture
         string[] beside = [.. old.Requests.Concat(own.Requests.Where(r => !r.Contains("\"command\":\"save\""))).Where(r => !System.Text.RegularExpressions.Regex.IsMatch(r, "^{\"command\":\"hardware\"(,\"device\":\"[^\"]+\")?}$"))];
         check(beside.Length == 0, "AMB-61 nothing else was asked of the programs: " + string.Join(" ", beside.Take(5)));

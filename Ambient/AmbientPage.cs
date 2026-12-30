@@ -260,7 +260,7 @@ internal sealed partial class AmbientPage : Border
 
     SwitchRow NewSwitch(string name, Func<ContextMenu> menu, Action<bool> turn = null)
     {
-        var row = new SwitchRow { Root = new DockPanel { Margin = new(0, 1, 0, 1) }, State = Words("", 12), Menu = new Button { Padding = new(8, 4, 8, 4) } };
+        var row = new SwitchRow { Root = new DockPanel { Margin = new(0, 1, 0, 1) }, State = AmbientSettings.Wrapped(Words("", 12)), Menu = new Button { Padding = new(8, 4, 8, 4) } };
         row.Menu.Content = "Change \u25BE";
         row.Menu.SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(row.Menu, name + ": change");

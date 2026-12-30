@@ -265,15 +265,34 @@ public partial class MainWindow
             Picture("front");
             var scroll = (ScrollViewer)((FrameworkElement)page.FrontForVerification.Parent).Parent;
             bool Seen(FrameworkElement part) => part is { IsVisible: true } && part.TransformToAncestor(scroll).TransformBounds(new(part.RenderSize)) is var at && at.Top >= -0.5 && at.Bottom <= scroll.ActualHeight + 0.5;
-            double[] sizes = [.. page.FrontForVerification.Children.OfType<FrameworkElement>().Where((c, i) => i == 0 || Seen(c)).Select(c => c.ActualWidth * c.ActualHeight)];
-            check(sizes.Length >= 3 && sizes.Skip(1).All(s => s < sizes[0]), "AMB-65 on a 16:9 desk at 1440 x 900 the picture is the largest card in sight: " + string.Join(", ", sizes.Select(s => s.ToString("0"))));
-            var rows = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
-            string cut = Cut(rows.Select(r => r.Name), 7);
-            check(cut == "", "AMB-65 on a 16:9 desk at 1440 x 900 every light's name is whole on the first tab: " + cut);
-            check(AmbientOneLine(page), "AMB-65 on a 16:9 desk at 1440 x 900 the heading of the picture stands on one line");
-            string[] below = [.. new[] { "fps", "strategy", "black_bar_detect", "saturation", "fullscreen", "smoothing_mode", "smoothing", "scene_cut", "idle" }.Where(k => !Seen(page.ValuesForVerification.ControlForVerification<FrameworkElement>(k)))];
-            check(rows.All(r => Seen(r.Root)) && below.Length == 0 && Seen(page.PictureForVerification) && page.PictureForVerification.ActualHeight >= 180 && page.SwitchesForVerification.All(s => Seen(s.Root)),
-                $"AMB-65 on a 16:9 desk at 1440 x 900 all seven lights, the picture, State and Colours and changes are in sight: {rows.Count(r => Seen(r.Root))}, picture {page.PictureForVerification.RenderSize}; {string.Join(", ", below)}");
+            string cut;
+            void Front(string when)
+            {
+                double[] sizes = [.. page.FrontForVerification.Children.OfType<FrameworkElement>().Where((c, i) => i == 0 || Seen(c)).Select(c => c.ActualWidth * c.ActualHeight)];
+                check(sizes.Length >= 3 && sizes.Skip(1).All(s => s < sizes[0]), $"AMB-65 on a 16:9 desk at 1440 x 900{when} the picture is the largest card in sight: " + string.Join(", ", sizes.Select(s => s.ToString("0"))));
+                var rows = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
+                cut = Cut(rows.Select(r => r.Name), 7);
+                check(cut == "", $"AMB-65 on a 16:9 desk at 1440 x 900{when} every light's name is whole on the first tab: " + cut);
+                check(AmbientOneLine(page), $"AMB-65 on a 16:9 desk at 1440 x 900{when} the heading of the picture stands on one line");
+                string[] below = [.. new[] { "fps", "strategy", "black_bar_detect", "saturation", "fullscreen", "smoothing_mode", "smoothing", "scene_cut", "idle" }.Where(k => !Seen(page.ValuesForVerification.ControlForVerification<FrameworkElement>(k)))];
+                check(rows.All(r => Seen(r.Root)) && below.Length == 0 && Seen(page.PictureForVerification) && page.PictureForVerification.ActualHeight >= 180 && page.SwitchesForVerification.All(s => Seen(s.Root)),
+                    $"AMB-65 on a 16:9 desk at 1440 x 900{when} all seven lights, the picture, State and Colours and changes are in sight: {rows.Count(r => Seen(r.Root))}, picture {page.PictureForVerification.RenderSize}; {string.Join(", ", below)}");
+            }
+            Front("");
+            // the longest that State can say in its three rows
+            fake.Change(s =>
+            {
+                s["screen"]["automatic_pause"] = "fullscreen-application";
+                s["status"]["awake"]["display_required"] = true;
+                (s["screen"]["lighting_disabled"], s["screen"]["lighting_pause"]) = (true, new JsonObject { ["kind"] = "duration", ["until"] = new DateTimeOffset(DateTime.Today.AddDays(1).AddHours(22)).ToUnixTimeMilliseconds() });
+            });
+            await page.RefreshAsync(); await AmbientDrawn(); await AmbientDrawn();
+            Picture("front-waits");
+            var says = page.SwitchesForVerification.Select(s => s.State).ToArray();
+            check(says[1].Text == "Waits for the fullscreen program" && says.All(AmbientWhole), "AMB-65 on a 16:9 desk at 1440 x 900 State says all of why the lights and the warm screen wait: " + string.Join("; ", says.Select(t => $"{t.Text} {t.RenderSize}")));
+            Front(" while they wait");
+            fake.Change(s => (s["screen"]["automatic_pause"], s["status"]["awake"]["display_required"], s["screen"]["lighting_disabled"], s["screen"]["lighting_pause"]) = ("", false, false, new JsonObject { ["kind"] = "none", ["until"] = 0 }));
+            await page.RefreshAsync(); await AmbientDrawn();
 
             page.Select(AmbientTab.Map); await AmbientUntil(() => page.MapForVerification.CanvasForVerification.HasPicture); await AmbientDrawn();
             Picture("map");

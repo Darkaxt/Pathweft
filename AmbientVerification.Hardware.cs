@@ -157,14 +157,20 @@ public partial class MainWindow
         fake.Change(s => s["lights"][1]["online"] = true); // left over from when it followed
         await page.RefreshAsync();
         string left = await Pictured("l2");
+        fake.Change(s => s["layout"][3]["enabled"] = false); // plugged in, and left alone
+        await page.RefreshAsync();
+        string plugged = await Pictured("l4");
         fake.Change(s => s["lights"][1]["online"] = false);
         await page.RefreshAsync(); await Task.Delay(300);
         fake.Take();
         string[] clicked = null;
         await AmbientLightWindow(page, Card("l2").Effect, async window => { await window.Working; clicked = Asked(); });
-        fake.Change(s => s["layout"][1]["enabled"] = true);
+        fake.Take();
+        string[] mouse = null;
+        await AmbientLightWindow(page, Card("l4").Effect, async window => { await window.Working; mouse = Asked(); });
+        fake.Change(s => (s["layout"][1]["enabled"], s["layout"][3]["enabled"]) = (true, true));
         await page.RefreshAsync();
-        check(!quiet.Contains("Effect") && quiet.EndsWith("False", StringComparison.Ordinal) && left == quiet && known.Contains("Effect") && clicked.Length > 0, $"AMB-45 the pictures of the windows ask a network light that is left alone nothing, a click on Effect does: {quiet}; {left}; {known}; {clicked.Length}");
+        check(!quiet.Contains("Effect") && quiet.EndsWith("False", StringComparison.Ordinal) && left == quiet && !plugged.Contains("Effect") && plugged.EndsWith("False", StringComparison.Ordinal) && mouse.Length > 0 && known.Contains("Effect") && clicked.Length > 0, $"AMB-45 the pictures of the windows ask a light that is left alone nothing, on the network or plugged in, a click on Effect does: {quiet}; {left}; {plugged}; {known}; {clicked.Length}, {mouse.Length}");
 
         // the rules of the card's Effect: not there, and a network light that is left alone and was not asked yet
         await AmbientLightWindow(page, Card("l2").Hardware, async window =>
