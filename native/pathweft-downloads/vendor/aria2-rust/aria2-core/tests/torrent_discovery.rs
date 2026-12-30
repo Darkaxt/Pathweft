@@ -144,3 +144,19 @@ async fn the_last_of_a_long_list_of_peers_gets_its_turn() {
     engine.completes(gid, &swarm).await;
     engine.stop().await;
 }
+
+/// #845: each second the tracker names the peer again; another tracker names a new one later.
+#[tokio::test]
+async fn a_peer_with_a_wrong_description_rests_and_a_new_one_does_not_wait() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let liar = liar(&swarm);
+    let port = listen(&liar).await;
+    let often = tracker(vec![port], vec![port], 1).await;
+    let later = slow_tracker(Some((Duration::from_secs(4), swarm.port))).await;
+    let uri = magnet_of(&swarm.hash, &[often.announce_url(), later]);
+    let gid = engine.add(1, &uri, None, engine.options());
+    assert!(often.wait_for_query_count(3, Duration::from_secs(10)).await);
+    engine.completes(gid, &swarm).await;
+    assert_eq!(liar.described.load(Ordering::SeqCst), 1);
+    engine.stop().await;
+}

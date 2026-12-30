@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 /// So many peers are remembered; more only while one answer names more.
 const REMEMBERED: usize = 1000;
@@ -57,6 +58,40 @@ impl PeerTurns {
     }
 }
 
+/// How long a peer that gave a wrong description is left alone: twice as long each time.
+const FIRST_REST: Duration = Duration::from_secs(30);
+const LONGEST_REST: Duration = Duration::from_secs(30 * 60);
+
+/// The peers that alone gave a whole description, and a wrong one (#845).
+#[derive(Default)]
+pub(crate) struct WrongGivers {
+    rests: HashMap<SocketAddr, (Duration, Instant)>,
+}
+
+impl WrongGivers {
+    pub(crate) fn note(&mut self, peer: SocketAddr, now: Instant) {
+        // Who did nothing wrong for that long starts anew.
+        self.rests
+            .retain(|_, (_, until)| now < *until + LONGEST_REST);
+        let rest = self
+            .rests
+            .get(&peer)
+            .map_or(FIRST_REST, |(rest, _)| (*rest * 2).min(LONGEST_REST));
+        if self.rests.len() >= REMEMBERED
+            && !self.rests.contains_key(&peer)
+            && let Some(next) = self.rests.iter().min_by_key(|(_, (_, until))| *until)
+        {
+            let next = *next.0;
+            self.rests.remove(&next);
+        }
+        self.rests.insert(peer, (rest, now + rest));
+    }
+
+    pub(crate) fn rests(&self, peer: SocketAddr, now: Instant) -> bool {
+        self.rests.get(&peer).is_some_and(|(_, until)| now < *until)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +132,29 @@ mod tests {
             assert!(turns.seen.len() <= REMEMBERED);
         }
         assert!(turns.seen.len() > REMEMBERED / 2);
+    }
+
+    #[test]
+    fn who_gives_a_wrong_description_rests_longer_each_time() {
+        let mut wrong = WrongGivers::default();
+        let list = peers(1, REMEMBERED as u32 + 50);
+        let (liar, other) = (list[0], list[1]);
+        let mut now = Instant::now();
+        let mut last = Duration::ZERO;
+        for _ in 0..10 {
+            assert!(!wrong.rests(liar, now));
+            wrong.note(liar, now);
+            assert!(wrong.rests(liar, now) && !wrong.rests(other, now));
+            let rest = wrong.rests[&liar].0;
+            assert!(rest > last || rest == LONGEST_REST);
+            last = rest;
+            now += rest;
+        }
+        assert_eq!(last, LONGEST_REST);
+        wrong.note(liar, now + 2 * LONGEST_REST);
+        assert_eq!(wrong.rests[&liar].0, FIRST_REST);
+
+        list.iter().for_each(|peer| wrong.note(*peer, now));
+        assert_eq!(wrong.rests.len(), REMEMBERED);
     }
 }

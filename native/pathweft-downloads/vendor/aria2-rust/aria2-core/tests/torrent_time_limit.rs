@@ -268,23 +268,7 @@ async fn a_magnet_goes_on_after_a_peer_that_is_not_there() {
 #[tokio::test]
 async fn a_magnet_goes_on_after_a_wrong_description() {
     let (engine, swarm) = (Engine::start(), quick_swarm().await);
-    let real = &swarm.seed;
-    let wrong = NAME.replace('f', "g");
-    let mut info = real.info.clone();
-    let at = info
-        .windows(NAME.len())
-        .position(|part| part == NAME.as_bytes())
-        .unwrap();
-    info[at..at + NAME.len()].copy_from_slice(wrong.as_bytes());
-    let liar = Seed::new(
-        b"-PW0001-wrong-one-01",
-        real.hash,
-        info,
-        real.data.clone(),
-        real.piece,
-        Duration::from_millis(1),
-        ALL,
-    );
+    let liar = liar(&swarm);
     let port = listen(&liar).await;
     let tracker = tracker(vec![port], vec![port, swarm.port], 1).await;
     let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());

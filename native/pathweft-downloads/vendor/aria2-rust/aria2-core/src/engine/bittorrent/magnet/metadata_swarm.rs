@@ -14,6 +14,7 @@ use crate::engine::bittorrent::dht::engine_set::DhtEngineSet;
 use crate::engine::bittorrent::magnet::metadata_exchange::{
     METADATA_MAX_SIZE, MetadataExchangeConfig, MetadataExchangeError,
 };
+use crate::engine::bittorrent::magnet::peer_turns::WrongGivers;
 use crate::engine::bittorrent::peer::connection::{BtPeerConn, PeerActorId};
 use crate::engine::bittorrent::peer::interaction::{BtPeerConnectionOptions, BtPeerInteraction};
 use crate::engine::bittorrent::peer::message_handler::{PeerCommand, PeerEvent, PeerSwarm};
@@ -41,6 +42,7 @@ pub(crate) struct MetadataDialer<'a> {
 type CollectionKey = (u32, Option<PeerActorId>);
 
 struct MetadataPeer {
+    endpoint: SocketAddr,
     source: MetadataSource,
     handshake_deadline: Option<Instant>,
     collection: Option<CollectionKey>,
@@ -80,6 +82,7 @@ struct MetadataExchangeState {
     max_attempts: usize,
     /// How many peers were asked so far.
     asked: usize,
+    wrong: WrongGivers,
     last_error: String,
 }
 
@@ -111,6 +114,7 @@ impl MetadataPeerSwarm {
                 request_timeout: config.request_timeout,
                 max_attempts: config.max_attempts.max(1),
                 asked: 0,
+                wrong: WrongGivers::default(),
                 last_error: String::new(),
             },
         }
@@ -137,7 +141,8 @@ impl MetadataPeerSwarm {
     }
 
     /// Dial the first of these peers that are not here yet, beside all others, as many as `source` still may have.
-    /// Those it named before and that are done go first, so that they can be asked again. Returns who is dialed.
+    /// Those it named before and that are done go first, so that they can be asked again; who gave a wrong description
+    /// rests before that. Returns who is dialed.
     pub(crate) fn ask(
         &mut self,
         source: MetadataSource,
@@ -170,7 +175,8 @@ impl MetadataPeerSwarm {
             if busy + dialed.len() >= self.max_peers {
                 break;
             }
-            if self.swarm.has_endpoint(endpoint)
+            if self.state.wrong.rests(endpoint, Instant::now())
+                || self.swarm.has_endpoint(endpoint)
                 || self.dialing.values().any(|(known, _)| *known == endpoint)
             {
                 continue;
@@ -266,6 +272,7 @@ impl MetadataPeerSwarm {
         self.state.peers.insert(
             actor_id,
             MetadataPeer {
+                endpoint,
                 source,
                 handshake_deadline: talks_extensions
                     .then(|| Instant::now() + self.state.request_timeout),
@@ -520,6 +527,7 @@ impl MetadataExchangeState {
                 continue;
             };
             if single {
+                self.wrong.note(peer.endpoint, Instant::now());
                 peer.done = true;
                 peer.in_flight.clear();
             } else if !peer.done {
@@ -578,6 +586,7 @@ mod tests {
         let mut state = MetadataPeerSwarm::new(config).state;
         for id in peers {
             let peer = MetadataPeer {
+                endpoint: SocketAddr::from(([127, 0, 0, 1], *id as u16)),
                 source: TOLD_BY,
                 handshake_deadline: None,
                 collection: None,
@@ -615,6 +624,12 @@ mod tests {
         assert_eq!(state.take_match(matches), None);
         assert!(state.peers[&PeerActorId(1)].done);
         assert!(!state.peers[&PeerActorId(2)].done);
+        let rests = |id| {
+            state
+                .wrong
+                .rests(state.peers[&PeerActorId(id)].endpoint, Instant::now())
+        };
+        assert!(rests(1) && !rests(2));
 
         give(&mut state, 2, 0, b"righ");
         give(&mut state, 2, 1, b"tone");

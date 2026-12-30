@@ -541,3 +541,23 @@ pub async fn slow_tracker(answer: Option<(Duration, u16)>) -> String {
     });
     url
 }
+
+/// A peer that gives a description of the right size that is not that of the torrent.
+pub fn liar(swarm: &Swarm) -> Arc<Seed> {
+    let real = &swarm.seed;
+    let mut info = real.info.clone();
+    let at = info
+        .windows(NAME.len())
+        .position(|part| part == NAME.as_bytes())
+        .unwrap();
+    info[at] = b'g';
+    Seed::new(
+        b"-PW0001-wrong-one-01",
+        real.hash,
+        info,
+        real.data.clone(),
+        real.piece,
+        Duration::from_millis(1),
+        ALL,
+    )
+}
