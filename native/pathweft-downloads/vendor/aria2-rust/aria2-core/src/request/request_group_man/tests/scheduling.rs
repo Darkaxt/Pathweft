@@ -205,7 +205,8 @@ fn test_group_snapshots_preserve_active_first_and_reserved_fifo() {
 
     let active = man.active.remove(&first).expect("group must be active").1;
     let during_transfer: Vec<_> = man.all_groups().into_iter().map(|(gid, _)| gid).collect();
-    assert_eq!(during_transfer, vec![second, third, first]);
+    // #870: it ran, so it is shown where it goes.
+    assert_eq!(during_transfer, vec![first, second, third]);
 
     man.reserved.push_front(active);
     let after_requeue: Vec<_> = man.all_groups().into_iter().map(|(gid, _)| gid).collect();
