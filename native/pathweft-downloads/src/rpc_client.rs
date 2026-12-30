@@ -1,6 +1,7 @@
 //! Lightweight loopback JSON-RPC 2.0 client for talking to the embedded
 //! aria2-rust RPC server.
 
+use aria2_protocol::bittorrent::magnet::is_marked_private;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -248,8 +249,15 @@ impl RpcClient {
         uris: &[String],
         options: &serde_json::Map<String, Value>,
     ) -> Result<String, CallError> {
+        let mut options = options.clone();
+        // #841: the magnet of a torrent that is known to be private; its description, which says so to the engine, comes later.
+        if uris.iter().any(|uri| is_marked_private(uri)) {
+            for name in ["enable-dht", "enable-dht6", "enable-peer-exchange", "bt-enable-lpd"] {
+                options.insert(name.into(), json!("false"));
+            }
+        }
         let val = self
-            .call_checked("aria2.addUri", vec![json!(uris), Value::Object(options.clone())])
+            .call_checked("aria2.addUri", vec![json!(uris), Value::Object(options)])
             .await?;
         val.as_str().map(ToString::to_string).ok_or_else(|| {
             CallError::Uncertain(format!("aria2.addUri returned unexpected result: {val}"))

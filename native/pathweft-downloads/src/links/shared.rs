@@ -4,6 +4,7 @@
 use super::{Links, Source, Step, Store, Work, now};
 use crate::mega::link::{self, MegaLink};
 use crate::testing::OVERRIDES;
+use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -302,6 +303,9 @@ fn magnet_of(d: &Value) -> Option<String> {
     for tracker in d["bittorrent"]["announceList"].as_array().into_iter().flatten().flat_map(|tier| tier.as_array().into_iter().flatten()).filter_map(Value::as_str) {
         query.append_pair("tr", tracker);
     }
+    if d["pathweftPrivate"] == "true" {
+        query.extend_pairs(PRIVATE_MARK.split_once('='));
+    }
     let more = query.finish();
     Some(format!("magnet:?xt=urn:btih:{hash}{}{more}", if more.is_empty() { "" } else { "&" }))
 }
@@ -343,6 +347,7 @@ mod tests {
     fn a_torrent_is_looked_up_by_its_hash_and_trackers() {
         let d = json!({ "infoHash": "ab12", "bittorrent": { "info": { "name": "My set" }, "announceList": [["https://t.example/announce"]] } });
         assert_eq!(magnet_of(&d).as_deref(), Some("magnet:?xt=urn:btih:ab12&dn=My+set&tr=https%3A%2F%2Ft.example%2Fannounce"));
+        assert_eq!(magnet_of(&json!({ "infoHash": "ab12", "pathweftPrivate": "true" })).as_deref(), Some("magnet:?xt=urn:btih:ab12&x.private=1"));
         assert!(magnet_of(&json!({ "infoHash": "" })).is_none());
     }
 

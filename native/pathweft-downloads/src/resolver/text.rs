@@ -3,6 +3,7 @@
 //! and LinknameCleaner.java (https://jdownloader.org, revision of 2026-12-22).
 
 use super::web::Resp;
+use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -394,11 +395,12 @@ pub fn without_sign_in(address: &str) -> String {
     }
 }
 
-/// The address as other programs may see it: a query may hold a signature or a sign-in, so none is told; of a magnet its hash and name.
+/// The address as other programs may see it: a query may hold a signature or a sign-in, so none is told; of a magnet its hash and name,
+/// and that its torrent is private.
 pub fn public_address(address: &str) -> String {
     let bare = address.split('#').next().unwrap_or("");
     if bare.get(..8).is_some_and(|m| m.eq_ignore_ascii_case("magnet:?")) {
-        let told = |p: &&str| p.get(..3).is_some_and(|n| n.eq_ignore_ascii_case("xt=") || n.eq_ignore_ascii_case("dn="));
+        let told = |p: &&str| p.get(..3).is_some_and(|n| n.eq_ignore_ascii_case("xt=") || n.eq_ignore_ascii_case("dn=")) || *p == PRIVATE_MARK;
         return format!("magnet:?{}", bare[8..].split('&').filter(told).collect::<Vec<_>>().join("&"));
     }
     without_sign_in(bare.split('?').next().unwrap_or(""))
@@ -576,7 +578,7 @@ mod tests {
     #[test]
     fn a_program_is_told_no_address_that_opens_something() {
         assert_eq!(public_address("https://me:secret@files.example/a/f.zip?sig=SECRET#key"), "https://files.example/a/f.zip");
-        assert_eq!(public_address("magnet:?xt=urn:btih:ab&tr=https://t.example/SECRET/announce&dn=Set&x.pe=1.2.3.4:5"), "magnet:?xt=urn:btih:ab&dn=Set");
+        assert_eq!(public_address("magnet:?xt=urn:btih:ab&tr=https://t.example/SECRET/announce&dn=Set&x.pe=1.2.3.4:5&x.private=1"), "magnet:?xt=urn:btih:ab&dn=Set&x.private=1");
         assert_eq!(public_address("https://files.example/f.zip"), "https://files.example/f.zip");
     }
 

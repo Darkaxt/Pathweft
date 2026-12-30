@@ -3,6 +3,14 @@ use std::sync::Arc;
 
 use crate::util::rwlock_ext::RwLockRecover;
 
+/// The options that look for peers without the torrent's own trackers.
+const NOT_IF_PRIVATE: [&str; 4] = [
+    "enable-dht",
+    "enable-dht6",
+    "enable-peer-exchange",
+    "bt-enable-lpd",
+];
+
 impl super::super::RequestGroup {
     pub(crate) fn bt_peer_exchange_enabled(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.bt_peer_exchange_enabled)
@@ -116,11 +124,28 @@ impl super::super::RequestGroup {
         self.option_snapshot = Some(snapshot);
     }
 
+    /// Pathweft (#841): whether the torrent's description, or the magnet made of it, says that it is private.
+    pub fn is_private_torrent(&self) -> bool {
+        self.get_download_context().is_some_and(|context| {
+            context
+                .get_attribute(crate::download::ContextAttributeType::BitTorrent)
+                .and_then(|value| value.downcast_ref::<crate::download::TorrentAttribute>())
+                .is_some_and(|torrent| torrent.private_torrent)
+        }) || self
+            .uris
+            .iter()
+            .any(|uri| aria2_protocol::bittorrent::magnet::is_marked_private(uri))
+    }
+
     /// Return the creation snapshot with only already-applied runtime changes
     /// overlaid. Pending changes remain absent until a restart applies them.
+    /// Pathweft (#841): what a private torrent does not do is off in it, so it stays off where its description is lost.
     pub fn effective_option_snapshot(&self) -> Option<HashMap<String, serde_json::Value>> {
         let mut options = self.option_snapshot.clone()?;
         options.extend(self.runtime_options());
+        if self.is_private_torrent() {
+            options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
+        }
         Some(crate::config::project_initial_options(options))
     }
 
@@ -137,6 +162,12 @@ impl super::super::RequestGroup {
         let pending = self.pending_options();
         for (key, value) in &pending {
             let _ = super::runtime_update::apply_runtime_option_value(&mut options, key, value);
+        }
+        if self.is_private_torrent() {
+            options.enable_dht = false;
+            options.enable_dht6 = false;
+            options.enable_peer_exchange = false;
+            options.bt_enable_lpd = false;
         }
         let snapshot = self.effective_option_snapshot().map(|mut snapshot| {
             snapshot.extend(pending);

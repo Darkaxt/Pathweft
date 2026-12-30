@@ -303,6 +303,9 @@ pub struct StatusInfo {
     /// Pathweft DL-24: "true" while the download waits for its files to be chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_choose: Option<String>,
+    /// Pathweft (#841): "true" for a torrent whose description says that it is private.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_private: Option<String>,
     /// Pathweft #732: compact file summary for list views, populated only when asked for in `keys`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_files: Option<PathweftFilesSummary>,
@@ -405,6 +408,7 @@ impl Default for StatusInfo {
             pathweft_size: None,
             pathweft_mark: None,
             pathweft_choose: None,
+            pathweft_private: None,
             pathweft_files: None,
         }
     }

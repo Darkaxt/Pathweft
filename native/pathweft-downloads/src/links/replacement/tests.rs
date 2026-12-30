@@ -322,13 +322,18 @@ async fn a_failed_save_keeps_the_intent_and_the_marker() {
 #[tokio::test]
 async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
     const HASH: &str = "00112233445566778899aabbccddeeff00112233";
-    for all in [false, true] {
+    // #841: what looks for peers elsewhere than at the torrent's trackers.
+    let lookups = ["enable-dht", "enable-dht6", "enable-peer-exchange", "bt-enable-lpd"];
+    for (all, private) in [(false, false), (true, false), (false, true), (true, true)] {
         let added = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = Arc::clone(&added);
         let rpc = mock_rpc(move |method, params| {
-            let row = json!({ "gid": "old", "status": "error", "errorCode": "2", "errorMessage": "Download timed out", "dir": "D:/Out", "infoHash": HASH,
+            let mut row = json!({ "gid": "old", "status": "error", "errorCode": "2", "errorMessage": "Download timed out", "dir": "D:/Out", "infoHash": HASH,
                 "totalLength": "8", "completedLength": "4", "bittorrent": { "announceList": [["http://t.example/announce"]], "info": { "name": "Set" } },
                 "files": [{ "index": "1", "path": "D:/Out/Set/1.bin", "length": "8", "completedLength": "4", "selected": "true", "uris": [] }] });
+            if private {
+                row["pathweftPrivate"] = json!("true");
+            }
             let result = match method {
                 "aria2.tellStatus" if params[1] == "old" => row,
                 "aria2.tellStopped" if params[1] == 0 => json!([row]),
@@ -336,7 +341,7 @@ async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
                 "aria2.getOption" => json!({ "dir": "D:/Out" }),
                 "aria2.getGlobalOption" => json!({ "dir": "D:/Else" }),
                 "aria2.addUri" => {
-                    log.lock().unwrap().push((params[1][0].clone(), params[2]["dir"].clone()));
+                    log.lock().unwrap().push((params[1][0].clone(), params[2]["dir"].clone(), lookups.map(|name| params[2][name].clone())));
                     params[2]["gid"].clone()
                 }
                 _ => json!("OK"),
@@ -349,8 +354,9 @@ async fn a_timed_out_torrent_starts_again_by_resume_and_resume_all() {
         } else {
             assert_ne!(links.resume("old").await.unwrap(), "old");
         }
-        let magnet = format!("magnet:?xt=urn:btih:{HASH}&dn=Set&tr=http%3A%2F%2Ft.example%2Fannounce");
-        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"))], "all: {all}");
+        let magnet = format!("magnet:?xt=urn:btih:{HASH}&dn=Set&tr=http%3A%2F%2Ft.example%2Fannounce{}", if private { "&x.private=1" } else { "" });
+        let set = if private { json!("false") } else { json!(null) };
+        assert_eq!(*added.lock().unwrap(), [(json!(magnet), json!("D:/Out"), lookups.map(|_| set.clone()))], "all: {all}, private: {private}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

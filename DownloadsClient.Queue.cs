@@ -87,8 +87,9 @@ internal sealed partial class DownloadsClient
         return MagnetOf(detail) + string.Concat((detail.AnnounceUrls ?? []).Select(t => "&tr=" + Uri.EscapeDataString(t)));
     }
 
+    /// #841: a private torrent's magnet says so, and the service then asks nobody but its own trackers for peers.
     static string MagnetOf(DownloadStatusDetail detail) =>
-        "magnet:?xt=urn:btih:" + detail.InfoHash + (string.IsNullOrEmpty(detail.Name) ? "" : "&dn=" + Uri.EscapeDataString(detail.Name));
+        "magnet:?xt=urn:btih:" + detail.InfoHash + (string.IsNullOrEmpty(detail.Name) ? "" : "&dn=" + Uri.EscapeDataString(detail.Name)) + (detail.Private ? "&x.private=1" : "");
 
     /// Contract 8 of docs/DOWNLOADS-PARITY.md, for a program: the page a download came from, without what opens it, or a magnet of hash and name.
     internal static (string Link, string Why) LinkToGive(DownloadStatusDetail detail, DownloadSource from)

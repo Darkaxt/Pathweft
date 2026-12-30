@@ -106,6 +106,18 @@ pub async fn swarm_of(
     pace: Duration,
     allow: usize,
 ) -> Swarm {
+    swarm_with(files, "", length, piece, pace, allow).await
+}
+
+/// `more` is the part of the description behind the pieces.
+pub async fn swarm_with(
+    files: &str,
+    more: &str,
+    length: usize,
+    piece: usize,
+    pace: Duration,
+    allow: usize,
+) -> Swarm {
     // No two blocks are the same.
     let data = (0..length)
         .map(|n| (n * 31 + n / BLOCK) as u8)
@@ -116,6 +128,7 @@ pub async fn swarm_of(
     )
     .into_bytes();
     data.chunks(piece).for_each(|p| info.extend(hash(p)));
+    info.extend(more.as_bytes());
     info.push(b'e');
 
     let info_hash = hash(&info);

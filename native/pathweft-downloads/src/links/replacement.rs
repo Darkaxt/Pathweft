@@ -7,6 +7,7 @@ use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_erro
 use crate::modules::preserved_download_options;
 use crate::resolver::text::signed_in;
 use crate::rpc_client::{CallError, RpcClient};
+use aria2_protocol::bittorrent::magnet::PRIVATE_MARK;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -480,6 +481,10 @@ impl Links {
                         }
                     }
                 }
+            }
+            // With it the engine asks nobody but the torrent's own trackers for peers (#841).
+            if status["pathweftPrivate"] == "true" {
+                magnet.push_str(&format!("&{PRIVATE_MARK}"));
             }
             // Preserve file selection from status if not already in options.
             if !o.contains_key("select-file") {

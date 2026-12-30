@@ -107,6 +107,8 @@ include_dir = "0.7"
 
 [dev-dependencies]
 aria2-rpc.workspace = true
+sha1 = "0.11"
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]

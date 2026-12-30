@@ -18,6 +18,8 @@ use tokio::sync::watch;
 
 #[path = "parts_tests.rs"]
 mod parts;
+#[path = "private_tests.rs"]
+mod private;
 
 const FOLDER: &str = "FFFFffff";
 /// So much of a file comes before a slow site waits.
@@ -255,8 +257,12 @@ struct Service {
 
 impl Service {
     async fn start(dir: &Scratch, site: &Site, connections: u32) -> Self {
+        Self::start_with(dir, site, connections, Default::default()).await
+    }
+
+    async fn start_with(dir: &Scratch, site: &Site, connections: u32, engine: std::collections::BTreeMap<String, String>) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, ..Default::default() };
+        let settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, engine, ..Default::default() };
         let port = crate::pick_free_loopback_port().unwrap();
         // The log file is one for the whole process, which other tests need.
         let argv = settings.build_aria2_argv(port, "s", &dir.0, None, &Default::default(), true).into_iter().filter(|a| !a.starts_with("--log"));

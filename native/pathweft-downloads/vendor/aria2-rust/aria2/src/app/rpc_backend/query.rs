@@ -91,6 +91,9 @@ impl CoreRpcBackend {
         // Pathweft DL-24.
         info.pathweft_choose = group.waits_for_choice().then(|| "true".to_string());
 
+        // Pathweft (#841).
+        info.pathweft_private = group.is_private_torrent().then(|| "true".to_string());
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -194,6 +197,7 @@ impl CoreRpcBackend {
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
         info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
+        info.pathweft_private = result.attrs.get("pathweftPrivate").cloned();
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(

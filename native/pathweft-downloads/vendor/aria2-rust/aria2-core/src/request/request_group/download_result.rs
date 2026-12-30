@@ -341,6 +341,10 @@ impl DownloadResult {
         if let Some(size) = group.options().pathweft_size {
             self.attrs.insert("pathweftSize".into(), size.to_string());
         }
+        // Pathweft (#841).
+        if group.is_private_torrent() {
+            self.attrs.insert("pathweftPrivate".into(), "true".into());
+        }
 
         #[cfg(feature = "bittorrent")]
         {

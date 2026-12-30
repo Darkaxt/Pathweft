@@ -12,7 +12,7 @@ internal sealed record DownloadStatusDetail(
     string ErrorCode, string ErrorMessage, bool IsTorrent,
     string Bitfield, long PieceLength, int NumPieces, int CompletedPieces,
     string InfoHash, int NumSeeders, bool Seeder, string Comment, string FirstUri,
-    string[] AnnounceUrls = null);
+    string[] AnnounceUrls = null, bool Private = false);
 
 internal sealed record DownloadFileEntry(
     int Index, string Path, long Length, long CompletedLength, bool Selected, string FirstUri)
@@ -82,7 +82,7 @@ internal sealed partial class DownloadsClient
             item.DownloadSpeed, item.UploadSpeed, (int)ParseLong(el, "connections"),
             item.ErrorCode, item.ErrorMessage, item.IsTorrent,
             bitfield, pieceLength, numPieces, Math.Max(0, completedPieces),
-            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray());
+            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray(), Str(el, "pathweftPrivate") == "true");
     }
 
     internal async Task<DownloadFileEntry[]> GetFilesAsync(string gid, CancellationToken cancel = default)
