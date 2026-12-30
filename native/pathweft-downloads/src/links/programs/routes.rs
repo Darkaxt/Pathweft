@@ -264,7 +264,7 @@ impl Links {
             let mut b = self.programs.book();
             let Some((p, items)) = b.marked(&a.mark) else { return };
             let given = p.hand == Hand::Asked && p.here;
-            (p.hand, p.released, p.paused, p.first) = (Hand::Asked, false, job.paused, job.start == "next");
+            (p.hand, p.here, p.released, p.paused, p.first) = (Hand::Asked, given, false, job.paused, job.start == "next");
             p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
             given
         };
