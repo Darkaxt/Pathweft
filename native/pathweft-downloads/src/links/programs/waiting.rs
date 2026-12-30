@@ -88,6 +88,13 @@ pub fn waiting_for_choice(downloads_dir: &Path) -> Result<Vec<String>, String> {
     Ok(book.awaited().into_iter().collect())
 }
 
+pub(super) fn said(e: CallError) -> String {
+    match e {
+        CallError::Rejected(m) => plain_error(&m),
+        CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),
+    }
+}
+
 impl Submission {
     pub(super) fn waits_for_choice(&self, i: &Item) -> bool {
         self.parts.get(i.part).is_some_and(|p| p.choose && !p.names)
@@ -395,6 +402,24 @@ impl Links {
         }
     }
 
+    /// Resumes a download for anybody but the user who starts this one row: a torrent whose files are still to be chosen stays as it is, and that
+    /// is true. The engine's answer decides (#766). The look before it only ever leaves one alone: a torrent that the engine knows as paused only.
+    async fn resume_unless_waiting(&self, gid: &str) -> Result<bool, CallError> {
+        if self.programs.awaits_choice(gid) {
+            match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(DESCRIBED)]).await {
+                Ok(d) if d["status"] == "paused" && described(&d) => return Ok(true),
+                Err(CallError::Uncertain(e)) => return Err(CallError::Uncertain(e)),
+                _ => {}
+            }
+        }
+        self.rpc.unpause_chosen(gid).await
+    }
+
+    /// The same, with the error for the user.
+    pub(in crate::links) async fn resume_or_leave(&self, gid: &str) -> Result<bool, String> {
+        self.resume_unless_waiting(gid).await.map_err(said)
+    }
+
     /// CHO-2: a torrent that a submission waits for and that the engine only knows as paused, as those of 1.1.296, waits there too before
     /// everything is started. An error when that is not certain of one of them.
     async fn keep_waiting(&self) -> Result<(), String> {
@@ -445,14 +470,14 @@ impl Links {
         Ok((errors, self.wait_for_choice().await.ok().map(|here| here.len() + torbox.len())))
     }
 
-    /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone, looked at
-    /// the moment its turn comes (#766). `errors` by id, `waiting` torrents and the ids that were `left` for them, and `ids` that are new.
+    /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone (#766).
+    /// `errors` by id, `waiting` torrents and the ids that were `left` for them, and `ids` that are new.
     pub async fn resume_many(&self, ids: &[String]) -> Result<Value, String> {
         let (jobs, rows): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| id.starts_with("job-"));
         let (mut errors, mut left, mut torrents, mut others) = (Vec::new(), Vec::new(), HashSet::new(), Vec::new());
         let mut fail = |id: &str, message: String| errors.push(json!({ "id": id, "message": message }));
         {
-            // No choice is carried out between the look and the start.
+            // No choice is carried out meanwhile.
             let _one = self.programs.one.lock().await;
             let (changed, waits) = if jobs.is_empty() { Default::default() } else { self.pause_these(Some(&jobs), false, true)? };
             for id in jobs {
@@ -464,36 +489,26 @@ impl Links {
                 }
             }
             for id in rows {
-                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(DESCRIBED)]).await {
-                    Ok(d) => d,
-                    Err(CallError::Uncertain(_)) => {
-                        fail(&id, "The engine did not answer".into());
-                        continue;
-                    }
-                    Err(CallError::Rejected(_)) => json!({ "status": "error" }),
-                };
-                match d["status"].as_str() {
-                    Some("paused") if described(&d) && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
+                match self.resume_unless_waiting(&id).await {
+                    Ok(true) => {
                         torrents.insert(id.clone());
                         left.push(id);
                     }
-                    Some("paused") => {
-                        self.started_by_hand(&id);
-                        if let Err(e) = self.engine_does("aria2.unpause", &id).await {
-                            fail(&id, e);
-                        }
-                    }
-                    // It runs or waits for its turn: a magnet may have its description and wait for the choice a moment later.
-                    Some("active" | "waiting") => {}
-                    _ => others.push(id),
+                    Ok(false) => self.started_by_hand(&id),
+                    Err(CallError::Rejected(_)) => others.push(id), // it has ended
+                    Err(e) => fail(&id, said(e)),
                 }
             }
         }
         let mut new = serde_json::Map::new();
         for id in others {
             self.started_by_hand(&id);
-            match self.resume(&id).await {
-                Ok(now) if now != id => {
+            match self.resume_row(&id, false).await {
+                Ok((_, true)) => {
+                    torrents.insert(id.clone());
+                    left.push(id);
+                }
+                Ok((now, _)) if now != id => {
                     new.insert(id, json!(now));
                 }
                 Ok(_) => {}

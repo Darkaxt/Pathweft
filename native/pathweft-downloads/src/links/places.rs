@@ -253,33 +253,38 @@ impl Links {
     }
 
     /// Force start by speed (DL-48): one more start, and nothing else changes. False, with nothing done, while the engine starts downloads by
-    /// number: its permits say which rule is in force, the settings may be ahead of it (#478).
-    pub async fn force_start(&self, gid: &str) -> Result<bool, String> {
+    /// number: its permits say which rule is in force, the settings may be ahead of it (#478). `whole`: the user starts this one row, which he
+    /// saw waiting for a choice of its files. Without it such a torrent is left as it is, and the second is true (#766).
+    pub async fn force_start(&self, gid: &str, whole: bool) -> Result<(bool, bool), String> {
         let id = GroupId::from_hex_string(gid).ok_or("It is no longer in the list as it was; look at the list again")?;
         if !self.permits.is_enabled() {
-            return Ok(false);
+            return Ok((false, false));
         }
         let row = self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await.map_err(|e| match e {
             CallError::Rejected(_) => "It is no longer in the list as it was; look at the list again",
             CallError::Uncertain(_) => "The engine did not answer",
         })?;
         match row["status"].as_str() {
-            Some("active") => return Ok(true),
+            Some("active") => return Ok((true, false)),
             Some("waiting") => {}
             // One that was still stopping runs on at once; its permit is taken back at the next look (#479).
             Some("paused") => {
-                self.engine_does("aria2.unpause", gid).await?;
+                if whole {
+                    self.engine_does("aria2.unpause", gid).await?;
+                } else if self.resume_or_leave(gid).await? {
+                    return Ok((false, true));
+                }
                 // From this moment it may go by number: then it is the first in line, and no other is paused for it (#478).
                 if !self.permits.grant(id) && self.rpc.change_position(gid, 0, "POS_SET").await.is_err() {
                     // One that runs already has no place in the line.
                     let runs = matches!(self.rpc.tell_status(gid).await, Ok(d) if d["status"] == "active");
-                    return if runs { Ok(true) } else { Err("It could not be put first in line; use Force start again".into()) };
+                    return if runs { Ok((true, false)) } else { Err("It could not be put first in line; use Force start again".into()) };
                 }
-                return Ok(true);
+                return Ok((true, false));
             }
             _ => return Err("It waits for nothing any more".into()),
         }
-        Ok(self.permits.grant(id))
+        Ok((self.permits.grant(id), false))
     }
 }
 

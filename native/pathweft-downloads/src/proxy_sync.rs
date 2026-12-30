@@ -105,11 +105,11 @@ impl ProxySync {
     async fn go_on(&mut self, rpc: &RpcClient, gid: String) -> Result<(), String> {
         let outcome: Result<(), String> = async {
             let state = wait_while(rpc, &gid, "active").await?;
-            // Its files came meanwhile: it is held until they are chosen, and that is no pause of ours (#778).
-            let held = matches!(state.as_str(), "paused" | "active") && rpc.tell_status(&gid).await?["pathweftChoose"] == "true";
-            if !held && (state == "paused" || state == "active") {
-                match rpc.call_checked("aria2.unpause", vec![json!(gid)]).await {
-                    Ok(_) => {
+            if state == "paused" || state == "active" {
+                match rpc.unpause_chosen(&gid).await {
+                    // Its files came meanwhile: it is held until they are chosen, and that is no pause of ours (#778).
+                    Ok(true) => {}
+                    Ok(false) => {
                         let _ = rpc.change_position(&gid, 0, "POS_SET").await;
                     }
                     Err(CallError::Rejected(_)) if state == "active" => {} // it was never paused

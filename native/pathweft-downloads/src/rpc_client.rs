@@ -109,6 +109,11 @@ impl RpcClient {
         self.call("aria2.tellStatus", vec![json!(gid)]).await
     }
 
+    /// Resumes it, but not a torrent that waits for a choice of its files: true, that one was left as it is. The engine decides in one step (#766).
+    pub async fn unpause_chosen(&self, gid: &str) -> Result<bool, CallError> {
+        Ok(self.call_checked("aria2.unpauseChosen", vec![json!(gid)]).await?["left"] == true)
+    }
+
     pub async fn shutdown(&self) -> Result<Value, String> {
         self.call("aria2.shutdown", vec![]).await
     }

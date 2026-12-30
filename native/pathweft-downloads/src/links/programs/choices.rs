@@ -428,7 +428,7 @@ mod tests {
                     ok(json!("OK"))
                 }
                 "aria2.unpause" if t.stuck => json!({}),
-                "aria2.unpause" => {
+                "aria2.unpause" | "aria2.unpauseChosen" => {
                     t.held = false;
                     ok(json!("t"))
                 }

@@ -722,15 +722,15 @@ impl Links {
     }
 
     pub(super) async fn engine_does(&self, method: &str, gid: &str) -> Result<(), String> {
-        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(|e| match e {
-            CallError::Rejected(m) => super::plain_error(&m),
-            CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),
-        })
+        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(waiting::said)
     }
 
     async fn pause_one(&self, id: &str, paused: bool) -> Result<(), String> {
         if !id.starts_with("job-") {
-            return self.engine_does(if paused { "aria2.pause" } else { "aria2.unpause" }, id).await;
+            if paused {
+                return self.engine_does("aria2.pause", id).await;
+            }
+            return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }
         if self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }

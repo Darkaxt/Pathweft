@@ -365,8 +365,9 @@ impl Api {
             }
             "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {
-                let gid = text("gid").ok_or("Missing gid")?;
-                Ok(json!({ "started": self.links.force_start(&gid).await? }))
+                let gid = text("id").or_else(|| text("gid")).ok_or("Missing id")?;
+                let (started, left) = self.links.force_start(&gid, flag("whole")).await?;
+                Ok(json!({ "started": started, "left": left }))
             }
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programDownloads" | "pathweft.programDeleted" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),

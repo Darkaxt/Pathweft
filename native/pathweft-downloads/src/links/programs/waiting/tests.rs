@@ -25,6 +25,8 @@ struct Engine {
     unread: bool,
     /// Once all are started, it does not tell what waits.
     silent: bool,
+    /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys.
+    late: bool,
 }
 
 type Shared = Arc<Mutex<Engine>>;
@@ -74,7 +76,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.saveSession" | "aria2.removeDownloadResult" => return ok(json!("OK")),
             _ => {}
         }
-        let refuses = e.refuses;
+        let (refuses, late) = (e.refuses, e.late && params[2].is_array());
         if e.unread && method == "aria2.getFiles" {
             return no("Not now");
         }
@@ -83,6 +85,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.tellStatus" => {
                 let mut d = row(&gid, t);
                 d["files"] = files(t);
+                t.known |= late;
                 ok(d)
             }
             "aria2.getFiles" => {
@@ -108,6 +111,13 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.unpause" => {
                 (t.status, t.flag) = ("active", false);
                 ok(json!(gid))
+            }
+            "aria2.unpauseChosen" => {
+                let left = t.status == "paused" && t.flag && t.known;
+                if t.status == "paused" && !left {
+                    t.status = "active";
+                }
+                ok(json!({ "gid": gid, "left": left }))
             }
             "aria2.pause" => {
                 t.status = "paused";
@@ -481,6 +491,33 @@ async fn several_that_are_resumed_together_leave_what_waits_for_a_choice() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #766: the description of a magnet comes after its row was read and before it is resumed. Only the user's own start of that row starts it.
+#[tokio::test]
+async fn a_description_that_comes_during_a_resume_leaves_the_torrent_waiting() {
+    const T: &str = "000000000000000a";
+    for way in ["several", "force", "program"] {
+        let (l, dir, e) = engine(&[(T, Torrent { known: false, ..paused(3, true) })]).await;
+        submit(&mut l.programs.book(), T, true);
+        l.permits.enable();
+        e.lock().unwrap().late = true;
+        match way {
+            "several" => {
+                let v = l.resume_many(&[T.to_string()]).await.unwrap();
+                assert_eq!(v, json!({ "errors": [], "waiting": 1, "left": [T], "ids": {} }));
+            }
+            "force" => assert_eq!(l.force_start(T, false).await, Ok((false, true))),
+            _ => {
+                let v = l.program_change(&format!("sub-{T}"), "resume", &[]).await.unwrap();
+                assert_eq!(v["errors"], json!([{ "number": 1, "message": CHOOSE_FIRST }]));
+            }
+        }
+        assert_eq!((status(&e, T), e.lock().unwrap().rows[T].flag), ("paused", true), "{way}");
+        assert_eq!(l.force_start(T, true).await, Ok((true, false)));
+        assert_eq!(status(&e, T), "active");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// #767: Resume all comes while a job of TorBox becomes the files that are still to be chosen.
 #[tokio::test]
 async fn resume_all_meets_a_job_that_becomes_its_files_with_them() {
@@ -670,7 +707,7 @@ async fn a_choice_of_the_same_files_ends_the_waiting_of_one_that_stays_paused() 
 /// #778: a new proxy pauses what runs for a moment. A torrent whose files came meanwhile is held for the choice, and stays so.
 #[tokio::test]
 async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
-    for (held, said) in [(true, vec!["aria2.pause"]), (false, vec!["aria2.pause", "aria2.unpause"])] {
+    for (held, end) in [(true, "paused"), (false, "active")] {
         let state = Arc::new(Mutex::new(("active", Vec::new())));
         let of = Arc::clone(&state);
         let rpc = mock_rpc(move |method, _| {
@@ -687,10 +724,12 @@ async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
                     s.1.push(method.to_string());
                     json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -32603, "message": "lost" } })
                 }
-                "aria2.unpause" => {
-                    s.0 = "active";
+                "aria2.unpauseChosen" => {
                     s.1.push(method.to_string());
-                    ok(json!("t"))
+                    if !held {
+                        s.0 = "active";
+                    }
+                    ok(json!({ "gid": "t", "left": held }))
                 }
                 _ => ok(json!("OK")),
             }
@@ -700,7 +739,7 @@ async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
         let mut proxy = crate::proxy_sync::ProxySync::new(&dir, &BTreeMap::new());
         let new = BTreeMap::from([("all-proxy".to_string(), "http://127.0.0.1:9".to_string())]);
         proxy.follow(&rpc, &new).await.unwrap();
-        assert_eq!(state.lock().unwrap().1, said);
+        assert_eq!(*state.lock().unwrap(), (end, vec!["aria2.pause".to_string(), "aria2.unpauseChosen".to_string()]));
         assert!(!dir.join("proxy-held.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

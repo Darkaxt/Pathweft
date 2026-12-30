@@ -248,7 +248,8 @@ impl Links {
         }
         for r in rows.iter().filter(|r| r.waits) {
             if !self.stays_paused(id, part) {
-                self.engine_does("aria2.unpause", &r.id).await?;
+                // Nobody starts it by hand here: one that waits for a choice is left.
+                self.resume_or_leave(&r.id).await?;
             } else {
                 self.hold_for_choice(&r.id).await?;
             }
@@ -304,11 +305,11 @@ mod tests {
                     *there.lock().unwrap() = true;
                     if answers { ok(json!(["plain", "helper", "torrent"])) } else { json!({}) }
                 }
-                "aria2.unpause" => {
+                "aria2.unpauseChosen" => {
                     let id = params[1].as_str().unwrap_or("").to_string();
                     noted.lock().unwrap().push(format!("go {id}"));
                     free.lock().unwrap().insert(id.clone());
-                    ok(json!(id))
+                    ok(json!({ "gid": id, "left": false }))
                 }
                 "aria2.pause" => {
                     free.lock().unwrap().remove(params[1].as_str().unwrap_or(""));
