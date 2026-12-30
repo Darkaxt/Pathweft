@@ -724,7 +724,7 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
 async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_later_pause() {
     use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
     use aria2_core::engine::engine_command::EngineCommand;
-    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId, MetadataInfo};
     use aria2_rpc::backend::{BackendEvent, BackendRequest, BackendResponse, RpcBackend};
 
     let mut torrent =
@@ -859,7 +859,7 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
         .unwrap();
     let files = build_file_infos(&g_wait.recover(), 0);
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].selected, "true");
+    assert!(files[0].selected);
 
     // #766: unpauseChosen on a metalink metadata group must not resume a related payload that waits for a choice.
     let gid_meta = GroupId::new(933);
@@ -881,6 +881,8 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
     let g_meta = group_man.find_group(gid_meta).unwrap();
     let g_payload = group_man.find_group(gid_payload).unwrap();
     g_meta.recover().set_belongs_to_gid(gid_payload);
+    // The two are related only when the payload names its metadata too.
+    g_payload.recover().set_metadata_info(MetadataInfo::new(gid_meta, "https://example.test/meta.torrent"));
     prepare_group_metadata(Arc::clone(&g_payload), &torrent, &opts, None, &[]).unwrap();
     {
         let mut p = g_payload.recover_mut();

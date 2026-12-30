@@ -814,7 +814,7 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
     let ctx = test_ctx(false);
     let options = DownloadOptions {
         dir: Some(temp.path().to_string_lossy().into_owned()),
-        file_allocation: "prealloc".to_string(),
+        file_allocation: Some("prealloc".to_string()),
         ..DownloadOptions::default()
     };
     let gid = ctx
@@ -847,10 +847,11 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
 #[tokio::test]
 async fn cancelled_running_allocation_returns_only_after_worker_releases_file() {
     use crate::filesystem::file_allocation::AllocationStrategy;
-    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, shared};
+    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, test_manager};
 
     let temp = tempfile::tempdir().expect("temp dir");
-    let man = shared();
+    // Its own manager: tests that run together can have the same GIDs.
+    let man = test_manager();
     let ctx = test_ctx(false);
     let gid = ctx
         .group_man
