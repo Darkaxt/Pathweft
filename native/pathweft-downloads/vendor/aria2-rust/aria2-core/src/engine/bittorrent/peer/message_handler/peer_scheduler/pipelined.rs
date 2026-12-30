@@ -11,7 +11,7 @@ use super::super::types::{
     ActorAwarePieceBatchEntry, ActorAwarePieceBatchResult, PieceDownloadResult, PieceRequestPlan,
     ReceivedPieceBlock,
 };
-use super::normal_pipeline::run_attempt_batch;
+use super::normal_pipeline::{BatchAttempt, run_attempt_batch};
 use super::peer_actor::PeerGeneration;
 use super::peer_registry::PeerSwarm;
 use super::peer_snapshot::PeerSchedulingSnapshot;
@@ -53,20 +53,25 @@ pub(crate) async fn download_piece_blocks(
     max_attempts: u32,
     choking_algo: Option<&mut ChokingAlgorithm>,
 ) -> Result<ActorAwarePieceDownloadResult> {
-    let mut batch = download_piece_blocks_batch(
+    let mut batch = PieceBatch::new(
         swarm,
-        &[PieceRequestPlan {
+        vec![PieceRequestPlan {
             piece_index,
             piece_length,
             num_blocks,
             resume_blocks: Vec::new(),
         }],
+    )
+    .run(
+        swarm,
         request_timeout,
         max_attempts,
         choking_algo,
         None,
+        &tokio::sync::Notify::new(),
     )
-    .await?;
+    .await?
+    .expect("nothing pauses this batch");
     let entry = batch
         .pieces
         .pop()
@@ -80,166 +85,231 @@ pub(crate) async fn download_piece_blocks(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn download_piece_blocks_batch(
-    swarm: &mut PeerSwarm,
-    plans: &[PieceRequestPlan],
-    request_timeout: Duration,
-    max_attempts: u32,
-    mut choking_algo: Option<&mut ChokingAlgorithm>,
-    block_sink: Option<&tokio::sync::mpsc::Sender<ReceivedPieceBlock>>,
-) -> Result<ActorAwarePieceBatchResult> {
-    let piece_indices = plans
-        .iter()
-        .map(|plan| plan.piece_index)
-        .collect::<Vec<_>>();
-    let mut peers = PeerSchedulingSnapshot::capture(swarm);
-    let mut workers = PeerGeneration::from_swarm(swarm, &piece_indices);
-    let Some(mut event_lease) = swarm.lease_event_receiver() else {
-        return Err(Aria2Error::Fatal(FatalError::Config(
-            "torrent peer event receiver is already leased".to_string(),
-        )));
-    };
+/// Ordinary pieces that are being fetched. The open requests belong to it, not to the call of `run`.
+pub(crate) struct PieceBatch {
+    plans: Vec<PieceRequestPlan>,
+    peers: PeerSchedulingSnapshot,
+    workers: PeerGeneration,
+    attempt: Option<BatchAttempt>,
+    attempts: HashMap<u32, u32>,
+    completed: HashMap<u32, PieceDownloadResult>,
+    failures: HashMap<u32, Vec<std::net::SocketAddr>>,
+    errors: HashMap<u32, String>,
+    tracker_peers: Vec<aria2_protocol::bittorrent::peer::connection::PeerAddr>,
+    pex_peers: Vec<aria2_protocol::bittorrent::peer::connection::PeerAddr>,
+}
 
-    let mut attempts = HashMap::<u32, u32>::with_capacity(plans.len());
-    let mut completed = HashMap::<u32, PieceDownloadResult>::with_capacity(plans.len());
-    let mut failures = HashMap::<u32, Vec<std::net::SocketAddr>>::with_capacity(plans.len());
-    let mut errors = HashMap::<u32, String>::new();
-    let mut tracker_peers = Vec::new();
-    let mut pex_peers = Vec::new();
-    loop {
-        let pending_plans = plans
+impl PieceBatch {
+    pub(crate) fn new(swarm: &PeerSwarm, plans: Vec<PieceRequestPlan>) -> Self {
+        let piece_indices = plans
             .iter()
-            .filter(|plan| {
-                !completed.contains_key(&plan.piece_index)
-                    && !errors.contains_key(&plan.piece_index)
-            })
-            .filter(|plan| {
-                max_attempts == 0
-                    || attempts.get(&plan.piece_index).copied().unwrap_or_default() < max_attempts
-            })
-            .cloned()
+            .map(|plan| plan.piece_index)
             .collect::<Vec<_>>();
-        for plan in &pending_plans {
-            let count = attempts.entry(plan.piece_index).or_default();
-            *count = count.saturating_add(1);
+        Self {
+            peers: PeerSchedulingSnapshot::capture(swarm),
+            workers: PeerGeneration::from_swarm(swarm, &piece_indices),
+            attempt: None,
+            attempts: HashMap::with_capacity(plans.len()),
+            completed: HashMap::with_capacity(plans.len()),
+            failures: HashMap::with_capacity(plans.len()),
+            errors: HashMap::new(),
+            tracker_peers: Vec::new(),
+            pex_peers: Vec::new(),
+            plans,
         }
-        for plan in plans {
-            if !completed.contains_key(&plan.piece_index)
-                && !errors.contains_key(&plan.piece_index)
-                && max_attempts != 0
-                && attempts.get(&plan.piece_index).copied().unwrap_or_default() >= max_attempts
-            {
-                errors.insert(
-                    plan.piece_index,
-                    format!(
-                        "Failed to download piece {} after {} pipelined attempts",
-                        plan.piece_index, max_attempts
-                    ),
-                );
-            }
-        }
-        if pending_plans.is_empty() {
-            break;
-        }
-
-        info!(
-            pieces = pending_plans.len(),
-            attempt = pending_plans
-                .iter()
-                .filter_map(|plan| attempts.get(&plan.piece_index))
-                .copied()
-                .max()
-                .unwrap_or_default(),
-            "Starting shared-window BT piece request round"
-        );
-        let outcome = run_attempt_batch(
-            &mut workers,
-            &mut event_lease,
-            &pending_plans,
-            &mut peers,
-            choking_algo.as_deref_mut(),
-            request_timeout,
-            block_sink,
-        )
-        .await;
-        let discovery_pending = outcome.discovery_pending;
-        tracker_peers.extend(outcome.tracker_peers);
-        pex_peers.extend(workers.take_pex_peers());
-        for (piece_index, peer_failures) in outcome.failed_peers {
-            let accumulated = failures.entry(piece_index).or_default();
-            for peer in peer_failures {
-                if !accumulated.contains(&peer) {
-                    accumulated.push(peer);
-                }
-            }
-        }
-        for (piece_index, mut outcome) in outcome.completed {
-            let Some(data) = outcome.data.take() else {
-                continue;
-            };
-            let accumulated = failures.entry(piece_index).or_default();
-            for peer in outcome.failed_peers {
-                if !accumulated.contains(&peer) {
-                    accumulated.push(peer);
-                }
-            }
-            completed.insert(
-                piece_index,
-                PieceDownloadResult {
-                    data,
-                    peer_bytes: outcome.peer_bytes,
-                    failed_peers: failures.remove(&piece_index).unwrap_or_default(),
-                },
-            );
-        }
-        if plans.iter().all(|plan| {
-            completed.contains_key(&plan.piece_index) || errors.contains_key(&plan.piece_index)
-        }) {
-            break;
-        }
-        if discovery_pending {
-            break;
-        }
-        workers.advance_generations();
     }
 
-    workers.finish_generation(&mut event_lease).await;
-    let availability_changed_actor_ids = workers
-        .take_availability_changes()
-        .into_iter()
-        .collect::<Vec<_>>();
-    pex_peers.extend(workers.take_pex_peers());
-    let pieces = plans
-        .iter()
-        .map(|plan| {
-            let result = if let Some(piece) = completed.remove(&plan.piece_index) {
-                let peer_actor_ids = piece
-                    .peer_bytes
+    /// Peers that came while it was paused take part from now on.
+    /// Tells whether there are any.
+    pub(crate) fn add_joined_peers(&mut self, swarm: &PeerSwarm) -> bool {
+        let known = self.peers.len();
+        self.peers.add_joined(swarm);
+        self.workers
+            .add_joined(self.peers.actors_from(known, swarm));
+        if let Some(attempt) = self.attempt.as_mut() {
+            attempt.set_peer_count(self.peers.len());
+        }
+        self.peers.len() > known
+    }
+
+    /// `None` when `pause` was asked for: the batch goes on with the next call.
+    pub(crate) async fn run(
+        &mut self,
+        swarm: &mut PeerSwarm,
+        request_timeout: Duration,
+        max_attempts: u32,
+        mut choking_algo: Option<&mut ChokingAlgorithm>,
+        block_sink: Option<&tokio::sync::mpsc::Sender<ReceivedPieceBlock>>,
+        pause: &tokio::sync::Notify,
+    ) -> Result<Option<ActorAwarePieceBatchResult>> {
+        let Self {
+            plans,
+            peers,
+            workers,
+            attempt: current,
+            attempts,
+            completed,
+            failures,
+            errors,
+            tracker_peers,
+            pex_peers,
+        } = self;
+        let Some(mut event_lease) = swarm.lease_event_receiver() else {
+            return Err(Aria2Error::Fatal(FatalError::Config(
+                "torrent peer event receiver is already leased".to_string(),
+            )));
+        };
+
+        loop {
+            if current.is_none() {
+                let pending_plans = plans
                     .iter()
-                    .filter_map(|peer| peers.actor_id(peer.peer_index))
-                    .collect();
-                return ActorAwarePieceBatchEntry {
-                    piece_index: plan.piece_index,
-                    result: Ok(piece),
-                    peer_actor_ids,
-                };
-            } else {
-                Err(errors
-                    .remove(&plan.piece_index)
-                    .unwrap_or_else(|| format!("Failed to download piece {}", plan.piece_index)))
-            };
-            ActorAwarePieceBatchEntry {
-                piece_index: plan.piece_index,
-                result,
-                peer_actor_ids: Vec::new(),
+                    .filter(|plan| {
+                        !completed.contains_key(&plan.piece_index)
+                            && !errors.contains_key(&plan.piece_index)
+                    })
+                    .filter(|plan| {
+                        max_attempts == 0
+                            || attempts.get(&plan.piece_index).copied().unwrap_or_default()
+                                < max_attempts
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for plan in &pending_plans {
+                    let count = attempts.entry(plan.piece_index).or_default();
+                    *count = count.saturating_add(1);
+                }
+                for plan in plans.iter() {
+                    if !completed.contains_key(&plan.piece_index)
+                        && !errors.contains_key(&plan.piece_index)
+                        && max_attempts != 0
+                        && attempts.get(&plan.piece_index).copied().unwrap_or_default()
+                            >= max_attempts
+                    {
+                        errors.insert(
+                            plan.piece_index,
+                            format!(
+                                "Failed to download piece {} after {} pipelined attempts",
+                                plan.piece_index, max_attempts
+                            ),
+                        );
+                    }
+                }
+                if pending_plans.is_empty() {
+                    break;
+                }
+
+                info!(
+                    pieces = pending_plans.len(),
+                    attempt = pending_plans
+                        .iter()
+                        .filter_map(|plan| attempts.get(&plan.piece_index))
+                        .copied()
+                        .max()
+                        .unwrap_or_default(),
+                    "Starting shared-window BT piece request round"
+                );
+                *current = Some(BatchAttempt::new(&pending_plans, peers.len()));
             }
-        })
-        .collect();
-    Ok(ActorAwarePieceBatchResult {
-        pieces,
-        availability_changed_actor_ids,
-        pex_peers,
-        tracker_peers,
-    })
+            let Some(attempt) = current.as_mut() else {
+                break;
+            };
+            let finished = run_attempt_batch(
+                attempt,
+                workers,
+                &mut event_lease,
+                peers,
+                choking_algo.as_deref_mut(),
+                request_timeout,
+                block_sink,
+                pause,
+            )
+            .await;
+            if !finished {
+                return Ok(None);
+            }
+            let Some(attempt) = current.take() else {
+                break;
+            };
+            let outcome = attempt.into_outcome();
+            let discovery_pending = outcome.discovery_pending;
+            tracker_peers.extend(outcome.tracker_peers);
+            pex_peers.extend(workers.take_pex_peers());
+            for (piece_index, peer_failures) in outcome.failed_peers {
+                let accumulated = failures.entry(piece_index).or_default();
+                for peer in peer_failures {
+                    if !accumulated.contains(&peer) {
+                        accumulated.push(peer);
+                    }
+                }
+            }
+            for (piece_index, mut outcome) in outcome.completed {
+                let Some(data) = outcome.data.take() else {
+                    continue;
+                };
+                let accumulated = failures.entry(piece_index).or_default();
+                for peer in outcome.failed_peers {
+                    if !accumulated.contains(&peer) {
+                        accumulated.push(peer);
+                    }
+                }
+                completed.insert(
+                    piece_index,
+                    PieceDownloadResult {
+                        data,
+                        peer_bytes: outcome.peer_bytes,
+                        failed_peers: failures.remove(&piece_index).unwrap_or_default(),
+                    },
+                );
+            }
+            if plans.iter().all(|plan| {
+                completed.contains_key(&plan.piece_index) || errors.contains_key(&plan.piece_index)
+            }) {
+                break;
+            }
+            if discovery_pending {
+                break;
+            }
+            workers.advance_generations();
+        }
+
+        workers.finish_generation(&mut event_lease).await;
+        let availability_changed_actor_ids = workers
+            .take_availability_changes()
+            .into_iter()
+            .collect::<Vec<_>>();
+        pex_peers.extend(workers.take_pex_peers());
+        let pieces = plans
+            .iter()
+            .map(|plan| {
+                let result = if let Some(piece) = completed.remove(&plan.piece_index) {
+                    let peer_actor_ids = piece
+                        .peer_bytes
+                        .iter()
+                        .filter_map(|peer| peers.actor_id(peer.peer_index))
+                        .collect();
+                    return ActorAwarePieceBatchEntry {
+                        piece_index: plan.piece_index,
+                        result: Ok(piece),
+                        peer_actor_ids,
+                    };
+                } else {
+                    Err(errors.remove(&plan.piece_index).unwrap_or_else(|| {
+                        format!("Failed to download piece {}", plan.piece_index)
+                    }))
+                };
+                ActorAwarePieceBatchEntry {
+                    piece_index: plan.piece_index,
+                    result,
+                    peer_actor_ids: Vec::new(),
+                }
+            })
+            .collect();
+        Ok(Some(ActorAwarePieceBatchResult {
+            pieces,
+            availability_changed_actor_ids,
+            pex_peers: std::mem::take(pex_peers),
+            tracker_peers: std::mem::take(tracker_peers),
+        }))
+    }
 }

@@ -17,6 +17,7 @@ pub(crate) struct BtCheckpoint {
     piece_length: u32,
     num_pieces: usize,
     info_hash: [u8; 20],
+    was_there: bool,
 }
 
 impl BtCheckpoint {
@@ -90,6 +91,7 @@ impl BtCheckpoint {
             }
         };
 
+        let was_there = control_file.is_some();
         let mut checkpoint = Self {
             control_file,
             path,
@@ -97,6 +99,7 @@ impl BtCheckpoint {
             piece_length,
             num_pieces,
             info_hash,
+            was_there,
         };
         if checkpoint.control_file.is_none() {
             checkpoint.control_file = Some(
@@ -109,6 +112,12 @@ impl BtCheckpoint {
             }
         }
         Ok(checkpoint)
+    }
+
+    /// It was saved by an earlier run of this torrent.
+    #[cfg(windows)]
+    pub(crate) fn was_there(&self) -> bool {
+        self.was_there
     }
 
     pub(crate) fn bitfield(&self) -> Option<&[u8]> {

@@ -1,7 +1,8 @@
 //! Tracker and DHT peer discovery used while resolving magnet metadata.
 
-use super::{MAX_MAGNET_TRACKER_PEERS, MAX_MAGNET_TRACKERS_TO_TRY, MagnetDownloadCommand};
+use super::{MAX_MAGNET_TRACKERS_TO_TRY, MagnetDownloadCommand};
 use crate::engine::bittorrent::dht::engine_set::DhtEngineSet;
+use crate::engine::bittorrent::dht::starter::DhtStarter;
 use crate::engine::bittorrent::download::execute::DhtPeriodicLookup;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::error::Result;
@@ -23,16 +24,6 @@ pub(super) struct DhtSearch<'a> {
     timing: DhtPeriodicLookup,
     /// Only the first lookup tries several times at once.
     attempts: usize,
-}
-
-/// What it takes to join or start the DHT nodes.
-pub(super) struct DhtStarter<'a> {
-    pub(super) gid: u64,
-    pub(super) registry:
-        Option<&'a Arc<std::sync::RwLock<crate::engine::bittorrent::registry::BtRegistry>>>,
-    pub(super) outbound_network_policy: &'a crate::network::OutboundNetworkPolicy,
-    pub(super) dns_cache: &'a Arc<tokio::sync::Mutex<crate::dns::dns_cache::DnsCache>>,
-    pub(super) options: &'a DownloadOptions,
 }
 
 impl<'a> DhtSearch<'a> {
@@ -96,84 +87,6 @@ pub(super) fn tracker_peer_socket_addr(ip: &str, port: u16) -> Option<SocketAddr
     ip.parse::<IpAddr>()
         .ok()
         .map(|ip| SocketAddr::new(ip, port))
-}
-
-pub(super) fn append_unique_tracker_peers(
-    discovered: &mut Vec<SocketAddr>,
-    peers: Vec<SocketAddr>,
-) {
-    for peer in peers {
-        if !discovered.contains(&peer) {
-            discovered.push(peer);
-            if discovered.len() >= MAX_MAGNET_TRACKER_PEERS {
-                break;
-            }
-        }
-    }
-}
-
-impl DhtStarter<'_> {
-    /// Join or start the nodes of the enabled families that are not there yet.
-    pub(super) async fn start(&self, engines: &mut DhtEngineSet) -> Result<()> {
-        let (gid, options) = (self.gid, self.options);
-        for (use_ipv6, enabled) in [(false, options.enable_dht), (true, options.enable_dht6)] {
-            let family_present = if use_ipv6 {
-                engines.ipv6().is_some()
-            } else {
-                engines.ipv4().is_some()
-            };
-            if !enabled || family_present {
-                continue;
-            }
-
-            if engines.attach_global_if_present(self.registry, gid, use_ipv6) {
-                continue;
-            }
-
-            let dht_options = self
-                .registry
-                .map(|registry| {
-                    registry
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .global_dht_options()
-                })
-                .unwrap_or_else(|| {
-                    Arc::new(crate::engine::bittorrent::dht::config::DhtEngineOptions::default())
-                });
-            let config =
-                crate::engine::bittorrent::dht::config::build_dht_engine_config_for_family_with_dns_cache(
-                    &dht_options,
-                    self.outbound_network_policy,
-                    self.dns_cache,
-                    use_ipv6,
-                )
-                .await?;
-            let Some(config) = config else {
-                info!(
-                    ipv6 = use_ipv6,
-                    "Skipping DHT family without a compatible outbound source"
-                );
-                continue;
-            };
-            match engines
-                .start_or_join(
-                    self.registry,
-                    gid,
-                    config,
-                    dht_options.protocol_peer_storage_config(),
-                )
-                .await
-            {
-                Ok(()) => info!(ipv6 = use_ipv6, "Magnet: DHT family engine ready"),
-                Err(error) => {
-                    warn!(ipv6 = use_ipv6, %error, "Magnet: DHT family engine start failed")
-                }
-            }
-        }
-
-        Ok(())
-    }
 }
 
 impl MagnetDownloadCommand {
@@ -322,12 +235,13 @@ impl MagnetDownloadCommand {
                 peers = answer.peers.len(),
                 "Magnet tracker announce returned peers"
             );
-            let named = answer
-                .peers
-                .iter()
-                .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
-                .collect();
-            append_unique_tracker_peers(&mut peers, named);
+            // All of them: who asks picks those whose turn it is.
+            peers.extend(
+                answer
+                    .peers
+                    .iter()
+                    .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port)),
+            );
         }
         (announcer, peers)
     }

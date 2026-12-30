@@ -27,19 +27,20 @@ pub fn file_root(data: &[u8]) -> [u8; 32] {
 }
 
 /// Compute the root from a piece layer. The layer must contain complete 16 KiB
-/// block-subtree roots and is padded with the empty-block hash as BEP 52 does.
-pub fn root_from_piece_layer(piece_layer: &[[u8; 32]]) -> Option<[u8; 32]> {
+/// block-subtree roots. BEP 52 pads the leaves with zeros, so a missing piece
+/// is the root of a whole subtree of them.
+pub fn root_from_piece_layer(piece_layer: &[[u8; 32]], piece_length: usize) -> Option<[u8; 32]> {
     if piece_layer.is_empty() {
         return None;
     }
     let target_len = piece_layer.len().next_power_of_two();
     let mut hashes = piece_layer.to_vec();
-    hashes.resize(target_len, [0u8; 32]);
+    hashes.resize(target_len, piece_root(&[], piece_length)?);
     Some(reduce_tree(hashes))
 }
 
-pub fn verify_piece_layer(root: &[u8; 32], piece_layer: &[[u8; 32]]) -> bool {
-    root_from_piece_layer(piece_layer).is_some_and(|actual| &actual == root)
+pub fn verify_piece_layer(root: &[u8; 32], piece_layer: &[[u8; 32]], piece_length: usize) -> bool {
+    root_from_piece_layer(piece_layer, piece_length).is_some_and(|actual| &actual == root)
 }
 
 /// Compute the BEP 52 subtree root for one torrent piece. Missing blocks in
@@ -89,20 +90,36 @@ mod tests {
     #[test]
     fn piece_layer_verification_rejects_tampering() {
         let layer = [hash_block(b"piece-a"), hash_block(b"piece-b")];
-        let root = root_from_piece_layer(&layer).unwrap();
-        assert!(verify_piece_layer(&root, &layer));
+        let root = root_from_piece_layer(&layer, BLOCK_SIZE).unwrap();
+        assert!(verify_piece_layer(&root, &layer, BLOCK_SIZE));
 
         let mut changed = layer;
         changed[1] = hash_block(b"corrupted");
-        assert!(!verify_piece_layer(&root, &changed));
+        assert!(!verify_piece_layer(&root, &changed, BLOCK_SIZE));
     }
 
+    /// #829: three pieces of 32 KiB. The hashes are those of the reference creator in BEP 52.
     #[test]
-    fn non_power_of_two_layers_are_padded_deterministically() {
-        let layer = [hash_block(b"a"), hash_block(b"b"), hash_block(b"c")];
-        let root = root_from_piece_layer(&layer).unwrap();
-        assert!(verify_piece_layer(&root, &layer));
-        assert!(!verify_piece_layer(&root, &layer[..2]));
+    fn a_missing_piece_is_padded_as_a_whole_piece() {
+        const PIECE: usize = 2 * BLOCK_SIZE;
+        let known = |hash: &str| <[u8; 32]>::try_from(hex::decode(hash).unwrap()).unwrap();
+        let layer = [
+            known("8c3f0c61634e7cc1e4f99982ddb1f9e45f89c0c4077ebc635e7c661755d69aee"),
+            known("9df824f06ad2c1ee718f17b716e1e59feaa88f163a1a9b53908495b0f0338361"),
+            known("e799cf798f59d80e136adcca596ec210aa5f8f4ec46c7d5b1015ab75943aa83f"),
+        ];
+        let root = known("fe7f0f7e2c061bc464e7498454b12da9a64c6b969ed7b0965c3b7efad369cfce");
+        assert!(verify_piece_layer(&root, &layer, PIECE));
+        assert!(!verify_piece_layer(&root, &layer[..2], PIECE));
+
+        let data = (0..2 * PIECE + 100)
+            .map(|n| (n * 31 + n / BLOCK_SIZE) as u8)
+            .collect::<Vec<_>>();
+        let pieces = data
+            .chunks(PIECE)
+            .map(|piece| piece_root(piece, PIECE).unwrap());
+        assert_eq!(pieces.collect::<Vec<_>>(), layer);
+        assert_eq!(file_root(&data), root);
     }
 
     #[test]

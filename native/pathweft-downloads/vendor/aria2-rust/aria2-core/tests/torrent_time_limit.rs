@@ -2,12 +2,10 @@
 //! A program of its own, as the engine's caches, budgets and events belong to the process and disturb other tests.
 #![cfg(all(feature = "bittorrent", feature = "metalink"))]
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use aria2_protocol::bittorrent::dht::engine::{DhtEngine, DhtEngineConfig};
 use tokio::net::{TcpListener, UdpSocket};
 
 use aria2_core::engine::engine_command::EngineCommand;
@@ -270,23 +268,7 @@ async fn a_magnet_goes_on_after_a_peer_that_is_not_there() {
 #[tokio::test]
 async fn a_magnet_goes_on_after_a_wrong_description() {
     let (engine, swarm) = (Engine::start(), quick_swarm().await);
-    let real = &swarm.seed;
-    let wrong = NAME.replace('f', "g");
-    let mut info = real.info.clone();
-    let at = info
-        .windows(NAME.len())
-        .position(|part| part == NAME.as_bytes())
-        .unwrap();
-    info[at..at + NAME.len()].copy_from_slice(wrong.as_bytes());
-    let liar = Seed::new(
-        b"-PW0001-wrong-one-01",
-        real.hash,
-        info,
-        real.data.clone(),
-        real.piece,
-        Duration::from_millis(1),
-        ALL,
-    );
+    let liar = liar(&swarm);
     let port = listen(&liar).await;
     let tracker = tracker(vec![port], vec![port, swarm.port], 1).await;
     let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
@@ -457,14 +439,6 @@ async fn a_magnet_does_not_wait_for_a_silent_peer() {
     let gid = engine.add(1, &uri, None, engine.options());
     knows_the_torrent(&engine, gid, 5).await;
     engine.stop().await;
-}
-
-async fn dht_node() -> Arc<DhtEngine> {
-    DhtEngine::start(DhtEngineConfig::local()).await.unwrap()
-}
-
-fn here(port: u16) -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], port))
 }
 
 #[tokio::test]

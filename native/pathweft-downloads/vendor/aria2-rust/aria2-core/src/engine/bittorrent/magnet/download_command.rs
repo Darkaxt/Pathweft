@@ -16,7 +16,6 @@ use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 
 const MAX_MAGNET_TRACKERS_TO_TRY: usize = 10;
-const MAX_MAGNET_TRACKER_PEERS: usize = 50;
 const MAX_MAGNET_METADATA_PEERS_PER_SOURCE: usize = 20;
 
 pub struct MagnetDownloadCommand {
@@ -247,15 +246,17 @@ impl MagnetDownloadCommand {
     ///
     /// Extracted as a standalone async method so the policy logic can be
     /// unit tested without mocking the BEP 0010 metadata exchange network I/O.
-    async fn enforce_bep0027_after_metadata(&mut self, torrent_bytes: &[u8]) -> Result<()> {
-        let is_private =
+    async fn enforce_bep0027_after_metadata(
+        &mut self,
+        torrent_bytes: &[u8],
+    ) -> Result<aria2_protocol::bittorrent::torrent::parser::TorrentMeta> {
+        let torrent =
             aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(torrent_bytes)
                 .map_err(|e| {
                     Aria2Error::BittorrentParse(format!("Fetched metadata parse failed: {}", e))
-                })?
-                .is_private();
+                })?;
 
-        if is_private {
+        if torrent.is_private() {
             // Pathweft (#854): a download of the description alone ends without listing its files.
             self.group.recover().note_private();
             info!("Private torrent detected after metadata exchange: shutting down DHT (BEP 0027)");
@@ -264,7 +265,7 @@ impl MagnetDownloadCommand {
             // downstream BtDownloadCommand cannot accidentally reuse it.
         }
 
-        Ok(())
+        Ok(torrent)
     }
 }
 
@@ -368,7 +369,7 @@ impl Command for MagnetDownloadCommand {
         // shut down DHT if the torrent is private. The downstream
         // BtDownloadCommand (created from the same bytes) will also enforce
         // BEP 0027 by refusing to start its own DHT when is_private is set.
-        self.enforce_bep0027_after_metadata(&torrent_bytes).await?;
+        let torrent = self.enforce_bep0027_after_metadata(&torrent_bytes).await?;
 
         if save_metadata {
             let path = self.saved_metadata_path_for_magnet(&ml);
@@ -419,7 +420,7 @@ impl Command for MagnetDownloadCommand {
             )?;
             {
                 let mut group = self.group.recover_mut();
-                group.set_bt_metadata_data(torrent_bytes);
+                group.set_parsed_bt_metadata(torrent_bytes, &torrent);
                 group.pause()?;
             }
             self.metadata_complete = true;
@@ -445,7 +446,9 @@ impl Command for MagnetDownloadCommand {
         bt_cmd.set_dns_cache(Arc::clone(&self.dns_cache));
         bt_cmd.local_peer_id = self.local_peer_id;
         bt_cmd.initial_peer_swarm = self.initial_peer_swarm.take();
-        self.group.recover_mut().set_bt_metadata_data(torrent_bytes);
+        self.group
+            .recover_mut()
+            .set_parsed_bt_metadata(torrent_bytes, &torrent);
         DownloadEventHooks::shared()
             .notify_metadata_resolved(MetadataResolvedEvent::new(gid, vec![gid]));
         if let Some(gl) = self.global_limiter.clone() {

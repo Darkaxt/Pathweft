@@ -268,6 +268,12 @@ impl Command for BtDownloadCommand {
             }
         }
 
+        #[cfg(windows)]
+        {
+            self.note_files_left_out();
+            self.give_back_reserved_space();
+        }
+
         let mut session = self
             .prepare_torrent_session(&meta, piece_length, total_size, network_info_hash)
             .await?;

@@ -1,11 +1,12 @@
 //! The whole engine with a peer, a tracker and web servers on this PC, for the test programs of this folder.
 
 use std::collections::{HashSet, VecDeque};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use aria2_protocol::bittorrent::dht::engine::DhtEngine;
+use aria2_protocol::bittorrent::dht::engine::{DhtEngine, DhtEngineConfig};
 use aria2_protocol::bittorrent::message::{
     extension::UtMetadataMessage, handshake::Handshake, serializer::serialize, types::BtMessage,
 };
@@ -47,8 +48,12 @@ pub struct Seed {
     /// The pieces it has. A longer list is told to those that are connected.
     pub have: watch::Sender<Vec<usize>>,
     pub sent: Mutex<HashSet<(u32, u32)>>,
+    /// All requests for blocks.
+    pub asked: AtomicUsize,
     /// Requests for blocks that it had sent before.
     pub again: AtomicUsize,
+    /// How often a connection to it got as far as the handshake.
+    pub met: AtomicUsize,
 }
 
 impl Seed {
@@ -73,7 +78,9 @@ impl Seed {
             allow: watch::channel(allow).0,
             have: watch::channel((0..pieces).collect()).0,
             sent: Mutex::default(),
+            asked: AtomicUsize::new(0),
             again: AtomicUsize::new(0),
+            met: AtomicUsize::new(0),
         })
     }
 }
@@ -174,13 +181,37 @@ pub async fn listen(seed: &Arc<Seed>) -> u16 {
     let seed = Arc::clone(seed);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, Arc::clone(&seed)));
+            tokio::spawn(serve(stream, Arc::clone(&seed), false));
         }
     });
     port
 }
 
-async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
+/// The peer connects to the engine itself.
+pub async fn visit(port: u16, seed: &Arc<Seed>) {
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(serve(stream, Arc::clone(seed), true));
+}
+
+/// A port for `listen_port` that nobody uses now.
+pub async fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+pub async fn dht_node() -> Arc<DhtEngine> {
+    DhtEngine::start(DhtEngineConfig::local()).await.unwrap()
+}
+
+pub fn here(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+async fn serve(mut stream: TcpStream, seed: Arc<Seed>, calls: bool) {
+    let hello_of_seed = Handshake::new(&seed.hash, &seed.id).to_bytes();
+    if calls && stream.write_all(&hello_of_seed).await.is_err() {
+        return;
+    }
     let mut hello = [0u8; 68];
     // An encrypted greeting comes first; the client goes on without it. Its bytes are random: the first alone does not
     // tell it from a plain one.
@@ -197,7 +228,12 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
         "d1:md11:ut_metadatai3ee13:metadata_sizei{}ee",
         seed.info.len()
     );
-    let mut start = Handshake::new(&seed.hash, &seed.id).to_bytes().to_vec();
+    seed.met.fetch_add(1, Ordering::SeqCst);
+    let mut start = if calls {
+        Vec::new()
+    } else {
+        hello_of_seed.to_vec()
+    };
     start.extend(serialize(&BtMessage::Extended {
         ext_id: 0,
         payload: extensions.into_bytes(),
@@ -233,6 +269,7 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
                 let number = |at: usize| u32::from_be_bytes(frame[at..at + 4].try_into().unwrap());
                 match frame.first() {
                     Some(6) => {
+                        seed.asked.fetch_add(1, Ordering::SeqCst);
                         if seed.sent.lock().unwrap().contains(&(number(1), number(5))) {
                             seed.again.fetch_add(1, Ordering::SeqCst);
                         }
@@ -503,4 +540,24 @@ pub async fn slow_tracker(answer: Option<(Duration, u16)>) -> String {
         }
     });
     url
+}
+
+/// A peer that gives a description of the right size that is not that of the torrent.
+pub fn liar(swarm: &Swarm) -> Arc<Seed> {
+    let real = &swarm.seed;
+    let mut info = real.info.clone();
+    let at = info
+        .windows(NAME.len())
+        .position(|part| part == NAME.as_bytes())
+        .unwrap();
+    info[at] = b'g';
+    Seed::new(
+        b"-PW0001-wrong-one-01",
+        real.hash,
+        info,
+        real.data.clone(),
+        real.piece,
+        Duration::from_millis(1),
+        ALL,
+    )
 }

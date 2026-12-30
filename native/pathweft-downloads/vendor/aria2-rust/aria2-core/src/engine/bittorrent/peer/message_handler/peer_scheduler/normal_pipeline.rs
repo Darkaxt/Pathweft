@@ -90,6 +90,14 @@ pub(super) struct BatchAttemptOutcome {
     pub(super) discovery_pending: bool,
 }
 
+/// One round of requests. It keeps what is asked for while the caller lets new peers in.
+pub(super) struct BatchAttempt {
+    schedule: BatchSchedule,
+    completed: HashMap<u32, AttemptOutcome>,
+    tracker_peers: Vec<aria2_protocol::bittorrent::peer::connection::PeerAddr>,
+    discovery_pending: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct PendingRequest {
     request: BlockRequest,
@@ -125,74 +133,107 @@ pub(super) struct AttemptOutcome {
     pub(super) failed_peers: Vec<SocketAddr>,
 }
 
+impl BatchAttempt {
+    pub(super) fn new(plans: &[PieceRequestPlan], peer_count: usize) -> Self {
+        let mut pieces = HashMap::<u32, BatchPieceState>::with_capacity(plans.len());
+        let mut piece_order = Vec::with_capacity(plans.len());
+        let mut completed = HashMap::<u32, AttemptOutcome>::with_capacity(plans.len());
+        for plan in plans {
+            let actual_blocks = plan.piece_length.div_ceil(BLOCK_SIZE);
+            if plan.num_blocks != actual_blocks {
+                warn!(
+                    piece_index = plan.piece_index,
+                    requested_blocks = plan.num_blocks,
+                    actual_blocks,
+                    "BT block count disagrees with piece length; using the actual layout"
+                );
+            }
+            let state = BatchPieceState::new(plan);
+            if state.completed_blocks as usize == state.completed.len() {
+                completed.insert(
+                    plan.piece_index,
+                    AttemptOutcome {
+                        data: Some(state.piece_data),
+                        peer_bytes: state.peer_bytes,
+                        failed_peers: state.failed_peers,
+                    },
+                );
+            } else if pieces.insert(plan.piece_index, state).is_none() {
+                piece_order.push(plan.piece_index);
+            }
+        }
+        let mut attempt = Self {
+            schedule: BatchSchedule {
+                pieces,
+                piece_order,
+                pending: HashMap::new(),
+                in_flight: Vec::new(),
+                dead: Vec::new(),
+                responses_since_window_growth: Vec::new(),
+                peer_cursor: 0,
+                piece_cursor: 0,
+            },
+            completed,
+            tracker_peers: Vec::new(),
+            discovery_pending: false,
+        };
+        attempt.set_peer_count(peer_count);
+        attempt
+    }
+
+    pub(super) fn set_peer_count(&mut self, peer_count: usize) {
+        self.schedule.in_flight.resize(peer_count, 0);
+        self.schedule.dead.resize(peer_count, false);
+        self.schedule
+            .responses_since_window_growth
+            .resize(peer_count, 0);
+    }
+
+    pub(super) fn into_outcome(self) -> BatchAttemptOutcome {
+        BatchAttemptOutcome {
+            completed: self.completed,
+            failed_peers: self
+                .schedule
+                .pieces
+                .into_iter()
+                .map(|(piece_index, state)| (piece_index, state.failed_peers))
+                .collect(),
+            tracker_peers: self.tracker_peers,
+            discovery_pending: self.discovery_pending,
+        }
+    }
+}
+
+/// Runs until the round is over (`true`), or until `pause` asks to let new peers in (`false`).
+/// After a pause the same attempt goes on with its open requests.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_attempt_batch(
+    attempt: &mut BatchAttempt,
     workers: &mut PeerGeneration,
     event_rx: &mut PeerSwarmEventLease<'_>,
-    plans: &[PieceRequestPlan],
     peers: &mut PeerSchedulingSnapshot,
     mut choking_algo: Option<&mut ChokingAlgorithm>,
     request_timeout: Duration,
     block_sink: Option<&tokio::sync::mpsc::Sender<ReceivedPieceBlock>>,
-) -> BatchAttemptOutcome {
-    let mut pieces = HashMap::<u32, BatchPieceState>::with_capacity(plans.len());
-    let mut piece_order = Vec::with_capacity(plans.len());
-    let mut completed = HashMap::<u32, AttemptOutcome>::with_capacity(plans.len());
-    for plan in plans {
-        let actual_blocks = plan.piece_length.div_ceil(BLOCK_SIZE);
-        if plan.num_blocks != actual_blocks {
-            warn!(
-                piece_index = plan.piece_index,
-                requested_blocks = plan.num_blocks,
-                actual_blocks,
-                "BT block count disagrees with piece length; using the actual layout"
-            );
-        }
-        let state = BatchPieceState::new(plan);
-        if state.completed_blocks as usize == state.completed.len() {
-            completed.insert(
-                plan.piece_index,
-                AttemptOutcome {
-                    data: Some(state.piece_data),
-                    peer_bytes: state.peer_bytes,
-                    failed_peers: state.failed_peers,
-                },
-            );
-        } else if pieces.insert(plan.piece_index, state).is_none() {
-            piece_order.push(plan.piece_index);
-        }
-    }
-    if pieces.is_empty() {
-        return BatchAttemptOutcome {
-            completed,
-            failed_peers: HashMap::new(),
-            tracker_peers: Vec::new(),
-            discovery_pending: false,
-        };
-    }
-
-    let mut schedule = BatchSchedule {
-        pieces,
-        piece_order,
-        pending: HashMap::new(),
-        in_flight: vec![0usize; peers.len()],
-        dead: vec![false; peers.len()],
-        responses_since_window_growth: vec![0usize; peers.len()],
-        peer_cursor: 0,
-        piece_cursor: 0,
-    };
-    let mut tracker_peers = Vec::new();
-    let mut discovery_pending = false;
+    pause: &tokio::sync::Notify,
+) -> bool {
+    let BatchAttempt {
+        schedule,
+        completed,
+        tracker_peers,
+        discovery_pending,
+    } = attempt;
 
     loop {
         if schedule.pending.is_empty()
-            && (discovery_pending || schedule.dead.iter().all(|dead| *dead))
+            && (*discovery_pending || schedule.dead.iter().all(|dead| *dead))
         {
             break;
         }
-        let queue_waiters = if discovery_pending {
+        let queue_waiters = if *discovery_pending {
             Vec::new()
         } else {
-            fill_batch_request_windows(workers, &mut schedule, peers)
+            fill_batch_request_windows(workers, schedule, peers)
         };
         let mut queue_ready = FuturesUnordered::new();
         for (actor_id, mut capacity_updates) in queue_waiters {
@@ -283,12 +324,12 @@ pub(super) async fn run_attempt_batch(
                     PeerEvent::PexPeers { peers: discovered } => {
                         let should_yield = contains_undialed_peer_candidate(&discovered, peers);
                         workers.record_pex_peers(discovered);
-                        discovery_pending |= should_yield;
+                        *discovery_pending |= should_yield;
                     }
                     PeerEvent::TrackerPeers { peers: discovered } => {
                         let should_yield = contains_undialed_peer_candidate(&discovered, peers);
                         tracker_peers.extend(discovered);
-                        discovery_pending |= should_yield;
+                        *discovery_pending |= should_yield;
                     }
                     PeerEvent::ExtensionHandshakeReceived { .. }
                     | PeerEvent::MetadataMessage { .. }
@@ -340,7 +381,7 @@ pub(super) async fn run_attempt_batch(
                                         actor_id,
                                         Some(index),
                                         workers,
-                                        &mut schedule,
+                                        schedule,
                                         peers,
                                     );
                                     continue;
@@ -403,7 +444,7 @@ pub(super) async fn run_attempt_batch(
                                     actor_id,
                                     Some(index),
                                     workers,
-                                    &mut schedule,
+                                    schedule,
                                     peers,
                                 );
                             }
@@ -423,7 +464,7 @@ pub(super) async fn run_attempt_batch(
                             actor_id,
                             Some(piece_index),
                             workers,
-                            &mut schedule,
+                            schedule,
                             peers,
                         );
                     }
@@ -438,7 +479,7 @@ pub(super) async fn run_attempt_batch(
                             actor_id,
                             None,
                             workers,
-                            &mut schedule,
+                            schedule,
                             peers,
                         );
                         if let Some(identity) = identity {
@@ -453,6 +494,7 @@ pub(super) async fn run_attempt_batch(
                 }
             }
             Some(_) = queue_ready.next(), if !queue_ready.is_empty() => {}
+            _ = pause.notified() => return false,
             _ = wait_for_deadline(next_deadline) => {
                 let now = Instant::now();
                 if choking_algo
@@ -474,7 +516,7 @@ pub(super) async fn run_attempt_batch(
                             actor_id,
                             None,
                             workers,
-                            &mut schedule,
+                            schedule,
                             peers,
                         );
                     }
@@ -483,17 +525,7 @@ pub(super) async fn run_attempt_batch(
         }
     }
 
-    let failed_peers = schedule
-        .pieces
-        .into_iter()
-        .map(|(piece_index, state)| (piece_index, state.failed_peers))
-        .collect();
-    BatchAttemptOutcome {
-        completed,
-        failed_peers,
-        tracker_peers,
-        discovery_pending,
-    }
+    true
 }
 
 #[cfg(test)]
