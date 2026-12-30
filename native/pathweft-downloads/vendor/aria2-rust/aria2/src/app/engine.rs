@@ -178,8 +178,10 @@ impl App {
                     .ok_or_else(|| "Metalink file data not available".to_string())?;
                 let input_options =
                     options_for_input(&global_values, &options, input, self.explicit_timeout);
-                let input_snapshot =
+                let mut input_snapshot =
                     option_snapshot_for_input(&option_snapshot, input, self.explicit_timeout);
+                // The name of the list, not of its files. In its place each web file has its own.
+                let named = input_snapshot.remove("out").is_some();
                 let converter = MetalinkToRequestGroup::new();
                 let expansion = converter
                     .create_groups_from_bytes(data, &input_options, &mut gid_iter)
@@ -201,9 +203,12 @@ impl App {
                 #[cfg(feature = "metalink")]
                 {
                     for group in &expansion.resource_groups {
-                        group
-                            .recover_mut()
-                            .set_option_snapshot(input_snapshot.clone());
+                        let mut group = group.recover_mut();
+                        let mut own = input_snapshot.clone();
+                        if let Some(name) = group.output_name().filter(|_| named) {
+                            own.insert("out".into(), name.into());
+                        }
+                        group.set_option_snapshot(own);
                     }
                     metalink_resource_groups.extend(expansion.resource_groups);
                 }

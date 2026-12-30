@@ -73,6 +73,11 @@ impl MetalinkToRequestGroup {
         options: &DownloadOptions,
         gids: &mut impl Iterator<Item = crate::request::request_group::GroupId>,
     ) -> Result<MetalinkGroupExpansion> {
+        // `out` is the name of the list itself; each of its files has its own.
+        let options = &DownloadOptions {
+            out: None,
+            ..options.clone()
+        };
         let base_uri = self
             .base_uri
             .as_deref()

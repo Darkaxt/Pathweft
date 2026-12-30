@@ -179,3 +179,58 @@ async fn the_contents_of_a_torrent_or_a_list_stay_in_their_folder_over_a_restart
     }
     s.end().await;
 }
+
+/// #876: the name a link list was added with is that of the list, not of its files.
+#[tokio::test]
+async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
+    const LIST: &str = "list.meta4";
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let engine = engine_options(&dir, port);
+    let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+
+    let both = content(90 * KIB);
+    let (one, two) = both.split_at(40 * KIB);
+    let files = [("one.bin", one), ("two.bin", two)];
+    let (mut inside, mut servers) = (String::new(), Vec::new());
+    for (name, data) in files {
+        let (mirror, go) = held(data.to_vec()).await;
+        inside += &format!("<file name=\"{name}\"><size>{}</size><url>{mirror}/by-address.bin</url></file>", data.len());
+        servers.push(go);
+    }
+    let list = format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{inside}</metalink>").into_bytes();
+    let options = |folder: &str| json!({ "dir": s.out.join(folder).to_string_lossy(), "out": LIST, "follow-metalink": "mem" });
+    let page = local_swarm::site(Some(list.clone())).await;
+    s.rpc.call("aria2.addUri", vec![json!([format!("{page}/set.meta4")]), options("followed")]).await.unwrap();
+    s.rpc.add_file(true, STANDARD.encode(&list), options("given").as_object().unwrap()).await.unwrap();
+
+    let gids: Vec<String> = until("all four files have begun", async || {
+        let rows = s.rpc.call("aria2.tellActive", vec![]).await.ok()?;
+        let begun = rows.as_array()?.iter().filter(|row| row["totalLength"] != "0");
+        let gids: Vec<String> = begun.filter_map(|row| row["gid"].as_str().map(str::to_string)).collect();
+        (gids.len() == 4).then_some(gids)
+    })
+    .await;
+    s.end().await;
+
+    for go in &servers {
+        go.send_replace(true);
+    }
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+    let mut ends = Vec::new();
+    for gid in &gids {
+        ends.push(until("it ends", async || s.rpc.tell_status(gid).await.ok().filter(|row| row["status"] == "complete" || row["status"] == "error")).await);
+    }
+    for folder in ["followed", "given"] {
+        let folder = s.out.join(folder);
+        let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        // What had come before the restart is left beside them in hidden parts.
+        names.retain(|name| !name.starts_with('.'));
+        names.sort();
+        assert_eq!(names, files.map(|(name, _)| name), "the names in {}", folder.display());
+        for (name, data) in files {
+            assert!(std::fs::read(folder.join(name)).unwrap() == data, "the bytes of {name}");
+        }
+    }
+    assert!(ends.iter().all(|row| row["status"] == "complete"), "{ends:?}");
+    s.end().await;
+}

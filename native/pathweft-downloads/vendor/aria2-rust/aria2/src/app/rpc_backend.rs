@@ -332,6 +332,44 @@ mod tests {
         assert_eq!(task.select_file.as_deref(), Some("2"));
     }
 
+    #[cfg(all(feature = "metalink", feature = "bittorrent"))]
+    #[tokio::test]
+    async fn the_name_of_a_link_list_is_not_given_to_its_files() {
+        use aria2_core::session::session_serializer::{deserialize, serialize_groups};
+        let man = Arc::new(RequestGroupMan::new());
+        let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+        let backend = CoreRpcBackend::new(
+            Arc::clone(&man),
+            sender,
+            Arc::new(RwLock::new(ConfigManager::new())),
+            None,
+            "test",
+        );
+        let list = br#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="web.bin"><url>http://127.0.0.1/a</url></file><file name="torrent.bin"><metaurl mediatype="torrent">http://127.0.0.1/b</metaurl></file></metalink>"#;
+        let name = serde_json::Value::String("list.meta4".to_string());
+        backend
+            .add_metalink(
+                list.to_vec(),
+                HashMap::from([("out".to_string(), name)]),
+                None,
+            )
+            .await
+            .expect("the list is added");
+
+        // A web file, and the description and the contents of a torrent.
+        let groups = man.list_groups();
+        assert_eq!(groups.len(), 3);
+        let saved = serialize_groups(&groups).expect("they are saved");
+        assert!(!saved.contains("list.meta4"), "{saved}");
+        let web = deserialize(&saved)
+            .expect("they are read")
+            .into_iter()
+            .find(|row| row.uris == ["http://127.0.0.1/a"])
+            .expect("the web file");
+        assert_eq!(web.options["aria2-rust-output-name"], "web.bin");
+        assert_eq!(web.options["out"], "web.bin");
+    }
+
     #[tokio::test]
     async fn add_uri_options_pass_http_auth_credentials_and_headers() {
         let config = Arc::new(RwLock::new(ConfigManager::new()));
