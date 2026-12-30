@@ -2,17 +2,67 @@
 
 use super::{MAX_MAGNET_TRACKER_PEERS, MAX_MAGNET_TRACKERS_TO_TRY, MagnetDownloadCommand};
 use crate::engine::bittorrent::dht::engine_set::DhtEngineSet;
+use crate::engine::bittorrent::download::execute::DhtPeriodicLookup;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::error::Result;
 use crate::http::client_identity::ClientTlsConfig;
 use crate::request::request_group::DownloadOptions;
 use crate::util::rwlock_ext::RwLockRecover;
 use aria2_protocol::bittorrent::tracker::url::classify_tracker_url;
-use futures::stream::{FuturesUnordered, StreamExt};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
+
+const FIRST_DHT_ATTEMPTS: usize = 4;
+
+/// Looks for peers in DHT again and again, at the pace of a running torrent.
+pub(super) struct DhtSearch<'a> {
+    pub(super) engines: &'a mut DhtEngineSet,
+    pub(super) starter: DhtStarter<'a>,
+    timing: DhtPeriodicLookup,
+    /// Only the first lookup tries several times at once.
+    attempts: usize,
+}
+
+/// What it takes to join or start the DHT nodes.
+pub(super) struct DhtStarter<'a> {
+    pub(super) gid: u64,
+    pub(super) registry:
+        Option<&'a Arc<std::sync::RwLock<crate::engine::bittorrent::registry::BtRegistry>>>,
+    pub(super) outbound_network_policy: &'a crate::network::OutboundNetworkPolicy,
+    pub(super) dns_cache: &'a Arc<tokio::sync::Mutex<crate::dns::dns_cache::DnsCache>>,
+    pub(super) options: &'a DownloadOptions,
+}
+
+impl<'a> DhtSearch<'a> {
+    pub(super) fn new(engines: &'a mut DhtEngineSet, starter: DhtStarter<'a>) -> Self {
+        Self {
+            engines,
+            starter,
+            timing: DhtPeriodicLookup::new(),
+            attempts: FIRST_DHT_ATTEMPTS,
+        }
+    }
+
+    /// Wait until a lookup is due and give what it finds, with the search for the next one.
+    pub(super) async fn next(mut self, info_hash: [u8; 20]) -> (Self, Result<Vec<SocketAddr>>) {
+        if let Some(delay) = self.timing.next_lookup_delay(0) {
+            tokio::time::sleep(delay).await;
+        }
+        self.timing.on_lookup_started();
+        if let Err(error) = self.starter.start(self.engines).await {
+            return (self, Err(error));
+        }
+        let peers =
+            MagnetDownloadCommand::discover_magnet_peers(self.engines, &info_hash, self.attempts)
+                .await;
+        self.attempts = 1;
+        self.timing.on_lookup_completed(0);
+        (self, Ok(peers))
+    }
+}
+
 pub(super) fn metadata_tracker_urls(
     magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
     options: &DownloadOptions,
@@ -62,40 +112,26 @@ pub(super) fn append_unique_tracker_peers(
     }
 }
 
-impl MagnetDownloadCommand {
-    pub(super) fn clear_registered_dht_engines(&self) {
-        if let Some(registry) = self.bt_registry.as_ref()
-            && let Ok(mut registry) = registry.write()
-        {
-            let gid = self.group.recover().gid().value();
-            for engine in self.dht_engines.iter() {
-                registry.clear_dht_engine_for_gid_if(gid, engine);
-            }
-        }
-    }
-
-    pub(super) async fn ensure_dht_engines(&mut self, options: &DownloadOptions) -> Result<()> {
-        let gid = self.group.recover().gid().value();
+impl DhtStarter<'_> {
+    /// Join or start the nodes of the enabled families that are not there yet.
+    pub(super) async fn start(&self, engines: &mut DhtEngineSet) -> Result<()> {
+        let (gid, options) = (self.gid, self.options);
         for (use_ipv6, enabled) in [(false, options.enable_dht), (true, options.enable_dht6)] {
             let family_present = if use_ipv6 {
-                self.dht_engines.ipv6().is_some()
+                engines.ipv6().is_some()
             } else {
-                self.dht_engines.ipv4().is_some()
+                engines.ipv4().is_some()
             };
             if !enabled || family_present {
                 continue;
             }
 
-            if self
-                .dht_engines
-                .attach_global_if_present(self.bt_registry.as_ref(), gid, use_ipv6)
-            {
+            if engines.attach_global_if_present(self.registry, gid, use_ipv6) {
                 continue;
             }
 
             let dht_options = self
-                .bt_registry
-                .as_ref()
+                .registry
                 .map(|registry| {
                     registry
                         .read()
@@ -108,8 +144,8 @@ impl MagnetDownloadCommand {
             let config =
                 crate::engine::bittorrent::dht::config::build_dht_engine_config_for_family_with_dns_cache(
                     &dht_options,
-                    &self.outbound_network_policy,
-                    &self.dns_cache,
+                    self.outbound_network_policy,
+                    self.dns_cache,
                     use_ipv6,
                 )
                 .await?;
@@ -120,10 +156,9 @@ impl MagnetDownloadCommand {
                 );
                 continue;
             };
-            match self
-                .dht_engines
+            match engines
                 .start_or_join(
-                    self.bt_registry.as_ref(),
+                    self.registry,
                     gid,
                     config,
                     dht_options.protocol_peer_storage_config(),
@@ -139,6 +174,19 @@ impl MagnetDownloadCommand {
 
         Ok(())
     }
+}
+
+impl MagnetDownloadCommand {
+    pub(super) fn clear_registered_dht_engines(&self) {
+        if let Some(registry) = self.bt_registry.as_ref()
+            && let Ok(mut registry) = registry.write()
+        {
+            let gid = self.group.recover().gid().value();
+            for engine in self.dht_engines.iter() {
+                registry.clear_dht_engine_for_gid_if(gid, engine);
+            }
+        }
+    }
 
     pub(super) async fn handoff_dht_engine_to_bt(
         &mut self,
@@ -152,8 +200,7 @@ impl MagnetDownloadCommand {
         bt_command.dht_engines = std::mem::take(&mut self.dht_engines);
     }
 
-    pub(super) async fn discover_magnet_peers(
-        &self,
+    async fn discover_magnet_peers(
         engines: &DhtEngineSet,
         info_hash: &[u8; 20],
         attempts: usize,
@@ -251,54 +298,38 @@ impl MagnetDownloadCommand {
             .collect()
     }
 
-    /// Ask the trackers whose time has come, all at once, until one names peers: a dead one must not hold those up.
-    pub(super) async fn discover_magnet_tracker_peers(
-        announcers: &mut [TrackerAnnouncer],
+    /// Wait until this tracker is due and give the peers it names, with the announcer for the next time.
+    pub(super) async fn next_tracker_answer(
+        mut announcer: TrackerAnnouncer,
         magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
-        peer_id: &[u8; 20],
-    ) -> Vec<SocketAddr> {
+        peer_id: [u8; 20],
+    ) -> (TrackerAnnouncer, Vec<SocketAddr>) {
+        if let Some(delay) = announcer.next_default_announce_delay() {
+            tokio::time::sleep(delay).await;
+        }
         let left = magnet.exact_length.unwrap_or(0);
-        let mut discovered = Vec::new();
-        {
-            let mut answers = announcers
-                .iter_mut()
-                .filter(|announcer| announcer.is_default_announce_ready())
-                .map(|announcer| async move {
-                    let answer = announcer
-                        .announce(&magnet.info_hash, peer_id, 0, left, 0)
-                        .await;
-                    if announcer.is_all_announce_failed() {
-                        // As aria2 (TrackerWatcherCommand, resetAnnounce): asked again after the interval, 120 seconds without one.
-                        announcer.reset_announce();
-                    }
-                    answer
-                })
-                .collect::<FuturesUnordered<_>>();
-            while let Some(answer) = answers.next().await {
-                let Some(answer) = answer else {
-                    continue;
-                };
-                info!(
-                    tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&answer.tracker_url),
-                    peers = answer.peers.len(),
-                    "Magnet tracker announce returned peers"
-                );
-                let peers = answer
-                    .peers
-                    .iter()
-                    .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
-                    .collect();
-                append_unique_tracker_peers(&mut discovered, peers);
-                if !discovered.is_empty() {
-                    break;
-                }
-            }
+        let answer = announcer
+            .announce(&magnet.info_hash, &peer_id, 0, left, 0)
+            .await;
+        if announcer.is_all_announce_failed() {
+            // As aria2 (TrackerWatcherCommand, resetAnnounce): asked again after the interval, 120 seconds without one.
+            announcer.reset_announce();
         }
-        // Those that had not answered are due again at once; without this they would count as being asked for good.
-        for announcer in announcers {
-            announcer.cancel_pending_announce();
+        let mut peers = Vec::new();
+        if let Some(answer) = answer {
+            info!(
+                tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&answer.tracker_url),
+                peers = answer.peers.len(),
+                "Magnet tracker announce returned peers"
+            );
+            let named = answer
+                .peers
+                .iter()
+                .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
+                .collect();
+            append_unique_tracker_peers(&mut peers, named);
         }
-        discovered
+        (announcer, peers)
     }
 
     pub(super) async fn shutdown_dht_engine(&mut self) {

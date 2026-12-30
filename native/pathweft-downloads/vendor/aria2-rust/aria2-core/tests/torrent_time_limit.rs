@@ -2,10 +2,13 @@
 //! A program of its own, as the engine's caches, budgets and events belong to the process and disturb other tests.
 #![cfg(all(feature = "bittorrent", feature = "metalink"))]
 
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use tokio::net::TcpListener;
+use aria2_protocol::bittorrent::dht::engine::{DhtEngine, DhtEngineConfig};
+use tokio::net::{TcpListener, UdpSocket};
 
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::engine::metalink::request_graph::MetalinkRequestGraph;
@@ -390,6 +393,24 @@ async fn a_magnet_with_nowhere_to_look_ends_with_its_message() {
     engine.stop().await;
 }
 
+async fn knows_the_torrent(engine: &Engine, gid: GroupId, within: u64) {
+    let id = gid.to_hex_string();
+    let known = || match engine.man.find_group(gid) {
+        Some(group) => group.read().unwrap().knows_torrent(),
+        None => engine
+            .man
+            .find_stopped_result(&id)
+            .is_some_and(|r| r.status == DownloadStatus::Complete),
+    };
+    tokio::time::timeout(Duration::from_secs(within), async {
+        while !known() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it has no description");
+}
+
 #[tokio::test]
 async fn a_magnet_does_not_wait_for_a_dead_tracker() {
     let (engine, swarm) = (Engine::start(), quick_swarm().await);
@@ -397,21 +418,7 @@ async fn a_magnet_does_not_wait_for_a_dead_tracker() {
     let good = tracker(vec![swarm.port], vec![swarm.port], 3600).await;
     let uri = magnet_of(&swarm.hash, &[dead, good.announce_url()]);
     let gid = engine.add(1, &uri, None, engine.options());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let id = gid.to_hex_string();
-        let known = || match engine.man.find_group(gid) {
-            Some(group) => group.read().unwrap().knows_torrent(),
-            None => engine
-                .man
-                .find_stopped_result(&id)
-                .is_some_and(|r| r.status == DownloadStatus::Complete),
-        };
-        while !known() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("it waits for the dead tracker");
+    knows_the_torrent(&engine, gid, 5).await;
     engine.stop().await;
 }
 
@@ -427,4 +434,88 @@ async fn a_magnet_asks_the_slower_tracker_after_a_useless_peer() {
     let gid = engine.add(1, &uri, None, engine.options());
     engine.completes(gid, &swarm).await;
     engine.stop().await;
+}
+
+/// The peer answers the handshake, says how long the description is, and never gives it.
+#[tokio::test]
+async fn a_magnet_does_not_wait_for_a_silent_peer() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let real = &swarm.seed;
+    let silent = Seed::new(
+        b"-PW0001-silent-one-1",
+        real.hash,
+        real.info.clone(),
+        real.data.clone(),
+        real.piece,
+        Duration::from_millis(1),
+        0,
+    );
+    let port = listen(&silent).await;
+    let fast = tracker(vec![port], vec![port], 60).await;
+    let slow = slow_tracker(Some((Duration::from_secs(1), swarm.port))).await;
+    let uri = magnet_of(&swarm.hash, &[fast.announce_url(), slow]);
+    let gid = engine.add(1, &uri, None, engine.options());
+    knows_the_torrent(&engine, gid, 5).await;
+    engine.stop().await;
+}
+
+async fn dht_node() -> Arc<DhtEngine> {
+    DhtEngine::start(DhtEngineConfig::local()).await.unwrap()
+}
+
+fn here(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+#[tokio::test]
+async fn a_magnet_asks_dht_beside_a_silent_tracker() {
+    let swarm = quick_swarm().await;
+    let (ours, store, peer) = (dht_node().await, dht_node().await, dht_node().await);
+    let address = here(store.local_addr().port());
+    peer.add_node(address).await;
+    ours.add_node(address).await;
+    peer.announce_peer(&swarm.seed.hash, swarm.port)
+        .await
+        .unwrap();
+
+    let engine = Engine::start_in(tempfile::tempdir().unwrap(), Some(Arc::clone(&ours)));
+    let options = DownloadOptions {
+        enable_dht: true,
+        ..engine.options()
+    };
+    let uri = magnet_of(&swarm.hash, &[slow_tracker(None).await]);
+    let gid = engine.add(1, &uri, None, options);
+    knows_the_torrent(&engine, gid, 10).await;
+    engine.stop().await;
+    for node in [ours, store, peer] {
+        node.shutdown_async().await;
+    }
+}
+
+#[tokio::test]
+async fn a_magnet_stops_at_once_while_a_tracker_and_dht_are_asked() {
+    let swarm = quick_swarm().await;
+    let nobody = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let ours = dht_node().await;
+    ours.add_node(here(nobody.local_addr().unwrap().port()))
+        .await;
+    let engine = Engine::start_in(tempfile::tempdir().unwrap(), Some(Arc::clone(&ours)));
+    let options = DownloadOptions {
+        enable_dht: true,
+        ..engine.options()
+    };
+    let uri = magnet_of(&swarm.hash, &[slow_tracker(None).await]);
+    let gid = engine.add(1, &uri, None, options);
+    let mut query = [0u8; 1500];
+    tokio::time::timeout(Duration::from_secs(5), nobody.recv_from(&mut query))
+        .await
+        .expect("DHT is not asked")
+        .unwrap();
+    engine
+        .commands
+        .send(EngineCommand::RemoveDownload { gid })
+        .unwrap();
+    assert_eq!(engine.ended(gid, 1).await.status, DownloadStatus::Removed);
+    engine.stop().await;
+    ours.shutdown_async().await;
 }

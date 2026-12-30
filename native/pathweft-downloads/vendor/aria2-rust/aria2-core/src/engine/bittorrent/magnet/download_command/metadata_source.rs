@@ -1,9 +1,11 @@
 //! Resolve magnet metadata from exact sources, trackers, DHT, and BEP 9 peers.
 
+use super::discovery::{DhtSearch, DhtStarter};
 use super::{MAX_MAGNET_METADATA_PEERS_PER_SOURCE, MagnetDownloadCommand};
-use crate::engine::bittorrent::download::execute::DhtPeriodicLookup;
 use crate::engine::bittorrent::magnet::metadata_exchange::MetadataExchangeConfig;
-use crate::engine::bittorrent::magnet::metadata_swarm::MetadataPeerSwarm;
+use crate::engine::bittorrent::magnet::metadata_swarm::{
+    MetadataDialer, MetadataPeerSwarm, MetadataSource,
+};
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::engine::http::client_config::{ProxyTarget, add_reqwest_proxy};
 use crate::error::{Aria2Error, RecoverableError, Result};
@@ -14,18 +16,17 @@ use crate::request::request_group::{
 use crate::util::rwlock_ext::RwLockRecover;
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::proxy::{ProxyProtocol, ProxyUrl};
-use std::collections::HashSet;
+use futures::stream::{FuturesUnordered, StreamExt};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tracing::{info, warn};
 
-const FIRST_DHT_ATTEMPTS: usize = 4;
-
 impl MagnetDownloadCommand {
     fn metadata_exchange_config(options: &DownloadOptions) -> MetadataExchangeConfig {
         MetadataExchangeConfig {
-            max_peers_to_try: MAX_MAGNET_METADATA_PEERS_PER_SOURCE * 2,
+            max_peers_to_try: MAX_MAGNET_METADATA_PEERS_PER_SOURCE,
             connect_timeout: Duration::from_secs(options.peer_connection_timeout.max(1)),
             request_timeout: Duration::from_secs(options.bt_request_timeout.max(1)),
             ..MetadataExchangeConfig::default()
@@ -303,105 +304,52 @@ impl MagnetDownloadCommand {
             return Ok(metadata);
         }
 
-        let mut trackers = self.magnet_tracker_announcers(magnet, &options);
-        // Later lookups keep the pace of a running torrent; only the first one tries several times at once.
-        let uses_dht = options.enable_dht || options.enable_dht6;
-        let mut dht = DhtPeriodicLookup::new();
-        let mut dht_attempts = FIRST_DHT_ATTEMPTS;
-        let mut asked = HashSet::new();
-        loop {
-            self.metadata_swarm = Some(MetadataPeerSwarm::new(Self::metadata_exchange_config(
-                &options,
-            )));
-
-            // Tracker discovery is available even when DHT bootstrap is
-            // blocked by NAT or a firewall, so its peers come first.
-            let peers =
-                Self::discover_magnet_tracker_peers(&mut trackers, magnet, &self.local_peer_id)
-                    .await;
-            let source = BtPeerSource::Tracker;
-            if let Some(metadata) = self
-                .ask_peers(magnet, &options, peers, source, &mut asked)
-                .await
-            {
-                return Ok(metadata);
-            }
-
-            if uses_dht && dht.should_lookup(0) {
-                dht.on_lookup_started();
-                self.ensure_dht_engines(&options).await?;
-                let peers = self
-                    .discover_magnet_peers(&self.dht_engines, &magnet.info_hash, dht_attempts)
-                    .await;
-                dht_attempts = 1;
-                dht.on_lookup_completed(0);
-                let source = BtPeerSource::Dht;
-                if let Some(metadata) = self
-                    .ask_peers(magnet, &options, peers, source, &mut asked)
-                    .await
-                {
-                    return Ok(metadata);
-                }
-            }
-            self.close_metadata_swarm().await;
-
-            let next = trackers
-                .iter()
-                .filter_map(TrackerAnnouncer::next_default_announce_delay)
-                .chain(uses_dht.then(|| dht.next_lookup_delay(0)).flatten())
-                .min();
-            let Some(delay) = next else {
-                return Err(Aria2Error::Recoverable(
-                    RecoverableError::TemporaryNetworkFailure {
-                        message: "No peers found via trackers or DHT".to_string(),
-                    },
-                ));
-            };
-            info!(
-                seconds = delay.as_secs(),
-                "Magnet: no description yet; looking again later"
-            );
-            tokio::time::sleep(delay).await;
-        }
+        let metadata = self.ask_for_metadata(magnet, &options).await?;
+        self.initial_peer_swarm = self
+            .metadata_swarm
+            .take()
+            .map(MetadataPeerSwarm::into_swarm);
+        Ok(metadata)
     }
 
-    /// Ask these peers for the description. Those not asked before come first, as only some of a long list are asked at a time.
-    async fn ask_peers(
+    /// Every tracker and DHT keep to their own time, and the peers they name join those that are being asked: none of
+    /// them waits for another (#818, #819).
+    async fn ask_for_metadata(
         &mut self,
         magnet: &MagnetLink,
         options: &DownloadOptions,
-        mut peers: Vec<SocketAddr>,
-        source: BtPeerSource,
-        asked: &mut HashSet<SocketAddr>,
-    ) -> Option<Vec<u8>> {
-        if peers.is_empty() {
-            return None;
-        }
-        peers.sort_by_key(|peer| asked.contains(peer));
-        peers.truncate(MAX_MAGNET_METADATA_PEERS_PER_SOURCE);
-        asked.extend(peers.iter().copied());
-        let peers = peers
+    ) -> Result<Vec<u8>> {
+        let peer_id = self.local_peer_id;
+        let gid = self.group.recover().gid().value();
+        let mut trackers = self
+            .magnet_tracker_announcers(magnet, options)
             .into_iter()
-            .map(|peer| (peer, source))
-            .collect::<Vec<_>>();
-
-        let swarm = self.metadata_swarm.as_mut()?;
-        match swarm
-            .add_peers(
-                &peers,
-                &magnet.info_hash,
-                self.local_peer_id,
+            .enumerate()
+            .map(|(number, announcer)| ask_tracker(number, announcer, magnet, peer_id))
+            .collect::<FuturesUnordered<_>>();
+        let swarm =
+            self.metadata_swarm
+                .insert(MetadataPeerSwarm::new(Self::metadata_exchange_config(
+                    options,
+                )));
+        let mut lookups = FuturesUnordered::new();
+        if options.enable_dht || options.enable_dht6 {
+            let starter = DhtStarter {
+                gid,
+                registry: self.bt_registry.as_ref(),
+                outbound_network_policy: &self.outbound_network_policy,
+                dns_cache: &self.dns_cache,
                 options,
-                &self.dht_engines,
-                Arc::clone(&self.outbound_network_policy),
-            )
-            .await
-        {
-            Ok(count) => info!(count, ?source, "Magnet: peers admitted to metadata swarm"),
-            Err(error) => {
-                warn!(%error, ?source, "Magnet: peers could not join metadata swarm");
-            }
+            };
+            let search = DhtSearch::new(&mut self.dht_engines, starter);
+            lookups.push(search.next(magnet.info_hash));
         }
+        let dialer = MetadataDialer {
+            info_hash: magnet.info_hash,
+            local_peer_id: peer_id,
+            options,
+            outbound_network_policy: &self.outbound_network_policy,
+        };
         let matches = |metadata: &[u8]| {
             aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
                 metadata,
@@ -410,20 +358,62 @@ impl MagnetDownloadCommand {
             .and_then(|torrent| Self::metadata_matches_magnet(magnet, &torrent))
             .is_ok()
         };
-        match swarm.fetch_metadata(matches).await {
-            Ok(metadata) => {
-                self.initial_peer_swarm = self
-                    .metadata_swarm
-                    .take()
-                    .map(MetadataPeerSwarm::into_swarm);
-                Some(metadata)
+        // When each peer was asked last.
+        let mut asked = HashMap::new();
+        let mut turn = 0u64;
+        loop {
+            if trackers.is_empty() && lookups.is_empty() && swarm.is_idle() {
+                return Err(Aria2Error::Recoverable(
+                    RecoverableError::TemporaryNetworkFailure {
+                        message: "No peers found via trackers or DHT".to_string(),
+                    },
+                ));
             }
-            Err(error) => {
-                warn!(%error, ?source, "Magnet: these peers gave no description");
-                None
-            }
+            let (kind, number, mut peers) = tokio::select! {
+                Some((number, announcer, peers)) = trackers.next(), if !trackers.is_empty() => {
+                    if announcer.next_default_announce_delay().is_some() {
+                        trackers.push(ask_tracker(number, announcer, magnet, peer_id));
+                    }
+                    (BtPeerSource::Tracker, number, peers)
+                }
+                Some((search, found)) = lookups.next(), if !lookups.is_empty() => match found {
+                    Ok(peers) => {
+                        swarm.set_dht_engines(search.engines.clone());
+                        lookups.push(search.next(magnet.info_hash));
+                        (BtPeerSource::Dht, 0, peers)
+                    }
+                    // The options for DHT are wrong: that is no reason to give up the trackers.
+                    Err(error) if trackers.is_empty() && swarm.is_idle() => return Err(error),
+                    Err(error) => {
+                        warn!(%error, "Magnet: DHT cannot be used");
+                        continue;
+                    }
+                },
+                found = swarm.step(&matches) => match found {
+                    Ok(Some(metadata)) => return Ok(metadata),
+                    Ok(None) => continue,
+                    Err(error) => return Err(Aria2Error::DownloadFailed(error.to_string())),
+                },
+            };
+            // Of a long list only some are asked at a time: those that were not asked for the longest time.
+            peers.sort_by_key(|peer| asked.get(peer).copied());
+            let dialed = swarm.ask(MetadataSource { kind, number }, peers, &dialer);
+            info!(count = dialed.len(), source = ?kind, "Magnet: asking more peers for the description");
+            turn += 1;
+            asked.extend(dialed.into_iter().map(|peer| (peer, turn)));
         }
     }
+}
+
+async fn ask_tracker(
+    number: usize,
+    announcer: TrackerAnnouncer,
+    magnet: &MagnetLink,
+    peer_id: [u8; 20],
+) -> (usize, TrackerAnnouncer, Vec<SocketAddr>) {
+    let (announcer, peers) =
+        MagnetDownloadCommand::next_tracker_answer(announcer, magnet, peer_id).await;
+    (number, announcer, peers)
 }
 
 /// Wait until the download has to end; `bt-stop-timeout` counts from the start of the search.
@@ -473,7 +463,7 @@ mod tests {
         assert_eq!(config.request_timeout, Duration::from_secs(47));
         assert_eq!(
             config.max_peers_to_try,
-            MAX_MAGNET_METADATA_PEERS_PER_SOURCE * 2
+            MAX_MAGNET_METADATA_PEERS_PER_SOURCE
         );
     }
 

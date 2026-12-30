@@ -5,82 +5,112 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aria2_protocol::bittorrent::message::extension::UtMetadataMessage;
+use aria2_protocol::bittorrent::message::extension::{MetadataCollector, UtMetadataMessage};
 use aria2_protocol::bittorrent::peer::connection::PeerAddr;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::task::JoinSet;
 
 use crate::engine::bittorrent::dht::engine_set::DhtEngineSet;
 use crate::engine::bittorrent::magnet::metadata_exchange::{
     METADATA_MAX_SIZE, MetadataExchangeConfig, MetadataExchangeError,
 };
-use crate::engine::bittorrent::peer::connection::PeerActorId;
+use crate::engine::bittorrent::peer::connection::{BtPeerConn, PeerActorId};
 use crate::engine::bittorrent::peer::interaction::{BtPeerConnectionOptions, BtPeerInteraction};
-use crate::engine::bittorrent::peer::message_handler::{
-    PeerCommand, PeerEvent, PeerSwarm, PeerSwarmEventLease,
-};
+use crate::engine::bittorrent::peer::message_handler::{PeerCommand, PeerEvent, PeerSwarm};
 use crate::network::OutboundNetworkPolicy;
 use crate::request::request_group::{BtPeerSource, DownloadOptions};
-use aria2_protocol::bittorrent::message::extension::MetadataCollector;
 
-const MAX_METADATA_INFLIGHT: usize = 64;
 const MAX_METADATA_INFLIGHT_PER_PEER: usize = 4;
 
-struct MetadataPeer {
-    handshake_deadline: Option<Instant>,
-    metadata_size: Option<u32>,
-    supports_extended_messaging: bool,
-    supports_metadata: bool,
-    disconnected: bool,
-    /// It had its chance with the description of this size, or gave a wrong one.
-    given_up: bool,
+/// Who named a peer: each tracker counts for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MetadataSource {
+    pub(crate) kind: BtPeerSource,
+    pub(crate) number: usize,
 }
 
-struct MetadataRequest {
-    actor_id: PeerActorId,
-    deadline: Instant,
+/// What a connection to a peer needs.
+pub(crate) struct MetadataDialer<'a> {
+    pub(crate) info_hash: [u8; 20],
+    pub(crate) local_peer_id: [u8; 20],
+    pub(crate) options: &'a DownloadOptions,
+    pub(crate) outbound_network_policy: &'a Arc<OutboundNetworkPolicy>,
+}
+
+/// The size of a description, and the peer when it has to give all of it alone.
+type CollectionKey = (u32, Option<PeerActorId>);
+
+struct MetadataPeer {
+    source: MetadataSource,
+    handshake_deadline: Option<Instant>,
+    collection: Option<CollectionKey>,
+    in_flight: HashMap<u32, Instant>,
+    attempts: HashMap<u32, usize>,
+    /// Nothing more is expected of it. It stays connected for the payload until its source answers again.
+    done: bool,
+}
+
+struct Collection {
+    collector: MetadataCollector,
+    piece_count: u32,
+    completed: HashSet<u32>,
+    senders: HashSet<PeerActorId>,
 }
 
 /// Owns the metadata-phase swarm until it is handed to the payload session.
+///
+/// Peers can join at any time. Each is dialed and asked by itself, so that a silent one costs only itself.
 pub(crate) struct MetadataPeerSwarm {
     swarm: PeerSwarm,
+    dials: JoinSet<crate::error::Result<BtPeerConn>>,
+    dialing: HashMap<tokio::task::Id, (SocketAddr, MetadataSource)>,
+    dht_engines: DhtEngineSet,
+    local_peer_id: [u8; 20],
+    /// How many peers of one source are asked at a time.
+    max_peers: usize,
+    connect_timeout: Duration,
     state: MetadataExchangeState,
 }
 
 struct MetadataExchangeState {
     peers: HashMap<PeerActorId, MetadataPeer>,
-    max_peers: usize,
-    connect_timeout: Duration,
+    collections: HashMap<CollectionKey, Collection>,
     piece_size: u32,
     request_timeout: Duration,
     max_attempts: usize,
-    metadata_size: Option<u32>,
-    piece_count: u32,
-    collector: Option<MetadataCollector>,
-    completed_pieces: HashSet<u32>,
-    /// Who sent the completed pieces.
-    senders: HashSet<PeerActorId>,
-    in_flight: HashMap<u32, MetadataRequest>,
-    attempts: HashMap<(PeerActorId, u32), usize>,
+    /// How many peers were asked so far.
+    asked: usize,
     last_error: String,
+}
+
+enum Turn {
+    Event(Option<PeerEvent>),
+    Dialed(
+        std::result::Result<
+            (tokio::task::Id, crate::error::Result<BtPeerConn>),
+            tokio::task::JoinError,
+        >,
+    ),
+    Late,
 }
 
 impl MetadataPeerSwarm {
     pub(crate) fn new(config: MetadataExchangeConfig) -> Self {
         Self {
             swarm: PeerSwarm::new(128),
+            dials: JoinSet::new(),
+            dialing: HashMap::new(),
+            dht_engines: DhtEngineSet::default(),
+            local_peer_id: [0; 20],
+            max_peers: config.max_peers_to_try,
+            connect_timeout: config.connect_timeout,
             state: MetadataExchangeState {
                 peers: HashMap::new(),
-                max_peers: config.max_peers_to_try,
-                connect_timeout: config.connect_timeout,
+                collections: HashMap::new(),
                 piece_size: config.piece_size,
                 request_timeout: config.request_timeout,
                 max_attempts: config.max_attempts.max(1),
-                metadata_size: None,
-                piece_count: 0,
-                collector: None,
-                completed_pieces: HashSet::new(),
-                senders: HashSet::new(),
-                in_flight: HashMap::new(),
-                attempts: HashMap::new(),
+                asked: 0,
                 last_error: String::new(),
             },
         }
@@ -91,308 +121,258 @@ impl MetadataPeerSwarm {
     }
 
     pub(crate) async fn shutdown(&mut self) {
+        self.dials.shutdown().await;
+        self.dialing.clear();
         self.swarm.shutdown_all().await;
     }
 
-    pub(crate) async fn add_peers(
+    /// The DHT nodes for the peers that connect from now on.
+    pub(crate) fn set_dht_engines(&mut self, engines: DhtEngineSet) {
+        self.dht_engines = engines;
+    }
+
+    /// Nobody is dialed or asked any more.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.dials.is_empty() && self.state.peers.values().all(|peer| peer.done)
+    }
+
+    /// Dial the first of these peers that are not here yet, beside all others, as many as `source` still may have.
+    /// Those it named before and that are done go first, so that they can be asked again. Returns who is dialed.
+    pub(crate) fn ask(
         &mut self,
-        peers: &[(SocketAddr, BtPeerSource)],
-        info_hash: &[u8; 20],
-        local_peer_id: [u8; 20],
-        options: &DownloadOptions,
-        dht_engines: &DhtEngineSet,
-        outbound_network_policy: Arc<OutboundNetworkPolicy>,
-    ) -> std::result::Result<usize, MetadataExchangeError> {
-        if self.state.piece_size == 0 {
-            return Err(MetadataExchangeError::InvalidPieceSize { size: 0 });
+        source: MetadataSource,
+        peers: impl IntoIterator<Item = SocketAddr>,
+        dialer: &MetadataDialer<'_>,
+    ) -> Vec<SocketAddr> {
+        for actor_id in self.state.remove_done(source) {
+            self.swarm.mark_dead(actor_id);
         }
-        self.swarm.remove_dead().await;
+        self.swarm.drop_dead();
+        self.local_peer_id = dialer.local_peer_id;
+        let busy = self
+            .dialing
+            .values()
+            .map(|(_, source)| source)
+            .chain(self.state.peers.values().map(|peer| &peer.source))
+            .filter(|other| **other == source)
+            .count();
 
-        let remaining = self.state.max_peers.saturating_sub(self.state.peers.len());
-        if remaining == 0 {
-            return Ok(0);
-        }
-        let mut seen = HashSet::new();
-        let candidates = peers
-            .iter()
-            .filter(|(endpoint, _)| seen.insert(*endpoint) && !self.swarm.has_endpoint(*endpoint))
-            .take(remaining)
-            .map(|(endpoint, source)| (*endpoint, *source))
-            .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            return Ok(0);
-        }
-
-        let addresses = candidates
-            .iter()
-            .map(|(endpoint, _)| PeerAddr::new(&endpoint.ip().to_string(), endpoint.port()))
-            .collect::<Vec<_>>();
         let mut connection_options =
-            BtPeerConnectionOptions::from_download_options(options, local_peer_id);
+            BtPeerConnectionOptions::from_download_options(dialer.options, dialer.local_peer_id);
         // The previous metadata transport was TCP-only. Do not introduce a
         // transport change during this actor-lifecycle refactor.
         connection_options.enable_utp = false;
-        connection_options.connection_timeout = self.state.connect_timeout;
-        connection_options.dht_enabled = !dht_engines.is_empty();
+        connection_options.connection_timeout = self.connect_timeout;
+        connection_options.dht_enabled = !self.dht_engines.is_empty();
 
-        let result = BtPeerInteraction::connect_to_peers(
-            &addresses,
-            info_hash,
-            0,
-            0,
-            0,
-            &connection_options,
-            None,
-            &outbound_network_policy,
-        )
-        .await;
-
-        let source_by_endpoint = candidates.into_iter().collect::<HashMap<_, _>>();
-        let mut accepted_peer_ids = HashSet::new();
-        let mut admitted = 0;
-        for mut connection in result.connections {
-            let Some(endpoint) = connection.remote_endpoint() else {
-                continue;
-            };
-            let Some(peer_id) = connection.peer_id else {
-                continue;
-            };
-            if peer_id == local_peer_id
-                || self.swarm.has_peer_id(peer_id)
-                || !accepted_peer_ids.insert(peer_id)
+        let mut dialed = Vec::new();
+        for endpoint in peers {
+            if busy + dialed.len() >= self.max_peers {
+                break;
+            }
+            if self.swarm.has_endpoint(endpoint)
+                || self.dialing.values().any(|(known, _)| *known == endpoint)
             {
                 continue;
             }
-            if let Some(source) = source_by_endpoint.get(&endpoint) {
-                connection.set_source(*source);
-            }
-            let supports_extended_messaging = connection.remote_supports_extended_messaging();
-            let dht_engine = dht_engines.for_peer(endpoint);
-            let actor_id = match self.swarm.spawn_metadata_peer(connection, dht_engine) {
-                Ok(actor_id) => actor_id,
-                Err(_) => continue,
-            };
-            tracing::debug!(actor_id = actor_id.0, %endpoint, "Admitted peer actor for magnet metadata bootstrap");
-            self.state.peers.insert(
-                actor_id,
-                MetadataPeer {
-                    handshake_deadline: supports_extended_messaging
-                        .then(|| Instant::now() + self.state.request_timeout),
-                    metadata_size: None,
-                    supports_extended_messaging,
-                    supports_metadata: false,
-                    disconnected: false,
-                    given_up: false,
-                },
-            );
-            admitted += 1;
-        }
-        if admitted == 0 && result.failed_count > 0 {
-            return Err(MetadataExchangeError::AllPeersFailed {
-                attempts: result.failed_count,
-                last_error: format!(
-                    "all {} BitTorrent peer connection attempts failed",
-                    result.failed_count
-                ),
+            let address = PeerAddr::new(&endpoint.ip().to_string(), endpoint.port());
+            let info_hash = dialer.info_hash;
+            let options = connection_options.clone();
+            let policy = Arc::clone(dialer.outbound_network_policy);
+            let task = self.dials.spawn(async move {
+                BtPeerInteraction::connect_peer_ready(
+                    &address, &info_hash, &options, 0, 0, 0, None, &policy,
+                )
+                .await
             });
+            self.dialing.insert(task.id(), (endpoint, source));
+            dialed.push(endpoint);
         }
-        Ok(admitted)
+        self.state.asked += dialed.len();
+        dialed
     }
 
-    /// Ask the peers for the description until `matches` takes one. Who gave a wrong one is not asked again here.
+    /// Wait for one thing to happen. Gives the description when `matches` takes it. It can be dropped at any time.
+    pub(crate) async fn step(
+        &mut self,
+        matches: impl Fn(&[u8]) -> bool,
+    ) -> std::result::Result<Option<Vec<u8>>, MetadataExchangeError> {
+        self.state.request_pieces(&self.swarm);
+        let deadline = self.state.next_deadline();
+        let turn = {
+            let mut events = self.swarm.lease_event_receiver().ok_or_else(|| {
+                MetadataExchangeError::IoError("peer event stream is unavailable".into())
+            })?;
+            let late = deadline.unwrap_or_else(Instant::now);
+            tokio::select! {
+                event = events.recv() => Turn::Event(event),
+                Some(dialed) = self.dials.join_next_with_id(), if !self.dials.is_empty() => {
+                    Turn::Dialed(dialed)
+                }
+                _ = tokio::time::sleep_until(late.into()), if deadline.is_some() => Turn::Late,
+            }
+        };
+        match turn {
+            Turn::Event(Some(event)) => self.state.apply_event(event),
+            Turn::Event(None) => {
+                return Err(MetadataExchangeError::IoError(
+                    "peer event stream closed during metadata exchange".into(),
+                ));
+            }
+            Turn::Dialed(Ok((id, Ok(connection)))) => self.admit(id, connection),
+            Turn::Dialed(Ok((id, Err(error)))) => {
+                self.dialing.remove(&id);
+                self.state.last_error = format!("connection failed: {error}");
+            }
+            Turn::Dialed(Err(error)) => {
+                self.dialing.remove(&error.id());
+            }
+            Turn::Late => self.state.expire_deadlines(Instant::now()),
+        }
+        Ok(self.state.take_match(matches))
+    }
+
+    /// Ask until `matches` takes a description or nobody is left.
     pub(crate) async fn fetch_metadata(
         &mut self,
         matches: impl Fn(&[u8]) -> bool,
     ) -> std::result::Result<Vec<u8>, MetadataExchangeError> {
-        if self.state.piece_size == 0 {
-            return Err(MetadataExchangeError::InvalidPieceSize { size: 0 });
-        }
-        if self.state.peers.is_empty() {
-            return Err(MetadataExchangeError::NoPeersAvailable);
-        }
-        let mut events = self.swarm.lease_event_receiver().ok_or_else(|| {
-            MetadataExchangeError::IoError("peer event stream is unavailable".into())
-        })?;
-        let state = &mut self.state;
-
-        loop {
-            state.schedule_requests(&events).await;
-            if state
-                .collector
-                .as_ref()
-                .is_some_and(MetadataCollector::is_complete)
-            {
-                let metadata = state
-                    .collector
-                    .take()
-                    .and_then(MetadataCollector::into_bytes)
-                    .ok_or(MetadataExchangeError::IncompleteMetadata {
-                        expected: u64::from(state.metadata_size.unwrap_or_default()),
-                        received: 0,
-                    })?;
-                if matches(&metadata) {
-                    return Ok(metadata);
-                }
-                state.last_error = "the description does not match the magnet".to_owned();
-                let senders = std::mem::take(&mut state.senders);
-                state.give_up(|actor_id, _| senders.contains(actor_id));
-                continue;
+        while !self.is_idle() {
+            if let Some(metadata) = self.step(&matches).await? {
+                return Ok(metadata);
             }
-            if state.is_exhausted() {
-                let error = state.incomplete_error();
-                let size = state.metadata_size;
-                state.give_up(|_, peer| size.is_some() && peer.metadata_size == size);
-                if state.metadata_size.is_some() {
-                    continue;
-                }
-                return Err(error);
-            }
-
-            let event = if let Some(deadline) = state.next_deadline() {
-                tokio::select! {
-                    event = events.recv() => event,
-                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
-                        state.expire_deadlines(Instant::now());
-                        continue;
-                    }
-                }
-            } else {
-                events.recv().await
-            };
-            let Some(event) = event else {
-                return Err(MetadataExchangeError::IoError(
-                    "peer event stream closed during metadata exchange".into(),
-                ));
-            };
-            state.apply_event(event);
         }
+        Err(self.state.failure())
+    }
+
+    fn admit(&mut self, dial: tokio::task::Id, mut connection: BtPeerConn) {
+        let Some((endpoint, source)) = self.dialing.remove(&dial) else {
+            return;
+        };
+        let known = |id| id == self.local_peer_id || self.swarm.has_peer_id(id);
+        if connection.peer_id.is_none_or(known) {
+            return;
+        }
+        connection.set_source(source.kind);
+        let talks_extensions = connection.remote_supports_extended_messaging();
+        let dht_engine = self.dht_engines.for_peer(endpoint);
+        let Ok(actor_id) = self.swarm.spawn_metadata_peer(connection, dht_engine) else {
+            return;
+        };
+        tracing::debug!(actor_id = actor_id.0, %endpoint, "Admitted peer actor for magnet metadata bootstrap");
+        if !talks_extensions {
+            self.state.last_error = "peer did not advertise BEP 10 extension messaging".into();
+        }
+        self.state.peers.insert(
+            actor_id,
+            MetadataPeer {
+                source,
+                handshake_deadline: talks_extensions
+                    .then(|| Instant::now() + self.state.request_timeout),
+                collection: None,
+                in_flight: HashMap::new(),
+                attempts: HashMap::new(),
+                done: !talks_extensions,
+            },
+        );
     }
 }
 
 impl MetadataExchangeState {
-    /// Leave these peers out and start again with the description of another, if one has it.
-    fn give_up(&mut self, gone: impl Fn(&PeerActorId, &MetadataPeer) -> bool) {
-        for (actor_id, peer) in &mut self.peers {
-            if gone(actor_id, peer) {
-                peer.given_up = true;
+    /// Forget the peers of `source` that are done, and the parts of descriptions that nobody here can complete.
+    fn remove_done(&mut self, source: MetadataSource) -> Vec<PeerActorId> {
+        let gone = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.done && peer.source == source)
+            .map(|(actor_id, _)| *actor_id)
+            .collect::<Vec<_>>();
+        for actor_id in &gone {
+            self.peers.remove(actor_id);
+        }
+        let peers = &self.peers;
+        self.collections
+            .retain(|key, _| peers.values().any(|peer| peer.collection == Some(*key)));
+        gone
+    }
+
+    /// Give every peer something to do. The pieces that fewest others were asked for come first; a piece that is on its
+    /// way from one peer is asked of the next too when nothing else is left, as that one may be silent.
+    fn request_pieces(&mut self, swarm: &PeerSwarm) {
+        let mut asked = HashMap::<(CollectionKey, u32), usize>::new();
+        for peer in self.peers.values().filter(|peer| !peer.done) {
+            for piece in peer.in_flight.keys() {
+                if let Some(key) = peer.collection {
+                    *asked.entry((key, *piece)).or_default() += 1;
+                }
             }
         }
-        self.metadata_size = None;
-        self.collector = None;
-        self.completed_pieces.clear();
-        self.senders.clear();
-        self.in_flight.clear();
-        self.attempts.clear();
-        let next = self
-            .peers
-            .values()
-            .filter(|peer| !peer.disconnected && !peer.given_up)
-            .find_map(|peer| peer.metadata_size);
-        if let Some(size) = next {
-            self.start_collecting(size);
-        }
-        for peer in self.peers.values_mut() {
-            peer.supports_metadata = !peer.given_up && next.is_some() && peer.metadata_size == next;
-        }
-    }
-
-    fn start_collecting(&mut self, metadata_size: u32) {
-        let Ok(collector) = MetadataCollector::new(u64::from(metadata_size), self.piece_size)
-        else {
-            return;
-        };
-        self.piece_count = u64::from(metadata_size).div_ceil(u64::from(self.piece_size)) as u32;
-        self.collector = Some(collector);
-        self.metadata_size = Some(metadata_size);
-    }
-
-    async fn schedule_requests(&mut self, events: &PeerSwarmEventLease<'_>) {
-        if self.metadata_size.is_none() || self.in_flight.len() >= MAX_METADATA_INFLIGHT {
-            return;
-        }
-        let actor_ids = self.peers.keys().copied().collect::<Vec<_>>();
-        for actor_id in actor_ids {
-            loop {
-                if self.in_flight.len() >= MAX_METADATA_INFLIGHT
-                    || self.actor_in_flight_count(actor_id) >= MAX_METADATA_INFLIGHT_PER_PEER
-                {
-                    break;
-                }
-                let Some(piece) = self.next_piece_for(actor_id) else {
+        let mut disconnected = Vec::new();
+        for (actor_id, peer) in self.peers.iter_mut().filter(|(_, peer)| !peer.done) {
+            let Some(key) = peer.collection else {
+                continue;
+            };
+            let Some(collection) = self.collections.get(&key) else {
+                continue;
+            };
+            while peer.in_flight.len() < MAX_METADATA_INFLIGHT_PER_PEER {
+                let next = (0..collection.piece_count)
+                    .filter(|piece| {
+                        !collection.completed.contains(piece) && !peer.in_flight.contains_key(piece)
+                    })
+                    .min_by_key(|piece| asked.get(&(key, *piece)).copied().unwrap_or_default());
+                let Some(piece) = next else {
                     break;
                 };
-                if events
-                    .send_to(actor_id, PeerCommand::RequestMetadata { piece })
-                    .await
-                    .is_err()
+                // A full mailbox is that of a peer that takes nothing: its request runs out like any other.
+                if let Err(TrySendError::Closed(_)) =
+                    swarm.try_send_to(*actor_id, PeerCommand::RequestMetadata { piece })
                 {
-                    self.disconnect_actor(actor_id);
+                    disconnected.push(*actor_id);
                     break;
                 }
-                self.in_flight.insert(
-                    piece,
-                    MetadataRequest {
-                        actor_id,
-                        deadline: Instant::now() + self.request_timeout,
-                    },
-                );
+                *asked.entry((key, piece)).or_default() += 1;
+                peer.in_flight
+                    .insert(piece, Instant::now() + self.request_timeout);
             }
         }
-    }
-
-    fn actor_in_flight_count(&self, actor_id: PeerActorId) -> usize {
-        self.in_flight
-            .values()
-            .filter(|request| request.actor_id == actor_id)
-            .count()
-    }
-
-    fn next_piece_for(&self, actor_id: PeerActorId) -> Option<u32> {
-        let peer = self.peers.get(&actor_id)?;
-        let metadata_size = self.metadata_size?;
-        if peer.disconnected || !peer.supports_metadata || peer.metadata_size != Some(metadata_size)
-        {
-            return None;
+        for actor_id in disconnected {
+            self.disconnect_actor(actor_id);
         }
-        (0..self.piece_count).find(|piece| {
-            !self.completed_pieces.contains(piece)
-                && !self.in_flight.contains_key(piece)
-                && self
-                    .attempts
-                    .get(&(actor_id, *piece))
-                    .copied()
-                    .unwrap_or_default()
-                    < self.max_attempts
-        })
     }
 
     fn next_deadline(&self) -> Option<Instant> {
         self.peers
             .values()
-            .filter_map(|peer| peer.handshake_deadline)
-            .chain(self.in_flight.values().map(|request| request.deadline))
+            .filter(|peer| !peer.done)
+            .flat_map(|peer| {
+                peer.handshake_deadline
+                    .iter()
+                    .chain(peer.in_flight.values())
+            })
             .min()
+            .copied()
     }
 
     fn expire_deadlines(&mut self, now: Instant) {
-        for peer in self.peers.values_mut() {
+        let mut expired = Vec::new();
+        for (actor_id, peer) in &mut self.peers {
             if peer
                 .handshake_deadline
                 .is_some_and(|deadline| deadline <= now)
             {
+                // It is heard again when the handshake comes after all.
                 peer.handshake_deadline = None;
+                peer.done = true;
+            }
+            for (piece, deadline) in &peer.in_flight {
+                if *deadline <= now {
+                    expired.push((*actor_id, *piece));
+                }
             }
         }
-        let expired = self
-            .in_flight
-            .iter()
-            .filter_map(|(piece, request)| {
-                (request.deadline <= now).then_some((*piece, request.actor_id))
-            })
-            .collect::<Vec<_>>();
-        for (piece, actor_id) in expired {
-            self.in_flight.remove(&piece);
-            self.record_failure(actor_id, piece, "ut_metadata request timed out");
+        for (actor_id, piece) in expired {
+            self.fail_piece(actor_id, piece, "ut_metadata request timed out");
         }
     }
 
@@ -420,52 +400,40 @@ impl MetadataExchangeState {
         ut_metadata_id: Option<u8>,
         metadata_size: Option<u32>,
     ) {
-        if !self.peers.contains_key(&actor_id) {
-            return;
-        }
-        if let Some(peer) = self.peers.get_mut(&actor_id) {
-            peer.handshake_deadline = None;
-            if peer.given_up {
-                return;
-            }
-        }
-        if ut_metadata_id.is_none_or(|id| id == 0) {
-            if let Some(peer) = self.peers.get_mut(&actor_id) {
-                peer.supports_metadata = false;
-            }
-            let revoked = self
-                .in_flight
-                .iter()
-                .filter_map(|(piece, request)| (request.actor_id == actor_id).then_some(*piece))
-                .collect::<Vec<_>>();
-            for piece in revoked {
-                self.in_flight.remove(&piece);
-                self.record_failure(actor_id, piece, "peer revoked ut_metadata support");
-            }
-            return;
-        }
-
-        let metadata_size = metadata_size
-            .filter(|size| *size > 0 && u64::from(*size) <= METADATA_MAX_SIZE)
-            .or_else(|| {
-                self.peers
-                    .get(&actor_id)
-                    .and_then(|peer| peer.metadata_size)
-                    .filter(|size| *size > 0 && u64::from(*size) <= METADATA_MAX_SIZE)
-            });
-        let Some(metadata_size) = metadata_size else {
-            if let Some(peer) = self.peers.get_mut(&actor_id) {
-                peer.supports_metadata = false;
-            }
+        let Some(peer) = self.peers.get_mut(&actor_id) else {
             return;
         };
-
-        if self.metadata_size.is_none() {
-            self.start_collecting(metadata_size);
+        peer.handshake_deadline = None;
+        if ut_metadata_id.is_none_or(|id| id == 0) {
+            peer.done = true;
+            peer.in_flight.clear();
+            self.last_error = "peer does not support ut_metadata".to_owned();
+            return;
         }
+        if peer.collection.is_some() {
+            // Its first size counts; who is done stays so.
+            return;
+        }
+        let size = metadata_size.filter(|size| *size > 0 && u64::from(*size) <= METADATA_MAX_SIZE);
+        peer.done = size.is_none();
+        if let Some(size) = size {
+            self.collect((size, None), actor_id);
+        }
+    }
+
+    /// Let the peer give its part of this description.
+    fn collect(&mut self, key: CollectionKey, actor_id: PeerActorId) {
+        let Ok(collector) = MetadataCollector::new(u64::from(key.0), self.piece_size) else {
+            return;
+        };
+        self.collections.entry(key).or_insert_with(|| Collection {
+            collector,
+            piece_count: key.0.div_ceil(self.piece_size),
+            completed: HashSet::new(),
+            senders: HashSet::new(),
+        });
         if let Some(peer) = self.peers.get_mut(&actor_id) {
-            peer.metadata_size = Some(metadata_size);
-            peer.supports_metadata = self.metadata_size == Some(metadata_size);
+            peer.collection = Some(key);
         }
     }
 
@@ -476,122 +444,194 @@ impl MetadataExchangeState {
                 data,
                 total_size,
             } => {
-                let Some(request) = self.in_flight.get(&piece) else {
+                let Some(peer) = self.peers.get_mut(&actor_id) else {
                     return;
                 };
-                if request.actor_id != actor_id {
+                if peer.done || peer.in_flight.remove(&piece).is_none() {
                     return;
                 }
-                self.in_flight.remove(&piece);
-                if self.metadata_size == Some(total_size)
-                    && self
-                        .collector
-                        .as_mut()
-                        .is_some_and(|collector| collector.add_piece(piece, &data))
-                {
-                    self.completed_pieces.insert(piece);
-                    self.senders.insert(actor_id);
+                let Some((key, collection)) = peer
+                    .collection
+                    .and_then(|key| Some((key, self.collections.get_mut(&key)?)))
+                else {
+                    return;
+                };
+                if collection.completed.contains(&piece) {
+                    return;
+                }
+                if key.0 == total_size && collection.collector.add_piece(piece, &data) {
+                    collection.completed.insert(piece);
+                    collection.senders.insert(actor_id);
                 } else {
-                    self.record_failure(actor_id, piece, "invalid ut_metadata data piece");
+                    self.fail_piece(actor_id, piece, "invalid ut_metadata data piece");
                 }
             }
             UtMetadataMessage::Reject { piece } => {
-                if self
-                    .in_flight
-                    .get(&piece)
-                    .is_some_and(|request| request.actor_id == actor_id)
-                {
-                    self.in_flight.remove(&piece);
-                    self.record_failure(actor_id, piece, "peer rejected ut_metadata piece");
+                let asked = self
+                    .peers
+                    .get(&actor_id)
+                    .is_some_and(|peer| peer.in_flight.contains_key(&piece));
+                if asked {
+                    self.fail_piece(actor_id, piece, "peer rejected ut_metadata piece");
                 }
             }
             UtMetadataMessage::Request { .. } => {}
         }
     }
 
-    fn record_failure(&mut self, actor_id: PeerActorId, piece: u32, reason: &str) {
-        *self.attempts.entry((actor_id, piece)).or_default() += 1;
+    /// A peer that fails too often with a piece is done.
+    fn fail_piece(&mut self, actor_id: PeerActorId, piece: u32, reason: &str) {
         self.last_error = reason.to_owned();
+        let Some(peer) = self.peers.get_mut(&actor_id) else {
+            return;
+        };
+        peer.in_flight.remove(&piece);
+        let attempts = peer.attempts.entry(piece).or_default();
+        *attempts += 1;
+        if *attempts >= self.max_attempts {
+            peer.done = true;
+            peer.in_flight.clear();
+        }
     }
 
     fn disconnect_actor(&mut self, actor_id: PeerActorId) {
-        if let Some(peer) = self.peers.get_mut(&actor_id) {
-            peer.disconnected = true;
-            peer.handshake_deadline = None;
+        if self.peers.remove(&actor_id).is_some() {
+            self.last_error = "peer disconnected during metadata exchange".to_owned();
         }
-        let failed = self
-            .in_flight
+    }
+
+    /// The complete description that `matches` takes. Who gave a wrong one is done; when several gave parts of it, each of
+    /// them has to give all of it alone, as only one may have been wrong.
+    fn take_match(&mut self, matches: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+        let key = self
+            .collections
             .iter()
-            .filter_map(|(piece, request)| (request.actor_id == actor_id).then_some(*piece))
-            .collect::<Vec<_>>();
-        for piece in failed {
-            self.in_flight.remove(&piece);
-            self.record_failure(
-                actor_id,
-                piece,
-                "peer disconnected during metadata exchange",
-            );
+            .find(|(_, collection)| collection.collector.is_complete())
+            .map(|(key, _)| *key)?;
+        let collection = self.collections.remove(&key)?;
+        let metadata = collection.collector.into_bytes()?;
+        if matches(&metadata) {
+            return Some(metadata);
         }
-    }
-
-    fn is_exhausted(&self) -> bool {
-        if self
+        self.last_error = "the description does not match the magnet".to_owned();
+        let single = collection.senders.len() == 1;
+        for actor_id in collection.senders {
+            let Some(peer) = self.peers.get_mut(&actor_id) else {
+                continue;
+            };
+            if single {
+                peer.done = true;
+                peer.in_flight.clear();
+            } else if !peer.done {
+                self.collect((key.0, Some(actor_id)), actor_id);
+            }
+        }
+        // The others start again together.
+        let others = self
             .peers
-            .values()
-            .any(|peer| peer.handshake_deadline.is_some())
-            || !self.in_flight.is_empty()
-        {
-            return false;
+            .iter()
+            .filter(|(_, peer)| !peer.done && peer.collection == Some(key))
+            .map(|(actor_id, _)| *actor_id)
+            .collect::<Vec<_>>();
+        for actor_id in others {
+            self.collect(key, actor_id);
         }
-        let Some(_) = self.metadata_size else {
-            return true;
-        };
-        (0..self.piece_count)
-            .filter(|piece| !self.completed_pieces.contains(piece))
-            .all(|piece| {
-                self.peers.iter().all(|(actor_id, peer)| {
-                    peer.disconnected
-                        || !peer.supports_metadata
-                        || peer.metadata_size != self.metadata_size
-                        || self
-                            .attempts
-                            .get(&(*actor_id, piece))
-                            .copied()
-                            .unwrap_or_default()
-                            >= self.max_attempts
-                })
-            })
+        None
     }
 
-    fn incomplete_error(&self) -> MetadataExchangeError {
-        if let Some(metadata_size) = self.metadata_size {
-            MetadataExchangeError::IncompleteMetadata {
-                expected: u64::from(metadata_size),
-                received: self
-                    .completed_pieces
-                    .iter()
-                    .map(|piece| {
-                        u64::from(metadata_size)
-                            .saturating_sub(u64::from(*piece) * u64::from(self.piece_size))
-                            .min(u64::from(self.piece_size))
-                    })
-                    .sum(),
-            }
-        } else {
-            MetadataExchangeError::AllPeersFailed {
-                attempts: self.peers.len(),
-                last_error: if self
-                    .peers
-                    .values()
-                    .all(|peer| !peer.supports_extended_messaging)
-                {
-                    "unsupported: peer did not advertise BEP 10 extension messaging".into()
-                } else if self.last_error.is_empty() {
-                    "no peer provided a usable ut_metadata extension handshake".into()
-                } else {
-                    self.last_error.clone()
-                },
-            }
+    fn failure(&self) -> MetadataExchangeError {
+        let part = |(key, collection): (&CollectionKey, &Collection)| {
+            let size = u64::from(key.0);
+            let piece_size = u64::from(self.piece_size);
+            let length = |piece: &u32| (size - u64::from(*piece) * piece_size).min(piece_size);
+            (collection.completed.iter().map(length).sum::<u64>(), size)
+        };
+        if self.asked == 0 {
+            return MetadataExchangeError::NoPeersAvailable;
         }
+        match self.collections.iter().map(part).max() {
+            Some((received, expected)) => {
+                MetadataExchangeError::IncompleteMetadata { expected, received }
+            }
+            None => MetadataExchangeError::AllPeersFailed {
+                attempts: self.asked,
+                last_error: self.last_error.clone(),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOLD_BY: MetadataSource = MetadataSource {
+        kind: BtPeerSource::Tracker,
+        number: 0,
+    };
+
+    fn state(peers: &[u64]) -> MetadataExchangeState {
+        let config = MetadataExchangeConfig {
+            piece_size: 4,
+            ..MetadataExchangeConfig::default()
+        };
+        let mut state = MetadataPeerSwarm::new(config).state;
+        for id in peers {
+            let peer = MetadataPeer {
+                source: TOLD_BY,
+                handshake_deadline: None,
+                collection: None,
+                in_flight: HashMap::new(),
+                attempts: HashMap::new(),
+                done: false,
+            };
+            state.peers.insert(PeerActorId(*id), peer);
+            state.accept_extension_handshake(PeerActorId(*id), Some(3), Some(8));
+        }
+        state
+    }
+
+    fn give(state: &mut MetadataExchangeState, id: u64, piece: u32, data: &[u8]) {
+        let peer = state.peers.get_mut(&PeerActorId(id)).unwrap();
+        peer.in_flight.insert(piece, Instant::now());
+        let message = UtMetadataMessage::Data {
+            piece,
+            total_size: 8,
+            data: data.to_vec(),
+        };
+        state.accept_metadata_message(PeerActorId(id), message);
+    }
+
+    #[test]
+    fn a_wrong_part_does_not_shut_out_who_gave_a_right_one() {
+        let mut state = state(&[1, 2]);
+        let matches = |metadata: &[u8]| metadata == b"rightone";
+        give(&mut state, 1, 0, b"liar");
+        give(&mut state, 2, 1, b"tone");
+        assert_eq!(state.take_match(matches), None);
+
+        give(&mut state, 1, 0, b"liar");
+        give(&mut state, 1, 1, b"tone");
+        assert_eq!(state.take_match(matches), None);
+        assert!(state.peers[&PeerActorId(1)].done);
+        assert!(!state.peers[&PeerActorId(2)].done);
+
+        give(&mut state, 2, 0, b"righ");
+        give(&mut state, 2, 1, b"tone");
+        assert_eq!(state.take_match(matches), Some(b"rightone".to_vec()));
+        assert_eq!(state.remove_done(TOLD_BY), [PeerActorId(1)]);
+    }
+
+    #[test]
+    fn a_peer_that_answers_nothing_is_done_after_its_attempts() {
+        let mut state = state(&[1]);
+        for _ in 0..state.max_attempts {
+            assert!(!state.peers[&PeerActorId(1)].done);
+            let peer = state.peers.get_mut(&PeerActorId(1)).unwrap();
+            peer.in_flight.insert(0, Instant::now());
+            state.expire_deadlines(Instant::now());
+        }
+        assert!(state.peers[&PeerActorId(1)].done);
+        assert_eq!(state.next_deadline(), None);
     }
 }
