@@ -153,7 +153,7 @@ impl Links {
     }
 
     /// TBX-6: TorBox refused a program's job; fall back to local engine or own host when allowed, never looping back to TorBox.
-    async fn refused_by_torbox(&self, job: &Job, message: &str) {
+    pub(super) async fn refused_by_torbox(&self, job: &Job, message: &str) {
         let note = if message.starts_with("TorBox:") { message.to_string() } else { format!("TorBox: {message}") };
         if job.asked.is_none() && !self.programs.knows(&job.id) {
             self.edit(&job.id, |j| { j.remote = None; j.fail(message.to_string()); });
@@ -163,7 +163,7 @@ impl Links {
             Work::Magnet { .. } | Work::Torrent { .. } if job.asked.as_ref().is_some_and(|a| a.upload) => {
                 tracing::info!("TorBox refused program torrent ({}): {}", job.id, aria2_core::session::session_entry::text_for_log(message));
                 self.start_here(job, job.asked.as_ref().unwrap()).await;
-                self.edit(&job.id, |j| if j.step != Step::Failed { j.remote = None; j.after = now() + 3; j.note = note; });
+                self.edit(&job.id, |j| if j.step != Step::Failed { j.step = Step::Waiting; j.remote = None; j.after = now() + 3; j.note = note; });
             }
             Work::Link { link, key } => {
                 let own = Url::parse(link).ok().and_then(|u| host_for(&u));

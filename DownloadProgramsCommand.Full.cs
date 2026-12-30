@@ -130,6 +130,7 @@ internal sealed partial class DownloadProgramsCommand
             string site = ask.SignIn == null ? null : SiteOf(found, take);
             for (int again = 0; ; again++)
             {
+                if (allowed != null && again > 0) allowed = Still(ask);
                 // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
                 bool upload = allowed?.Rights.Upload == true, asks = false;
                 var plan = ask.Plan with { TorBox = UseTorBox(ask.TorBox, allowed, unlistedToo: true) };

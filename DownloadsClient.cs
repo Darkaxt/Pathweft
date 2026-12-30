@@ -714,7 +714,9 @@ internal sealed partial class DownloadsClient
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
         var lengths = new List<long>();
-        int selectedFileCount = 0;
+        int totalFileCount = 0, selectedFileCount = 0;
+        long selectedTotal = 0, selectedDone = 0;
+        bool hasSelectedTotals = false;
         string name = null, address = null;
         if (isTorrent && bt.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
             name = Str(info, "name");
@@ -722,10 +724,17 @@ internal sealed partial class DownloadsClient
         {
             foreach (var f in fl.EnumerateArray())
             {
+                totalFileCount++;
                 string p = Str(f, "path");
                 if (address == null && f.TryGetProperty("uris", out var given) && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() > 0) address = Str(given[0], "uri");
                 bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
-                if (selected) selectedFileCount++;
+                if (selected)
+                {
+                    selectedFileCount++;
+                    long fLen = ParseLong(f, "length", -1);
+                    if (fLen > 0) selectedTotal += fLen;
+                    selectedDone += ParseLong(f, "completedLength");
+                }
                 if (!string.IsNullOrEmpty(p))
                 {
                     if (selected) { files.Add(p); lengths.Add(ParseLong(f, "length", -1)); }
@@ -742,23 +751,29 @@ internal sealed partial class DownloadsClient
                     }
                 }
             }
+            hasSelectedTotals = selectedFileCount > 0 && selectedFileCount < totalFileCount;
         }
         else if (el.TryGetProperty("pathweftFiles", out var pf) && pf.ValueKind == JsonValueKind.Object)
         {
+            totalFileCount = (int)ParseLong(pf, "count");
             selectedFileCount = (int)ParseLong(pf, "selectedCount");
             bool hasSelected = pf.TryGetProperty("selected", out var selArr) && selArr.ValueKind == JsonValueKind.Array;
             if (hasSelected)
             {
                 foreach (var sf in selArr.EnumerateArray())
                 {
+                    long sfLen = ParseLong(sf, "length", -1);
+                    if (sfLen > 0) selectedTotal += sfLen;
+                    selectedDone += ParseLong(sf, "completedLength");
                     string sp = Str(sf, "path");
                     if (!string.IsNullOrEmpty(sp))
                     {
                         files.Add(sp);
-                        lengths.Add(ParseLong(sf, "length", -1));
+                        lengths.Add(sfLen);
                         name ??= Path.GetFileName(sp);
                     }
                 }
+                hasSelectedTotals = selectedFileCount > 0 && selectedFileCount < totalFileCount;
             }
             if (pf.TryGetProperty("first", out var f) && f.ValueKind == JsonValueKind.Object)
             {
@@ -784,6 +799,12 @@ internal sealed partial class DownloadsClient
                     }
                 }
             }
+        }
+        if (hasSelectedTotals)
+        {
+            // #822: partial torrent selection shows selected size and progress in list/program/agent views; Details keeps whole-torrent totals.
+            total = selectedTotal;
+            done = selectedTotal > 0 ? Math.Min(selectedDone, selectedTotal) : selectedDone;
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";

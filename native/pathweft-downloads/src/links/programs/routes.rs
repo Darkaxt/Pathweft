@@ -258,19 +258,28 @@ impl Links {
             _ => return,
         }
         let mark = lists::mark(id, part);
+        // #866: persist local-handoff intent (Hand::Asked) before the fallible engine list read so a
+        // transient RPC failure still leaves the job eligible for local reconciliation instead of TorBox.
+        let given = {
+            let mut b = self.programs.book();
+            let Some((p, items)) = b.marked(&a.mark) else { return };
+            let given = p.hand == Hand::Asked && p.here;
+            (p.hand, p.here, p.released, p.paused, p.first) = (Hand::Asked, given, false, job.paused, job.start == "next");
+            p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
+            given
+        };
+        if self.programs.save().is_err() {
+            return;
+        }
         let there = {
             let Ok(all) = self.everything().await else { return };
             all.iter().any(|d| d["pathweftMark"].as_str() == Some(&mark))
         };
-        let given = {
+        {
             let mut b = self.programs.book();
-            let Some((p, items)) = b.marked(&a.mark) else { return };
-            // This run gave it already and waits for it to show.
-            let given = p.hand == Hand::Asked && p.here;
-            (p.hand, p.here, p.released, p.paused, p.first) = (Hand::Asked, true, false, job.paused, job.start == "next");
-            p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
-            given
-        };
+            let Some((p, _)) = b.marked(&a.mark) else { return };
+            p.here = true;
+        }
         if self.programs.save().is_err() {
             return;
         }

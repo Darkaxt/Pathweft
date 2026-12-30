@@ -277,14 +277,19 @@ internal static partial class DownloadsVerification
                 && plainResumed.Exit == 0 && plainDone && PlainShape(plainEnd.Say) && File.Exists((string)plainEnd.Say["submission"]!["files"]![0]!["path"])
                 && plainCancelled.Exit == 0 && State(plainCancelled.Say) == "cancelled" && PlainShape(plainCancelled.Say),
                 $"TBX-4 plain submit/status/pause/resume/cancel through TorBox keeps plain format: {plainSub.Say.ToJsonString()} {plainEnd.Say?.ToJsonString()}");
-            // #861: unlisted plain and full submit of a page resolving to a magnet make no TorBox hash lookup before review.
+            // #861 / #875: unlisted plain and full submit of a page resolving to a magnet resolve the page normally with zero TorBox hash lookups before review.
             int lookupsBefore = web.CacheLookups;
-            var plainMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-plain-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")), ["review"] = "never" };
+            Close();
+            var plainMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-plain-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")) };
             var (pmExit, pmRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(plainMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var pmSay = JsonNode.Parse(pmRaw)!.AsObject();
+            bool plainResolved = Of(pmSay, "reason") == "not_supported" && pmRaw.Contains("magnet:", StringComparison.OrdinalIgnoreCase);
+            check(pmExit != 0 && plainResolved && web.CacheLookups == lookupsBefore, $"#861/#875 unlisted plain submit resolves page with zero TorBox hash lookups before review: lookups {lookupsBefore} -> {web.CacheLookups} ({pmRaw})");
+            int lookupsBeforeFull = web.CacheLookups;
             Close();
             var fullMagnetReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-full-mag", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/page-magnet")) };
-            await command.AnswerAsync(Encoding.UTF8.GetBytes(fullMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
-            check(pmExit != 0 && web.CacheLookups == lookupsBefore, $"#861 unlisted plain and full submit never query TorBox hashes before review: lookups {lookupsBefore} -> {web.CacheLookups} ({pmRaw})");
+            var (fmExit, fmRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(fullMagnetReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            check(fmExit != 0 && web.CacheLookups == lookupsBeforeFull, $"#861/#875 unlisted full submit makes zero TorBox hash lookups before review: lookups {lookupsBeforeFull} -> {web.CacheLookups} ({fmRaw})");
             // TBX-7: unlisted submit with omitted torbox follows the setting and names TorBox in the review.
             Close();
             var unlistedReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Stranger" }, ["key"] = "unlisted-tbx", ["folder"] = outDir, ["links"] = new JsonArray(magnet) };
@@ -350,6 +355,40 @@ internal static partial class DownloadsVerification
             await client.TorBoxSitesAsync();
             check(grantExit != 0 && grantPass == 1 && Of(grantSay, "state") == "refused" && Of(grantSay, "reason") == "not_added" && !string.IsNullOrEmpty(grantKey) && grantSay["submission"] == null,
                 $"#872 plain route_changed with grant returns not_added with key once and no submission: {grantRaw}");
+            // #874: changing only a listed program's TorBox right while its outside-folder review is open refreshes the review (plain and full).
+            string outside874 = Path.Combine(profile, "outside-874");
+            Directory.CreateDirectory(outside874);
+            web.MediaFireOnTorBox = true;
+            await client.TorBoxSitesAsync();
+            foreach (bool fullMode in new[] { false, true })
+            {
+                list.SetRights(me.Id, r => r with { TorBox = false });
+                int rPass = 0; bool rFirst = false, rSecond = false;
+                DownloadChangeWindow.ShownForVerification = async w =>
+                {
+                    rPass++;
+                    bool hasTb = w.RowsForVerification.Any(r => r.Contains("Through TorBox", StringComparison.Ordinal));
+                    if (rPass == 1)
+                    {
+                        rFirst = hasTb;
+                        list.SetRights(me.Id, r => r with { TorBox = true });
+                    }
+                    else rSecond = hasTb;
+                    await w.ApplyForVerification();
+                };
+                var rReq = new JsonObject
+                {
+                    ["protocol"] = 1, ["request"] = "submit", ["program"] = new JsonObject { ["name"] = "Changer", ["key"] = key },
+                    ["key"] = fullMode ? "right-874-full" : "right-874-plain", ["folder"] = outside874,
+                    ["links"] = new JsonArray("https://www.mediafire.com/file/right874/fresh.bin/file"),
+                };
+                if (fullMode) rReq["full"] = true;
+                var (rExit, rRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(rReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                check(rExit == 0 && rPass == 2 && !rFirst && rSecond,
+                    $"#874 changing listed program TorBox right during open review refreshes review (full={fullMode}): pass={rPass} first={rFirst} second={rSecond} {rRaw}");
+            }
+            web.MediaFireOnTorBox = false;
+            await client.TorBoxSitesAsync();
             // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
             var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
             var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });

@@ -455,7 +455,27 @@ async fn what_cannot_be_decrypted_says_why_and_is_not_complete() {
     let rows = s.ended("error", 2).await;
     let row = rows.iter().find(|d| d["errorCode"] == "32").unwrap_or_else(|| panic!("{rows:?}"));
     assert!(row["errorMessage"].as_str().unwrap().contains("does not match"), "{row}");
-    assert!(s.rpc.tell_stopped_all().await.unwrap().iter().all(|d| d["status"] != "complete"));
+    let stopped = s.rpc.tell_stopped_all().await.unwrap();
+    let summary: Vec<_> = stopped
+        .iter()
+        .map(|d| {
+            let name = d["files"][0]["path"]
+                .as_str()
+                .and_then(|p| std::path::Path::new(p).file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            (
+                d["gid"].as_str().unwrap_or(""),
+                name,
+                d["status"].as_str().unwrap_or(""),
+                d["errorCode"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert!(
+        stopped.iter().all(|d| d["status"] != "complete"),
+        "#857 unexpected complete row in stopped list: {summary:?}"
+    );
     s.end().await;
 }
 
@@ -620,8 +640,26 @@ async fn a_typed_name_is_looked_at_again_when_it_starts() {
     let job = s.links.add(session.take(&[0]), typed("mine.bin", "now")).await.jobs.remove(0);
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
-    s.ended("complete", 2).await;
-    let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
+    let completed = s.ended("complete", 2).await;
+    let has = |name: &str, id: &str| {
+        let path = s.out.join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+            let entries: Vec<_> = std::fs::read_dir(&s.out)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            let result_paths: Vec<_> = completed
+                .iter()
+                .map(|d| (d["gid"].as_str().unwrap_or(""), d["status"].as_str().unwrap_or(""), d["files"][0]["path"].as_str().unwrap_or("")))
+                .collect();
+            panic!("#831 phase=initial_typed_name failed to read {path:?} (fixture={id}): {e}; out_dir={entries:?}; completed={result_paths:?}");
+        });
+        assert_eq!(bytes, site.files[id].plain, "#831 phase=initial_typed_name content mismatch for {path:?} (fixture={id})");
+        true
+    };
     assert!(has("mine.bin", "CCCCdddd") && has("mine (2).bin", "AAAAbbbb"), "two sizes are two files");
 
     // Whole, and begun for another size.

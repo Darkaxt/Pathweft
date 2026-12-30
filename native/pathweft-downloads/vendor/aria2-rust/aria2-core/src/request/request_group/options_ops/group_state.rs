@@ -153,10 +153,15 @@ impl super::super::RequestGroup {
     }
 
     /// The same for options that are told or saved.
+    pub fn off_if_private(options: &mut HashMap<String, serde_json::Value>) {
+        options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
+        options.remove("bt-tracker");
+    }
+
+    /// The same for options that are told or saved.
     pub fn tell_own_trackers_only(&self, options: &mut HashMap<String, serde_json::Value>) {
         if self.is_private_torrent() {
-            options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
-            options.remove("bt-tracker");
+            Self::off_if_private(options);
         }
     }
 
