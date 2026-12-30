@@ -48,10 +48,18 @@ public partial class MainWindow
         string others = string.Join(" ", fake.Take().Where(r => !r.Contains("stop_test")));
         check(others == """{"command":"identify","device":"l1","except":["l4"]} {"command":"calibrate","numbered":true,"except":["l4"]} {"command":"preview_standby","numbered":true,"except":["l4"]}""", "AMB-22 AMB-50 every test names it, also one of another light, which would darken it: " + others);
 
-        tab.PickForVerification = Once(new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50));
+        await tab.LookForVerification();
+        await AmbientLightWindow(page, Card("l4").Hardware, async window =>
+        {
+            fake.Take(); await AmbientEffectTab(window);
+            check(window.LineForVerification == "Pathweft's own effect has this light." && window.EditorForVerification == null && fake.Take().Length == 0 && !AmbientShown(Card("l4").Effect), "AMB-22 AMB-45 a light with Pathweft's own effect is not asked for its effects in its window either: " + window.LineForVerification);
+        });
+        // the own effect begins while the window is open
+        tab.PickForVerification = (_, _, said) => { on = true; return said == null ? (0, new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50)) : null; };
+        on = false; await tab.LookForVerification();
         before.Clear(); AmbientClick(Card("l4").Effect); await AmbientSettled(page);
         check(on && !fake.Take().Any(r => r.Contains("\"effect\"")) && tab.MessageForVerification?.Contains("did not let go") == true, "AMB-22 AMB-45 an effect is not sent to a light that Pathweft's own effect keeps");
-        lets = true; before.Clear();
+        lets = true; on = false; await tab.LookForVerification(); before.Clear();
         AmbientClick(Card("l4").Effect); await AmbientSettled(page);
         check(!on && before.Count == 1 && !before[0].Contains("\"effect\"") && fake.Take().Count(r => r.Contains("\"effect\"")) == 1, "AMB-22 AMB-45 and is sent when that one has let go");
         on = true; before.Clear();

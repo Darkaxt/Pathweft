@@ -23,29 +23,24 @@ public partial class MainWindow
         Task Settled() => AmbientSettled(page);
         AmbientDevicesTab.LightCard Card() => tab.CardForVerification("\0native-1");
         await Settled();
-        check(tab.OthersForVerification.Children.Count == 1 && AmbientShown(Card().SetUp) && AmbientShown(Card().Effect) && !AmbientShown(tab.CardForVerification("l1").SetUp) && !tab.NoneForVerification,
-            "AMB-59 a light outside the light map has a place of its own, with its effects and its driver's options");
+        check(tab.OthersForVerification.Children.Count == 1 && AmbientShown(Card().Hardware) && AmbientShown(Card().Effect) && !tab.NoneForVerification,
+            "AMB-59 a light outside the light map has a place of its own, with its effects and its hardware");
 
         // the whole light or one zone; what was refused is asked again with the reason
         List<(string[] Parts, string Said, LightEffectChoice Now)> asked = [];
         tab.PickForVerification = (_, parts, said) =>
         {
             asked.Add(([.. parts.Select(p => p.Name)], said, parts[1].Now));
-            return asked.Count == 1 ? (1, new("1", 9, "right", [], false, false)) : asked.Count == 2 ? (1, new("1", 4, "right", [], false, false)) : null;
+            return asked.Count == 1 ? (1, new("1", 5, "right", [], false, false)) : asked.Count == 2 ? (1, new("1", 4, "right", [], false, false)) : null;
         };
         fake.Take(); fake.Refuse = "native write failed";
         AmbientClick(Card().Effect); await Settled();
         var sent = fake.Take().Select(r => JsonNode.Parse(r)).ToArray();
-        check(asked.Count == 2 && asked[0].Parts.SequenceEqual(["The whole light", "Strip", "Panel"]) && asked[0].Said == null && asked[1].Said is { Length: > 0 } && asked[1].Now is { Type: "1", Speed: 9 } && sent.Length >= 1 && sent[^1].At("mode").Whole("zone", -1) == 1 && sent[^1].At("mode").Whole("speed", 0) == 4,
+        check(asked.Count == 2 && asked[0].Parts.SequenceEqual(["The whole light", "Strip", "Panel"]) && asked[0].Said == null && asked[1].Said is { Length: > 0 } && asked[1].Now is { Type: "1", Speed: 5 } && sent.Length >= 1 && sent[^1].At("mode").Whole("zone", -1) == 1 && sent[^1].At("mode").Whole("speed", 0) == 4,
             $"AMB-62 a zone is chosen like the whole light, and a refused choice stays to be tried again: {asked.Count}, {asked.LastOrDefault().Said}, {string.Join(" ", sent.Select(s => s.ToJsonString()))}");
         tab.PickForVerification = null;
 
-        AmbientDriverWindow window = null;
-        tab.DriverForVerification = w => window = w;
-        AmbientClick(Card().SetUp);
-        await AmbientUntil(() => window != null); await Settled();
-        await VerifyAmbientDriver(window, fake, check);
-        tab.DriverForVerification = null;
+        await AmbientLightWindow(page, Card().Hardware, w => VerifyAmbientDriver(w, page, fake, check));
 
         fake.Change(s =>
         {
@@ -57,13 +52,18 @@ public partial class MainWindow
         check(tab.NoneForVerification && tab.OthersForVerification.Children.Count == 0, "AMB-44 no lights at all is said");
     });
 
-    async Task VerifyAmbientDriver(AmbientDriverWindow window, FakeLightProgram fake, Action<bool, string> check)
+    async Task VerifyAmbientDriver(AmbientLightDialog window, AmbientPage page, FakeLightProgram fake, Action<bool, string> check)
     {
-        T Field<T>(string name) where T : FrameworkElement => Below<T>(window.PartsForVerification).FirstOrDefault(f => AutomationProperties.GetName(f) == name);
+        T Field<T>(string name) where T : FrameworkElement => Below<T>(window.ZonesForVerification).Concat(Below<T>(window.DriverForVerification)).FirstOrDefault(f => AutomationProperties.GetName(f) == name);
         static IEnumerable<T> Below<T>(DependencyObject of) where T : DependencyObject
             => LogicalTreeHelper.GetChildren(of).OfType<DependencyObject>().SelectMany(c => (c is T one ? new[] { one } : []).Concat(Below<T>(c)));
         async Task Press(string name) { AmbientClick(Field<Button>(name)); await AmbientUntil(() => !window.BusyForVerification); }
-        RenderThemeCaptures((FrameworkElement)window.Content, 440, 620, "ambient-driver");
+        window.SelectTab(AmbientLightDialog.ZonesTab);
+        RenderThemeCaptures((FrameworkElement)window.Content, 500, 480, "ambient-light-zones");
+        window.SelectTab(AmbientLightDialog.DriverTab);
+        RenderThemeCaptures((FrameworkElement)window.Content, 500, 620, "ambient-light-driver");
+        check(Below<TextBox>(window.ZonesForVerification).Count() == 1 && Below<TextBlock>(window.ZonesForVerification).Any(t => t.Text == "Panel") && Below<ComboBox>(window.DriverForVerification).Count() == 1,
+            "AMB-59 Zones has the zones and their sizes, and Driver the options");
         check(Field<TextBox>("Strip: number of LEDs") is { Text: "3" } && Field<ComboBox>("Order of the colours") is { SelectedIndex: 0 } && Field<CheckBox>("loud") is { IsChecked: true } && Field<TextBox>("Tries") is { Text: "3" }
             && Field<PasswordBox>("access_token") is { Password: "beef" } && Field<TextBlock>("places") != null && Field<TextBox>("Port") is { Text: "80" }, "AMB-59 the window has a control for every option of the driver, and a secret is not shown");
         fake.Take();
@@ -120,7 +120,15 @@ public partial class MainWindow
         await Press("Strip: apply"); var strip = Sent();
         check(two?.StartsWith("Tries, Port were changed meanwhile") == true && own?.StartsWith("Fade was changed meanwhile") == true && none && waits && driver.Whole("tries", 0) == 4 && driver.At("net").Whole("port", 0) == 81 && strip.Whole("fade", 0) == 8 && window.SaidForVerification == null,
             $"AMB-62 a conflict that was said lets no other one through, and what waits elsewhere in the window stays: {two} / {own} / {none} {waits} {driver?.ToJsonString()} {strip?.ToJsonString()}");
-        window.Close();
+
+        // as the program refuses it: not offered while the lights are off, and what was typed stays
+        Field<TextBox>("Tries").Text = "8";
+        fake.Change(s => s["screen"]["lighting_disabled"] = true); await page.RefreshAsync();
+        bool locked = !Field<TextBox>("Tries").IsEnabled && !Field<TextBox>("Strip: number of LEDs").IsEnabled && Below<TextBlock>(window.DriverForVerification).Concat(Below<TextBlock>(window.ZonesForVerification)).Count(t => AmbientShown(t) && t.Text.StartsWith("Not while the lights are off", StringComparison.Ordinal)) == 2;
+        fake.Take(); await Press("Driver: apply"); await Press("Strip: set the number of LEDs");
+        bool quiet = fake.Take().Length == 0 && window.SaidForVerification?.StartsWith("Not while the lights are off", StringComparison.Ordinal) == true;
+        fake.Change(s => s["screen"]["lighting_disabled"] = false); await page.RefreshAsync();
+        check(locked && quiet && Field<TextBox>("Tries") is { IsEnabled: true, Text: "8" }, $"AMB-59 sizes and options cannot be set while the program refuses it, and come back as they were: {locked} {quiet}");
     }
 
     static void VerifyAmbientCanvasMore(Action<bool, string> check)

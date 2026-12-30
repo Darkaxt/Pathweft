@@ -71,6 +71,8 @@ public partial class MainWindow
             await Part(() => VerifyAmbientLevels(check));
             await Part(() => VerifyAmbientLeave(check));
             await Part(() => VerifyAmbientOutside(check));
+            await Part(() => VerifyAmbientOwnWindow(check));
+            await Part(() => VerifyAmbientOldWindow(check));
             await Part(() => VerifyAmbientHelp(root, check));
             await Part(() => VerifyAmbientExport(root, check));
             await Part(() => VerifyAmbientCommandLine(check));

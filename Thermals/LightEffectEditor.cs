@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -47,6 +48,8 @@ internal sealed class LightEffectEditor : StackPanel
     static readonly Item[] Speeds = [new("1", "Slow"), new("2", "Medium"), new("3", "Fast")];
 
     internal int SelectedPart => part;
+    /// Something else is chosen than before, also when it is changed back.
+    internal event Action Edited;
 
     internal LightEffectEditor(Window host, LightEffectPart[] parts, int first = 0, string said = null)
     {
@@ -114,6 +117,12 @@ internal sealed class LightEffectEditor : StackPanel
         partCombo.SelectedIndex = part = Math.Clamp(first, 0, parts.Length - 1);
         partCombo.SelectionChanged += (_, _) => { if (partCombo.SelectedIndex >= 0) { part = partCombo.SelectedIndex; Fill(); } };
         Fill();
+
+        // not the scroll bars, nor what is marked in the list of LEDs
+        AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, e) => { if (e.OriginalSource is ComboBox) Edited?.Invoke(); }));
+        AddHandler(RangeBase.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, e) => { if (e.OriginalSource is Slider) Edited?.Invoke(); }));
+        AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => Edited?.Invoke()));
+        foreach (var box in new[] { randomBox, boostBox }) box.Click += (_, _) => Edited?.Invoke();
     }
 
     void Fill()
@@ -266,6 +275,13 @@ internal sealed class LightEffectEditor : StackPanel
 
     string PickColour(string now)
     {
+        string picked = AskColour(now);
+        if (picked != null) Edited?.Invoke();
+        return picked;
+    }
+
+    string AskColour(string now)
+    {
 #if DEBUG
         if (ColourForVerification != null) return ColourForVerification(now);
 #endif
@@ -337,6 +353,13 @@ internal sealed class LightEffectEditor : StackPanel
     }
 
 #if DEBUG
+    /// Chooses this for a part of the light.
+    internal void Put(int index, LightEffectChoice choice)
+    {
+        parts[index] = parts[index] with { Now = choice };
+        partCombo.SelectedIndex = part = index;
+        Fill();
+    }
     internal void SelectTypeForVerification(string id) => typeCombo.SelectedItem = typeCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == id);
     internal Func<string, string> ColourForVerification;
     internal ComboBox PartsForVerification => partCombo;
