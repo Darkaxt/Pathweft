@@ -115,14 +115,11 @@ impl CoreRpcBackend {
 
 #[cfg(feature = "bittorrent")]
 fn waiting_torrent_display_name(group: &RequestGroup) -> Option<String> {
-    if let Some(meta) = group.bt_metadata_data()
-        && let Ok(torrent) = aria2_protocol::bittorrent::torrent::Torrent::parse(&meta)
-        && !torrent.info.name.is_empty()
-    {
-        return Some(torrent.info.name);
+    if let Some(name) = group.described_name() {
+        return Some(name);
     }
     group.uris().first().and_then(|uri| {
-        aria2_protocol::bittorrent::magnet::MagnetUri::parse(uri)
+        aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri)
             .ok()
             .and_then(|m| m.display_name)
             .filter(|dn| !dn.is_empty())

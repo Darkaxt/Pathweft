@@ -71,11 +71,12 @@ impl RequestGroup {
         *self.saved_bt_metadata.recover_mut() = Some(saved);
     }
 
-    /// Pathweft (#854, #863): the files of a description may be listed much later, or never. A damaged one says nothing.
+    /// Pathweft (#854, #863, #865): the files of a description may be listed much later, or never. A damaged one says nothing.
     #[cfg(feature = "bittorrent")]
     fn learn_from(&self, description: &[u8]) {
         use crate::engine::bittorrent::download::command::normalized_announce_list;
         use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
+        *self.described_name.recover_mut() = None;
         let Ok(torrent) = TorrentMeta::parse(description) else {
             return;
         };
@@ -84,6 +85,15 @@ impl RequestGroup {
         }
         *self.described_trackers.recover_mut() =
             normalized_announce_list(&torrent.announce_list, &torrent.announce);
+        if !torrent.info.name.is_empty() {
+            *self.described_name.recover_mut() = Some(torrent.info.name);
+        }
+    }
+
+    /// Pathweft (#865): the torrent's own display name learned once from its description, without re-parsing on poll.
+    #[cfg(feature = "bittorrent")]
+    pub fn described_name(&self) -> Option<String> {
+        self.described_name.recover().clone()
     }
 
     /// Pathweft (#863): the torrent's own trackers by tier: those of its description, else those of the magnet it was added

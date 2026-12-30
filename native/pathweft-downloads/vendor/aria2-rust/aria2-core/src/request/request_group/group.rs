@@ -253,6 +253,9 @@ pub struct RequestGroup {
     /// Pathweft (#863): the trackers its description names, also before its files are listed.
     #[cfg(feature = "bittorrent")]
     pub(super) described_trackers: std::sync::RwLock<Vec<Vec<String>>>,
+    /// Pathweft (#865): the torrent's own display name learned once from its description.
+    #[cfg(feature = "bittorrent")]
+    pub(super) described_name: std::sync::RwLock<Option<String>>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -356,6 +359,8 @@ impl RequestGroup {
             known_private: AtomicBool::new(marked_private),
             #[cfg(feature = "bittorrent")]
             described_trackers: std::sync::RwLock::default(),
+            #[cfg(feature = "bittorrent")]
+            described_name: std::sync::RwLock::default(),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),

@@ -1,7 +1,7 @@
 use super::*;
 use aria2_core::config::ConfigManager;
 use aria2_core::engine::engine_command;
-use aria2_core::request::request_group::{DownloadOptions, DownloadResult, GroupId};
+use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::request::request_group_man::RequestGroupMan;
 use aria2_rpc::{BackendRequest, BackendResponse, RpcBackend};
 use std::collections::HashMap;
@@ -12,20 +12,23 @@ use tokio::sync::RwLock;
 async fn followed_private_torrent_without_snapshot_reports_private_options_live_and_stopped() {
     let group_man = Arc::new(RequestGroupMan::new());
     let (sender, _receiver) = engine_command::channel();
-    let mut cfg = ConfigManager::new();
-    cfg.set_option("enable-dht", "true").unwrap();
-    cfg.set_option("enable-dht6", "true").unwrap();
-    cfg.set_option("enable-peer-exchange", "true").unwrap();
-    cfg.set_option("bt-enable-lpd", "true").unwrap();
-    cfg.set_option("bt-tracker", "http://global.example/announce")
-        .unwrap();
     let backend = CoreRpcBackend::new(
         Arc::clone(&group_man),
         sender,
-        Arc::new(RwLock::new(cfg)),
+        Arc::new(RwLock::new(ConfigManager::new())),
         None,
         "test",
     );
+    let mut global = HashMap::new();
+    global.insert("enable-dht".to_string(), "true".into());
+    global.insert("enable-dht6".to_string(), "true".into());
+    global.insert("enable-peer-exchange".to_string(), "true".into());
+    global.insert("bt-enable-lpd".to_string(), "true".into());
+    global.insert("bt-tracker".to_string(), "http://global.example/announce".into());
+    backend
+        .execute(BackendRequest::ChangeGlobalOption { options: global })
+        .await
+        .unwrap();
 
     let gid = GroupId::new(858);
     let mut opts = DownloadOptions::default();
@@ -81,10 +84,14 @@ async fn followed_private_torrent_without_snapshot_reports_private_options_live_
     assert!(!map.contains_key("bt-tracker"));
 
     // After stopping: result has no option_snapshot, still reports private options and dir.
-    let result = DownloadResult::from_group(&group.recover(), aria2_core::request::request_group::DownloadResultCode::Finished, String::new());
+    backend
+        .execute(BackendRequest::ForceRemove {
+            gids: vec![gid.to_hex_string()],
+        })
+        .await
+        .unwrap();
+    let result = group_man.find_stopped_result(&gid.to_hex_string()).unwrap();
     assert!(result.option_snapshot().is_none());
-    group_man.remove_group(gid);
-    group_man.add_stopped_result(result);
     let res = backend
         .execute(BackendRequest::GetOption {
             gid: gid.to_hex_string(),
@@ -102,7 +109,7 @@ async fn followed_private_torrent_without_snapshot_reports_private_options_live_
 
 #[cfg(feature = "bittorrent")]
 #[tokio::test]
-async fn waiting_torrent_shows_own_name_never_index_html_or_parent_out() {
+async fn waiting_torrent_shows_own_name_cached_once_never_index_html_or_parent_out() {
     let group_man = Arc::new(RequestGroupMan::new());
     let (sender, _receiver) = engine_command::channel();
     let backend = CoreRpcBackend::new(
@@ -130,11 +137,9 @@ async fn waiting_torrent_shows_own_name_never_index_html_or_parent_out() {
             opts1,
         )
         .unwrap();
-    group_man
-        .find_group(gid1)
-        .unwrap()
-        .recover()
-        .set_bt_metadata_data(torrent.clone());
+    let g1 = group_man.find_group(gid1).unwrap();
+    g1.recover().set_bt_metadata_data(torrent.clone());
+    assert_eq!(g1.recover().described_name().as_deref(), Some("my-pack.iso"));
 
     // 2. Followed torrent carrying parent `out`: torrent's own name wins over parent `out`.
     let gid2 = GroupId::new(8652);
@@ -166,23 +171,26 @@ async fn waiting_torrent_shows_own_name_never_index_html_or_parent_out() {
         )
         .unwrap();
 
-    for (gid, expected_suffix) in [(gid1, Some("my-pack.iso")), (gid2, Some("my-pack.iso")), (gid3, None)] {
-        let res = backend
-            .execute(BackendRequest::TellStatus {
-                gid: gid.to_hex_string(),
-                keys: vec![],
-            })
-            .await
-            .unwrap();
-        let BackendResponse::Status(status) = res.response else {
-            panic!("expected Status");
-        };
-        let path = &status.files[0].path;
-        assert!(!path.ends_with("index.html"), "gid {gid}: unexpected index.html in {path}");
-        if let Some(suffix) = expected_suffix {
-            assert!(path.ends_with(suffix), "gid {gid}: expected {suffix}, got {path}");
-        } else {
-            assert!(path.is_empty(), "gid {gid}: expected empty path, got {path}");
+    // Poll multiple times; the cached name is returned without re-parsing the torrent description.
+    for _ in 0..3 {
+        for (gid, expected_suffix) in [(gid1, Some("my-pack.iso")), (gid2, Some("my-pack.iso")), (gid3, None)] {
+            let res = backend
+                .execute(BackendRequest::TellStatus {
+                    gid: gid.to_hex_string(),
+                    keys: vec![],
+                })
+                .await
+                .unwrap();
+            let BackendResponse::Status(status) = res.response else {
+                panic!("expected Status");
+            };
+            let path = &status.files.as_ref().unwrap()[0].path;
+            assert!(!path.ends_with("index.html"), "gid {gid:?}: unexpected index.html in {path}");
+            if let Some(suffix) = expected_suffix {
+                assert!(path.ends_with(suffix), "gid {gid:?}: expected {suffix}, got {path}");
+            } else {
+                assert!(path.is_empty(), "gid {gid:?}: expected empty path, got {path}");
+            }
         }
     }
 }
