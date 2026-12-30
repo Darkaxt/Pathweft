@@ -3,6 +3,7 @@ mod bt_peer_snapshot;
 mod connection_state;
 mod dependency;
 pub mod download_result;
+pub mod file_selection;
 mod group;
 mod group_id;
 mod halt_reason;
@@ -57,7 +58,7 @@ pub use options::{
 };
 pub use progress::AtomicProgress;
 pub use result_code::DownloadResultCode;
-pub use server_use::StreamServer;
 pub(crate) use server_use::ServerUses;
+pub use server_use::StreamServer;
 pub use status::DownloadStatus;
 pub use status_snapshot::{BtStatusSnapshot, DownloadStatusSnapshot};

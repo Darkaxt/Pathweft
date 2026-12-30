@@ -66,8 +66,26 @@ impl super::super::RequestGroup {
         changes: HashMap<String, serde_json::Value>,
         is_running: bool,
     ) -> Result<RuntimeOptionChanges, String> {
+        let is_bt = self.get_bt_metadata_data().is_some() || self.get_bt_info_hash_hex().is_some();
         let mut classified = RuntimeOptionChanges::default();
         for (key, value) in changes {
+            // Pathweft TORR-02/06: file selection, per-file pause, and per-file priority
+            // take effect live on a running BitTorrent download without restarting it.
+            if is_running
+                && is_bt
+                && matches!(
+                    key.as_str(),
+                    "select-file"
+                        | "pathweft-file-pause"
+                        | "pathweft-file-priority"
+                        | "pathweft-file-places"
+                )
+            {
+                if Self::validate_option_update(&key, &value)? {
+                    classified.immediate.insert(key, value);
+                }
+                continue;
+            }
             match crate::config::is_option_changeable(&key, is_running) {
                 crate::config::ChangeableKind::Immediate => {
                     if Self::validate_option_update(&key, &value)? {

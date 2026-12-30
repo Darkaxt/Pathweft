@@ -390,8 +390,7 @@ impl DownloadResult {
     pub fn web_seeds(&self) -> Vec<String> {
         let mut seeds = Vec::new();
         let mut push_seed = |uri: String| {
-            if (uri.starts_with("http://") || uri.starts_with("https://"))
-                && !seeds.contains(&uri)
+            if (uri.starts_with("http://") || uri.starts_with("https://")) && !seeds.contains(&uri)
             {
                 seeds.push(uri);
             }
@@ -408,7 +407,12 @@ impl DownloadResult {
         // Fallback when `torrent_uris` was not populated (e.g. a stopped magnet
         // without retained metadata bytes): inspect magnets in `files[].uris`.
         if self.torrent_uris.is_empty() {
-            for uri in self.files.iter().flat_map(|f| f.uris.iter()).map(|u| &u.uri) {
+            for uri in self
+                .files
+                .iter()
+                .flat_map(|f| f.uris.iter())
+                .map(|u| &u.uri)
+            {
                 if let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(uri) {
                     for ws in magnet.ws {
                         push_seed(ws);

@@ -257,46 +257,21 @@ impl super::RequestGroupMan {
             } else {
                 Vec::new()
             };
-            let metadata_event = if child_groups.is_empty() {
-                None
-            } else {
-                Some(MetadataResolvedEvent::new(
-                    gid,
-                    child_groups
-                        .iter()
-                        .map(|child| child.recover().gid())
-                        .collect(),
-                ))
-            };
 
-            // Post-download processing may add followed-by child GIDs to a
-            // completed parent. Refresh the result after that mutation so
-            // stopped/RPC consumers see the complete relationship graph.
-            let result = if matches!(status, DownloadStatus::Complete) {
-                dg.group.recover().create_download_result()
-            } else {
-                dg.result
-            };
-
-            // Now demote the group (releases download context, etc.)
-            self.demote_group(gid, result);
-
-            // ── Insert child groups into reserved queue ─────────────────
-            // C++: `insertReservedGroup(0, nextGroups)` inserts at front
-            // so child groups are promoted before other waiting downloads.
-            if !child_groups.is_empty() {
-                let child_count = child_groups.len();
-                self.insert_reserved_at_front(child_groups);
-                info!(
-                    parent_gid = gid.value(),
-                    children = child_count,
-                    "Inserted child groups at front of reserved queue"
-                );
-            }
+            // Atomically transfer parent's latest choice/trackers, join or insert children,
+            // set followedBy to the actual target GIDs, and demote the parent under one lock.
+            let followed_gids = self.demote_and_handoff_children_atomic(
+                gid,
+                &dg.group,
+                child_groups,
+                matches!(status, DownloadStatus::Complete),
+                dg.result,
+            );
+            let metadata_event =
+                (!followed_gids.is_empty()).then(|| MetadataResolvedEvent::new(gid, followed_gids));
 
             // Notify after insertion so observers can immediately resolve the
-            // child GIDs through the request manager. This is a library event,
-            // not a standard aria2 lifecycle/RPC notification.
+            // child/joined GIDs through the request manager.
             if let (Some(hooks), Some(event)) = (event_hooks, metadata_event) {
                 hooks.notify_metadata_resolved(event);
             }
@@ -385,18 +360,7 @@ impl super::RequestGroupMan {
             handlers.iter().map(|h| h.as_ref()).collect();
 
         let mut allocate_gid = || self.generate_gid();
-        let child_groups =
-            run_post_download_processing_with_allocator(&info, &handler_refs, &mut allocate_gid);
-
-        // Set followed_by_gids on the parent group.
-        // C++: `requestGroup->followedBy(std::begin(newRgs), std::end(newRgs))`.
-        if !child_groups.is_empty() {
-            for child in &child_groups {
-                g.add_followed_by_gid(child.recover().gid());
-            }
-        }
-
-        child_groups
+        run_post_download_processing_with_allocator(&info, &handler_refs, &mut allocate_gid)
     }
 
     /// Resolve any `CompletionDependency` waiting on the given GID.
@@ -479,8 +443,23 @@ impl super::RequestGroupMan {
                 {
                     match bt_dep.resolve_after_prerequisite(&prerequisite_status) {
                         crate::request::request_group::BtDependencyResolution::Resolved => {
-                            resolved_metadata
-                                .push(MetadataResolvedEvent::new(completed_gid, vec![payload_gid]));
+                            if let Some(joined_gid) =
+                                self.try_join_resolved_metalink_torrent(payload_gid)
+                            {
+                                resolved_metadata.push(MetadataResolvedEvent::new(
+                                    completed_gid,
+                                    vec![joined_gid],
+                                ));
+                            } else {
+                                let hashes = super::info_hash_index::info_hashes_from_group(
+                                    &group.recover(),
+                                );
+                                self.register_group_info_hashes(payload_gid, &hashes);
+                                resolved_metadata.push(MetadataResolvedEvent::new(
+                                    completed_gid,
+                                    vec![payload_gid],
+                                ));
+                            }
                             debug!(
                                 gid = payload_gid.value(),
                                 depends_on = completed_gid.value(),

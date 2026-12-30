@@ -108,6 +108,12 @@ impl RequestGroup {
         if torrent.is_private() {
             self.note_private();
         }
+        self.merge_bt_info_hash_keys(
+            &crate::request::request_group_man::info_hash_index::info_hashes_from_meta(torrent),
+        );
+        self.bt_info_hash_hex
+            .recover_mut()
+            .get_or_insert_with(|| torrent.info_hash.as_hex().to_ascii_lowercase());
         *self.described_trackers.recover_mut() =
             normalized_announce_list(&torrent.announce_list, &torrent.announce);
         *self.described_name.recover_mut() =

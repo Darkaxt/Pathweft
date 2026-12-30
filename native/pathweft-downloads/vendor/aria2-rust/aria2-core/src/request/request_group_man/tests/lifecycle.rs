@@ -136,7 +136,11 @@ fn a_restart_for_an_option_survives_what_comes_between() {
     };
     let saved = || {
         let entry = group_to_entry(&group.recover()).unwrap();
-        (entry.paused, entry.status.clone(), entry.options.get("split").cloned())
+        (
+            entry.paused,
+            entry.status.clone(),
+            entry.options.get("split").cloned(),
+        )
     };
     let run = || {
         assert_eq!(man.fill_from_reserver().len(), 1);

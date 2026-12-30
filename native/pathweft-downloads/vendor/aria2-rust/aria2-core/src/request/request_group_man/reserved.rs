@@ -275,19 +275,44 @@ mod tests {
             queue.iter().for_each(|id| q.push_back(make_group(*id)));
             let gids: Vec<_> = gids.iter().map(|id| GroupId(*id)).collect();
             let count = q.move_together(&gids, pos, how);
-            let now: Vec<u64> = q.iter_snapshot().iter().map(|g| g.recover().gid().0).collect();
+            let now: Vec<u64> = q
+                .iter_snapshot()
+                .iter()
+                .map(|g| g.recover().gid().0)
+                .collect();
             (count, now)
         };
         use PositionMode::*;
-        assert_eq!(moved(&[1, 2, 3, 4], &[3, 2], 0, SetFromStart), (2, vec![2, 3, 1, 4]));
-        assert_eq!(moved(&[1, 2, 3, 4], &[3, 1], 0, SetFromEnd), (2, vec![2, 4, 1, 3]));
+        assert_eq!(
+            moved(&[1, 2, 3, 4], &[3, 2], 0, SetFromStart),
+            (2, vec![2, 3, 1, 4])
+        );
+        assert_eq!(
+            moved(&[1, 2, 3, 4], &[3, 1], 0, SetFromEnd),
+            (2, vec![2, 4, 1, 3])
+        );
         // One started meanwhile and is no longer in the queue: the others go one place.
-        assert_eq!(moved(&[2, 3, 4], &[1, 2, 3], 1, MoveFromStart), (2, vec![4, 2, 3]));
-        assert_eq!(moved(&[1, 2, 3, 4], &[2, 4], -1, MoveFromStart), (2, vec![2, 1, 4, 3]));
+        assert_eq!(
+            moved(&[2, 3, 4], &[1, 2, 3], 1, MoveFromStart),
+            (2, vec![4, 2, 3])
+        );
+        assert_eq!(
+            moved(&[1, 2, 3, 4], &[2, 4], -1, MoveFromStart),
+            (2, vec![2, 1, 4, 3])
+        );
         // At the end already: nobody is passed.
-        assert_eq!(moved(&[1, 2, 3], &[2, 3], 1, MoveFromStart), (2, vec![1, 2, 3]));
-        assert_eq!(moved(&[1, 2, 3], &[1, 2], -1, MoveFromStart), (2, vec![1, 2, 3]));
-        assert_eq!(moved(&[1, 2, 3, 4], &[1, 4], 1, MoveFromStart), (2, vec![2, 1, 3, 4]));
+        assert_eq!(
+            moved(&[1, 2, 3], &[2, 3], 1, MoveFromStart),
+            (2, vec![1, 2, 3])
+        );
+        assert_eq!(
+            moved(&[1, 2, 3], &[1, 2], -1, MoveFromStart),
+            (2, vec![1, 2, 3])
+        );
+        assert_eq!(
+            moved(&[1, 2, 3, 4], &[1, 4], 1, MoveFromStart),
+            (2, vec![2, 1, 3, 4])
+        );
         assert_eq!(moved(&[1, 2], &[9], 1, MoveFromStart), (0, vec![1, 2]));
         assert_eq!(moved(&[], &[9], 0, SetFromEnd), (0, vec![]));
     }

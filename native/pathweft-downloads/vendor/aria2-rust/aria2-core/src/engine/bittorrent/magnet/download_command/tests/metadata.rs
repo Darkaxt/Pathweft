@@ -113,9 +113,8 @@ async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() 
         enable_dht: false,
         ..DownloadOptions::default()
     };
-    let mut command =
-        MagnetDownloadCommand::new(gid, &magnet, &options, temp_dir.path().to_str())
-            .expect("magnet command should be constructible");
+    let mut command = MagnetDownloadCommand::new(gid, &magnet, &options, temp_dir.path().to_str())
+        .expect("magnet command should be constructible");
     let saved_path = command.saved_metadata_path(&info_hash);
     std::fs::write(&saved_path, &torrent).expect("write saved torrent metadata");
 
@@ -162,16 +161,23 @@ async fn a_magnet_waits_for_the_choice_of_files() {
         .expect("test torrent parses")
         .info_hash
         .bytes;
-    let magnet = format!("magnet:?xt=urn:btih:{}&dn=test_file", hex::encode(info_hash));
+    let magnet = format!(
+        "magnet:?xt=urn:btih:{}&dn=test_file",
+        hex::encode(info_hash)
+    );
     let options = DownloadOptions {
         bt_load_saved_metadata: true,
         pause_metadata: true,
         enable_dht: false,
         ..DownloadOptions::default()
     };
-    let mut command =
-        MagnetDownloadCommand::new(GroupId::new(82_702), &magnet, &options, temp_dir.path().to_str())
-            .expect("magnet command should be constructible");
+    let mut command = MagnetDownloadCommand::new(
+        GroupId::new(82_702),
+        &magnet,
+        &options,
+        temp_dir.path().to_str(),
+    )
+    .expect("magnet command should be constructible");
     std::fs::write(command.saved_metadata_path(&info_hash), &torrent)
         .expect("write saved torrent metadata");
     assert!(!command.group().waits_for_choice());
@@ -194,7 +200,10 @@ async fn a_magnet_waits_for_the_choice_of_files() {
     group.recover_mut().resume().expect("resumable");
     assert!(!group.recover().waits_for_choice());
     group.recover_mut().pause().expect("pausable");
-    assert!(!group.recover().waits_for_choice(), "a later pause is only a pause");
+    assert!(
+        !group.recover().waits_for_choice(),
+        "a later pause is only a pause"
+    );
 }
 
 #[test]

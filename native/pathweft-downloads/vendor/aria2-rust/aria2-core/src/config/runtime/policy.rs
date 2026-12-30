@@ -148,6 +148,8 @@ pub const RUNTIME_CHANGEABLE_FOR_RESERVED_OPTIONS: &[&str] = &[
     "proxy-method",
     // Metalink
     "select-file",
+    "pathweft-file-pause",
+    "pathweft-file-priority",
     "follow-metalink",
     "metalink-enable-unique-protocol",
     "metalink-language",
@@ -188,6 +190,7 @@ pub const RUNTIME_CHANGEABLE_FOR_RESERVED_OPTIONS: &[&str] = &[
     "enable-peer-exchange",
     "follow-torrent",
     "index-out",
+    "pathweft-file-places",
     "max-upload-limit",
     "seed-time",
     "seed-ratio",
@@ -231,6 +234,7 @@ fn is_bittorrent_option(option_name: &str) -> bool {
                 | "enable-peer-exchange"
                 | "follow-torrent"
                 | "index-out"
+                | "pathweft-file-places"
                 | "listen-port"
                 | "lpd-listen-port"
                 | "bt-lpd-interface"

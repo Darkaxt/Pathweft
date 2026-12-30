@@ -1,4 +1,5 @@
 //! The check of a v2 or hybrid torrent's files at the start: the same as that of a received piece (#830).
+//! With a part file every torrent is checked this way: its pieces are partly in there.
 
 use std::path::PathBuf;
 
@@ -7,6 +8,7 @@ use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use super::hash_verification::verify_piece_hash_async;
 use crate::checksum::check_integrity::man::CheckIntegrityTask;
 use crate::engine::bittorrent::piece::PieceManager;
+use crate::engine::bittorrent::piece::downloader::read_piece_range_from_files;
 use crate::engine::bittorrent::torrent::file_layout::MultiFileLayout;
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::positioned_disk_writer::platform_io::read_exact_at;
@@ -142,9 +144,14 @@ impl CheckIntegrityTask for StartCheck {
             None => true,
             expected => {
                 let (length, parts) = self.parts(index);
-                let data = crate::filesystem::disk_io_pool::shared()
-                    .run(move || read_parts(length, &parts), "start check read")
-                    .await?;
+                let part_layout = self.layout.as_ref().filter(|l| l.part_file().is_some());
+                let data = if let Some(layout) = part_layout {
+                    read_piece_range_from_files(layout, index, 0, length as u32).await
+                } else {
+                    crate::filesystem::disk_io_pool::shared()
+                        .run(move || read_parts(length, &parts), "start check read")
+                        .await?
+                };
                 match data {
                     Some(data) => verify_piece_hash_async(expected, data).await?.0,
                     None => false,

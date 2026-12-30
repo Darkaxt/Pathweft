@@ -139,10 +139,21 @@ pub(crate) async fn read_piece_range_from_files(
             if bytes_to_read == 0 {
                 return None;
             }
-            let file_path = layout.file_absolute_path(file_index)?;
-            let bytes =
-                FileBackedPieceProvider::read_file_range(file_path, file_offset, bytes_to_read)
-                    .await?;
+            let bytes = if (!layout.is_file_selected(file_index)
+                || !layout.is_file_healthy(file_index))
+                && let Some(part_file) = layout.part_file()
+                && let Some(from_part) = part_file
+                    .read_piece_range(piece_index, current_offset, bytes_to_read, None)
+                    .await
+                    .ok()
+                    .flatten()
+            {
+                from_part
+            } else {
+                let file_path = layout.file_absolute_path(file_index)?;
+                FileBackedPieceProvider::read_file_range(&file_path, file_offset, bytes_to_read)
+                    .await?
+            };
             result.extend_from_slice(&bytes);
             current_offset = current_offset.saturating_add(bytes_to_read);
             remaining -= bytes_to_read;
@@ -219,8 +230,6 @@ impl PieceDataProvider for FileBackedPieceProvider {
                     remaining -= skip as u64;
                     continue;
                 };
-                let file_path = layout.file_absolute_path(file_idx)?.to_path_buf();
-
                 let file_info = layout.get_file_info(file_idx)?;
                 let file_end = file_info.start_piece as u64 * layout.piece_length() as u64
                     + file_info.start_offset_in_piece as u64
@@ -229,7 +238,25 @@ impl PieceDataProvider for FileBackedPieceProvider {
                 let bytes_available_in_file = file_end - current_global;
                 let bytes_to_read = remaining.min(bytes_available_in_file) as u32;
 
-                let data = Self::read_file_range(&file_path, file_offset, bytes_to_read).await?;
+                let data = if (!layout.is_file_selected(file_idx)
+                    || !layout.is_file_healthy(file_idx))
+                    && let Some(part_file) = layout.part_file()
+                    && let Some(from_part) = part_file
+                        .read_piece_range(
+                            current_piece_idx,
+                            current_offset_in_piece,
+                            bytes_to_read,
+                            None,
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                {
+                    from_part
+                } else {
+                    let file_path = layout.file_absolute_path(file_idx)?.to_path_buf();
+                    Self::read_file_range(&file_path, file_offset, bytes_to_read).await?
+                };
                 result.extend_from_slice(&data);
                 current_global += data.len() as u64;
                 remaining -= data.len() as u64;

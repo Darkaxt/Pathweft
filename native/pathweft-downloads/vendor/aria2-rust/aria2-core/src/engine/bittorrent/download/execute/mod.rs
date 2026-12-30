@@ -6,6 +6,7 @@ mod environment;
 mod finalization;
 mod hash_verification;
 mod incoming;
+mod more_files;
 mod peer_management;
 mod peer_session;
 mod pex;
@@ -16,6 +17,8 @@ mod reserved_space;
 mod start_check;
 mod state;
 
+#[cfg(test)]
+mod one_torrent_live_tests;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(test)]

@@ -143,9 +143,19 @@ impl super::RequestGroup {
     pub fn waits_for_choice(&self) -> bool {
         self.options.pause_metadata
             && self.status().is_paused()
-            && (self.is_file_of_list()
-                || self.knows_torrent()
-                || self.following_gid().is_some())
+            && (self.is_file_of_list() || self.knows_torrent() || self.following_gid().is_some())
+    }
+
+    /// Somebody else chose files of a torrent that waited for a choice, or would have.
+    pub(crate) fn choice_is_made(&mut self, start: bool) -> Result<()> {
+        if start && self.waits_for_choice() {
+            return self.resume();
+        }
+        Arc::make_mut(&mut self.options).pause_metadata = false;
+        if let Some(snapshot) = &mut self.option_snapshot {
+            snapshot.insert("pause-metadata".to_string(), "false".into());
+        }
+        Ok(())
     }
 
     /// Pathweft CHO-2: one download of a submission's link list, whose mark names the files it holds. They are known from the start.
@@ -196,6 +206,7 @@ impl super::RequestGroup {
             self.invalidate_speed_sample();
             self.progress.set_upload_speed(0);
             self.clear_command_failure();
+            self.clear_bt_file_errors();
             self.clear_pause();
             self.control_flags.clear_halt();
             *self.halt_reason.recover_mut() = HaltReason::None;
@@ -222,6 +233,7 @@ impl super::RequestGroup {
         *end_time = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
         self.cancel_allocation();
+        self.remove_bt_part_file();
         self.notify_lifecycle_changed();
 
         tracing::info!("Removing download task #{}", self.gid.value());
@@ -234,6 +246,7 @@ impl super::RequestGroup {
         *self.end_time.recover_mut() = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
         self.cancel_allocation();
+        self.remove_bt_part_file();
         self.notify_lifecycle_changed();
         tracing::info!(gid = self.gid.value(), "Marked download as removed");
     }

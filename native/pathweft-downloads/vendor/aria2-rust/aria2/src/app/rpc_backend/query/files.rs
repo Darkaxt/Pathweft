@@ -194,6 +194,7 @@ pub(super) fn build_file_infos_with_bitfield(
     let resolved_ref = resolved_path.as_deref();
 
     if let Some(context) = group.get_download_context() {
+        let (paused_files, file_priorities) = group_file_pause_and_priority(group);
         let completion = bt_completion_bitfield(
             group.get_bt_piece_length(),
             group.get_total_length_atomic(),
@@ -204,7 +205,8 @@ pub(super) fn build_file_infos_with_bitfield(
             .iter()
             .enumerate()
             .map(|(index, file)| {
-                let path = resolve_entry_path(group, resolved_ref, index, file.path());
+                let effective = file.effective_path();
+                let path = resolve_entry_path(group, resolved_ref, index, &effective);
                 let mut info = FileInfo::new(path, file.length())
                     .with_index(index + 1)
                     .with_completed(completed_length_for_file(
@@ -215,6 +217,8 @@ pub(super) fn build_file_infos_with_bitfield(
                     ))
                     .with_uris(build_uri_entries(file));
                 info.selected = file.is_requested();
+                apply_file_pause_priority(&mut info, index + 1, &paused_files, &file_priorities);
+                info.error = group.bt_file_error(index);
                 info
             })
             .collect();
@@ -310,6 +314,7 @@ pub(super) fn build_files_summary_with_bitfield(
     let resolved_ref = resolved_path.as_deref();
 
     if let Some(context) = group.get_download_context() {
+        let (paused_files, file_priorities) = group_file_pause_and_priority(group);
         let entries = context.get_file_entries();
         let count = entries.len();
         let completion = bt_completion_bitfield(
@@ -318,7 +323,8 @@ pub(super) fn build_files_summary_with_bitfield(
             bt_bitfield,
         );
         let mut selected_count = 0usize;
-        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
+        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> =
+            None;
         // A download of a link list has only its own files.
         let include_selected = !group.waits_for_choice() || group.is_file_of_list();
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
@@ -329,9 +335,11 @@ pub(super) fn build_files_summary_with_bitfield(
                     first_selected = Some((index, file));
                 }
                 if include_selected {
+                    let one_based = index + 1;
+                    let effective = file.effective_path();
                     selected_buf.push(PathweftSelectedFile {
-                        index: index + 1,
-                        path: resolve_entry_path(group, resolved_ref, index, file.path()),
+                        index: one_based,
+                        path: resolve_entry_path(group, resolved_ref, index, &effective),
                         length: file.length(),
                         completed_length: completed_length_for_file(
                             completion.as_ref(),
@@ -339,21 +347,29 @@ pub(super) fn build_files_summary_with_bitfield(
                             file.offset(),
                             file.length(),
                         ),
+                        paused: paused_files.contains(&one_based),
+                        priority: file_priorities
+                            .get(&one_based)
+                            .map(|p| p.as_str().to_string()),
+                        error: group.bt_file_error(index),
                     });
                 }
             }
         }
-        let first = first_selected.map(|(index, file)| PathweftFirstFile {
-            index: index + 1,
-            path: resolve_entry_path(group, resolved_ref, index, file.path()),
-            length: file.length(),
-            completed_length: completed_length_for_file(
-                completion.as_ref(),
-                completed,
-                file.offset(),
-                file.length(),
-            ),
-            uris: build_uri_entries(file),
+        let first = first_selected.map(|(index, file)| {
+            let effective = file.effective_path();
+            PathweftFirstFile {
+                index: index + 1,
+                path: resolve_entry_path(group, resolved_ref, index, &effective),
+                length: file.length(),
+                completed_length: completed_length_for_file(
+                    completion.as_ref(),
+                    completed,
+                    file.offset(),
+                    file.length(),
+                ),
+                uris: build_uri_entries(file),
+            }
         });
         let selected = (include_selected && !selected_buf.is_empty()).then_some(selected_buf);
         return PathweftFilesSummary {
@@ -396,6 +412,8 @@ pub(super) fn build_files_summary_from_result(
                 path: file.path.clone(),
                 length: file.length,
                 completed_length: file.completed_length,
+                paused: false,
+                priority: None,
             });
         }
     }
@@ -422,5 +440,48 @@ pub(super) fn build_files_summary_from_result(
         selected_count,
         first,
         selected,
+    }
+}
+
+fn group_file_pause_and_priority(
+    group: &RequestGroup,
+) -> (
+    std::collections::BTreeSet<usize>,
+    std::collections::BTreeMap<
+        usize,
+        aria2_core::request::request_group::file_selection::FilePriority,
+    >,
+) {
+    let paused = group
+        .options()
+        .pathweft_file_pause
+        .as_deref()
+        .and_then(|s| aria2_core::request::request_group::file_selection::parse_index_list(s).ok())
+        .unwrap_or_default();
+    let priorities = group
+        .options()
+        .pathweft_file_priority
+        .as_deref()
+        .and_then(|s| {
+            aria2_core::request::request_group::file_selection::parse_file_priorities(s).ok()
+        })
+        .unwrap_or_default();
+    (paused, priorities)
+}
+
+fn apply_file_pause_priority(
+    info: &mut FileInfo,
+    one_based_index: usize,
+    paused: &std::collections::BTreeSet<usize>,
+    priorities: &std::collections::BTreeMap<
+        usize,
+        aria2_core::request::request_group::file_selection::FilePriority,
+    >,
+) {
+    if paused.contains(&one_based_index) {
+        info.paused = Some(true);
+    }
+    if let Some(prio) = priorities.get(&one_based_index) {
+        info.priority = Some(prio.as_str().to_string());
     }
 }

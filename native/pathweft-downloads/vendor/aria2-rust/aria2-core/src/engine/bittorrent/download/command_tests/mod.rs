@@ -4,6 +4,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 
 // Sub-modules for logically grouped test suites
 mod choke_tracking;
+mod live_selection_partfile;
 mod multi_file_layout;
 mod multi_file_write;
 mod piece_provider;

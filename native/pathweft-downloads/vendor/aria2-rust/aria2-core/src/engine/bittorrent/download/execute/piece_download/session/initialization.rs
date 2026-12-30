@@ -178,15 +178,39 @@ impl<'a> PieceDownloadSession<'a> {
         // aria2_original uses RarestPieceSelector as the base BitTorrent
         // selector. `bt-prioritize-piece` is an additive wrapper around it,
         // not a replacement for the torrent-wide selection strategy.
-        let allowed_pieces = {
+        let (
+            allowed_pieces,
+            initial_priorities,
+            initial_chosen_files,
+            has_custom_file_priorities,
+            selection_seam_ctx,
+        ) = {
             let group = command.group.recover();
-            group.get_download_context().and_then(|context| {
-                crate::engine::bittorrent::piece::selector::allowed_piece_indices(
-                    &context,
+            let state = super::live_selection::ActiveSelectionState::from_group(&group);
+            let ctx = group.get_download_context();
+            let allowed = ctx.as_ref().and_then(|context| {
+                crate::engine::bittorrent::piece::selector::allowed_piece_indices_with_pause(
+                    context,
                     piece_length as u64,
                     num_pieces,
+                    &state.paused_files,
                 )
-            })
+            });
+            let has_custom = !state.file_priorities.is_empty();
+            let prios = if has_custom {
+                ctx.as_ref().map(|context| {
+                    crate::engine::bittorrent::piece::selector::piece_priorities_from_files(
+                        context,
+                        piece_length as u64,
+                        num_pieces,
+                        &state.paused_files,
+                        &state.file_priorities,
+                    )
+                })
+            } else {
+                None
+            };
+            (allowed, prios, state.chosen_files, has_custom, ctx)
         };
         if let Some(allowed_pieces) = allowed_pieces {
             info!(
@@ -195,6 +219,11 @@ impl<'a> PieceDownloadSession<'a> {
                 num_pieces
             );
             piece_picker.set_allowed_pieces(&allowed_pieces);
+        }
+        if let Some(prios) = initial_priorities {
+            for (idx, prio) in prios.into_iter().enumerate() {
+                piece_picker.set_priority(idx as u32, prio);
+            }
         }
 
         let touched = command.pieces_old_saves_touched(piece_length, total_size, num_pieces);
@@ -426,7 +455,43 @@ impl<'a> PieceDownloadSession<'a> {
         }
         let in_flight_pieces = command.saved_blocks(touched, num_pieces);
 
-        Ok(Self {
+        let selection_seam: Box<
+            dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam,
+        > = Box::new(
+            crate::engine::bittorrent::piece::file_selection_seam::MultiFileLayoutSelectionSeam::new(
+                command.multi_file_layout.clone(),
+                selection_seam_ctx,
+                command.open_file_budget.clone(),
+            ),
+        );
+        let emitted_complete_files = {
+            let mut initially_complete = std::collections::HashSet::new();
+            if let Some(ref layout) = command.multi_file_layout {
+                let bf = completed_bitfield
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for idx in 0..layout.num_files() {
+                    if let Some(info) = layout.get_file_info(idx)
+                        && layout.is_file_selected(idx)
+                        && (info.length == 0
+                            || layout.file_completed_bytes(idx, &bf) == info.length)
+                    {
+                        initially_complete.insert(idx);
+                    }
+                }
+            }
+            initially_complete
+        };
+
+        // The files that the layout writes to; a later choice is taken over by the loop.
+        let last_chosen_files = match command.multi_file_layout.as_ref() {
+            Some(layout) => (0..layout.num_files())
+                .map(|index| layout.is_file_selected(index))
+                .collect(),
+            None => initial_chosen_files,
+        };
+
+        let mut session = Self {
             command,
             swarm,
             meta,
@@ -455,7 +520,20 @@ impl<'a> PieceDownloadSession<'a> {
             peer_last_data_time,
             stop_timeout,
             in_flight_pieces,
-        })
+            selection_seam,
+            last_chosen_files,
+            has_custom_file_priorities,
+            emitted_complete_files,
+        };
+        if session
+            .command
+            .multi_file_layout
+            .as_ref()
+            .is_some_and(|layout| layout.first_selected_file_error().is_some())
+        {
+            session.refresh_healthy_allowed_pieces()?;
+        }
+        Ok(session)
     }
 }
 

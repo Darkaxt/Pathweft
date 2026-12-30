@@ -7,5 +7,6 @@ use std::thread;
 mod graphs;
 mod insertion;
 mod lifecycle;
+mod one_torrent;
 mod scheduling;
 mod start_permits;

@@ -100,6 +100,7 @@ impl BtDownloadCommand {
         // `--bt-tracker` URL as its own tier.
         let (
             tracker_override,
+            extra_trackers,
             excluded_trackers,
             tracker_timeout,
             tracker_connect_timeout,
@@ -112,6 +113,7 @@ impl BtDownloadCommand {
             let g = self.group.recover();
             (
                 g.options().bt_tracker.clone(),
+                g.bt_extra_trackers(),
                 g.options().bt_exclude_tracker.clone().unwrap_or_default(),
                 g.options().bt_tracker_timeout,
                 g.options().bt_tracker_connect_timeout,
@@ -128,6 +130,19 @@ impl BtDownloadCommand {
             tracker_override,
             &excluded_trackers,
         );
+        if !self.is_private && !extra_trackers.is_empty() {
+            let mut seen: HashSet<String> = tracker_tiers
+                .iter()
+                .flat_map(|tier| tier.iter().cloned())
+                .collect();
+            for url in extra_trackers {
+                if !excluded_trackers.iter().any(|ex| ex == "*" || ex == &url)
+                    && seen.insert(url.clone())
+                {
+                    tracker_tiers.push(vec![url]);
+                }
+            }
+        }
 
         let enable_public_trackers =
             { self.group.recover().options().enable_public_trackers } && !self.is_private;

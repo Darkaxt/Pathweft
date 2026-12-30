@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,7 @@ use crate::engine::bittorrent::download::execute::peer_session::TorrentSession;
 mod availability;
 mod initialization;
 mod lifecycle;
+mod live_selection;
 mod old_saves;
 pub(in crate::engine::bittorrent::download::execute) mod peer_dials;
 mod peer_events;
@@ -63,6 +64,14 @@ pub(super) struct PieceDownloadSession<'a> {
     pub(super) stop_timeout: BtStopTimeoutState,
     pub(super) in_flight_pieces:
         HashMap<u32, crate::filesystem::control_file::ControlFileInFlightPiece>,
+    /// Seam to Part 2's per-file layout (make_file_wanted / make_file_unwanted).
+    pub(super) selection_seam:
+        Box<dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam>,
+    /// Snapshot of which 0-based files were chosen (`select-file`) on the last selection pass.
+    pub(super) last_chosen_files: Vec<bool>,
+    /// Whether explicit per-file priorities have been installed on `piece_picker`.
+    pub(super) has_custom_file_priorities: bool,
+    pub(super) emitted_complete_files: HashSet<usize>,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal

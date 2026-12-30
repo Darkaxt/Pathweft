@@ -132,6 +132,12 @@ async fn sync_dirty_files(
     let mut file_indices = dirty_files.iter().copied().collect::<Vec<_>>();
     file_indices.sort_unstable();
     for file_index in file_indices {
+        // Its bytes go to the part file now, or it cannot be opened.
+        if layout.part_file().is_some()
+            && (!layout.is_file_selected(file_index) || !layout.is_file_healthy(file_index))
+        {
+            continue;
+        }
         let file_path = layout
             .file_absolute_path(file_index)
             .ok_or_else(|| {

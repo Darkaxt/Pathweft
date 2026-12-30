@@ -67,18 +67,22 @@ impl BtDownloadCommand {
         total_size: u64,
     ) -> Vec<crate::checksum::check_integrity::IntegrityFile> {
         match self.multi_file_layout.as_ref() {
-            Some(layout) => layout
-                .file_list()
-                .iter()
-                .filter_map(|entry| {
-                    layout.file_absolute_path(entry.index).map(|path| {
-                        crate::checksum::check_integrity::IntegrityFile::new(
-                            path.to_path_buf(),
-                            entry.length,
-                        )
+            Some(layout) => {
+                let only_selected = layout.part_file().is_some();
+                layout
+                    .file_list()
+                    .iter()
+                    .filter(|entry| !only_selected || layout.is_file_selected(entry.index))
+                    .filter_map(|entry| {
+                        layout.file_absolute_path(entry.index).map(|path| {
+                            crate::checksum::check_integrity::IntegrityFile::new(
+                                path.to_path_buf(),
+                                entry.length,
+                            )
+                        })
                     })
-                })
-                .collect(),
+                    .collect()
+            }
             None => vec![crate::checksum::check_integrity::IntegrityFile::new(
                 self.output_path.clone(),
                 total_size,
@@ -142,6 +146,7 @@ impl BtDownloadCommand {
         move |bitfield: &[u8]| match layout.as_ref() {
             Some(layout) => (0..layout.num_files()).all(|index| {
                 layout.file_completed_bytes(index, bitfield) == 0
+                    || (layout.part_file().is_some() && !layout.is_file_selected(index))
                     || layout
                         .file_absolute_path(index)
                         .is_some_and(|path| path.is_file())
@@ -155,10 +160,11 @@ impl BtDownloadCommand {
         let paths = match self.multi_file_layout.as_ref() {
             Some(layout) => (0..layout.num_files())
                 .filter(|&index| {
-                    context
+                    let requested = context
                         .as_ref()
                         .and_then(|ctx| ctx.get_file_entries().get(index))
-                        .is_none_or(|entry| entry.is_requested())
+                        .is_none_or(|entry| entry.is_requested());
+                    requested && (layout.part_file().is_none() || layout.is_file_selected(index))
                 })
                 .filter_map(|index| layout.file_absolute_path(index).map(PathBuf::from))
                 .collect(),
@@ -264,13 +270,9 @@ mod tests {
             select_file: Some("2".to_string()),
             ..DownloadOptions::default()
         };
-        let command = BtDownloadCommand::new(
-            GroupId::new(73_102),
-            torrent,
-            &options,
-            dir.path().to_str(),
-        )
-        .expect("zero-length multi-file torrent should construct");
+        let command =
+            BtDownloadCommand::new(GroupId::new(73_102), torrent, &options, dir.path().to_str())
+                .expect("zero-length multi-file torrent should construct");
 
         command
             .create_zero_length_payload()

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::engine::bittorrent::piece::selector::BtPieceSelector;
@@ -8,8 +9,9 @@ use crate::util::rwlock_ext::RwLockRecover;
 use tracing::{debug, warn};
 
 use super::lifecycle::DownloadHalt;
+use super::live_selection::PieceQueues;
 use super::peer_dials::{PeerDialConfig, PeerDialQueue};
-use super::wait::NoPeerWaitEvent;
+use super::wait::{NoPeerWaitEvent, SeenChanges, wait_for_live_change};
 use super::web_seed::{MAX_WEB_SEED_PIECES_IN_FLIGHT, wait_for_uri_generation};
 use super::work::{requeue_interrupted_piece_work, retry_bt_piece_work};
 use super::{PieceDownloadSession, PieceLoopAction, bt_work_scheduler_error};
@@ -33,6 +35,9 @@ impl PieceDownloadSession<'_> {
         let mut web_seed_work_queue = WorkScheduler::new();
         let mut web_seed_scan_cursor = 0u32;
         let mut observed_uri_generation = self.command.group.recover().uri_generation();
+        // Always looked at once: files can have been added since this session read the choice.
+        let mut seen = SeenChanges::now(&self.command.group);
+        seen.selection = seen.selection.wrapping_sub(1);
         let web_seed_concurrency =
             self.command
                 .group
@@ -90,6 +95,17 @@ impl PieceDownloadSession<'_> {
                 web_seed_scan_cursor = 0;
                 web_seed_work_queue.discard_pending();
             }
+            self.apply_live_changes(
+                &mut seen,
+                PieceQueues {
+                    pieces: &mut piece_work_queue,
+                    web_seeds: &mut web_seed_work_queue,
+                    web_seed_tasks: &mut web_seed_tasks,
+                    active_web_seeds: &mut active_web_seed_work,
+                },
+                &[],
+            )
+            .await?;
             let mut joined_web_seed_task = false;
             while let Some(joined) = web_seed_tasks.try_join_next() {
                 match joined {
@@ -134,6 +150,16 @@ impl PieceDownloadSession<'_> {
             )?;
 
             if BtPieceSelector::is_complete(&self.piece_picker) {
+                if let Some(ref layout) = self.command.multi_file_layout
+                    && let Some(error) = layout.first_selected_file_error()
+                {
+                    return Err(Aria2Error::FileIo(error));
+                }
+                // What is left belongs to files that are paused: the torrent waits with them and gives its place away.
+                if self.command.group.recover().lacks_chosen_pieces(true) {
+                    self.command.group.recover_mut().pause()?;
+                    continue;
+                }
                 if self.endgame_state.is_endgame_active() {
                     self.endgame_state.exit_endgame();
                 }
@@ -189,6 +215,7 @@ impl PieceDownloadSession<'_> {
                         uri_notifier,
                         observed_uri_generation,
                     ) => NoPeerWaitEvent::UriChanged,
+                    _ = wait_for_live_change(Arc::clone(&self.command.group), seen) => NoPeerWaitEvent::LiveChange,
                 };
                 let event = match event {
                     NoPeerWaitEvent::WebSeed(Some(Ok((piece_index, result)))) => {
@@ -223,7 +250,9 @@ impl PieceDownloadSession<'_> {
                         continue;
                     }
                     NoPeerWaitEvent::PeerDial(None) => continue,
-                    NoPeerWaitEvent::WebSeed(None) | NoPeerWaitEvent::UriChanged => continue,
+                    NoPeerWaitEvent::WebSeed(None)
+                    | NoPeerWaitEvent::UriChanged
+                    | NoPeerWaitEvent::LiveChange => continue,
                     NoPeerWaitEvent::Peer(event) => event,
                 };
                 self.handle_peer_wait_event(event).await;
@@ -293,6 +322,8 @@ impl PieceDownloadSession<'_> {
                                 uri_notifier,
                                 observed_uri_generation,
                             );
+                            let live_change =
+                                wait_for_live_change(Arc::clone(&self.command.group), seen);
                             let event = tokio::select! {
                                 event = peer_event => NoPeerWaitEvent::Peer(event),
                                 joined = web_seed_tasks.join_next() => NoPeerWaitEvent::WebSeed(joined),
@@ -300,6 +331,7 @@ impl PieceDownloadSession<'_> {
                                     NoPeerWaitEvent::PeerDial(joined)
                                 },
                                 _ = uri_changed => NoPeerWaitEvent::UriChanged,
+                                _ = live_change => NoPeerWaitEvent::LiveChange,
                             };
                             match event {
                                 NoPeerWaitEvent::WebSeed(Some(Ok((piece_index, result)))) => {
@@ -336,7 +368,9 @@ impl PieceDownloadSession<'_> {
                                         &peer_dial_config,
                                     );
                                 }
-                                NoPeerWaitEvent::PeerDial(None) | NoPeerWaitEvent::UriChanged => {}
+                                NoPeerWaitEvent::PeerDial(None)
+                                | NoPeerWaitEvent::UriChanged
+                                | NoPeerWaitEvent::LiveChange => {}
                                 NoPeerWaitEvent::Peer(event) => {
                                     self.handle_peer_wait_event(event).await;
                                 }
@@ -374,6 +408,7 @@ impl PieceDownloadSession<'_> {
                             joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
                                 NoPeerWaitEvent::PeerDial(joined)
                             }
+                            _ = wait_for_live_change(Arc::clone(&self.command.group), seen) => NoPeerWaitEvent::LiveChange,
                         };
                         let event = match event {
                             NoPeerWaitEvent::PeerDial(Some(result)) => {
@@ -383,7 +418,9 @@ impl PieceDownloadSession<'_> {
                             }
                             NoPeerWaitEvent::PeerDial(None) => continue,
                             NoPeerWaitEvent::Peer(event) => event,
-                            NoPeerWaitEvent::WebSeed(_) | NoPeerWaitEvent::UriChanged => continue,
+                            NoPeerWaitEvent::WebSeed(_)
+                            | NoPeerWaitEvent::UriChanged
+                            | NoPeerWaitEvent::LiveChange => continue,
                         };
                         self.handle_peer_wait_event(event).await;
                         continue;
@@ -484,10 +521,36 @@ impl PieceDownloadSession<'_> {
                 .into_iter()
                 .map(|lease| (*lease.payload(), lease))
                 .collect::<HashMap<_, _>>();
+            let queues = PieceQueues {
+                pieces: &mut piece_work_queue,
+                web_seeds: &mut web_seed_work_queue,
+                web_seed_tasks: &mut web_seed_tasks,
+                active_web_seeds: &mut active_web_seed_work,
+            };
             let Some(action) = self
-                .fetch_pieces(&selected_pieces, &mut peer_dials, &peer_dial_config)
+                .fetch_pieces(
+                    &selected_pieces,
+                    &mut peer_dials,
+                    &peer_dial_config,
+                    queues,
+                    &mut seen,
+                )
                 .await?
             else {
+                // A piece that no chosen file wants any more is forgotten, so that it can be asked for again later.
+                let unwanted = active_work
+                    .keys()
+                    .copied()
+                    .filter(|&piece| !self.piece_picker.is_allowed(piece))
+                    .collect::<Vec<_>>();
+                for piece in unwanted {
+                    if let Some(lease) = active_work.remove(&piece) {
+                        self.piece_picker.mark_in_progress(piece, false);
+                        piece_work_queue
+                            .complete(lease)
+                            .map_err(|error| bt_work_scheduler_error("drop a piece", error))?;
+                    }
+                }
                 requeue_interrupted_piece_work(
                     &mut piece_work_queue,
                     &mut self.piece_picker,

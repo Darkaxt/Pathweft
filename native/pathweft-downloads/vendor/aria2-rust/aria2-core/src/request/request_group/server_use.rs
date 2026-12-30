@@ -128,7 +128,11 @@ mod tests {
     #[test]
     fn an_address_is_listed_while_a_request_uses_it() {
         let uses = Arc::new(ServerUses::default());
-        let one = uses.begin("http://me:secret@a.test/f", "http://a.test/f", Some(Box::new(|| 10)));
+        let one = uses.begin(
+            "http://me:secret@a.test/f",
+            "http://a.test/f",
+            Some(Box::new(|| 10)),
+        );
         let two = uses.begin("http://a.test/f", "http://a.test/f", Some(Box::new(|| 20)));
         let row = |uri: &str, current: &str, speed| StreamServer {
             uri: uri.into(),
@@ -136,7 +140,10 @@ mod tests {
             download_speed: speed,
         };
         // Two requests, one address: one row, with the speed the download has.
-        assert_eq!(uses.list(35), [row("http://a.test/f", "http://a.test/f", 35)]);
+        assert_eq!(
+            uses.list(35),
+            [row("http://a.test/f", "http://a.test/f", 35)]
+        );
 
         let three = uses.begin("http://b.test/f", "http://b.test/f", Some(Box::new(|| 7)));
         assert_eq!(

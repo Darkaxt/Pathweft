@@ -59,6 +59,9 @@ pub struct FileEntry {
     // ── File paths ───────────────────────────────────────────────────────
     /// Local file path for saving.
     pub(super) path: String,
+    /// Optional live path override applied through a shared `Arc<DownloadContext>`
+    /// when `pathweft-file-places` changes while a torrent is running.
+    pub(super) live_path: RwLock<Option<String>>,
     /// Content-Type header value.
     pub(super) content_type: String,
     /// Original filename before rename.
@@ -92,6 +95,7 @@ impl Default for FileEntry {
             request_pool: Vec::new(),
             in_flight_requests: Vec::new(),
             path: String::new(),
+            live_path: RwLock::new(None),
             content_type: String::new(),
             original_name: String::new(),
             suffix_path: String::new(),
@@ -147,6 +151,27 @@ impl FileEntry {
     /// Set the local file path.
     pub fn set_path(&mut self, path: String) {
         self.path = path;
+        *self
+            .live_path
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// Update the local file path through a shared reference (live torrent place update).
+    pub fn set_path_live(&self, path: String) {
+        *self
+            .live_path
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+    }
+
+    /// Return the current effective local file path (live override if set, else initial path).
+    pub fn effective_path(&self) -> String {
+        self.live_path
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| self.path.clone())
     }
 
     /// Return the basename (filename) portion of `path`.

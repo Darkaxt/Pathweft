@@ -352,6 +352,21 @@ pub struct HttpFtpArgs {
     #[arg(long = "pathweft-size", value_name = "BYTES")]
     pub pathweft_size: Option<String>,
 
+    /// 1-based file indexes of a torrent that are paused
+    #[arg(long = "pathweft-file-pause", value_name = "INDEXES")]
+    pub pathweft_file_pause: Option<String>,
+
+    /// Per-file torrent priorities as N=high|normal|low lines
+    #[arg(long = "pathweft-file-priority", value_name = "LINES")]
+    pub pathweft_file_priority: Option<String>,
+    /// Directory for per-torrent part files
+    #[arg(long = "pathweft-part-dir", value_name = "DIR")]
+    pub pathweft_part_dir: Option<String>,
+
+    /// Per-file absolute destination paths (lines N=path)
+    #[arg(long = "pathweft-file-places", value_name = "PLACES")]
+    pub pathweft_file_places: Option<String>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

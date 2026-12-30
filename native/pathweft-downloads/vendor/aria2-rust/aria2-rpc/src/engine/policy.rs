@@ -31,7 +31,9 @@ pub(crate) fn rpc_method_is_mutating(method: &str) -> bool {
     matches!(
         method,
         "aria2.addUri"
+            | "pathweft.addUri"
             | "aria2.addTorrent"
+            | "pathweft.addTorrent"
             | "aria2.addMetalink"
             | "aria2.remove"
             | "aria2.pause"
@@ -126,7 +128,11 @@ mod tests {
             ("aria2.tellActive", json!({"p0": short_keys}), short),
             ("aria2.tellWaiting", json!([0, 10]), full),
             ("aria2.tellStopped", json!([0, 10, ["gid"]]), none),
-            ("aria2.tellStopped", json!(["token:x", -1, 10, short_keys]), short),
+            (
+                "aria2.tellStopped",
+                json!(["token:x", -1, 10, short_keys]),
+                short,
+            ),
             ("aria2.tellStopped", json!([0, 10, ["files"]]), full),
             ("aria2.tellStopped", json!({"p0": 0, "p1": 10}), full),
             ("aria2.getGlobalStat", json!([]), none),

@@ -1,18 +1,26 @@
+use std::sync::Arc;
+
 use crate::error::Result;
 
+use super::super::live_selection::PieceQueues;
 use super::super::peer_dials::{PeerDialConfig, PeerDialQueue};
-use super::super::wait::{PeerArrival, wait_for_incoming_peer, wait_for_stop_timeout};
+use super::super::wait::{
+    PeerArrival, SeenChanges, wait_for_incoming_peer, wait_for_live_change, wait_for_stop_timeout,
+};
 use super::super::{PieceDownloadSession, PieceLoopAction};
 
 impl PieceDownloadSession<'_> {
-    /// Fetch these pieces and let in the peers that come meanwhile; the open requests stay open.
-    /// `None` when the stop timeout is over.
+    /// Fetch these pieces and let in the peers and the files that come meanwhile; the open requests stay open.
+    /// `None` when the stop timeout is over, or when a piece of them is not wanted any more.
     pub(super) async fn fetch_pieces(
         &mut self,
         pieces: &[usize],
         peer_dials: &mut PeerDialQueue,
         peer_dial_config: &PeerDialConfig,
+        mut queues: PieceQueues<'_>,
+        seen: &mut SeenChanges,
     ) -> Result<Option<Vec<(usize, PieceLoopAction)>>> {
+        let group = Arc::clone(&self.command.group);
         let mut transfer = self.begin_transfer(pieces).await?;
         loop {
             let pause = tokio::sync::Notify::new();
@@ -33,6 +41,10 @@ impl PieceDownloadSession<'_> {
                             arrival = Some(PeerArrival::PeerDial(joined));
                             pause.notify_one();
                         }
+                        _ = wait_for_live_change(Arc::clone(&group), *seen), if arrival.is_none() => {
+                            arrival = Some(PeerArrival::LiveChange);
+                            pause.notify_one();
+                        }
                         _ = wait_for_stop_timeout(stop_deadline) => break None,
                     }
                 }
@@ -49,7 +61,17 @@ impl PieceDownloadSession<'_> {
                     self.handle_peer_dial_batch_result(result).await;
                     self.start_next_peer_dial_batch(peer_dials, peer_dial_config);
                 }
-                Some(PeerArrival::PeerDial(None)) | None => {}
+                Some(PeerArrival::LiveChange) if matches!(step, Some(None)) => {
+                    self.apply_live_changes(seen, queues.again(), pieces)
+                        .await?;
+                    if pieces
+                        .iter()
+                        .any(|&piece| !self.piece_picker.is_allowed(piece as u32))
+                    {
+                        return Ok(None);
+                    }
+                }
+                Some(PeerArrival::LiveChange | PeerArrival::PeerDial(None)) | None => {}
             }
             match step {
                 Some(None) => {

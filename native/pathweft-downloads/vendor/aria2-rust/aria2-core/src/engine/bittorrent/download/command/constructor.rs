@@ -13,7 +13,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 
 use super::BtDownloadCommand;
 use super::torrent_context::{
-    apply_file_mappings, apply_index_out_paths, apply_select_file_filter,
+    apply_file_mappings, apply_file_places, apply_index_out_paths, apply_select_file_filter,
     build_download_context_from_meta,
 };
 
@@ -84,19 +84,25 @@ impl BtDownloadCommand {
         // one just made from the options is taken.
         let chosen_now = command.group.recover().get_download_context();
         let choice_changed = |context: &crate::download::DownloadContext| {
-            let choice = |c: &crate::download::DownloadContext| -> Vec<bool> {
-                c.get_file_entries().iter().map(|file| file.is_requested()).collect()
+            let choice = |c: &crate::download::DownloadContext| -> Vec<(bool, String)> {
+                c.get_file_entries()
+                    .iter()
+                    .map(|file| (file.is_requested(), file.effective_path()))
+                    .collect()
             };
-            options.select_file.is_some()
-                && chosen_now.as_ref().is_some_and(|now| choice(now) != choice(context))
+            (options.select_file.is_some() || options.pathweft_file_places.is_some())
+                && chosen_now
+                    .as_ref()
+                    .is_some_and(|now| choice(now) != choice(context))
         };
         let existing_context = group.recover().get_download_context();
         let parsed_context = if existing_context.as_ref().is_some_and(|context| {
-            !choice_changed(context) && context.get_bt_info_hash_hex().is_some_and(|info_hash| {
-                current_info_hash
-                    .as_deref()
-                    .is_some_and(|current| info_hash.eq_ignore_ascii_case(current))
-            })
+            !choice_changed(context)
+                && context.get_bt_info_hash_hex().is_some_and(|info_hash| {
+                    current_info_hash
+                        .as_deref()
+                        .is_some_and(|current| info_hash.eq_ignore_ascii_case(current))
+                })
         }) {
             // A dependency may have already installed a context carrying
             // Metalink-selected paths and mirrors. Reuse it only when it
@@ -125,6 +131,7 @@ impl BtDownloadCommand {
             };
             let mut context = build_download_context_from_meta(&meta, context_path, &[])?;
             apply_index_out_paths(&mut context, options.index_out.as_deref(), &dir)?;
+            apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
             apply_file_mappings(&mut context, file_mappings)?;
             apply_select_file_filter(&mut context, options.select_file.as_deref())?;
             Some(std::sync::Arc::new(context))
@@ -162,7 +169,7 @@ impl BtDownloadCommand {
                     context
                         .get_file_entries()
                         .first()
-                        .map(|file| file.path().to_owned())
+                        .map(|file| file.effective_path())
                 });
         if let Some(path) = resolved_output_path {
             command.group.recover().set_resolved_output_path(path);
@@ -174,7 +181,7 @@ impl BtDownloadCommand {
     /// torrent dependency. Torrent piece offsets stay unchanged while the
     /// destination files follow the Metalink mapping.
     fn apply_context_paths(&mut self) -> Result<()> {
-        let paths = self
+        let (paths, selected): (Vec<std::path::PathBuf>, Vec<bool>) = self
             .group
             .recover()
             .get_download_context()
@@ -182,8 +189,13 @@ impl BtDownloadCommand {
                 context
                     .get_file_entries()
                     .iter()
-                    .map(|entry| std::path::PathBuf::from(entry.path()))
-                    .collect::<Vec<_>>()
+                    .map(|entry| {
+                        (
+                            std::path::PathBuf::from(entry.effective_path()),
+                            entry.is_requested(),
+                        )
+                    })
+                    .unzip()
             })
             .unwrap_or_default();
 
@@ -194,6 +206,24 @@ impl BtDownloadCommand {
                         .set_file_absolute_path(index, path)
                         .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?;
                 }
+                layout.set_selected_files(&selected);
+            }
+            layout.set_file_errors_handle(self.group.recover().bt_file_errors_handle());
+            let part_dir = self.group.recover().options().pathweft_part_dir.clone();
+            if let Some(part_dir) = part_dir
+                && let Some(info_hash_hex) = self.group.recover().get_bt_info_hash_hex()
+            {
+                let part_path =
+                    std::path::PathBuf::from(part_dir).join(format!("{info_hash_hex}.part"));
+                let pf = crate::engine::bittorrent::torrent::part_file::PartFile::open_shared(
+                    part_path,
+                    layout.piece_length(),
+                    layout.total_pieces(),
+                );
+                self.group
+                    .recover()
+                    .set_bt_part_file(Some(std::sync::Arc::clone(&pf)));
+                layout.set_part_file(Some(pf));
             }
         } else if let Some(path) = paths.into_iter().next()
             && !path.as_os_str().is_empty()
@@ -275,6 +305,7 @@ impl BtDownloadCommand {
         let mut ctx =
             build_download_context_from_meta(&meta, path.to_string_lossy().to_string(), &[])?;
         apply_index_out_paths(&mut ctx, options.index_out.as_deref(), &dir)?;
+        apply_file_places(&mut ctx, options.pathweft_file_places.as_deref())?;
         apply_select_file_filter(&mut ctx, options.select_file.as_deref())?;
         group.set_download_context(std::sync::Arc::new(ctx));
         group.keep_to_own_trackers();

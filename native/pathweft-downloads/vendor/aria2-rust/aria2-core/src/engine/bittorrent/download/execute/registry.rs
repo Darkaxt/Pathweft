@@ -20,7 +20,7 @@ impl BtDownloadCommand {
                     context
                         .get_file_entries()
                         .iter()
-                        .map(|entry| std::path::PathBuf::from(entry.path()))
+                        .map(|entry| std::path::PathBuf::from(entry.effective_path()))
                         .collect::<Vec<_>>()
                 })
                 .filter(|paths| !paths.is_empty())

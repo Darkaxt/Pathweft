@@ -426,6 +426,28 @@ pub(crate) async fn run_peer_actor(
                             }
                         }
                     }
+                    Some(PeerCommand::CancelPiece { piece_index }) => {
+                        active_generations.remove(&piece_index);
+                        let cancelled = requests.drain_piece(piece_index);
+                        if !cancelled.is_empty() {
+                            pending_download_requests.store(requests.len(), Ordering::Relaxed);
+                            if event_tx
+                                .send(PeerEvent::OutstandingDownloadRequests {
+                                    actor_id,
+                                    count: requests.len(),
+                                })
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                            for request in cancelled {
+                                if connection.send_cancel(&request.message(piece_index)).await.is_ok() {
+                                    connection.record_outbound_activity();
+                                }
+                            }
+                        }
+                    }
                     Some(PeerCommand::HavePiece { piece_index }) => {
                         if let Err(error) = connection.send_have(piece_index).await {
                             tracing::debug!(actor_id = actor_id.0, %error, "Failed to announce validated BT piece");

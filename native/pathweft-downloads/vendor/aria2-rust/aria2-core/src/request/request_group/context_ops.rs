@@ -57,6 +57,198 @@ impl super::RequestGroup {
         self.notify_activity_changed();
     }
 
+    pub(crate) fn bt_selection_generation(&self) -> u64 {
+        self.bt_selection_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bt_selection_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.bt_selection_generation)
+    }
+
+    pub(crate) fn bt_selection_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_selection_notify)
+    }
+
+    pub fn notify_bt_selection_changed(&self) {
+        self.bt_selection_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.bt_selection_notify.notify_waiters();
+        self.notify_activity_changed();
+    }
+
+    pub(crate) fn bt_trackers_generation(&self) -> u64 {
+        self.bt_trackers_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bt_trackers_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.bt_trackers_generation)
+    }
+
+    pub(crate) fn bt_trackers_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_trackers_notify)
+    }
+
+    /// Whether a chosen file still waits for a piece; one that is paused counts only `with_paused`.
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn lacks_chosen_pieces(&self, with_paused: bool) -> bool {
+        let (Some(context), Some(bitfield)) = (self.get_download_context(), self.get_bt_bitfield())
+        else {
+            return false;
+        };
+        let paused = self
+            .options()
+            .pathweft_file_pause
+            .as_deref()
+            .filter(|_| !with_paused)
+            .and_then(|list| super::file_selection::parse_index_list(list).ok())
+            .unwrap_or_default();
+        let pieces = self.get_bt_num_pieces();
+        let missing = |&piece: &u32| {
+            bitfield
+                .get(piece as usize / 8)
+                .is_none_or(|byte| byte & (0x80 >> (piece % 8)) == 0)
+        };
+        match crate::engine::bittorrent::piece::selector::allowed_piece_indices_with_pause(
+            &context,
+            u64::from(self.get_bt_piece_length()),
+            pieces,
+            &paused,
+        ) {
+            Some(chosen) => chosen.iter().any(missing),
+            None => (0..pieces).any(|piece| missing(&piece)),
+        }
+    }
+
+    /// The torrent ends now: a file that is wanted from here on makes a new download. `false` when one was added in the last
+    /// moment and still has to be fetched. Taking `&mut` keeps every join out between the look and the mark.
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn close_bt_choice(&mut self) -> bool {
+        let closed = !self.lacks_chosen_pieces(true);
+        self.bt_choice_closed = closed;
+        closed
+    }
+
+    /// Whether the choice of files of this torrent can still grow.
+    pub(crate) fn takes_more_files(&self) -> bool {
+        !self.bt_choice_closed
+            && !matches!(
+                self.status(),
+                super::DownloadStatus::Complete
+                    | super::DownloadStatus::Error(_)
+                    | super::DownloadStatus::Removed
+            )
+    }
+
+    /// Trackers of others that named this torrent. A private one asks only its own.
+    pub fn bt_extra_trackers(&self) -> Vec<String> {
+        if self.is_private_torrent() {
+            return Vec::new();
+        }
+        self.bt_extra_trackers.recover().clone()
+    }
+
+    /// Append non-duplicate trackers to a torrent/magnet group, merge them into
+    /// persisted `bt_metadata_data` if already present, and wake live announcers.
+    pub fn append_bt_trackers(&self, trackers: &[String]) -> Vec<String> {
+        let mut added = Vec::new();
+        if self.is_private_torrent() {
+            return added;
+        }
+        {
+            let mut list = self.bt_extra_trackers.recover_mut();
+            for tracker in trackers {
+                let trimmed = tracker.trim();
+                if !trimmed.is_empty() && !list.iter().any(|existing| existing == trimmed) {
+                    list.push(trimmed.to_string());
+                    added.push(trimmed.to_string());
+                }
+            }
+        }
+        if !added.is_empty() {
+            #[cfg(feature = "bittorrent")]
+            if let Some(data) = self.get_bt_metadata_data()
+                && let Ok(updated) =
+                    aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
+                        &data, &added,
+                    )
+            {
+                self.set_bt_metadata_data(updated);
+            }
+            self.bt_trackers_generation
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+            self.bt_trackers_notify.notify_waiters();
+            self.notify_activity_changed();
+        }
+        added
+    }
+
+    pub(crate) fn bt_metadata_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_metadata_notify)
+    }
+
+    pub fn notify_bt_metadata_arrived(&self) {
+        self.bt_metadata_notify.notify_waiters();
+        self.notify_activity_changed();
+    }
+
+    /// Append non-duplicate URIs (trackers / web seeds) to this group and notify schedulers.
+    pub fn append_uris_dedup(&mut self, extra: &[String]) {
+        let mut changed = false;
+        for uri in extra {
+            if !uri.is_empty() && !self.uris.iter().any(|existing| existing.as_ref() == uri) {
+                self.uris.push(uri.clone().into_boxed_str());
+                changed = true;
+            }
+        }
+        if changed {
+            self.notify_uri_changed();
+        }
+    }
+
+    /// Apply `select-file` directly to the live `DownloadContext` without cloning it.
+    pub fn apply_select_file_to_context(&self, select_file: Option<&str>) -> Result<(), String> {
+        let Some(context) = self.get_download_context() else {
+            return Ok(());
+        };
+        let entries = context.get_file_entries();
+        let trimmed = select_file.map(str::trim).filter(|s| !s.is_empty());
+        match trimmed {
+            None => {
+                for entry in entries {
+                    entry.set_requested_live(true);
+                }
+            }
+            Some(spec) => {
+                let selected = super::file_selection::parse_index_list(spec)?;
+                for (idx, entry) in entries.iter().enumerate() {
+                    entry.set_requested_live(selected.contains(&(idx + 1)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply `pathweft-file-places` directly to the live `DownloadContext`
+    /// without cloning it, and clear any previous per-file write errors.
+    pub fn apply_file_places_to_context(&self, places: Option<&str>) -> Result<(), String> {
+        let Some(places) = places.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let parsed = crate::config::parse_file_places(places)?;
+        if let Some(context) = self.get_download_context() {
+            let entries = context.get_file_entries();
+            for (one_based, abs_path) in parsed {
+                if let Some(entry) = entries.get(one_based - 1) {
+                    entry.set_path_live(abs_path);
+                }
+            }
+        }
+        self.clear_bt_file_errors();
+        Ok(())
+    }
+
     /// Measure URI duplication across the group's fallback list and its
     /// download-context URI lifecycle lists. This is diagnostic only and
     /// does not change URI ownership or ordering.

@@ -54,10 +54,10 @@ impl super::RequestGroupMan {
 
         let mut promoted = Vec::new();
         let mut pending = Vec::new(); // Paused/dependency-blocked/unpermitted groups
-        let mut active_hashes: std::collections::HashSet<String> = self
+        let mut active_hashes: std::collections::HashSet<super::InfoHashKey> = self
             .active
             .iter()
-            .filter_map(|entry| entry.value().recover().known_info_hash_hex())
+            .flat_map(|entry| entry.value().recover().bt_info_hash_keys())
             .collect();
         let mut inspected = 0;
 
@@ -118,15 +118,12 @@ impl super::RequestGroupMan {
                 continue;
             }
 
-            // CHO-6: a torrent whose info hash another running download already
-            // owns waits in place without consuming a slot or start permit.
-            let candidate_hash = group.recover().known_info_hash_hex();
-            if let Some(ref hash) = candidate_hash
-                && active_hashes.contains(hash)
-            {
+            // CHO-6: a torrent whose info hash (v1 or v2) another running download
+            // already owns waits in place without consuming a slot or start permit.
+            let candidate_keys = group.recover().bt_info_hash_keys();
+            if candidate_keys.iter().any(|key| active_hashes.contains(key)) {
                 debug!(
                     gid = gid.value(),
-                    info_hash = %hash,
                     "Deferring torrent until running download with same info hash finishes"
                 );
                 pending.push(group);
@@ -180,9 +177,7 @@ impl super::RequestGroupMan {
             if by_permit {
                 self.start_permits.take(gid);
             }
-            if let Some(hash) = candidate_hash {
-                active_hashes.insert(hash);
-            }
+            active_hashes.extend(candidate_keys);
 
             // Insert into active DashMap.
             let gid_val = gid;

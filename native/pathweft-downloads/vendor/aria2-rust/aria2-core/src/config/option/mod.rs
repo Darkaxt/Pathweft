@@ -20,7 +20,7 @@ mod tests;
 pub use registry::OptionRegistry;
 pub use types::{
     OptionCategory, OptionDef, OptionOwner, OptionType, OptionValue, PiecePriorityRule,
-    parse_index_out, parse_integer_segments, parse_piece_priority,
+    parse_file_places, parse_index_out, parse_integer_segments, parse_piece_priority,
 };
 pub use validator::{
     ChoiceValidator, DependencyChecker, OptionDefinition, OptionError, OptionValidator,

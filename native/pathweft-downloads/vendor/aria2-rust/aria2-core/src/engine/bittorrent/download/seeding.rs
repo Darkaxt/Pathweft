@@ -12,6 +12,12 @@ use crate::engine::bittorrent::piece::downloader::FileBackedPieceProvider;
 use crate::error::{Aria2Error, Result};
 use crate::util::rwlock_ext::RwLockRecover;
 
+/// Outcome of a seeding phase: either finished or resumed downloading after live widening.
+pub(crate) enum SeedingOutcome {
+    Finished,
+    ResumeDownload(PeerSwarm),
+}
+
 impl BtDownloadCommand {
     pub(crate) fn attach_seed_observers(&self, manager: &mut BtSeedManager) {
         let (connection_state, peer_snapshot_store) = {
@@ -32,18 +38,20 @@ impl BtDownloadCommand {
     ) -> Result<()> {
         let upload_counter =
             std::sync::Arc::new(std::sync::atomic::AtomicU64::new(self.total_uploaded));
-        self.run_seeding_phase_with_swarm(
-            connections,
-            PeerSwarm::new(64),
-            upload_counter,
-            std::time::Instant::now(),
-            piece_length,
-            num_pieces,
-            info_hash,
-            None,
-            self.completed_bytes,
-        )
-        .await
+        let _ = self
+            .run_seeding_phase_with_swarm(
+                connections,
+                PeerSwarm::new(64),
+                upload_counter,
+                std::time::Instant::now(),
+                piece_length,
+                num_pieces,
+                info_hash,
+                None,
+                self.completed_bytes,
+            )
+            .await?;
+        Ok(())
     }
 
     // Keep the lifecycle handoff resources explicit instead of wrapping them in a one-use struct.
@@ -59,7 +67,7 @@ impl BtDownloadCommand {
         info_hash: [u8; 20],
         info_hash_v2: Option<[u8; 32]>,
         total_size: u64,
-    ) -> Result<()> {
+    ) -> Result<SeedingOutcome> {
         swarm.set_local_metadata(std::sync::Arc::clone(&self.local_metadata));
         let file_provider: std::sync::Arc<
             dyn crate::engine::bittorrent::peer::upload_session::PieceDataProvider,
@@ -182,8 +190,18 @@ impl BtDownloadCommand {
                 std::sync::Arc::clone(&self.progress),
                 upload_rate,
             );
-        let lifecycle_notifier = self.group.recover().lifecycle_notifier();
+        let (lifecycle_notifier, selection_notifier, trackers_notifier, mut observed_trackers_gen) = {
+            let group = self.group.recover();
+            (
+                group.lifecycle_notifier(),
+                group.bt_selection_notifier(),
+                group.bt_trackers_notifier(),
+                group.bt_trackers_generation(),
+            )
+        };
         let cancellation_token = manager.cancellation_token();
+        let preserve_swarm = manager.preserve_swarm_flag();
+        let mut resume_download = false;
         let mut seeding_loop = Box::pin(manager.run_seeding_loop());
         let mut lifecycle_error = None;
         let seeding_result = loop {
@@ -193,9 +211,18 @@ impl BtDownloadCommand {
                 lifecycle_error = Some(error);
                 cancellation_token.cancel();
             }
+            if !resume_download && self.group.recover().lacks_chosen_pieces(false) {
+                resume_download = true;
+                preserve_swarm.store(true, std::sync::atomic::Ordering::Release);
+                cancellation_token.cancel();
+            }
 
             let lifecycle_changed = lifecycle_notifier.notified();
+            let selection_changed = selection_notifier.notified();
+            let trackers_changed = trackers_notifier.notified();
             tokio::pin!(lifecycle_changed);
+            tokio::pin!(selection_changed);
+            tokio::pin!(trackers_changed);
             tokio::select! {
                 result = &mut seeding_loop => {
                     if let Some(error) = lifecycle_error.take() {
@@ -214,6 +241,25 @@ impl BtDownloadCommand {
                         cancellation_token.cancel();
                     }
                 }
+                _ = &mut selection_changed => {
+                    if !resume_download
+                        && self.group.recover().lacks_chosen_pieces(false)
+                    {
+                        resume_download = true;
+                        preserve_swarm.store(true, std::sync::atomic::Ordering::Release);
+                        cancellation_token.cancel();
+                    }
+                }
+                _ = &mut trackers_changed => {
+                    let current = self.group.recover().bt_trackers_generation();
+                    if current != observed_trackers_gen {
+                        observed_trackers_gen = current;
+                        let extra = self.group.recover().bt_extra_trackers();
+                        if let Some(actor) = self.tracker_actor.as_ref() {
+                            actor.add_trackers(extra).await;
+                        }
+                    }
+                }
             }
         };
         drop(seeding_loop);
@@ -221,16 +267,26 @@ impl BtDownloadCommand {
         let _ = upload_speed_reporter.await;
         seeding_result?;
 
+        self.total_uploaded = manager.total_uploaded();
+        if resume_download {
+            let (swarm, incoming) = manager.take_swarm_and_incoming();
+            self.incoming_peers = incoming;
+            info!(
+                peers = swarm.len(),
+                "Seeding widened to new files; returning live swarm to piece download"
+            );
+            return Ok(SeedingOutcome::ResumeDownload(swarm));
+        }
+
         if manager.halt_requested() {
             info!("Seeding exit criteria reached");
         }
-        self.total_uploaded = manager.total_uploaded();
         info!(
             "Seeding complete: uploaded {} bytes in {:?}",
             self.total_uploaded,
             manager.seeding_duration()
         );
-        Ok(())
+        Ok(SeedingOutcome::Finished)
     }
 
     fn seeding_lifecycle_error(&self) -> Option<Aria2Error> {

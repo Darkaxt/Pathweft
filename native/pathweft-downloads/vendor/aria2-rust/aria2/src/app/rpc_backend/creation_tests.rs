@@ -51,10 +51,15 @@ async fn a_torrent_added_to_be_chosen_waits_from_the_start_and_after_a_restart()
     let man = &app.request_man;
     // Neither a missing `pause` nor a `select-file` beside it lifts the hold.
     let gids = [
-        add(&app, json!({"dir": dir, "pathweft-choose": "true"})).await.expect("add"),
-        add(&app, json!({"dir": dir, "pathweft-choose": "true", "pause": "false", "select-file": "2"}))
+        add(&app, json!({"dir": dir, "pathweft-choose": "true"}))
             .await
             .expect("add"),
+        add(
+            &app,
+            json!({"dir": dir, "pathweft-choose": "true", "pause": "false", "select-file": "2"}),
+        )
+        .await
+        .expect("add"),
     ];
     let held = |man: &RequestGroupMan| {
         for gid in gids {
@@ -69,7 +74,10 @@ async fn a_torrent_added_to_be_chosen_waits_from_the_start_and_after_a_restart()
     };
     held(man);
     for gid in gids {
-        assert_eq!(man.unpause_chosen_group(gid).expect("unpause chosen"), (false, true));
+        assert_eq!(
+            man.unpause_chosen_group(gid).expect("unpause chosen"),
+            (false, true)
+        );
     }
     assert!(man.unpause_all().is_empty());
     held(man);
@@ -83,7 +91,10 @@ async fn a_torrent_added_to_be_chosen_waits_from_the_start_and_after_a_restart()
         .config
         .write()
         .await
-        .set_global_option("input-file", OptionValue::Str(session.to_string_lossy().into_owned()))
+        .set_global_option(
+            "input-file",
+            OptionValue::Str(session.to_string_lossy().into_owned()),
+        )
         .await
         .expect("set input-file");
     assert_eq!(restored.restore_session().await.expect("restore"), 2);
@@ -91,7 +102,10 @@ async fn a_torrent_added_to_be_chosen_waits_from_the_start_and_after_a_restart()
     assert!(restored.request_man.unpause_all().is_empty());
 
     // The choice, or the owner's own start of this row, ends it.
-    restored.request_man.unpause_group(gids[0]).expect("unpause");
+    restored
+        .request_man
+        .unpause_group(gids[0])
+        .expect("unpause");
     let group = restored.request_man.find_group(gids[0]).expect("group");
     assert_eq!(group.recover().status(), DownloadStatus::Waiting);
     assert!(!group.recover().waits_for_choice());
@@ -160,13 +174,22 @@ async fn a_link_list_added_to_be_chosen_waits_with_all_of_it_and_after_a_restart
         [of("1", false), of("2,3", true), of("2,3", false)]
     }
     let paused = |man: &RequestGroupMan| {
-        parts(man).map(|gid| man.find_group(gid).expect("group").recover().status().is_paused())
+        parts(man).map(|gid| {
+            man.find_group(gid)
+                .expect("group")
+                .recover()
+                .status()
+                .is_paused()
+        })
     };
     let held = |man: &RequestGroupMan| {
         assert!(man.unpause_all().is_empty());
         let [plain, _, torrent] = parts(man);
         for gid in [plain, torrent] {
-            assert_eq!(man.unpause_chosen_group(gid).expect("unpause chosen"), (false, true));
+            assert_eq!(
+                man.unpause_chosen_group(gid).expect("unpause chosen"),
+                (false, true)
+            );
             let group = man.find_group(gid).expect("group");
             let status = CoreRpcBackend::status_from_group(&group.recover(), &gid.to_hex_string());
             assert_eq!(status.pathweft_choose.as_deref(), Some("true"));
@@ -178,7 +201,11 @@ async fn a_link_list_added_to_be_chosen_waits_with_all_of_it_and_after_a_restart
     let dir = folder.path().to_string_lossy().into_owned();
     let session = folder.path().join("session.txt");
     let app = App::new();
-    add_list(&app, json!({"dir": dir, "pathweft-mark": "sub-1:0", "pathweft-choose": "true"})).await;
+    add_list(
+        &app,
+        json!({"dir": dir, "pathweft-mark": "sub-1:0", "pathweft-choose": "true"}),
+    )
+    .await;
     held(&app.request_man);
     ActiveSessionManager::new(session.clone())
         .save_session_of(&app.request_man)
@@ -189,7 +216,10 @@ async fn a_link_list_added_to_be_chosen_waits_with_all_of_it_and_after_a_restart
         app.config
             .write()
             .await
-            .set_global_option("input-file", OptionValue::Str(session.to_string_lossy().into_owned()))
+            .set_global_option(
+                "input-file",
+                OptionValue::Str(session.to_string_lossy().into_owned()),
+            )
             .await
             .expect("set input-file");
         app.restore_session().await.expect("restore");
@@ -221,7 +251,10 @@ async fn a_link_list_added_to_be_chosen_waits_with_all_of_it_and_after_a_restart
         if everything {
             assert_eq!(man.unpause_all().len(), 2);
         } else {
-            assert_eq!(man.unpause_chosen_group(torrent).expect("unpause chosen"), (true, false));
+            assert_eq!(
+                man.unpause_chosen_group(torrent).expect("unpause chosen"),
+                (true, false)
+            );
         }
         assert_eq!(paused(man), [true, false, false]);
     }
@@ -293,7 +326,10 @@ async fn reuse_metadata_on_resume_magnet_keeps_description_trackers_and_web_seed
     let new_gid = GroupId::from_hex_string(&new_hex).unwrap();
     let new_group = app.request_man.find_group(new_gid).unwrap();
     let g = new_group.recover();
-    assert!(g.knows_torrent(), "resumed magnet must reuse known description");
+    assert!(
+        g.knows_torrent(),
+        "resumed magnet must reuse known description"
+    );
     assert_eq!(g.own_trackers(), vec![vec![tracker.to_string()]]);
     let file_uris: Vec<String> = g
         .get_download_context()

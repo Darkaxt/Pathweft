@@ -123,7 +123,11 @@ impl RequestGroupMan {
 
     pub fn get_waiting_groups(&self) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
         // Pathweft DL-04: a paused one whose command is still ending goes to the head of the queue; until then no list had it.
-        let mut all: Vec<_> = self.active.iter().map(|entry| entry.value().clone()).collect();
+        let mut all: Vec<_> = self
+            .active
+            .iter()
+            .map(|entry| entry.value().clone())
+            .collect();
         for group in self.reserved.iter_snapshot() {
             if !all.iter().any(|known| Arc::ptr_eq(known, &group)) {
                 all.push(group);
@@ -320,7 +324,9 @@ impl RequestGroupMan {
                     group.set_global_net_stat(Arc::clone(&self.global_net_stat));
                     group.attach_activity_signal(Arc::clone(&self.activity_signal));
                 }
+                let hashes = super::info_hash_index::info_hashes_from_group(&group.recover());
                 entry.insert(group);
+                self.register_info_hashes_unlocked(gid, &hashes);
                 self.download_finished_notify.notify_waiters();
                 self.activity_signal.notify();
                 true
@@ -335,6 +341,7 @@ impl RequestGroupMan {
     /// `download_finished` can immediately read the result for the vanished GID.
     pub(super) fn unregister_group(&self, gid: GroupId) {
         self.groups.remove(&gid);
+        self.unregister_info_hashes_unlocked(gid);
         self.download_finished_notify.notify_waiters();
         self.activity_signal.notify();
     }

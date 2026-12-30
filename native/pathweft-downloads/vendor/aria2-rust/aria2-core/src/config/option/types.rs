@@ -629,6 +629,53 @@ pub fn parse_index_out(value: &str) -> Result<Vec<(usize, String)>, String> {
     Ok(entries)
 }
 
+/// Parse `pathweft-file-places` (`N=absolute path`, one per line).
+/// Refuses relative paths and refuses duplicate paths across two different
+/// file indices of the same torrent.
+pub fn parse_file_places(value: &str) -> Result<Vec<(usize, String)>, String> {
+    let mut entries = Vec::new();
+    let mut seen_paths: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for raw_line in value.split('\n') {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let (index_str, path) = line
+            .split_once('=')
+            .ok_or_else(|| format!("invalid pathweft-file-places value '{line}'"))?;
+        let index = index_str
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| format!("invalid pathweft-file-places index '{index_str}'"))?;
+        if path.is_empty() {
+            return Err(format!(
+                "pathweft-file-places path for {index} must not be empty"
+            ));
+        }
+        if !std::path::Path::new(path).is_absolute() {
+            return Err(format!(
+                "pathweft-file-places path for {index} must be absolute: '{path}'"
+            ));
+        }
+        let key = if cfg!(windows) {
+            path.replace('/', "\\").to_lowercase()
+        } else {
+            path.to_string()
+        };
+        if let Some(&other) = seen_paths.get(&key)
+            && other != index
+        {
+            return Err(format!(
+                "two files of one torrent cannot share the same path: files {other} and {index} both use '{path}'"
+            ));
+        }
+        seen_paths.insert(key, index);
+        entries.push((index, path.to_string()));
+    }
+    Ok(entries)
+}
+
 fn validate_unsigned_bounds(
     name: &str,
     value: u64,

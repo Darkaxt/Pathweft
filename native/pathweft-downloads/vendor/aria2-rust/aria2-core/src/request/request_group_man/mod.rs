@@ -8,6 +8,7 @@
 //! - `Vec` for stopped results (RPC `tellStopped` queries)
 
 mod demotion;
+pub mod info_hash_index;
 mod promotion;
 mod reserved;
 mod start_permits;
@@ -22,6 +23,7 @@ use tracing::info;
 use reserved::ReservedQueue;
 use stopped::StoppedResults;
 
+pub use info_hash_index::{IncomingTorrentJoin, InfoHashKey, TorrentJoinOutcome};
 pub use reserved::PositionMode;
 pub use start_permits::StartPermits;
 
@@ -57,6 +59,8 @@ pub struct RequestGroupMan {
     /// RPC/C API callers. This index owns the lookup invariant and is removed
     /// only when a group leaves the manager for good.
     groups: DashMap<GroupId, Arc<std::sync::RwLock<RequestGroup>>>,
+    /// Secondary index from BitTorrent info hash (v1 and/or v2) to live GID (TORR-01).
+    info_hashes: std::sync::RwLock<std::collections::HashMap<InfoHashKey, GroupId>>,
     /// Active downloads — currently running with at least one in-flight command.
     /// Uses DashMap for concurrent RPC reads without blocking the engine loop.
     active: DashMap<GroupId, Arc<std::sync::RwLock<RequestGroup>>>,
@@ -117,6 +121,7 @@ impl RequestGroupMan {
 
         RequestGroupMan {
             groups: DashMap::new(),
+            info_hashes: std::sync::RwLock::new(std::collections::HashMap::new()),
             active: DashMap::new(),
             active_order: std::sync::Mutex::new(Vec::new()),
             reserved: ReservedQueue::new(),

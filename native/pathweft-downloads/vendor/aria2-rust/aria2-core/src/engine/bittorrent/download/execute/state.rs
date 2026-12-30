@@ -28,6 +28,23 @@ impl BtDownloadCommand {
         num_pieces: u32,
         network_info_hash: [u8; 20],
     ) -> Result<IntegrityPreparation> {
+        // If a part file is active, copy any newly selected files' bytes out
+        // of the part file before integrity checking or resuming. Failed
+        // imports record per-file errors without stopping other files.
+        if let Some(ref layout) = self.multi_file_layout
+            && layout.part_file().is_some()
+        {
+            let (_any_copied, failed_imports) = layout
+                .import_selected_files_from_part_file(self.open_file_budget.as_ref())
+                .await;
+            if !failed_imports.is_empty() {
+                warn!(
+                    failed_files = ?failed_imports,
+                    "Part file import failed for one or more selected files"
+                );
+            }
+        }
+
         let payload_exists = self.bt_payload_exists();
         let checkpoint =
             crate::engine::bittorrent::persistence::checkpoint::BtCheckpoint::open_checked(
@@ -79,13 +96,18 @@ impl BtDownloadCommand {
             use crate::checksum::message_digest::HashType;
             use crate::util::rwlock_ext::RwLockRecover;
             let gid = self.group.recover().gid().value();
+            let is_v2 = meta.info.meta_version == Some(2);
             let piece_hashes_hex: Vec<String> = meta.info.pieces.iter().map(hex::encode).collect();
             let integrity_files = self.integrity_files(total_size);
             IntegrityTrailingGarbageAction::new(integrity_files.clone())
                 .apply()
                 .await?;
-            let is_v2 = meta.info.meta_version == Some(2);
-            let task = if is_v2 {
+            // Any piece may be partly in the part file, so not every file has to be there.
+            let has_part_file = self
+                .multi_file_layout
+                .as_ref()
+                .is_some_and(|layout| layout.part_file().is_some());
+            let task = if is_v2 || has_part_file {
                 let hashes =
                     take_piece_manager(&mut meta.clone(), num_pieces, piece_length, total_size);
                 let check = StartCheck::new(
@@ -93,7 +115,8 @@ impl BtDownloadCommand {
                     self.multi_file_layout.clone(),
                     self.output_path.clone(),
                 );
-                payload_exists.then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
+                (payload_exists || has_part_file)
+                    .then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
             } else if self.multi_file_layout.is_some() {
                 ci_man::multi_file_task(
                     integrity_files
@@ -187,6 +210,47 @@ impl BtDownloadCommand {
                                 &self.group.recover(),
                             );
                     }
+                }
+            }
+        } else if let Some(ref layout) = self.multi_file_layout
+            && layout.part_file().is_some()
+            && let Some(checkpoint) = self.checkpoint.as_mut()
+            && let Some(bitfield) = checkpoint.bitfield().map(ToOwned::to_owned)
+        {
+            // Point 2 & Point 3: verify that every piece marked complete has
+            // its bytes either in the part file (for unselected/errored files)
+            // or on disk at the file's path. Pieces whose bytes are missing
+            // (deleted part file or failed import) are cleared and re-fetched.
+            let mut valid_pieces = HashSet::new();
+            let mut invalidated = false;
+            for piece_idx in 0..num_pieces {
+                let byte_i = piece_idx as usize / 8;
+                let bit_i = 7 - (piece_idx as usize % 8);
+                let is_set = bitfield.get(byte_i).is_some_and(|b| (b >> bit_i) & 1 == 1);
+                if !is_set {
+                    continue;
+                }
+                if !layout.piece_bytes_available(piece_idx).await {
+                    invalidated = true;
+                    continue;
+                }
+                valid_pieces.insert(piece_idx as usize);
+            }
+            if invalidated {
+                self.completed_bytes = valid_pieces
+                    .iter()
+                    .map(|&index| layout.content_bytes_in_piece(index as u32))
+                    .sum();
+                self.progress.set_completed_length(self.completed_bytes);
+                let new_bf = build_bitfield_from_completed(num_pieces, |index| {
+                    valid_pieces.contains(&(index as usize))
+                });
+                self.group.recover().set_bt_bitfield(Some(new_bf));
+                if let Err(error) = checkpoint
+                    .save_verified_pieces(valid_pieces.iter().copied(), self.completed_bytes)
+                    .await
+                {
+                    warn!(%error, "Failed to rewrite BT checkpoint after part-file validation");
                 }
             }
         }

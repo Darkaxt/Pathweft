@@ -175,8 +175,7 @@ mod tests {
                 .iter()
                 .map(|(method, params)| json!({"methodName": method, "params": params}))
                 .collect();
-            let request =
-                JsonRpcRequest::new("system.multicall", json!([calls])).with_id(1);
+            let request = JsonRpcRequest::new("system.multicall", json!([calls])).with_id(1);
             assert!(engine.handle_request(&request).await.error.is_none());
 
             let captured = std::mem::take(&mut *backend.0.lock().unwrap());

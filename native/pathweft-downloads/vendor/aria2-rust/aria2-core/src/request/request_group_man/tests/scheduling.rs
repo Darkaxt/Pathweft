@@ -374,6 +374,18 @@ fn active_order_is_stable_for_list_groups_and_reduce_to_limit() {
         man.find_group(gids[1]).unwrap().recover().status(),
         DownloadStatus::Active
     );
-    assert!(man.find_group(gids[2]).unwrap().recover().status().is_paused());
-    assert!(man.find_group(gids[3]).unwrap().recover().status().is_paused());
+    assert!(
+        man.find_group(gids[2])
+            .unwrap()
+            .recover()
+            .status()
+            .is_paused()
+    );
+    assert!(
+        man.find_group(gids[3])
+            .unwrap()
+            .recover()
+            .status()
+            .is_paused()
+    );
 }

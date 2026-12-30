@@ -242,6 +242,7 @@ impl BtSeedManager {
             is_active: true,
             seeder_choke,
             cancel_token,
+            preserve_swarm_on_exit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             peer_storage: None,
             peer_sources: std::collections::HashMap::new(),
             peer_discovery: None,

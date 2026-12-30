@@ -12,7 +12,6 @@
 //! Each such file is read once, up to its first other byte, by one thread with the lowest priority for the disk. A file
 //! that was given back is sparse, so the next start does not read it again.
 
-use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -78,22 +77,6 @@ pub(super) fn nothing_is_released() -> MutexGuard<'static, ()> {
 }
 
 impl BtDownloadCommand {
-    /// What a piece at the edge of a chosen file writes into the file beside it takes only its own space.
-    pub(super) fn note_files_left_out(&mut self) {
-        let Some(context) = self.group.recover().get_download_context() else {
-            return;
-        };
-        let left_out = context
-            .get_file_entries()
-            .iter()
-            .filter(|entry| !entry.is_requested())
-            .map(|entry| Path::new(entry.path()))
-            .collect::<HashSet<_>>();
-        if let Some(layout) = self.multi_file_layout.as_mut() {
-            layout.leave_out(&left_out);
-        }
-    }
-
     /// At the start, and when all chosen pieces are there for the files that waited for a shared piece.
     pub(super) fn give_back_reserved_space(&self) {
         let files = self.reserved_files().unwrap_or_default();
@@ -137,16 +120,13 @@ impl BtDownloadCommand {
             }
         }
 
-        let entries = context
-            .get_file_entries()
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| !entry.is_requested())
-            .map(|(index, entry)| (Path::new(entry.path()), index))
-            .collect::<HashMap<_, _>>();
         let files = (0..layout.num_files()).filter_map(|index| {
             let file = layout.get_file_info(index)?;
-            let entry = *entries.get(file.absolute_path.as_path())?;
+            let entry = context.get_file_entries().get(index)?;
+            if entry.is_requested() {
+                return None;
+            }
+            let path = PathBuf::from(entry.effective_path());
             let own = file.start_piece as usize..=file.end_piece as usize;
             if file.length < LEAST || awaited.get(own.clone())?.contains(&true) {
                 return None;
@@ -164,8 +144,8 @@ impl BtDownloadCommand {
             }
             free.retain(|range| range.end - range.start >= LEAST);
             (!free.is_empty()).then(|| ReservedFile {
-                entry,
-                path: file.absolute_path.clone(),
+                entry: index,
+                path,
                 length: file.length,
                 free,
             })
@@ -205,7 +185,9 @@ impl Job {
             context
                 .get_file_entries()
                 .get(file.entry)
-                .is_some_and(|entry| !entry.is_requested() && Path::new(entry.path()) == file.path)
+                .is_some_and(|entry| {
+                    !entry.is_requested() && Path::new(&entry.effective_path()) == file.path
+                })
         })
     }
 

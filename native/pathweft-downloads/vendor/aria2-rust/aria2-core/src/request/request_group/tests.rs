@@ -1077,10 +1077,10 @@ fn test_runtime_option_updates_populate_execution_fields() {
     );
 
     let changes = group
-        .classify_runtime_options(HashMap::from([(
-            "ftp-reuse-connection".to_string(),
-            serde_json::json!(false),
-        )]), false)
+        .classify_runtime_options(
+            HashMap::from([("ftp-reuse-connection".to_string(), serde_json::json!(false))]),
+            false,
+        )
         .expect("FTP reuse setting should be valid for a reserved task");
     assert_eq!(
         changes.immediate.get("ftp-reuse-connection"),
@@ -1095,10 +1095,10 @@ fn test_runtime_option_updates_populate_execution_fields() {
     );
     active.start().expect("request group should become active");
     let changes = active
-        .classify_runtime_options(HashMap::from([(
-            "ftp-reuse-connection".to_string(),
-            serde_json::json!(false),
-        )]), true)
+        .classify_runtime_options(
+            HashMap::from([("ftp-reuse-connection".to_string(), serde_json::json!(false))]),
+            true,
+        )
         .expect("FTP reuse setting should be valid for an active task");
     assert!(changes.immediate.is_empty());
     assert_eq!(

@@ -291,7 +291,18 @@ impl super::RequestGroup {
     pub fn set_bt_metadata(&self, num_pieces: u32, piece_length: u32, info_hash_hex: String) {
         self.bt_num_pieces.store(num_pieces, Ordering::Relaxed);
         self.bt_piece_length.store(piece_length, Ordering::Relaxed);
-        *self.bt_info_hash_hex.recover_mut() = Some(info_hash_hex);
+        // Only derive a key from the hex string when no canonical keys are cached yet;
+        // for v2-only torrents `meta.info_hash.as_hex()` is a 40-char SHA-1 that must
+        // not add a false V1 key beside the real V2 key.
+        if self.bt_info_hash_keys.recover().is_empty()
+            && let Some(key) =
+                crate::request::request_group_man::info_hash_index::info_hash_from_hex(
+                    &info_hash_hex,
+                )
+        {
+            self.merge_bt_info_hash_keys(&[key]);
+        }
+        *self.bt_info_hash_hex.recover_mut() = Some(info_hash_hex.to_ascii_lowercase());
     }
 
     /// Get number of pieces (lock-free atomic read).
@@ -309,30 +320,77 @@ impl super::RequestGroup {
         self.bt_info_hash_hex.recover().clone()
     }
 
-    /// Known BT info hash hex (lowercase), from parsed metadata or a magnet URI.
-    pub fn known_info_hash_hex(&self) -> Option<String> {
-        if let Some(hex) = self.get_bt_info_hash_hex().or_else(|| self.info_hash_hex()) {
-            return Some(hex.to_ascii_lowercase());
+    /// Merge known BitTorrent info-hash keys (v1 and/or v2) into this group's cache.
+    pub fn merge_bt_info_hash_keys(&self, keys: &[crate::request::request_group_man::InfoHashKey]) {
+        if keys.is_empty() {
+            return;
         }
+        let mut slot = self.bt_info_hash_keys.recover_mut();
+        for key in keys {
+            if !slot.contains(key) {
+                slot.push(key.clone());
+            }
+        }
+    }
+
+    /// Return this group's canonical BitTorrent info-hash keys (v1 and/or v2),
+    /// reading from the cached keys without re-parsing torrent descriptions.
+    pub fn bt_info_hash_keys(&self) -> Vec<crate::request::request_group_man::InfoHashKey> {
+        {
+            let cached = self.bt_info_hash_keys.recover();
+            if !cached.is_empty() {
+                return cached.clone();
+            }
+        }
+        let mut keys = Vec::new();
+        let mut status_hex_from_meta: Option<String> = None;
         #[cfg(feature = "bittorrent")]
         {
             if let Some(bytes) = self.bt_metadata_data()
-                && let Ok(meta) =
-                    aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&bytes)
+                && let Some((parsed_keys, status_hex)) =
+                    crate::request::request_group_man::info_hash_index::parse_info_hashes_from_metadata_bytes(&bytes)
             {
-                let hex = meta.info_hash.as_hex().to_ascii_lowercase();
-                // Kept: one that waits is asked at every promotion, and a description can have many megabytes.
-                *self.bt_info_hash_hex.recover_mut() = Some(hex.clone());
-                return Some(hex);
+                keys = parsed_keys;
+                status_hex_from_meta = Some(status_hex);
             }
-            for uri in self.get_all_uris() {
-                if uri.starts_with("magnet:")
-                    && let Ok(ml) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(&uri)
-                {
-                    return Some(ml.info_hash_hex().to_ascii_lowercase());
+            if keys.is_empty() {
+                for uri in self.uris() {
+                    let trimmed = uri.trim();
+                    if trimmed.to_ascii_lowercase().starts_with("magnet:?")
+                        && let Ok(ml) =
+                            aria2_protocol::bittorrent::magnet::MagnetLink::parse(trimmed)
+                    {
+                        for key in crate::request::request_group_man::info_hash_index::info_hashes_from_magnet(&ml) {
+                            if !keys.contains(&key) {
+                                keys.push(key);
+                            }
+                        }
+                    }
                 }
             }
         }
-        None
+        if keys.is_empty()
+            && let Some(hex) = self.get_bt_info_hash_hex().or_else(|| self.info_hash_hex())
+            && let Some(key) =
+                crate::request::request_group_man::info_hash_index::info_hash_from_hex(&hex)
+        {
+            keys.push(key);
+        }
+        if !keys.is_empty() {
+            self.merge_bt_info_hash_keys(&keys);
+            let mut hex_slot = self.bt_info_hash_hex.recover_mut();
+            if hex_slot.is_none() {
+                *hex_slot = status_hex_from_meta.or_else(|| Some(keys[0].to_hex()));
+            }
+        }
+        keys
+    }
+
+    /// Known BT info hash hex (lowercase), derived from `bt_info_hash_keys()`.
+    pub fn known_info_hash_hex(&self) -> Option<String> {
+        self.bt_info_hash_keys()
+            .into_iter()
+            .next()
+            .map(|key| key.to_hex())
     }
 }

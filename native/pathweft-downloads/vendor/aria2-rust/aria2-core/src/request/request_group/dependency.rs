@@ -145,7 +145,10 @@ impl std::fmt::Debug for BtDependency {
             .field("depends_on_gid", &self.depends_on_gid)
             .field(
                 "payload_gid",
-                &self.payload.upgrade().map(|payload| payload.recover().gid()),
+                &self
+                    .payload
+                    .upgrade()
+                    .map(|payload| payload.recover().gid()),
             )
             .field(
                 "metadata_source_gid",

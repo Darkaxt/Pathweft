@@ -107,6 +107,22 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if let Some(v) = opts.pathweft_size {
         map.insert("pathweft-size".to_string(), v.to_string());
     }
+    if let Some(ref v) = opts.pathweft_file_pause
+        && !v.is_empty()
+    {
+        map.insert("pathweft-file-pause".to_string(), v.clone());
+    }
+    if let Some(ref v) = opts.pathweft_file_priority
+        && !v.is_empty()
+    {
+        map.insert("pathweft-file-priority".to_string(), v.clone());
+    }
+    if let Some(ref v) = opts.pathweft_part_dir {
+        map.insert("pathweft-part-dir".to_string(), v.clone());
+    }
+    if let Some(ref v) = opts.pathweft_file_places {
+        map.insert("pathweft-file-places".to_string(), v.clone());
+    }
     if !opts.check_certificate {
         map.insert("check-certificate".to_string(), "false".to_string());
     }

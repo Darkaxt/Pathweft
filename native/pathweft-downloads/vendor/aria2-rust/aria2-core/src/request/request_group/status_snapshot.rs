@@ -175,7 +175,8 @@ mod tests {
 
     #[test]
     fn quick_unpause_with_live_command_does_not_republish_old_speed() {
-        let mut group = RequestGroup::new(GroupId::new(516), Vec::new(), DownloadOptions::default());
+        let mut group =
+            RequestGroup::new(GroupId::new(516), Vec::new(), DownloadOptions::default());
         group.start().expect("start download");
         group.inc_commands();
         group.set_download_speed_cached(512_000);
@@ -194,7 +195,8 @@ mod tests {
 
     #[test]
     fn stale_speed_is_expired_so_fresh_activity_does_not_revive_it() {
-        let mut group = RequestGroup::new(GroupId::new(518), Vec::new(), DownloadOptions::default());
+        let mut group =
+            RequestGroup::new(GroupId::new(518), Vec::new(), DownloadOptions::default());
         group.start().expect("start download");
         let start = Instant::now();
         group.progress.record_network_activity_at(start);

@@ -134,37 +134,60 @@ impl BtSeedManager {
         if let Some(discovery) = self.peer_discovery.as_mut() {
             discovery.dht_lookup.cancel_pending_lookup().await;
         }
-        // The swarm closes event delivery, prevents new actors, and joins all
-        // peer tasks; the shared atomic remains authoritative for accounting.
-        self.swarm.shutdown_all().await;
+        let preserve_swarm = self
+            .preserve_swarm_on_exit
+            .load(std::sync::atomic::Ordering::Acquire);
         self.total_uploaded = self
             .upload_counter
             .load(std::sync::atomic::Ordering::Relaxed);
         self.publish_upload_stats();
 
-        if let Some(actor) = self.tracker_actor.take() {
-            actor.stop().await;
-        } else if let Some(announcer) = self.announcer.as_ref() {
-            announcer
-                .lock()
-                .await
-                .announce_stopped(
-                    &self.info_hash,
-                    &self.peer_id,
-                    self.total_downloaded,
-                    0,
-                    self.total_uploaded,
-                )
-                .await;
+        if !preserve_swarm {
+            // The swarm closes event delivery, prevents new actors, and joins all
+            // peer tasks; the shared atomic remains authoritative for accounting.
+            self.swarm.shutdown_all().await;
+            if let Some(actor) = self.tracker_actor.take() {
+                actor.stop().await;
+            } else if let Some(announcer) = self.announcer.as_ref() {
+                announcer
+                    .lock()
+                    .await
+                    .announce_stopped(
+                        &self.info_hash,
+                        &self.peer_id,
+                        self.total_downloaded,
+                        0,
+                        self.total_uploaded,
+                    )
+                    .await;
+            }
+            self.clear_connection_state();
         }
         self.is_active = false;
-        self.clear_connection_state();
         info!(
-            "Seeding loop ended: uploaded {} bytes in {:?}",
+            "Seeding loop ended (preserve_swarm={}): uploaded {} bytes in {:?}",
+            preserve_swarm,
             self.total_uploaded,
             self.seeding_duration()
         );
         Ok(())
+    }
+
+    pub(crate) fn preserve_swarm_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        std::sync::Arc::clone(&self.preserve_swarm_on_exit)
+    }
+
+    pub(crate) fn take_swarm_and_incoming(
+        &mut self,
+    ) -> (
+        crate::engine::bittorrent::peer::message_handler::PeerSwarm,
+        Option<crate::engine::bittorrent::peer::listener::IncomingPeerReceiver>,
+    ) {
+        let swarm = std::mem::replace(
+            &mut self.swarm,
+            crate::engine::bittorrent::peer::message_handler::PeerSwarm::new(0),
+        );
+        (swarm, self.incoming_peers.take())
     }
 
     // -----------------------------------------------------------------------

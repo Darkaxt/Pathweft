@@ -207,6 +207,7 @@ pub fn prepare_group_metadata(
         additional_web_seeds,
     )?;
     apply_index_out_paths(&mut context, options.index_out.as_deref(), &dir)?;
+    apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
     apply_select_file_filter(&mut context, options.select_file.as_deref())?;
 
     let group = group.recover();
@@ -346,6 +347,27 @@ pub(super) fn apply_index_out_paths(
         let path = std::path::Path::new(dir).join(suffix_path);
         context
             .set_file_path_with_index(index, path.to_string_lossy().into_owned())
+            .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_file_places(
+    context: &mut crate::download::DownloadContext,
+    file_places: Option<&str>,
+) -> Result<()> {
+    let Some(file_places) = file_places else {
+        return Ok(());
+    };
+    if file_places.trim().is_empty() {
+        return Ok(());
+    }
+
+    for (index, abs_path) in crate::config::parse_file_places(file_places)
+        .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?
+    {
+        context
+            .set_file_path_with_index(index, abs_path)
             .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?;
     }
     Ok(())
