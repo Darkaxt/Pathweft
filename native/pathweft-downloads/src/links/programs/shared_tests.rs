@@ -11,7 +11,7 @@ const SIZE: u64 = 4;
 /// A torrent "Set" of files `1.bin` to `40.bin`.
 fn bytes() -> Vec<u8> {
     let files: String = (1..=FILES).map(|n| { let name = format!("{n}.bin"); format!("d6:lengthi{SIZE}e4:pathl{}:{name}ee", name.len()) }).collect();
-    let mut b = format!("d4:infod5:filesl{files}e4:name3:Set12:piece lengthi16384e6:pieces20:").into_bytes();
+    let mut b = format!("d8:announce0:4:infod5:filesl{files}e4:name3:Set12:piece lengthi16384e6:pieces20:").into_bytes();
     b.extend_from_slice(&[7; 20]);
     b.extend_from_slice(b"ee");
     b
