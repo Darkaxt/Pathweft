@@ -430,7 +430,7 @@ impl CoreRpcBackend {
             options.extend(runtime);
             options.extend(pending);
             if is_private {
-                apply_private_option_projection(&mut options);
+                RequestGroup::off_if_private(&mut options);
             }
             return Ok(BackendResult::response(BackendResponse::Options(options)));
         }
@@ -450,27 +450,12 @@ impl CoreRpcBackend {
                 .get("pathweftPrivate")
                 .is_some_and(|v| v == "true")
             {
-                apply_private_option_projection(&mut options);
+                RequestGroup::off_if_private(&mut options);
             }
             return Ok(BackendResult::response(BackendResponse::Options(options)));
         }
         Err(Self::execution(format!("Cannot get option for GID#{gid}")))
     }
-}
-
-fn apply_private_option_projection(
-    options: &mut std::collections::HashMap<String, serde_json::Value>,
-) {
-    for name in [
-        "enable-dht",
-        "enable-dht6",
-        "enable-peer-exchange",
-        "bt-enable-lpd",
-        "enable-public-trackers",
-    ] {
-        options.insert(name.to_string(), "false".into());
-    }
-    options.remove("bt-tracker");
 }
 
 fn map_status(status: DownloadStatus) -> aria2_rpc::DownloadStatus {
