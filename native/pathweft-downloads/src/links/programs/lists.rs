@@ -46,6 +46,9 @@ pub(super) struct Part {
     pub(super) from: usize,
     #[serde(default, skip_serializing_if = "none")]
     pub(super) count: usize,
+    /// The number of file 1 when it stands apart from the others: two magnets of an earlier version. `from` is no number of this link then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) head: usize,
     /// Its downloads were let go in this run; a pause since then stays one while that is written down.
     #[serde(skip)]
     pub(super) released: bool,
@@ -60,7 +63,12 @@ pub(super) struct Part {
 impl Part {
     /// The number of this file in the submission.
     pub(super) fn number(&self, file: usize) -> Option<usize> {
-        (1..=self.count).contains(&file).then(|| self.from + file - 1)
+        (1..=self.count).contains(&file).then(|| if file == 1 && self.head > 0 { self.head } else { self.from + file - 1 })
+    }
+
+    /// This number is one of its files', chosen or not.
+    pub(super) fn has(&self, number: usize) -> bool {
+        self.count > 0 && (self.head > 0 && number == self.head || (self.from + usize::from(self.head > 0)..self.from + self.count).contains(&number))
     }
 }
 
@@ -215,10 +223,13 @@ impl Links {
             if b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked) && !b.take_over(id, part, &rows, last) {
                 return;
             }
-            b.shorten();
             rows
         };
-        if self.programs.save().is_err() {
+        let done = self.programs.commit(|b| {
+            b.shorten();
+            true
+        }).is_ok();
+        if !done {
             return;
         }
         if !self.programs.book().part(id, part).is_some_and(|(p, _)| p.released) {
@@ -248,7 +259,8 @@ impl Links {
         }
         for r in rows.iter().filter(|r| r.waits) {
             if !self.stays_paused(id, part) {
-                self.engine_does("aria2.unpause", &r.id).await?;
+                // Nobody starts it by hand here: one that waits for a choice is left.
+                self.resume_or_leave(&r.id).await?;
             } else {
                 self.hold_for_choice(&r.id).await?;
             }
@@ -304,11 +316,11 @@ mod tests {
                     *there.lock().unwrap() = true;
                     if answers { ok(json!(["plain", "helper", "torrent"])) } else { json!({}) }
                 }
-                "aria2.unpause" => {
+                "aria2.unpauseChosen" => {
                     let id = params[1].as_str().unwrap_or("").to_string();
                     noted.lock().unwrap().push(format!("go {id}"));
                     free.lock().unwrap().insert(id.clone());
-                    ok(json!(id))
+                    ok(json!({ "gid": id, "left": false }))
                 }
                 "aria2.pause" => {
                     free.lock().unwrap().remove(params[1].as_str().unwrap_or(""));

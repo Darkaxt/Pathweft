@@ -44,6 +44,16 @@ impl Choice {
         self.says.iter().any(|s| s.id == id)
     }
 
+    /// These rows of the submission, in their order, are gone.
+    pub(super) fn rows_went(&mut self, id: &str, went: &[usize]) {
+        for s in self.says.iter_mut().filter(|s| s.id == id) {
+            for places in [&mut s.on, &mut s.off, &mut s.gone] {
+                places.retain(|at| went.binary_search(at).is_err());
+                places.iter_mut().for_each(|at| *at -= went.partition_point(|w| *w < *at));
+            }
+        }
+    }
+
     pub(super) fn and_start(mut self, start: bool) -> Self {
         self.start = start;
         self
@@ -126,6 +136,9 @@ impl Book {
             let mut place = s.items.iter().position(|i| i.id == c.gid && s.holds_place(i));
             let gone = one.file == 0 && place.is_none();
             let has: HashSet<usize> = s.items.iter().filter(|i| i.id == c.gid).map(|i| i.file).collect();
+            // One that failed has its message, also when it is tried again; and who takes a file out does not choose.
+            let first = |i: &Item| i.id == c.gid && i.file > 0 && i.state == State::Open && i.error.is_empty() && s.parts.get(i.part).is_some_and(|p| p.choose);
+            let never: Vec<usize> = says.off.iter().copied().filter(|at| says.gone.is_empty() && s.items.get(*at).is_some_and(first)).collect();
             for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| i.id == c.gid && i.state != State::Complete) {
                 if says.on.contains(&at) {
                     (i.state, i.missing) = (State::Open, None);
@@ -150,6 +163,7 @@ impl Book {
                     p.choose = false;
                 }
             }
+            self.drop_unchosen(&says.id, &never);
         }
     }
 
@@ -231,16 +245,17 @@ impl Links {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
-                let mut b = self.programs.book();
-                let before = b.choices.len();
-                b.choices.retain(|now| now.key != key || now.gid != c.gid);
-                if b.choices.len() == before {
-                    return Err(LATER.into());
-                }
-                b.shorten();
-                drop(b);
-                let _ = self.programs.save();
-                return Err(super::super::plain_error(&e));
+                let mut found = false;
+                let done = self.programs.commit(|b| {
+                    let before = b.choices.len();
+                    b.choices.retain(|now| now.key != key || now.gid != c.gid);
+                    found = b.choices.len() != before;
+                    if found {
+                        b.shorten();
+                    }
+                    found
+                }).is_ok();
+                return Err(if found && done { super::super::plain_error(&e) } else { LATER.into() });
             }
             Err(CallError::Uncertain(_)) => return Err(LATER.into()),
         }
@@ -251,11 +266,16 @@ impl Links {
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            let mut b = self.programs.book();
-            b.settle(key);
-            b.shorten();
+            let done = self.programs.commit(|b| {
+                b.settle(key);
+                b.shorten();
+                true
+            });
+            // It cannot be written: the choice stays open, and a later round goes on with it.
+            if done.is_err() {
+                return Err(LATER.into());
+            }
         }
-        self.programs.save()?;
         went
     }
 
@@ -428,7 +448,7 @@ mod tests {
                     ok(json!("OK"))
                 }
                 "aria2.unpause" if t.stuck => json!({}),
-                "aria2.unpause" => {
+                "aria2.unpause" | "aria2.unpauseChosen" => {
                     t.held = false;
                     ok(json!("t"))
                 }
@@ -439,7 +459,7 @@ mod tests {
         {
             let mut b = l.programs.book();
             let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
-            let items = [1, 2].map(|n| Item { file: n, name: format!("{n}.bin"), size: 4, id: "t".into(), state: State::Open, ..Item::of(&Found::default()) });
+            let items = [1, 2].map(|n| Item { file: n, name: format!("{n}.bin"), size: 4, id: "t".into(), state: State::Open, error: String::new(), ..Item::of(&Found::default()) });
             b.begin_with(o, items.into(), vec![Part { source: "s".into(), choose, ..Default::default() }]);
             (b.submissions[0].id, b.adding) = ("sub-x".into(), None);
         }
@@ -470,7 +490,7 @@ mod tests {
             let t = t.lock().unwrap();
             assert_eq!((t.list.as_str(), t.held), ("1,3", false));
         }
-        assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled), (3, State::Open)]);
+        assert_eq!(states(&l), [(1, State::Open), (3, State::Open)]);
         assert!(l.programs.book().choices.is_empty() && !std::fs::read_to_string(&l.programs.file).unwrap().contains("choice"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -538,7 +558,7 @@ mod tests {
             again(&l);
             l.finish_lists().await;
             assert!(matches!(&*t.lock().unwrap(), Torrent { list, held: true, .. } if list == "1"));
-            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            assert_eq!(states(&l), [(1, State::Open)]);
             assert_eq!(l.program_change("sub-x", "resume", &[1]).await.unwrap()["errors"], json!([]));
             assert!(!t.lock().unwrap().held);
             let _ = std::fs::remove_dir_all(&dir);
@@ -589,7 +609,7 @@ mod tests {
             again(&l);
             l.finish_lists().await;
             assert!(t.lock().unwrap().held && l.programs.book().choices.is_empty());
-            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            assert_eq!(states(&l), [(1, State::Open)]);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

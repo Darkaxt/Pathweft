@@ -102,6 +102,14 @@ pub(crate) fn parse_unpause(req: &mut JsonRpcRequest) -> Result<BackendRequest, 
     })
 }
 
+pub(crate) fn parse_unpause_chosen(
+    req: &mut JsonRpcRequest,
+) -> Result<BackendRequest, JsonRpcError> {
+    Ok(BackendRequest::UnpauseChosen {
+        gid: req.take_param(0)?,
+    })
+}
+
 pub(crate) fn parse_tell_status(req: &mut JsonRpcRequest) -> Result<BackendRequest, JsonRpcError> {
     let gid = req.take_param(0)?;
     let keys = super::take_optional_string_list(req, 1)?;

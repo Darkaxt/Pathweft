@@ -432,7 +432,7 @@ internal sealed partial class DownloadsClient
     // a pause/resume/add/remove does not lose it. Best effort: the service also saves periodically.
     static readonly HashSet<string> CheckpointMethods = new(StringComparer.Ordinal)
     {
-        "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause",
+        "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause", "aria2.unpauseChosen",
         "aria2.pauseAll", "aria2.unpauseAll", "aria2.remove", "aria2.removeDownloadResult",
         "aria2.purgeDownloadResult", "aria2.changeOption", "aria2.changePosition"
     };
@@ -667,6 +667,10 @@ internal sealed partial class DownloadsClient
     {
         return IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
     }
+    /// CHO-2, #766: every resume that is not the user's start of one row. The engine decides in one step: true when the files are still to be chosen
+    /// and nothing was changed.
+    internal async Task<bool> UnpauseChosenAsync(string gid, CancellationToken cancel = default) =>
+        (await CallWriteAsync("aria2.unpauseChosen", [gid], cancel) ?? throw new InvalidOperationException(LastError ?? "The downloads service did not answer.")).GetProperty("left").GetBoolean();
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
         var waiting = await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)

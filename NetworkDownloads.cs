@@ -662,18 +662,18 @@ internal sealed partial class PerformancePanel
 
     internal async Task ForceStartSelectedAsync()
     {
-        var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
+        var selected = SelectedDownloadRows();
+        bool alone = selected.Length == 1;
+        var targets = selected.Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
         if (targets.Length == 0) return;
         var rows = downloadsRows.Select(r => r.Item).ToArray();
         var said = new List<string>();
         try
         {
-            if (SelectedDownloadRows().Length > 1)
-            {
-                (targets, var told) = await DownloadsClientInstance.LetGoAsync(targets);
-                AddResumed(said, told, rows);
-            }
-            var errors = await DownloadsClientInstance.StartNowAsync(targets, rows);
+            var errors = await DownloadsClientInstance.StartNowAsync(targets, rows, alone);
+            // CHO-2: of several, how many torrents still wait.
+            int waiting = alone ? 0 : errors.RemoveAll(e => e.Error == DownloadsClient.ChooseFirst);
+            if (waiting > 0) said.Add(DownloadsClient.StillWait(waiting));
             said.AddRange(errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { said.Add(ex.Message); }

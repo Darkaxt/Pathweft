@@ -250,7 +250,7 @@ impl Links {
                 Some(still) => !still,
                 None => continue, // the engine did not answer
             };
-            if !over && let Err(e) = self.resume(&a.id).await {
+            if !over && let Err(e) = self.resume_row(&a.id, false).await {
                 tracing::info!("After {} was allowed: {e}", a.name);
                 continue;
             }

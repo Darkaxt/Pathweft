@@ -254,7 +254,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_zero_length_payload_creates_only_selected_files() {
-        let torrent = b"d4:infod5:filesl\
+        let torrent = b"d8:announce0:4:infod5:filesl\
             d6:lengthi0e4:pathl5:a.binee\
             d6:lengthi0e4:pathl5:b.binee\
             d6:lengthi0e4:pathl5:c.binee\

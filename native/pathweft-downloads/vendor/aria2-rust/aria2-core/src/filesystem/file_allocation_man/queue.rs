@@ -29,6 +29,7 @@ pub(crate) struct FileAllocationEntry {
 }
 
 impl FileAllocationEntry {
+    #[cfg(test)]
     pub(crate) fn single(
         gid: u64,
         path: PathBuf,
@@ -40,23 +41,6 @@ impl FileAllocationEntry {
         Self {
             gid,
             kind: AllocationKind::Path { path, length },
-            strategy,
-            secure_falloc,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            done_tx: Some(done_tx),
-        }
-    }
-
-    pub(crate) fn multi(
-        gid: u64,
-        files: Vec<(PathBuf, u64)>,
-        strategy: AllocationStrategy,
-        secure_falloc: bool,
-        done_tx: oneshot::Sender<Result<()>>,
-    ) -> Self {
-        Self {
-            gid,
-            kind: AllocationKind::Multi { files },
             strategy,
             secure_falloc,
             cancelled: Arc::new(AtomicBool::new(false)),

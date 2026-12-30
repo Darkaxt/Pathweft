@@ -651,6 +651,9 @@ impl Links {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
         self.settle_choices().await;
+        if !files.is_empty() {
+            self.name_files().await; // a number means a file once these are known (#769)
+        }
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
@@ -722,15 +725,15 @@ impl Links {
     }
 
     pub(super) async fn engine_does(&self, method: &str, gid: &str) -> Result<(), String> {
-        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(|e| match e {
-            CallError::Rejected(m) => super::plain_error(&m),
-            CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),
-        })
+        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(waiting::said)
     }
 
     async fn pause_one(&self, id: &str, paused: bool) -> Result<(), String> {
         if !id.starts_with("job-") {
-            return self.engine_does(if paused { "aria2.pause" } else { "aria2.unpause" }, id).await;
+            if paused {
+                return self.engine_does("aria2.pause", id).await;
+            }
+            return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }
         if self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }

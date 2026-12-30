@@ -88,6 +88,13 @@ pub fn waiting_for_choice(downloads_dir: &Path) -> Result<Vec<String>, String> {
     Ok(book.awaited().into_iter().collect())
 }
 
+pub(super) fn said(e: CallError) -> String {
+    match e {
+        CallError::Rejected(m) => plain_error(&m),
+        CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),
+    }
+}
+
 impl Submission {
     pub(super) fn waits_for_choice(&self, i: &Item) -> bool {
         self.parts.get(i.part).is_some_and(|p| p.choose && !p.names)
@@ -96,6 +103,11 @@ impl Submission {
     /// This row stands for all files of a torrent, which are still to be chosen.
     pub(super) fn holds_place(&self, i: &Item) -> bool {
         i.file == 0 && !i.alone && i.state == State::Open && in_engine(&i.id) && self.waits_for_choice(i)
+    }
+
+    /// The same, also before its names are read, after a failure, and as a job of TorBox: whether its number means one of the files is not known.
+    fn stands_for_files(&self, i: &Item) -> bool {
+        i.file == 0 && !i.alone && matches!(i.state, State::Open | State::Failed) && !i.id.is_empty() && self.parts.get(i.part).is_some_and(|p| p.choose)
     }
 
     /// What this row is called in answers and requests.
@@ -110,17 +122,16 @@ impl Submission {
     }
 
     /// The files of the torrent that this row stands for get their numbers, for good: from the row's own on, or above all others when some were
-    /// given since. Gives what stood there before, None when nothing changes.
-    pub(super) fn arrange(&mut self, at: usize, most: usize) -> Option<(usize, usize, usize)> {
+    /// given since. False when nothing changes.
+    pub(super) fn arrange(&mut self, at: usize, most: usize) -> bool {
         let (part, own) = (self.items[at].part, self.number(at));
         let given = self.given();
-        let p = self.parts.get_mut(part).filter(|p| p.count < most)?;
-        let before = (p.from, p.count, self.items[at].number);
+        let Some(p) = self.parts.get_mut(part).filter(|p| p.count < most) else { return false };
         let (from, had) = if p.count > 0 { (p.from, p.count) } else { (own, 1) };
         p.from = if most == had || from + had - 1 == given { from } else { given + 1 };
         p.count = most;
         self.items[at].number = p.from;
-        Some(before)
+        true
     }
 
     /// A row for a file, in the place of another or at the end. `given`: the highest number so far.
@@ -147,6 +158,26 @@ impl Book {
         if s.holds_place(i) { self.shown.of(&i.id).filter(|l| most(l) <= numbers) } else { None }
     }
 
+    /// Of these files that were read of torrents that wait in this submission some have no number yet.
+    fn lacks_numbers(&self, id: &str, read: &[Known]) -> bool {
+        let lacks = |s: &Submission, i: &Item| s.holds_place(i) && read.iter().any(|k| k.gid == i.id && s.parts[i.part].count < most(&k.files));
+        self.submissions.iter().find(|s| s.id == id).is_some_and(|s| s.items.iter().any(|i| lacks(s, i)))
+    }
+
+    /// They get their numbers. True when some had none.
+    fn give_numbers(&mut self, id: &str, read: &[Known]) -> bool {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return false };
+        let mut any = false;
+        for k in read {
+            for at in 0..s.items.len() {
+                if s.items[at].id == k.gid && s.holds_place(&s.items[at]) {
+                    any |= s.arrange(at, most(&k.files));
+                }
+            }
+        }
+        any
+    }
+
     /// What stands under each number of a submission, in their order: the place of its row, and of a torrent that waits the file. A number that
     /// was given out once never means another file.
     pub(super) fn numbered<'a>(&'a self, s: &Submission) -> Vec<(usize, usize, Option<&'a File>)> {
@@ -162,15 +193,15 @@ impl Book {
     }
 
     /// The places of the rows these numbers mean, and the numbers of files that are only shown: they are nothing by themselves until they are
-    /// chosen. All files of a torrent are its row. Else the refusal: a number that is not there, or a torrent whose files could not be read,
-    /// where its row's number may stand for one of them (#769).
+    /// chosen. All files of a torrent are its row. Else the refusal: a number that is not there, or a torrent whose files are not known or could
+    /// not be read, where its row's number may stand for one of them (#769).
     pub(super) fn meant(&self, id: &str, files: &[usize]) -> Result<(Vec<usize>, Vec<usize>), Value> {
         if files.is_empty() {
             return Ok(Default::default());
         }
         let Some(s) = self.submissions.iter().find(|s| s.id == id) else { return Err(refused("unknown_submission", "Pathweft has no such submission.")) };
         let all: HashMap<usize, (usize, bool)> = self.numbered(s).into_iter().map(|(n, at, file)| (n, (at, file.is_some()))).collect();
-        let unread = |at: usize| s.holds_place(&s.items[at]);
+        let unread = |at: usize| s.stands_for_files(&s.items[at]);
         let (mut rows, mut only_shown) = (Vec::new(), Vec::new());
         let mut inside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for n in files.iter().copied().collect::<BTreeSet<_>>() {
@@ -179,7 +210,7 @@ impl Book {
                 Some((at, false)) if !unread(*at) => rows.push(*at),
                 Some(_) => return Err(refused("not_ready", UNREAD)),
                 None if all.values().any(|(at, file)| !file && unread(*at)) => return Err(refused("not_ready", UNREAD)),
-                None if s.parts.iter().any(|p| (p.from..p.from + p.count).contains(&n)) => return Err(refused("unknown_submission", &format!("File {n} was not chosen."))),
+                None if s.parts.iter().any(|p| p.has(n)) => return Err(refused("unknown_submission", &format!("File {n} was not chosen."))),
                 None => return Err(refused("unknown_submission", &format!("The submission has no file of the number {n}."))),
             }
         }
@@ -285,6 +316,46 @@ impl Book {
         any
     }
 
+    /// The first choice in a list of an earlier version, which had a row for each file: those at `never`, in their order and all of one link, were
+    /// never chosen and go, as in a list of today. Their numbers stay taken, and a file that is chosen later has its old one (#787).
+    pub(super) fn drop_unchosen(&mut self, id: &str, never: &[usize]) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(part) = never.first().and_then(|at| s.items.get(*at)).map(|i| i.part) else { return };
+        // Their places change now, their numbers don't.
+        for at in 0..s.items.len() {
+            s.items[at].number = s.number(at);
+        }
+        let mut rows: Vec<(usize, usize)> = s.items.iter().filter(|i| i.part == part && i.file > 0).map(|i| (i.file, i.number)).collect();
+        rows.sort_unstable();
+        if rows.len() <= never.len() {
+            return; // nothing would stand for the link any more
+        }
+        let count = rows[rows.len() - 1].0;
+        // Where file 1 is when they follow each other, and none of these numbers is another link's.
+        let from = |rows: &[(usize, usize)], skip: usize| {
+            let (file, n) = *rows.first()?;
+            let from = (n + 1).checked_sub(file).filter(|from| *from > 0 && rows.iter().all(|(file, n)| *n + 1 == from + file))?;
+            let mut range = from + skip..from + count;
+            let others = s.items.iter().any(|i| i.part != part && range.contains(&i.number));
+            (!others && !range.any(|n| s.parts.iter().enumerate().any(|(at, p)| at != part && p.has(n)))).then_some(from)
+        };
+        let (from, head) = match (from(&rows, 0), from(&rows[1..], 1)) {
+            (Some(from), _) => (from, 0),
+            (None, Some(from)) if rows[0].0 == 1 => (from, rows[0].1),
+            // In no order: the rows keep theirs, and a file without one gets a new number.
+            _ => (s.given() + 1, 0),
+        };
+        let p = &mut s.parts[part];
+        (p.from, p.count, p.head) = (from, count, head);
+        let mut at = 0;
+        s.items.retain(|_| {
+            at += 1;
+            never.binary_search(&(at - 1)).is_err()
+        });
+        // Another choice that is still open names its rows by their places.
+        self.choices.iter_mut().for_each(|c| c.rows_went(id, never));
+    }
+
     /// One that waited runs: somebody started it by hand. The next round looks at it.
     pub(super) fn notice(&mut self, lives: &HashMap<String, Live>) {
         for s in &mut self.submissions {
@@ -323,6 +394,21 @@ impl Programs {
         self.book().awaited().contains(gid)
     }
 
+    /// Changes the submissions and choices and writes that down before anybody else can see it. After an error they are as they were. False from
+    /// `change`: nothing is to be written.
+    pub(super) fn commit(&self, change: impl FnOnce(&mut Book) -> bool) -> Result<MutexGuard<'_, Book>, String> {
+        let mut b = self.book();
+        let before = (b.submissions.clone(), b.choices.clone());
+        if change(&mut b)
+            && let Err(e) = write_json_atomic(&self.file, &*b)
+        {
+            tracing::warn!("{e}");
+            (b.submissions, b.choices) = before;
+            return Err(e);
+        }
+        Ok(b)
+    }
+
     /// CHO-2: the jobs that are left alone when several downloads are resumed, each with its torrent.
     pub(in crate::links) fn torbox_waits(&self) -> HashMap<String, String> {
         self.book().torbox_waits()
@@ -330,21 +416,22 @@ impl Programs {
 }
 
 impl Links {
-    /// Reads the files of the torrents that wait in this submission, once for each torrent.
+    /// Reads the files of the torrents that wait in this submission, once for each torrent. They are shown when all are read and their numbers are
+    /// written down, never before: after a restart such a number could be another file's (#770).
     pub(super) async fn read_files(&self, id: &str, rows: &[Value]) {
         let gids: Vec<String> = {
             let b = self.programs.book();
             b.submissions.iter().filter(|s| s.id == id).flat_map(|s| s.items.iter().filter(move |i| s.holds_place(i))).map(|i| i.id.clone()).collect()
         };
-        let mut new = Vec::new();
+        let mut read: Vec<Known> = Vec::new();
         for gid in &gids {
             let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && described(d)) else { continue };
             let torrent = torrent(d).unwrap_or(gid);
-            let there = {
+            let shown = {
                 let b = self.programs.book();
                 b.shown.0.iter().find(|k| k.gid == *gid || k.torrent == torrent).map(|k| Arc::clone(&k.files))
             };
-            let files = match there {
+            let files = match shown.or_else(|| read.iter().find(|k| k.torrent == torrent).map(|k| Arc::clone(&k.files))) {
                 Some(files) => files,
                 None => {
                     let Ok(files) = self.rpc.call("aria2.getFiles", vec![json!(gid)]).await else { continue };
@@ -353,30 +440,16 @@ impl Links {
                     Arc::new(routes::named(&row))
                 }
             };
-            if files.is_empty() {
-                continue;
-            }
-            let mut b = self.programs.book();
-            let Some(s) = b.submissions.iter_mut().find(|s| s.id == id) else { return };
-            for at in 0..s.items.len() {
-                if s.items[at].id == *gid && s.holds_place(&s.items[at]) {
-                    new.extend(s.arrange(at, most(&files)).map(|before| (at, before)));
-                }
-            }
-            if b.shown.of(gid).is_none() {
-                b.shown.keep(Known { gid: gid.clone(), torrent: torrent.into(), files }, &gids);
+            if !files.is_empty() {
+                read.push(Known { gid: gid.clone(), torrent: torrent.into(), files });
             }
         }
-        if new.is_empty() || self.programs.save().is_ok() {
-            return;
-        }
-        // Nobody sees a number that is not written down: after a restart it could be another file's.
-        let mut b = self.programs.book();
-        let Some(s) = b.submissions.iter_mut().find(|s| s.id == id) else { return };
-        for (at, (from, count, number)) in new.into_iter().rev() {
-            if s.holds_place(&s.items[at]) {
-                let part = s.items[at].part;
-                (s.parts[part].from, s.parts[part].count, s.items[at].number) = (from, count, number);
+        let lacks = self.programs.book().lacks_numbers(id, &read);
+        let numbered = if lacks { self.programs.commit(|b| b.give_numbers(id, &read)) } else { Ok(self.programs.book()) };
+        let Ok(mut b) = numbered else { return };
+        for k in read {
+            if b.shown.of(&k.gid).is_none() {
+                b.shown.keep(k, &gids);
             }
         }
     }
@@ -393,6 +466,24 @@ impl Links {
             Err(CallError::Uncertain(e)) => Err(e),
             _ => Ok(()),
         }
+    }
+
+    /// Resumes a download for anybody but the user who starts this one row: a torrent whose files are still to be chosen stays as it is, and that
+    /// is true. The engine's answer decides (#766). The look before it only ever leaves one alone: a torrent that the engine knows as paused only.
+    async fn resume_unless_waiting(&self, gid: &str) -> Result<bool, CallError> {
+        if self.programs.awaits_choice(gid) {
+            match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(DESCRIBED)]).await {
+                Ok(d) if d["status"] == "paused" && described(&d) => return Ok(true),
+                Err(CallError::Uncertain(e)) => return Err(CallError::Uncertain(e)),
+                _ => {}
+            }
+        }
+        self.rpc.unpause_chosen(gid).await
+    }
+
+    /// The same, with the error for the user.
+    pub(in crate::links) async fn resume_or_leave(&self, gid: &str) -> Result<bool, String> {
+        self.resume_unless_waiting(gid).await.map_err(said)
     }
 
     /// CHO-2: a torrent that a submission waits for and that the engine only knows as paused, as those of 1.1.296, waits there too before
@@ -445,14 +536,14 @@ impl Links {
         Ok((errors, self.wait_for_choice().await.ok().map(|here| here.len() + torbox.len())))
     }
 
-    /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone, looked at
-    /// the moment its turn comes (#766). `errors` by id, `waiting` torrents and the ids that were `left` for them, and `ids` that are new.
+    /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone (#766).
+    /// `errors` by id, `waiting` torrents and the ids that were `left` for them, and `ids` that are new.
     pub async fn resume_many(&self, ids: &[String]) -> Result<Value, String> {
         let (jobs, rows): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| id.starts_with("job-"));
         let (mut errors, mut left, mut torrents, mut others) = (Vec::new(), Vec::new(), HashSet::new(), Vec::new());
         let mut fail = |id: &str, message: String| errors.push(json!({ "id": id, "message": message }));
         {
-            // No choice is carried out between the look and the start.
+            // No choice is carried out meanwhile.
             let _one = self.programs.one.lock().await;
             let (changed, waits) = if jobs.is_empty() { Default::default() } else { self.pause_these(Some(&jobs), false, true)? };
             for id in jobs {
@@ -464,36 +555,26 @@ impl Links {
                 }
             }
             for id in rows {
-                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(DESCRIBED)]).await {
-                    Ok(d) => d,
-                    Err(CallError::Uncertain(_)) => {
-                        fail(&id, "The engine did not answer".into());
-                        continue;
-                    }
-                    Err(CallError::Rejected(_)) => json!({ "status": "error" }),
-                };
-                match d["status"].as_str() {
-                    Some("paused") if described(&d) && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
+                match self.resume_unless_waiting(&id).await {
+                    Ok(true) => {
                         torrents.insert(id.clone());
                         left.push(id);
                     }
-                    Some("paused") => {
-                        self.started_by_hand(&id);
-                        if let Err(e) = self.engine_does("aria2.unpause", &id).await {
-                            fail(&id, e);
-                        }
-                    }
-                    // It runs or waits for its turn: a magnet may have its description and wait for the choice a moment later.
-                    Some("active" | "waiting") => {}
-                    _ => others.push(id),
+                    Ok(false) => self.started_by_hand(&id),
+                    Err(CallError::Rejected(_)) => others.push(id), // it has ended
+                    Err(e) => fail(&id, said(e)),
                 }
             }
         }
         let mut new = serde_json::Map::new();
         for id in others {
             self.started_by_hand(&id);
-            match self.resume(&id).await {
-                Ok(now) if now != id => {
+            match self.resume_row(&id, false).await {
+                Ok((_, true)) => {
+                    torrents.insert(id.clone());
+                    left.push(id);
+                }
+                Ok((now, _)) if now != id => {
                     new.insert(id, json!(now));
                 }
                 Ok(_) => {}

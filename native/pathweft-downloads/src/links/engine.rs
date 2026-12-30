@@ -228,30 +228,40 @@ fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
 }
 
 impl Links {
-    /// DL-34: Resume. A failed download starts again with what it has of its file. Gives the id it has from now on.
+    /// DL-34: Resume, by the user on this one row. A failed download starts again with what it has of its file. Gives the id it has from now on.
     pub async fn resume(&self, id: &str) -> Result<String, String> {
+        self.resume_row(id, true).await.map(|(id, _)| id)
+    }
+
+    /// `whole`: the user starts this row, also a torrent that waits for a choice of its files. For anybody else that one is left as it is: true.
+    pub(super) async fn resume_row(&self, id: &str, whole: bool) -> Result<(String, bool), String> {
         const GONE: &str = "It is no longer in the list as it was; look at the list again";
         if id.starts_with("job-") {
-            return if self.pause(Some(id), false)? > 0 { Ok(id.into()) } else { Err(GONE.into()) };
+            return if self.pause(Some(id), false)? > 0 { Ok((id.into(), false)) } else { Err(GONE.into()) };
         }
         let status = self.rpc.call_checked("aria2.tellStatus", vec![json!(id)]).await.map_err(|e| match e {
             CallError::Rejected(_) => GONE,
             CallError::Uncertain(_) => "The engine did not answer",
         })?;
         match status["status"].as_str() {
-            Some("error") => return self.try_again(id).await,
+            Some("error") => return self.try_again(id).await.map(|id| (id, false)),
             // A page came in place of its file: the next address is asked anyway (#483).
             Some("complete") if self.store().page_instead(id, &status).is_some() => {
                 self.wake_all();
-                return Ok(id.into());
+                return Ok((id.into(), false));
             }
             Some("complete") => return Err("This download is complete".into()),
             Some("removed") => return Err(GONE.into()),
-            Some("paused") => self.engine_does("aria2.unpause", id).await?,
+            Some("paused") if whole => self.engine_does("aria2.unpause", id).await?,
+            Some("paused") => {
+                if self.resume_or_leave(id).await? {
+                    return Ok((id.into(), true));
+                }
+            }
             _ => {}
         }
         let _ = self.rpc.save_session().await;
-        Ok(id.into())
+        Ok((id.into(), false))
     }
 
     /// DL-26: "Try again" on a failed download.
@@ -286,13 +296,10 @@ impl Links {
         hooks: Option<Arc<dyn DirectHooks>>,
     ) -> Result<(Direct, RealWeb, String), NotGiven> {
         let web = self.web();
-        if let Some(why) = self.held_by_limit(source) {
+        let account = match source { Source::Host { host, .. } => self.signed_in(host), _ => None };
+        if let Some(why) = self.held_by_limit(source, account.as_ref()) {
             return Err(why);
         }
-        let account = match source {
-            Source::Host { host, .. } => self.signed_in(host),
-            _ => None,
-        };
         let paid_checked = self.large_file_gate_before(source, size, account.as_ref()).await?;
         match source {
             Source::Host { host, page, key } => {

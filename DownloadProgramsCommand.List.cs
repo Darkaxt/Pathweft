@@ -307,10 +307,10 @@ internal sealed partial class DownloadProgramsCommand
                 if (fits(i)) await TryAsync(i.Gid, () => act(i));
                 else if (!ask.All) Fail(i.Gid, not); // with all of them, one that does not fit is left as it is
         }
-        async Task TryAsync(string id, Func<Task> act)
+        async Task<bool> TryAsync(string id, Func<Task> act)
         {
-            try { await act(); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail(id, ex.Message); }
+            try { await act(); return true; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail(id, ex.Message); return false; }
         }
         IOException Silent() => new(client.LastError ?? "The downloads service did not answer.");
 
@@ -351,9 +351,10 @@ internal sealed partial class DownloadProgramsCommand
                 });
                 break;
             case "change":
-                if (ask.Files.Length > 0) await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files));
+                // Without the choice the rest of the request would be for all of its files (#785).
+                if (ask.Files.Length > 0 && !await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files))) break;
                 if (ask.Plan.Options != null) await Each(i => !DownloadRowEnded(i), "It is finished; its options are no longer used.", async i => { if (!await ChangeOneAsync(ask, i.Gid)) throw new IOException(client.LastError ?? "The options could not be changed"); });
-                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, Fail);
+                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: ask.Downloads.Length == 1 && ask.Files.Length == 0, Fail);
                 break;
         }
         DownloadProgressWatcher.NotifyChanged();

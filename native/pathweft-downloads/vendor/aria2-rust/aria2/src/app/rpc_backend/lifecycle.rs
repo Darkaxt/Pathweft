@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::request::request_group_man::PositionMode as CorePositionMode;
-use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{BackendError, BackendEvent, BackendResponse, BackendResult, PositionMode};
 
 use super::CoreRpcBackend;
@@ -134,10 +133,32 @@ impl CoreRpcBackend {
         self.group_man
             .unpause_group(parsed)
             .map_err(|error| Self::execution(error.to_string()))?;
-        self.send(EngineCommand::Unpause { gid: parsed })?;
+        self.send(EngineCommand::Wake)?;
         Ok(BackendResult::with_events(
             BackendResponse::Gid(canonical_gid.clone()),
             vec![BackendEvent::DownloadStart(canonical_gid)],
+        ))
+    }
+
+    pub(super) fn unpause_chosen(&self, gid: String) -> Result<BackendResult, BackendError> {
+        let parsed = self.parse_gid(&gid)?;
+        let canonical_gid = parsed.to_hex_string();
+        let (changed, left) = self
+            .group_man
+            .unpause_chosen_group(parsed)
+            .map_err(|error| Self::execution(error.to_string()))?;
+        let events = if changed {
+            self.send(EngineCommand::Wake)?;
+            vec![BackendEvent::DownloadStart(canonical_gid.clone())]
+        } else {
+            Vec::new()
+        };
+        Ok(BackendResult::with_events(
+            BackendResponse::UnpauseChosen {
+                gid: canonical_gid,
+                left,
+            },
+            events,
         ))
     }
 

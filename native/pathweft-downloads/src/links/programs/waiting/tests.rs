@@ -2,6 +2,8 @@ use super::super::super::replacement::tests::{mock_rpc, test_links};
 use super::super::lists::Part;
 use super::*;
 
+mod settled;
+
 /// A torrent in the engine.
 #[derive(Clone, Default)]
 struct Torrent {
@@ -13,6 +15,8 @@ struct Torrent {
     empty: bool,
     files: usize,
     list: String,
+    /// When it was added here; else that of "sub-<gid>".
+    mark: Option<String>,
 }
 
 #[derive(Default)]
@@ -25,6 +29,9 @@ struct Engine {
     unread: bool,
     /// Once all are started, it does not tell what waits.
     silent: bool,
+    /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys, or after the running
+    /// ones were read.
+    late: bool,
 }
 
 type Shared = Arc<Mutex<Engine>>;
@@ -39,7 +46,7 @@ fn files(t: &Torrent) -> Value {
 
 /// All downloads are of one torrent.
 fn row(gid: &str, t: &Torrent) -> Value {
-    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
+    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": t.mark.clone().unwrap_or(format!("sub-{gid}:0")), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
         "infoHash": "00112233445566778899aabbccddeeff00112233",
         "pathweftFiles": { "count": t.files, "selectedCount": t.files, "first": { "index": "1", "path": "D:/Out/Set/sub/1.bin", "length": "4", "completedLength": "0" } } });
     // As the engine has it: both only with the description.
@@ -62,7 +69,19 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
         let list = |e: &Engine, of: &[&str]| e.rows.iter().filter(|(_, t)| of.contains(&t.status)).map(|(g, t)| row(g, t)).collect::<Value>();
         let gid = params[1].as_str().unwrap_or("").to_string();
         match method {
-            "aria2.tellActive" => return ok(list(&e, &["active"])),
+            "aria2.tellActive" => {
+                let now = list(&e, &["active"]);
+                if e.late {
+                    e.rows.values_mut().filter(|t| t.status == "active" && t.flag && !t.known).for_each(|t| (t.status, t.known) = ("paused", true));
+                }
+                return ok(now);
+            }
+            "aria2.addUri" => {
+                let o = &params[2];
+                let mark = o["pathweft-mark"].as_str().map(String::from);
+                e.rows.insert("t".into(), Torrent { mark, known: false, ..paused(3, o["pause-metadata"] == "true") });
+                return ok(json!("t"));
+            }
             "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
             "aria2.tellStopped" => return ok(json!([])),
@@ -74,7 +93,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.saveSession" | "aria2.removeDownloadResult" => return ok(json!("OK")),
             _ => {}
         }
-        let refuses = e.refuses;
+        let (refuses, late) = (e.refuses, e.late && params[2].is_array());
         if e.unread && method == "aria2.getFiles" {
             return no("Not now");
         }
@@ -83,6 +102,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.tellStatus" => {
                 let mut d = row(&gid, t);
                 d["files"] = files(t);
+                t.known |= late;
                 ok(d)
             }
             "aria2.getFiles" => {
@@ -108,6 +128,13 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
             "aria2.unpause" => {
                 (t.status, t.flag) = ("active", false);
                 ok(json!(gid))
+            }
+            "aria2.unpauseChosen" => {
+                let left = t.status == "paused" && t.flag && t.known;
+                if t.status == "paused" && !left {
+                    t.status = "active";
+                }
+                ok(json!({ "gid": gid, "left": left }))
             }
             "aria2.pause" => {
                 t.status = "paused";
@@ -351,12 +378,12 @@ async fn a_submission_with_an_open_choice_is_shortened_after_it() {
     }
     l.programs.save().unwrap();
     l.finish_lists().await;
-    let now = vec![(1, State::Cancelled), (2, State::Open), (3, State::Cancelled), (0, State::Open)];
-    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 4, 0));
+    let now = vec![(2, State::Open), (0, State::Open)];
+    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 2, 0));
     assert_eq!((status(&e, "a"), status(&e, "b")), ("active", "paused"));
     // The second file of "b" is still the fifth.
-    assert_eq!(l.programs.book().submissions[0].number(3), 4);
-    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[4], (5, "s-b".to_string(), 2));
+    assert_eq!(l.programs.book().submissions[0].number(1), 4);
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[2], (5, "s-b".to_string(), 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -479,6 +506,33 @@ async fn several_that_are_resumed_together_leave_what_waits_for_a_choice() {
     l.resume("job-1").await.unwrap();
     assert_eq!(halted(), [false, true, false]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #766: the description of a magnet comes after its row was read and before it is resumed. Only the user's own start of that row starts it.
+#[tokio::test]
+async fn a_description_that_comes_during_a_resume_leaves_the_torrent_waiting() {
+    const T: &str = "000000000000000a";
+    for way in ["several", "force", "program"] {
+        let (l, dir, e) = engine(&[(T, Torrent { known: false, ..paused(3, true) })]).await;
+        submit(&mut l.programs.book(), T, true);
+        l.permits.enable();
+        e.lock().unwrap().late = true;
+        match way {
+            "several" => {
+                let v = l.resume_many(&[T.to_string()]).await.unwrap();
+                assert_eq!(v, json!({ "errors": [], "waiting": 1, "left": [T], "ids": {} }));
+            }
+            "force" => assert_eq!(l.force_start(T, false).await, Ok((false, true))),
+            _ => {
+                let v = l.program_change(&format!("sub-{T}"), "resume", &[]).await.unwrap();
+                assert_eq!(v["errors"], json!([{ "number": 1, "message": CHOOSE_FIRST }]));
+            }
+        }
+        assert_eq!((status(&e, T), e.lock().unwrap().rows[T].flag), ("paused", true), "{way}");
+        assert_eq!(l.force_start(T, true).await, Ok((true, false)));
+        assert_eq!(status(&e, T), "active");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// #767: Resume all comes while a job of TorBox becomes the files that are still to be chosen.
@@ -635,6 +689,139 @@ async fn a_number_means_nothing_while_the_files_could_not_be_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #769: the row of a magnet has number 1 until its files are known; then that is its first file.
+#[tokio::test]
+async fn a_number_means_nothing_before_the_files_of_a_magnet_are_known() {
+    let mut f = Found::default();
+    (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:00112233445566778899aabbccddeeff00112233".into());
+    for (known, late, unread) in [(false, false, false), (false, true, false), (true, false, true), (true, false, false)] {
+        let (l, dir, e) = engine(&[]).await;
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), choose: true, ..Default::default() };
+        let take = vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
+        let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None)).await.unwrap();
+        let id = v["submission"]["id"].as_str().unwrap().to_string();
+        assert_eq!((status(&e, "t"), l.programs.book().submissions[0].parts[0].names), ("active", true), "it fetches its description");
+        {
+            let mut e = e.lock().unwrap();
+            (e.late, e.unread) = (late, unread);
+            if known {
+                let t = e.rows.get_mut("t").unwrap();
+                (t.status, t.known) = ("paused", true);
+            }
+        }
+        let v = l.program_change(&id, "cancel", &[1]).await.unwrap();
+        if known && !unread {
+            assert_eq!(v["errors"], json!([{ "number": 1, "message": CHOOSE_FIRST }]));
+            let v = l.program_downloads(&id, &[1]).await.unwrap();
+            assert_eq!((&v["downloads"][0]["whole"], &v["downloads"][0]["with"]), (&json!(false), &json!([2, 3])));
+        } else {
+            assert_eq!(v["refused"], "not_ready", "{late} {unread}");
+            e.lock().unwrap().late = false;
+            if !known && !late {
+                assert_eq!(l.program_downloads(&id, &[1]).await.unwrap()["refused"], "not_ready");
+            }
+        }
+        assert!(e.lock().unwrap().rows.contains_key("t"), "nothing was removed");
+        assert_eq!(rows(&l, 0), [(0, State::Open)]);
+        // Without a number it is the torrent.
+        assert_eq!(l.program_change(&id, "cancel", &[]).await.unwrap()["errors"], json!([]));
+        assert!(!e.lock().unwrap().rows.contains_key("t"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A folder in the place of the list: it cannot be written. And back.
+fn block(l: &Links, closed: bool) {
+    if closed {
+        let _ = std::fs::remove_file(&l.programs.file);
+        std::fs::create_dir_all(l.programs.file.join("x")).unwrap();
+    } else {
+        std::fs::remove_dir_all(&l.programs.file).unwrap();
+        l.programs.save().unwrap();
+    }
+}
+
+/// #770: one asks for the state and waits for the files of "b"; another asks meanwhile and gets those of "a" only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_number_is_seen_before_it_is_written_down() {
+    let bare = named(&[(1, "s-a", 0), (2, "s-b", 0)]);
+    let first = named(&[(2, "s-b", 0), (3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3)]);
+    let all = named(&[(3, "s-a", 1), (4, "s-a", 2), (5, "s-a", 3), (6, "s-b", 1), (7, "s-b", 2), (8, "s-b", 3)]);
+    for closed in [true, false] {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (wait, inside) = (Mutex::new(Some(wait)), Arc::new(tokio::sync::Notify::new()));
+        let there = Arc::clone(&inside);
+        let (l, dir) = test_links(mock_rpc(move |method, params| {
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            let t = paused(3, true);
+            // Two torrents.
+            let of = |gid: &str| { let mut d = row(gid, &t); d["infoHash"] = json!(gid); d };
+            match method {
+                "aria2.tellWaiting" => ok(if params[1] == 0 { json!([of("a"), of("b")]) } else { json!([]) }),
+                "aria2.tellActive" | "aria2.tellStopped" => ok(json!([])),
+                "aria2.getFiles" if params[1] == "b" => {
+                    let waits = wait.lock().unwrap().take();
+                    let Some(waits) = waits else { return json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "Not now" } }) };
+                    there.notify_one();
+                    let _ = waits.recv_timeout(Duration::from_secs(20));
+                    ok(files(&t))
+                }
+                "aria2.getFiles" => ok(files(&t)),
+                _ => ok(json!("OK")),
+            }
+        }).await);
+        submit_two(&mut l.programs.book());
+        l.programs.save().unwrap();
+        if closed {
+            block(&l, true);
+        }
+        let other = Arc::clone(&l);
+        let slow = tokio::spawn(async move { other.program_status("sub-two").await });
+        inside.notified().await;
+        assert_eq!(told(&l.program_status("sub-two").await.unwrap()), if closed { bare.clone() } else { first.clone() });
+        if !closed {
+            let kept = saved(&l);
+            assert_eq!((kept.submissions[0].parts[0].from, kept.submissions[0].parts[0].count), (3, 3), "what was seen is written down");
+        }
+        go.send(()).unwrap();
+        assert_eq!(told(&slow.await.unwrap().unwrap()), if closed { bare.clone() } else { all.clone() });
+        if closed {
+            {
+                let b = l.programs.book();
+                assert!(b.shown.0.is_empty() && b.submissions[0].parts.iter().all(|p| (p.from, p.count) == (0, 0)));
+            }
+            block(&l, false);
+            assert_eq!(told(&l.program_status("sub-two").await.unwrap()), first);
+        }
+        // After a restart, with the files of "b" not to be had, the third is still the first file of "a".
+        restart(&l);
+        assert!(told(&l.program_status("sub-two").await.unwrap()).contains(&(3, "s-a".to_string(), 1)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #770: the engine has the choice, but the list cannot be written: nothing of it is seen, and the next round goes on.
+#[tokio::test]
+async fn a_choice_that_cannot_be_written_down_stays_open() {
+    let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
+    submit(&mut l.programs.book(), "t", false);
+    let mut d = row("t", &paused(3, true));
+    d["files"] = files(&paused(3, true));
+    {
+        let mut b = l.programs.book();
+        let choice = b.choice("t", &d, &[2], Some("sub-t")).and_start(true);
+        b.choices.push(choice);
+    }
+    block(&l, true);
+    l.finish_lists().await;
+    assert_eq!((e.lock().unwrap().rows["t"].list.clone(), rows(&l, 0), l.programs.book().choices.len()), ("2".to_string(), vec![(0, State::Open)], 1));
+    block(&l, false);
+    l.finish_lists().await;
+    assert_eq!((status(&e, "t"), rows(&l, 0), saved(&l).choices.len()), ("active", vec![(2, State::Open)], 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_stop_between_a_choice_and_the_engine_starts_nothing_whole() {
     let (l, dir, e) = engine(&[("t", paused(3, true))]).await;
@@ -670,7 +857,7 @@ async fn a_choice_of_the_same_files_ends_the_waiting_of_one_that_stays_paused() 
 /// #778: a new proxy pauses what runs for a moment. A torrent whose files came meanwhile is held for the choice, and stays so.
 #[tokio::test]
 async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
-    for (held, said) in [(true, vec!["aria2.pause"]), (false, vec!["aria2.pause", "aria2.unpause"])] {
+    for (held, end) in [(true, "paused"), (false, "active")] {
         let state = Arc::new(Mutex::new(("active", Vec::new())));
         let of = Arc::clone(&state);
         let rpc = mock_rpc(move |method, _| {
@@ -687,10 +874,12 @@ async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
                     s.1.push(method.to_string());
                     json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -32603, "message": "lost" } })
                 }
-                "aria2.unpause" => {
-                    s.0 = "active";
+                "aria2.unpauseChosen" => {
                     s.1.push(method.to_string());
-                    ok(json!("t"))
+                    if !held {
+                        s.0 = "active";
+                    }
+                    ok(json!({ "gid": "t", "left": held }))
                 }
                 _ => ok(json!("OK")),
             }
@@ -700,7 +889,7 @@ async fn a_new_proxy_starts_no_torrent_whose_files_came_meanwhile() {
         let mut proxy = crate::proxy_sync::ProxySync::new(&dir, &BTreeMap::new());
         let new = BTreeMap::from([("all-proxy".to_string(), "http://127.0.0.1:9".to_string())]);
         proxy.follow(&rpc, &new).await.unwrap();
-        assert_eq!(state.lock().unwrap().1, said);
+        assert_eq!(*state.lock().unwrap(), (end, vec!["aria2.pause".to_string(), "aria2.unpauseChosen".to_string()]));
         assert!(!dir.join("proxy-held.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

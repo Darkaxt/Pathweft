@@ -238,7 +238,7 @@ internal sealed partial class DownloadsClient
                 var now = await EngineStatusAsync(gid, CancellationToken.None);
                 if (now is { Status: "waiting" or "complete" or "error" or "removed" } || now != null && WaitsForChoice(now)) return false;
                 // Until a torrent has stopped, its description can still come.
-                if (now is { Status: "paused" } && !(now.Stopping && now.InfoHash is { Length: > 0 }) && await UnpauseAsync(gid, CancellationToken.None) != null) return true;
+                if (now is { Status: "paused" } && !(now.Stopping && now.InfoHash is { Length: > 0 })) return !await UnpauseChosenAsync(gid, CancellationToken.None);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
             await Task.Delay(250);
