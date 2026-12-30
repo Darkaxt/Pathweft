@@ -143,21 +143,24 @@ impl DownloadCommand {
     }
 
     /// Send a metadata HTTP request while observing lifecycle cancellation.
-    /// Re-arms on non-terminal notifications (such as session saves).
+    /// Registers the waiter before checking cancellation so a racing stop is
+    /// never missed, and re-arms on non-terminal notifications (such as saves).
     async fn send_cancellable(
         &self,
         request: reqwest::RequestBuilder,
     ) -> Option<reqwest::Response> {
-        if self.check_cancelled().is_err() {
-            return None;
-        }
         let notifier = self.group.recover().lifecycle_notifier();
         let mut send = std::pin::pin!(request.send());
         loop {
             let notified = notifier.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.check_cancelled().is_err() {
+                return None;
+            }
             tokio::select! {
                 res = &mut send => return res.ok(),
-                _ = notified => {
+                _ = &mut notified => {
                     if self.check_cancelled().is_err() {
                         return None;
                     }
