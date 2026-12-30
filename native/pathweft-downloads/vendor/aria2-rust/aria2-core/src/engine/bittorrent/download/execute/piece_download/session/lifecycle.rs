@@ -144,6 +144,8 @@ impl PieceDownloadSession<'_> {
             .close()
             .await
             .map_err(|error| Aria2Error::FileIo(format!("Failed to close BT output: {error}")))?;
+        #[cfg(windows)]
+        self.command.give_back_reserved_space();
         if let Some(checkpoint) = self.command.checkpoint.take() {
             checkpoint.remove().await?;
         }
