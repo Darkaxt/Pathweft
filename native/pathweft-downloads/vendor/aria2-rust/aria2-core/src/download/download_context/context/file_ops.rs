@@ -156,25 +156,24 @@ impl DownloadContext {
     }
 
     /// Mark file entries as requested / not-requested based on inclusive
-    /// ranges of 1-based indices.
+    /// ranges of 1-based indices through a shared reference.
     ///
-    /// This is the range-preserving form used by option parsing. It avoids
-    /// expanding a large user range into a potentially unbounded temporary
-    /// vector while keeping the same file-order semantics as
-    /// [`Self::set_file_filter`].
-    pub fn set_file_filter_ranges(&mut self, ranges: &[std::ops::RangeInclusive<usize>]) {
+    /// Used by both initial torrent setup and live `select-file` updates so
+    /// both paths share the exact same rule, including the single-file
+    /// exception (matching C++ `DownloadContext::setFileFilter`).
+    pub fn apply_file_filter_ranges(&self, ranges: &[std::ops::RangeInclusive<usize>]) {
         // If no filter or single-file, all entries are requested
         if ranges.is_empty() || self.file_entries.len() <= 1 {
-            for fe in &mut self.file_entries {
-                fe.set_requested(true);
+            for fe in &self.file_entries {
+                fe.set_requested_live(true);
             }
             return;
         }
 
-        for (i, fe) in self.file_entries.iter_mut().enumerate() {
+        for (i, fe) in self.file_entries.iter().enumerate() {
             // Convert to 1-based index for comparison
             let one_based = i + 1;
-            fe.set_requested(ranges.iter().any(|range| range.contains(&one_based)));
+            fe.set_requested_live(ranges.iter().any(|range| range.contains(&one_based)));
         }
 
         debug!(
@@ -182,6 +181,17 @@ impl DownloadContext {
             requested = self.count_requested_file_entry(),
             "File filter applied"
         );
+    }
+
+    /// Mark file entries as requested / not-requested based on inclusive
+    /// ranges of 1-based indices.
+    ///
+    /// This is the range-preserving form used by option parsing. It avoids
+    /// expanding a large user range into a potentially unbounded temporary
+    /// vector while keeping the same file-order semantics as
+    /// [`Self::set_file_filter`].
+    pub fn set_file_filter_ranges(&mut self, ranges: &[std::ops::RangeInclusive<usize>]) {
+        self.apply_file_filter_ranges(ranges);
     }
 
     /// Set the file path for the entry at the given 1-based index.

@@ -344,9 +344,13 @@ impl FtpDownloadCommand {
             && allocation != crate::filesystem::file_allocation::AllocationStrategy::None
             && file_size.unwrap_or(0) > 0
         {
-            let (gid, cancel) = {
+            let (gid, cancel, notify) = {
                 let group = self.group.recover();
-                (group.gid().value(), group.allocation_cancel_token())
+                (
+                    group.gid().value(),
+                    group.allocation_cancel_token(),
+                    std::sync::Arc::clone(&group.lifecycle_notify),
+                )
             };
             crate::filesystem::file_allocation_man::enqueue_path_with_cancel(
                 &crate::filesystem::file_allocation_man::shared(),
@@ -356,6 +360,7 @@ impl FtpDownloadCommand {
                 self.secure_falloc,
                 gid,
                 cancel,
+                Some(notify),
             )
             .await
             .map_err(FtpAttemptError::from)?;

@@ -35,7 +35,7 @@ impl Command for BtDownloadCommand {
         #[cfg(feature = "bittorrent")]
         let _bt_connection_guard = BtConnectionGuard::new(Arc::clone(&self.group));
         if !self.started {
-            self.group.recover_mut().start()?;
+            self.group.recover_mut().ensure_runnable_or_start()?;
             self.started = true;
             self.started_at = Some(Instant::now());
         }
@@ -162,9 +162,13 @@ impl Command for BtDownloadCommand {
             use crate::filesystem::file_allocation_man;
             let strategy = AllocationStrategy::from_str(&self.file_allocation);
             if strategy != AllocationStrategy::None {
-                let (gid, cancel) = {
+                let (gid, cancel, notify) = {
                     let group = self.group.recover();
-                    (group.gid().value(), group.allocation_cancel_token())
+                    (
+                        group.gid().value(),
+                        group.allocation_cancel_token(),
+                        Arc::clone(&group.lifecycle_notify),
+                    )
                 };
                 let man = file_allocation_man::shared();
                 let selected_files = self.allocation_files(total_size);
@@ -197,6 +201,7 @@ impl Command for BtDownloadCommand {
                         self.secure_falloc,
                         gid,
                         cancel,
+                        Some(notify),
                     )
                     .await?;
                 } else {
@@ -208,6 +213,7 @@ impl Command for BtDownloadCommand {
                         self.secure_falloc,
                         gid,
                         cancel,
+                        Some(notify),
                     )
                     .await?;
                 }

@@ -171,24 +171,26 @@ impl super::RequestGroup {
         let Some(context) = self.get_download_context() else {
             return Ok(());
         };
-        let entries = context.get_file_entries();
         let trimmed = select_file.map(str::trim).filter(|s| !s.is_empty());
-        match trimmed {
-            None => {
-                for entry in entries {
-                    entry.set_requested_live(true);
-                }
-            }
+        let ranges = match trimmed {
+            None => Vec::new(),
             Some(spec) => {
                 let max_index = i64::try_from(usize::MAX).unwrap_or(i64::MAX);
-                let ranges = crate::config::parse_integer_segments(spec, 1, max_index)?;
-                for (idx, entry) in entries.iter().enumerate() {
-                    let one_based = i64::try_from(idx + 1).unwrap_or(i64::MAX);
-                    let selected = ranges.iter().any(|range| range.contains(&one_based));
-                    entry.set_requested_live(selected);
-                }
+                crate::config::parse_integer_segments(spec, 1, max_index)?
+                    .into_iter()
+                    .map(|range| {
+                        let start = usize::try_from(*range.start()).map_err(|_| {
+                            "select-file index does not fit the current platform".to_string()
+                        })?;
+                        let end = usize::try_from(*range.end()).map_err(|_| {
+                            "select-file index does not fit the current platform".to_string()
+                        })?;
+                        Ok(start..=end)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
             }
-        }
+        };
+        context.apply_file_filter_ranges(&ranges);
         Ok(())
     }
 
