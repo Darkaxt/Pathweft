@@ -226,15 +226,9 @@ impl PieceDownloadSession<'_> {
                 &state.paused_files,
                 &state.file_priorities,
             );
-            for (idx, prio) in priorities.into_iter().enumerate() {
-                self.piece_picker.set_priority(idx as u32, prio);
-            }
-            self.has_custom_file_priorities = true;
-        } else if self.has_custom_file_priorities {
-            for idx in 0..self.num_pieces {
-                self.piece_picker.set_priority(idx, 0);
-            }
-            self.has_custom_file_priorities = false;
+            self.piece_picker.set_file_priorities(priorities);
+        } else {
+            self.piece_picker.set_file_priorities(Vec::new());
         }
 
         // Blocks that are here already stay noted, for when the file is wanted again.

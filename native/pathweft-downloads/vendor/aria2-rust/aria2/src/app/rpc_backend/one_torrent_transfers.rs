@@ -192,15 +192,19 @@ impl Host {
         .await;
     }
 
-    /// Checked and wanted bytes, as a row of the list has them.
+    /// Checked and wanted bytes of the chosen files, as the service adds them up for a row of the list (#822).
     async fn progress(&self, gid: &str) -> (usize, usize) {
         let request = BackendRequest::TellStatus {
             gid: gid.to_string(),
             keys: Vec::new(),
         };
         let row = self.call(request).await.into_json_value().unwrap();
-        let number = |key: &str| row[key].as_str().unwrap().parse().unwrap();
-        (number("completedLength"), number("totalLength"))
+        let files = row["pathweftFiles"]["selected"].as_array().unwrap();
+        let sum = |key: &str| {
+            let numbers = files.iter().map(|file| file[key].as_str().unwrap());
+            numbers.map(|n| n.parse::<usize>().unwrap()).sum()
+        };
+        (sum("completedLength"), sum("length"))
     }
 
     /// The live downloads. One that ended without a result yet counts too.
@@ -229,7 +233,7 @@ impl Host {
         }
     }
 
-    /// All files below this folder.
+    /// All files below this folder, without the mark that a program of the engine uses it.
     fn left(&self, below: &str) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut folders = vec![self.dir.path().join(below)];
@@ -238,7 +242,7 @@ impl Host {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     folders.push(path);
-                } else {
+                } else if entry_name(&path) != ".aria2.lock" {
                     let path = path.strip_prefix(self.dir.path().join(below)).unwrap();
                     found.insert(path.to_string_lossy().replace('\\', "/"));
                 }
@@ -273,6 +277,10 @@ fn sent(seed: &Seed) -> usize {
 fn sent_pieces(seed: &Seed) -> BTreeSet<usize> {
     let sent = seed.sent.lock().unwrap();
     sent.iter().map(|(piece, _)| *piece as usize).collect()
+}
+
+fn entry_name(path: &Path) -> &str {
+    path.file_name().unwrap().to_str().unwrap()
 }
 
 fn names(list: &[&str]) -> BTreeSet<String> {

@@ -52,11 +52,15 @@ fn non_default_sample(definition: &OptionDef) -> String {
             vec![(!definition.default_value().as_bool().unwrap_or(false)).to_string()]
         }
         OptionType::String | OptionType::Path => {
-            if definition.name() == "checksum" {
-                vec!["sha-256=contract-digest".to_string()]
-            } else {
-                vec!["contract-consumer-value".to_string()]
-            }
+            let sample = match definition.name() {
+                "checksum" => "sha-256=contract-digest",
+                "pathweft-file-pause" => "1",
+                "pathweft-file-priority" => "1=high",
+                "pathweft-file-places" if cfg!(windows) => r"1=C:\contract\file.bin",
+                "pathweft-file-places" => "1=/contract/file.bin",
+                _ => "contract-consumer-value",
+            };
+            vec![sample.to_string()]
         }
         OptionType::Ipv4Address => vec!["192.0.2.1".to_string(), "127.0.0.1".to_string()],
         OptionType::Integer | OptionType::IntegerRange | OptionType::Size => {

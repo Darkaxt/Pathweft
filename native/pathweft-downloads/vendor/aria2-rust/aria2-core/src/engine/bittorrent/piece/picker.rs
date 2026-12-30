@@ -64,6 +64,12 @@ pub struct PiecePicker {
     /// Explicitly prioritized pieces, in the order in which they are tried.
     /// This models aria2's `PriorityPieceSelector` wrapper.
     priority_pieces: Vec<u32>,
+    /// Priority of each piece from that of its files, and the pieces in the order that follows from it. Both are empty while
+    /// no file has a priority.
+    file_priorities: Vec<u8>,
+    file_order: Vec<u32>,
+    /// All pieces of `file_order` before it are completed or not wanted.
+    file_cursor: usize,
     /// Indices of pieces that are candidates for end-game mode
     endgame_candidates: Vec<usize>,
     /// Number of selected pieces marked completed.
@@ -100,6 +106,9 @@ impl PiecePicker {
             reserved: Bitfield::new(n),
             priorities: vec![0; n],
             priority_pieces: Vec::new(),
+            file_priorities: Vec::new(),
+            file_order: Vec::new(),
+            file_cursor: 0,
             endgame_candidates: Vec::new(),
             completed_allowed_count: 0,
             allowed_count: n,
@@ -179,6 +188,7 @@ impl PiecePicker {
         self.head_cursor = 0;
         self.tail_cursor = self.num_pieces as usize;
         self.rarest_cursor = 0;
+        self.file_cursor = 0;
         self.refresh_endgame_candidates();
     }
 
@@ -214,6 +224,12 @@ impl PiecePicker {
         if i < self.num_pieces as usize {
             self.priorities[i] = priority;
         }
+    }
+
+    /// Pathweft TORR-06: one priority for each piece, or none at all. Among equal ones the strategy decides.
+    pub(crate) fn set_file_priorities(&mut self, priorities: Vec<u8>) {
+        self.file_priorities = priorities;
+        self.sort_by_file_priority();
     }
 
     /// Pick the next piece index using the configured strategy.
@@ -286,6 +302,7 @@ impl PiecePicker {
             (self.frequencies[index], index)
         });
         self.rarest_cursor = 0;
+        self.sort_by_file_priority();
     }
 
     /// Iterator over all pieces, yielding [`PieceInfo`] for each.

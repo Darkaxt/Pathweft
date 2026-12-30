@@ -175,10 +175,9 @@ async fn a_file_with_priority_comes_first() {
     seed.allow.send_replace(8);
     within("eight blocks", || sent(seed) == 8).await;
     assert_eq!(sent_pieces(seed), [6, 7].into());
-    seed.allow.send_replace(7 * 4);
-    within("all but the last", || sent(seed) == 7 * 4).await;
-    let missing = (0..8).filter(|piece| !sent_pieces(seed).contains(piece));
-    assert!(missing.eq([1]) || !sent_pieces(seed).contains(&0));
+    seed.allow.send_replace(6 * 4);
+    within("six pieces", || sent(seed) == 6 * 4).await;
+    assert_eq!(sent_pieces(seed), (2..8).collect());
     seed.allow.send_replace(ALL);
     host.all_done().await;
     for (n, (name, _)) in FOUR.iter().enumerate() {
@@ -217,6 +216,32 @@ async fn a_removed_torrent_leaves_no_part_file() {
     within("the part file to go", || !part.exists()).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!part.exists(), "it came back");
+    host.stop().await;
+}
+
+/// Every file is chosen in the end, and that is also what a restart reads.
+#[tokio::test]
+async fn a_torrent_of_which_all_files_get_chosen_goes_on_after_a_restart() {
+    let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 4).await);
+    let first = host
+        .add_torrent(&swarm.torrent, host.options("1,2,4"))
+        .await;
+    let second = host.add_torrent(&swarm.torrent, host.options("3")).await;
+    assert_eq!((second.joined, second.added), (true, Some(vec![3])));
+    let all = swarm.seed.data.len();
+    within("four blocks", || sent(&swarm.seed) == 4).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(host.progress(&first.gid).await.1, all);
+    let host = Host::start_in(host.stop().await).await;
+    swarm.seed.allow.send_replace(ALL);
+    host.all_done().await;
+    for (n, (name, _)) in FOUR.iter().enumerate() {
+        assert!(
+            read(&host.file(name)) == real(&swarm.seed, &FOUR, n + 1),
+            "{name}"
+        );
+    }
+    assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0);
     host.stop().await;
 }
 

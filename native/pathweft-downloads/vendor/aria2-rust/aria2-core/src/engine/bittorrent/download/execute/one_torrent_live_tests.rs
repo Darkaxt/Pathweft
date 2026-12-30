@@ -100,14 +100,17 @@ async fn spawn_test_peer(
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
-            stats.accept_count.fetch_add(1, Ordering::SeqCst);
             let pieces = pieces.clone();
             let stats = Arc::clone(&stats);
             tokio::spawn(async move {
                 let mut hs_buf = [0u8; 68];
-                if stream.read_exact(&mut hs_buf).await.is_err() {
+                // An encrypted greeting comes first; the client goes on without it.
+                if stream.read_exact(&mut hs_buf).await.is_err()
+                    || !hs_buf.starts_with(b"\x13BitTorrent protocol")
+                {
                     return;
                 }
+                stats.accept_count.fetch_add(1, Ordering::SeqCst);
                 let mut peer_id = [0u8; 20];
                 peer_id.copy_from_slice(b"-PW0001-TESTPEER0001");
                 let reply = Handshake::new(&info_hash, &peer_id);
@@ -546,7 +549,7 @@ async fn joined_trackers_are_announced_to_live_and_persisted_after_restart() {
 
     // Verify tracker 2 is persisted in bt_metadata_data (survives restart) and NOT in group.uris!
     assert!(!group.uris().iter().any(|u| u.as_ref() == trk2_url));
-    let persisted = group.get_bt_metadata_data().unwrap();
+    let persisted = group.bt_metadata_data().unwrap();
     let parsed = TorrentMeta::parse(&persisted).unwrap();
     let all_persisted_trackers: Vec<&str> = parsed
         .announce_list
@@ -567,7 +570,13 @@ async fn torrent_joining_searching_magnet_without_peers_starts_at_once() {
     let (torrent_bytes, _, _) = build_real_two_file_torrent("http://127.0.0.1:1/a");
     let meta = TorrentMeta::parse(&torrent_bytes).unwrap();
     let keys = info_hashes_from_meta(&meta);
-    let magnet_uri = format!("magnet:?xt=urn:btih:{}", meta.info_hash.as_hex());
+    // A tracker that never answers, so that the search goes on.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let magnet_uri = format!(
+        "magnet:?xt=urn:btih:{}&tr=http%3A%2F%2F127.0.0.1%3A{}%2Fannounce",
+        meta.info_hash.as_hex(),
+        silent.local_addr().unwrap().port()
+    );
 
     let man = Arc::new(RequestGroupMan::new());
     let gid = man.next_available_gid();

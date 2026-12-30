@@ -529,7 +529,7 @@ impl RequestGroupMan {
         // If existing has no torrent metadata yet (e.g. in-flight magnet) and incoming has it,
         // attach it (failing the join if it cannot be attached) and wake the magnet command.
         #[cfg(feature = "bittorrent")]
-        if group.get_bt_metadata_data().is_none()
+        if !group.knows_torrent()
             && let Some(data) = incoming.torrent_data.as_deref()
         {
             let opts = group.options().clone();
@@ -696,14 +696,14 @@ fn incoming_from_group(group: &RequestGroup) -> IncomingTorrentJoin {
         ..Default::default()
     };
     #[cfg(feature = "bittorrent")]
-    if let Some(data) = group.get_bt_metadata_data() {
+    if let Some(data) = group.bt_metadata_data() {
         if let Ok(meta) = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data) {
             let (trackers, web_seeds) = trackers_and_web_seeds_from_meta(&meta);
             incoming.trackers = trackers;
             incoming.web_seeds = web_seeds;
             incoming.is_private = meta.is_private();
         }
-        incoming.torrent_data = Some(data.as_ref().clone());
+        incoming.torrent_data = Some(data.as_slice().to_vec());
     }
     incoming
 }

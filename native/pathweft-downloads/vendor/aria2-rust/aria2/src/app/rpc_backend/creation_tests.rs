@@ -6,7 +6,8 @@ use aria2_core::session::active_session::ActiveSessionManager;
 use aria2_rpc::backend::{BackendRequest, RpcBackend};
 use serde_json::json;
 
-fn three_files() -> Vec<u8> {
+fn three_files(name: &str) -> Vec<u8> {
+    assert_eq!(name.len(), 5);
     let mut torrent = b"d8:announce0:4:infod5:filesl\
         d6:lengthi1024e4:pathl5:a.binee\
         d6:lengthi2048e4:pathl5:b.binee\
@@ -15,10 +16,21 @@ fn three_files() -> Vec<u8> {
         .to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
+    let at = torrent.windows(5).position(|part| part == b"three");
+    torrent[at.unwrap()..][..5].copy_from_slice(name.as_bytes());
     torrent
 }
 
 async fn add(app: &App, options: serde_json::Value) -> Result<GroupId, BackendError> {
+    add_named(app, "three", options).await
+}
+
+/// Each name is a torrent of its own.
+async fn add_named(
+    app: &App,
+    name: &str,
+    options: serde_json::Value,
+) -> Result<GroupId, BackendError> {
     let (sender, _receiver) = aria2_core::engine::engine_command::channel();
     let backend = CoreRpcBackend::new(
         Arc::clone(&app.request_man),
@@ -29,7 +41,7 @@ async fn add(app: &App, options: serde_json::Value) -> Result<GroupId, BackendEr
     );
     let added = backend
         .execute(BackendRequest::AddTorrent {
-            data: three_files(),
+            data: three_files(name),
             additional_uris: Vec::new(),
             options: serde_json::from_value(options).expect("options"),
             position: None,
@@ -54,8 +66,9 @@ async fn a_torrent_added_to_be_chosen_waits_from_the_start_and_after_a_restart()
         add(&app, json!({"dir": dir, "pathweft-choose": "true"}))
             .await
             .expect("add"),
-        add(
+        add_named(
             &app,
+            "other",
             json!({"dir": dir, "pathweft-choose": "true", "pause": "false", "select-file": "2"}),
         )
         .await

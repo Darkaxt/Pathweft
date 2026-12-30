@@ -468,7 +468,7 @@ mod bittorrent_one_torrent_tests {
         v2_info.extend_from_slice(&file_tree);
         v2_info.extend_from_slice(b"12:meta versioni2e4:name6:v2only12:piece lengthi16384ee");
         let mut v2_torrent = Vec::new();
-        v2_torrent.extend_from_slice(b"d4:info");
+        v2_torrent.extend_from_slice(b"d8:announce0:4:info");
         v2_torrent.extend_from_slice(&v2_info);
         v2_torrent.push(b'e');
 
@@ -509,7 +509,7 @@ mod bittorrent_one_torrent_tests {
         hybrid_info.extend_from_slice(&[0x11u8; 20]);
         hybrid_info.push(b'e');
         let mut hybrid_torrent = Vec::new();
-        hybrid_torrent.extend_from_slice(b"d4:info");
+        hybrid_torrent.extend_from_slice(b"d8:announce0:4:info");
         hybrid_torrent.extend_from_slice(&hybrid_info);
         hybrid_torrent.push(b'e');
 

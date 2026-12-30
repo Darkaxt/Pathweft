@@ -326,8 +326,8 @@ impl Command for MagnetDownloadCommand {
             )
         };
 
-        let torrent_bytes = if let Some(joined) = self.group.recover().get_bt_metadata_data() {
-            joined.as_ref().clone()
+        let torrent_bytes = if let Some(joined) = self.group.recover().bt_metadata_data() {
+            joined.as_slice().to_vec()
         } else if load_saved_metadata
             && let Some(metadata) = self.load_saved_metadata_for_magnet(&ml)
         {
@@ -342,8 +342,8 @@ impl Command for MagnetDownloadCommand {
                 joined = async move {
                     loop {
                         let notified = metadata_notify.notified();
-                        if let Some(data) = group_ref.recover().get_bt_metadata_data() {
-                            return data.as_ref().clone();
+                        if let Some(data) = group_ref.recover().bt_metadata_data() {
+                            return data.as_slice().to_vec();
                         }
                         notified.await;
                     }

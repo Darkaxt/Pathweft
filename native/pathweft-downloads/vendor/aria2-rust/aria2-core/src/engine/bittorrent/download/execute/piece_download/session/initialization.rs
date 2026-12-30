@@ -178,13 +178,7 @@ impl<'a> PieceDownloadSession<'a> {
         // aria2_original uses RarestPieceSelector as the base BitTorrent
         // selector. `bt-prioritize-piece` is an additive wrapper around it,
         // not a replacement for the torrent-wide selection strategy.
-        let (
-            allowed_pieces,
-            initial_priorities,
-            initial_chosen_files,
-            has_custom_file_priorities,
-            selection_seam_ctx,
-        ) = {
+        let (allowed_pieces, initial_priorities, initial_chosen_files, selection_seam_ctx) = {
             let group = command.group.recover();
             let state = super::live_selection::ActiveSelectionState::from_group(&group);
             let ctx = group.get_download_context();
@@ -196,8 +190,7 @@ impl<'a> PieceDownloadSession<'a> {
                     &state.paused_files,
                 )
             });
-            let has_custom = !state.file_priorities.is_empty();
-            let prios = if has_custom {
+            let prios = if !state.file_priorities.is_empty() {
                 ctx.as_ref().map(|context| {
                     crate::engine::bittorrent::piece::selector::piece_priorities_from_files(
                         context,
@@ -210,7 +203,7 @@ impl<'a> PieceDownloadSession<'a> {
             } else {
                 None
             };
-            (allowed, prios, state.chosen_files, has_custom, ctx)
+            (allowed, prios, state.chosen_files, ctx)
         };
         if let Some(allowed_pieces) = allowed_pieces {
             info!(
@@ -221,9 +214,7 @@ impl<'a> PieceDownloadSession<'a> {
             piece_picker.set_allowed_pieces(&allowed_pieces);
         }
         if let Some(prios) = initial_priorities {
-            for (idx, prio) in prios.into_iter().enumerate() {
-                piece_picker.set_priority(idx as u32, prio);
-            }
+            piece_picker.set_file_priorities(prios);
         }
 
         let touched = command.pieces_old_saves_touched(piece_length, total_size, num_pieces);
@@ -522,7 +513,6 @@ impl<'a> PieceDownloadSession<'a> {
             in_flight_pieces,
             selection_seam,
             last_chosen_files,
-            has_custom_file_priorities,
             emitted_complete_files,
         };
         if session

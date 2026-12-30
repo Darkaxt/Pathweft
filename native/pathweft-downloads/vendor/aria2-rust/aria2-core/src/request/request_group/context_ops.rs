@@ -160,10 +160,11 @@ impl super::RequestGroup {
         }
         if !added.is_empty() {
             #[cfg(feature = "bittorrent")]
-            if let Some(data) = self.get_bt_metadata_data()
-                && let Ok(updated) =
-                    aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
-                        &data, &added,
+            if let Some(data) = self.bt_metadata_data()
+                && let Ok(Some(updated)) =
+                    aria2_protocol::bittorrent::torrent::metainfo::add_trackers(
+                        data.as_slice(),
+                        &added,
                     )
             {
                 self.set_bt_metadata_data(updated);

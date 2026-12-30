@@ -116,13 +116,18 @@ async fn spawn_controlled_peer(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {
-        let Ok((mut stream, _)) = listener.accept().await else {
-            return;
+        // An encrypted greeting comes first; the client goes on without it.
+        let mut stream = loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut hs = [0u8; 68];
+            if stream.read_exact(&mut hs).await.is_ok()
+                && hs.starts_with(b"\x13BitTorrent protocol")
+            {
+                break stream;
+            }
         };
-        let mut hs = [0u8; 68];
-        if stream.read_exact(&mut hs).await.is_err() {
-            return;
-        }
         let mut reply = [0u8; 68];
         reply[0] = 19;
         reply[1..20].copy_from_slice(b"BitTorrent protocol");

@@ -101,6 +101,24 @@ impl PiecePicker {
         // The sorted rarity order is independent from the piece index, so a
         // reopened piece may live anywhere before the cursor.
         self.rarest_cursor = 0;
+        self.file_cursor = 0;
+    }
+
+    pub(super) fn sort_by_file_priority(&mut self) {
+        let order = self.scan_order();
+        let n = self.file_priorities.len().min(self.num_pieces as usize);
+        self.file_order = (0..n as u32).collect();
+        self.file_cursor = 0;
+        let (priorities, frequencies) = (&self.file_priorities, &self.frequencies);
+        self.file_order.sort_unstable_by_key(|&piece| {
+            let i = piece as usize;
+            let next = match order {
+                ScanOrder::Rarest => (frequencies[i], piece),
+                ScanOrder::Backward => (0, u32::MAX - piece),
+                _ => (0, piece),
+            };
+            (std::cmp::Reverse(priorities[i]), next)
+        });
     }
 
     /// Core selection routine shared by [`Self::select`] and [`Self::pick_next`].
@@ -132,6 +150,25 @@ impl PiecePicker {
             {
                 return Some(piece);
             }
+        }
+
+        if !self.file_order.is_empty() {
+            while let Some(&piece) = self.file_order.get(self.file_cursor)
+                && (self.completed.test(piece as usize) || !self.allowed.test(piece as usize))
+            {
+                self.file_cursor += 1;
+            }
+            let left = self.file_order[self.file_cursor..].iter().copied();
+            return left.into_iter().find(|&piece| {
+                let i = piece as usize;
+                i < n
+                    && self.allowed.test(i)
+                    && !self.completed.test(i)
+                    && !self.reserved.test(i)
+                    && (allow_in_progress || !self.in_progress.test(i))
+                    && self.has_known_source(bitfield, i)
+                    && Self::peer_has(bitfield, i)
+            });
         }
 
         let order = self.scan_order();

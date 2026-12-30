@@ -69,8 +69,6 @@ pub(super) struct PieceDownloadSession<'a> {
         Box<dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam>,
     /// Snapshot of which 0-based files were chosen (`select-file`) on the last selection pass.
     pub(super) last_chosen_files: Vec<bool>,
-    /// Whether explicit per-file priorities have been installed on `piece_picker`.
-    pub(super) has_custom_file_priorities: bool,
     pub(super) emitted_complete_files: HashSet<usize>,
 }
 

@@ -506,3 +506,23 @@ fn test_mark_completed_clears_in_progress() {
     assert!(!picker.is_in_progress(1));
     assert!(picker.is_completed(1));
 }
+
+#[test]
+fn pieces_of_a_file_with_priority_come_first_and_the_rarest_of_them_before_the_others() {
+    let mut picker = PiecePicker::new(6);
+    picker.set_frequencies_from_peers(&[1, 1, 3, 2, 3, 0]);
+    picker.set_file_priorities(vec![0, 1, 2, 2, 2, 2]);
+    let mut taken = Vec::new();
+    while let Some(piece) = picker.pick_next_without_endgame() {
+        picker.mark_in_progress(piece, true);
+        taken.push(piece);
+    }
+    // Nobody has the last one.
+    assert_eq!(taken, [3, 2, 4, 1, 0]);
+
+    picker.mark_in_progress(4, false);
+    assert_eq!(picker.pick_next_without_endgame(), Some(4));
+    picker.set_file_priorities(Vec::new());
+    picker.mark_in_progress(0, false);
+    assert_eq!(picker.pick_next_without_endgame(), Some(0));
+}

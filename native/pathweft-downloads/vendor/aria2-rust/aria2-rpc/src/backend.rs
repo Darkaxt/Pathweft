@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn method_catalog_is_feature_specific() {
         let base = BackendMetadata::base("test");
-        assert_eq!(base.methods.len(), 37);
+        assert_eq!(base.methods.len(), 38);
         assert!(
             !base
                 .methods

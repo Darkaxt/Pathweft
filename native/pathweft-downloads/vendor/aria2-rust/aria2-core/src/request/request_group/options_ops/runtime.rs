@@ -142,7 +142,9 @@ impl super::super::RequestGroup {
             return Err(format!("Option '{}' is not supported by this runtime", key));
         }
         let registry = crate::config::OptionRegistry::new();
-        if registry.get(key).is_some() {
+        // Without a choice all files are wanted.
+        let takes_all = key == "select-file" && value.as_str().is_some_and(|v| v.trim().is_empty());
+        if registry.get(key).is_some() && !takes_all {
             registry
                 .parse_rpc_value(key, value)
                 .map_err(|error| format!("Option '{}': {}", key, error))?;

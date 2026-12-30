@@ -46,6 +46,51 @@ pub fn normalize_magnet_metadata(metadata: &[u8], trackers: &[String]) -> Result
     Ok(BencodeValue::Dict(root).encode())
 }
 
+/// Pathweft TORR-01: put trackers that it does not have behind those of a torrent, each in a tier of its own. `None` when
+/// there is nothing to add, or when writing it again would change its info hash.
+pub fn add_trackers(torrent: &[u8], trackers: &[String]) -> Result<Option<Vec<u8>>, String> {
+    use super::parser::TorrentMeta;
+    let before = TorrentMeta::parse(torrent)?;
+    let known = |url: &str| {
+        before.announce == url
+            || before
+                .announce_list
+                .iter()
+                .flatten()
+                .any(|have| have == url)
+    };
+    let mut tiers = before.announce_list.clone();
+    if tiers.is_empty() && !before.announce.is_empty() {
+        tiers.push(vec![before.announce.clone()]);
+    }
+    let own = tiers.len();
+    tiers.extend(
+        trackers
+            .iter()
+            .filter(|url| !known(url))
+            .map(|url| vec![url.clone()]),
+    );
+    if tiers.len() == own {
+        return Ok(None);
+    }
+    let (BencodeValue::Dict(mut root), _) = BencodeValue::decode(torrent)? else {
+        return Err("Torrent metadata root is not a dictionary".to_string());
+    };
+    let tier = |urls: Vec<String>| {
+        let urls = urls
+            .into_iter()
+            .map(|url| BencodeValue::Bytes(url.into_bytes()));
+        BencodeValue::List(urls.collect())
+    };
+    let tiers = BencodeValue::List(tiers.into_iter().map(tier).collect());
+    root.insert(b"announce-list".to_vec(), tiers);
+    let written = BencodeValue::Dict(root).encode();
+    let after = TorrentMeta::parse(&written)?;
+    let same = after.info_hash.bytes == before.info_hash.bytes
+        && after.info_hash_v2 == before.info_hash_v2;
+    Ok(same.then_some(written))
+}
+
 /// Add magnet `ws` values to the root `url-list`, preserving existing seeds.
 pub fn merge_magnet_web_seeds(
     torrent_bytes: &[u8],

@@ -55,13 +55,6 @@ impl RequestGroup {
         return false;
     }
 
-    /// The description of its torrent, shared.
-    #[cfg(feature = "bittorrent")]
-    pub fn get_bt_metadata_data(&self) -> Option<std::sync::Arc<Vec<u8>>> {
-        let data = self.bt_metadata_data.recover();
-        data.as_ref().map(|data| data.bytes())
-    }
-
     #[cfg(feature = "bittorrent")]
     pub fn set_bt_metadata_data(
         &self,
