@@ -25,7 +25,18 @@ public partial class SettingsWindow
     internal sealed record ServiceHistoryRow(string Level, string Since, string Kept);
     internal const string NetworkServiceName = "PathweftNetwork";
     internal NetworkClient ServicesNetwork = NetworkClient.Shared;
-    int networkServiceRefresh;
+    int networkServiceRefresh, hardwareServiceRefresh;
+#if DEBUG
+    internal Func<string, (string State, string Memory)> ServiceReadForVerification;
+#endif
+    /// A Windows service's state and its process's memory. Read in the background: a busy service manager or process list must not hold the window (#892).
+    Task<(string State, string Memory)> ReadServiceAsync(string service, string process)
+    {
+#if DEBUG
+        if (ServiceReadForVerification is { } read) return Task.Run(() => read(service));
+#endif
+        return Task.Run(() => (ServiceState(service, out _), ProcessMemory(process)));
+    }
 
     internal async Task RefreshServices()
     {
@@ -41,10 +52,12 @@ public partial class SettingsWindow
     /// THERM-12: the hardware service's state, uptime, samples, PawnIO (CPU temperature) and its data on disk.
     internal async Task RefreshHardwareService()
     {
-        string state = ServiceState(HardwareServiceName, out _);
+        int generation = ++hardwareServiceRefresh;
+        var (state, memory) = await ReadServiceAsync(HardwareServiceName, "pathweft-hardwared");
         Thermals.HardwareHealth health = null; string failure = null;
         try { using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3)); health = await Thermals.HardwareClient.HealthAsync(cancel.Token); }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or OperationCanceledException) { failure = ex.Message; }
+        if (generation != hardwareServiceRefresh) return;
         Brush accent = ServiceBrush("Accent"), high = ServiceBrush("RiskHigh"), caution = ServiceBrush("RiskCaution");
         if (health == null)
         {
@@ -62,7 +75,7 @@ public partial class SettingsWindow
         HardwareServiceStatus.Visibility = Visibility.Collapsed;
         var (cpuChip, cpuOk) = health.CpuTempChip();
         var chips = new List<ServiceChip> { new("Running", accent), new(cpuChip, cpuOk ? accent : caution) };
-        if (ProcessMemory("pathweft-hardwared") is { } memory) chips.Add(new(memory, null));
+        if (memory != null) chips.Add(new(memory, null));
         HardwareServiceChips.ItemsSource = chips;
         var tiles = new List<ServiceTile>();
         if (health.Uptime is { } up) tiles.Add(Tile(Uptime(up), "Uptime"));
@@ -137,7 +150,11 @@ public partial class SettingsWindow
         int generation = ++networkServiceRefresh;
         NetworkServiceStatus.Text = "Reading the network monitor's status…";
         NetworkServiceStatus.Visibility = Visibility.Visible;
-        string state = ServicesNetwork == NetworkClient.Shared ? await Task.Run(() => ServiceState(NetworkServiceName, out _)) : "Running";
+        bool installed = ServicesNetwork == NetworkClient.Shared;
+#if DEBUG
+        installed |= ServiceReadForVerification != null;
+#endif
+        var (state, memory) = installed ? await ReadServiceAsync(NetworkServiceName, "pathweft-netd") : ("Running", null);
         JsonElement? health = null, protect = null, moves = null; string failure = null, protectFailure = null;
         try { health = await ServicesNetwork.RequestAsync("health", null, CancellationToken.None); }
         catch (Exception ex) when (ex is InvalidOperationException or IOException) { failure = ex.Message; }
@@ -162,7 +179,6 @@ public partial class SettingsWindow
             return;
         }
         NetworkServiceStatus.Visibility = Visibility.Collapsed;
-        var memory = ServicesNetwork == NetworkClient.Shared ? ProcessMemory("pathweft-netd") : null;
         var runtime = Child(h, "runtime"); var session = Child(runtime, "session"); var writer = Child(runtime, "writer");
         bool capturing = Child(session, "running").ValueKind == JsonValueKind.True;
         var chips = new List<ServiceChip> { new("Running", accent), new(capturing ? "Recording" : "Not recording", capturing ? accent : high) };

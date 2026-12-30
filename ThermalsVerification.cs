@@ -610,6 +610,7 @@ public partial class MainWindow
                 var serviceTiles = (settings.HardwareServiceTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile> ?? []).Select(t => t.Label).ToArray();
                 check(serviceChips.Contains("Running") && serviceChips.Contains("CPU temperature") && serviceChips.Length == 3 && serviceTiles.Contains("Uptime") && serviceTiles.Contains("Samples") && serviceTiles.Contains("History on disk"),
                     "THERM-11 Settings, Services shows the hardware service's state, CPU temperature, memory, uptime, samples and history: " + string.Join(", ", serviceChips.Take(2).Concat(serviceTiles)));
+                await settings.VerifyHardwareServiceReads892(check);
                 // Audit issue 114: Cooler settings again, with the window open on another page.
                 settings.SelectCooler();
                 check(await Until(() => settings.CoolerInViewForVerification), "THERM-34 Cooler settings with Settings open on another page shows Thermals scrolled to the Cooler heading and its switch");
