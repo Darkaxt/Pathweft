@@ -41,6 +41,7 @@ public partial class MainWindow
             await Part(() => VerifyAmbientShown(check));
             await Part(() => VerifyAmbientFrontSizes(check));
             await Part(() => VerifyAmbientDesk(check));
+            await Part(() => VerifyAmbientOrdinaryDesk(check));
             await Part(() => VerifyAmbientTurns(check));
             await Part(() => VerifyAmbientDoing(check));
             await Part(() => VerifyAmbientDay(check));

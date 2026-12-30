@@ -195,7 +195,7 @@ internal sealed partial class AmbientMapTab
         var used = new CheckBox { IsChecked = on, VerticalAlignment = VerticalAlignment.Center, Margin = new(group < 0 ? 0 : 18, 0, 4, 0), ToolTip = on ? "Follows the screen" : "Left alone" };
         AutomationProperties.SetName(used, name + " follows the screen");
         used.Click += (_, _) => map.Enable(light, group, used.IsChecked == true);
-        var text = Words(name, 12);
+        var text = AmbientSettings.Wrapped(Words(name, 12));
         var count = Words(Leds(leds), 11);
         count.Margin = new(8, 0, 0, 0);
         count.SetResourceReference(TextBlock.ForegroundProperty, "Muted");

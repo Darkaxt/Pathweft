@@ -87,6 +87,13 @@ internal sealed partial class AmbientSettings
         for (int i = 1; i < row.Children.Count; i++) Grid.SetRow(row.Children[i], narrow ? 1 : 0);
     }
 
+    /// A light's name is told whole, on more lines where one is too short for it.
+    internal static TextBlock Wrapped(TextBlock name)
+    {
+        (name.TextTrimming, name.TextWrapping) = (TextTrimming.None, TextWrapping.Wrap);
+        return name;
+    }
+
     // ---- how wide the controls are: in Settings always the same, in a card what the words leave
 
     static readonly DependencyProperty SliderWidthProperty = DependencyProperty.RegisterAttached("SliderWidth", typeof(double), typeof(AmbientSettings), new FrameworkPropertyMetadata(180.0, FrameworkPropertyMetadataOptions.Inherits));
@@ -95,12 +102,13 @@ internal sealed partial class AmbientSettings
     static void Sized(FrameworkElement control, DependencyProperty by) => control.SetBinding(WidthProperty, new Binding { Path = new PropertyPath(by), RelativeSource = RelativeSource.Self });
 
     /// The controls of rows that were taken end together at the right edge and leave the words their room.
-    internal static void Fit(StackPanel rows)
+    /// words: the room of the labels, most of them at first.
+    internal static void Fit(StackPanel rows, double words = 160)
     {
-        const double Value = 98, Words = 160; // the value with its arrows, and most of the labels
+        const double Value = 98; // the value with its arrows
         rows.SizeChanged += (_, e) =>
         {
-            double slider = Math.Clamp(e.NewSize.Width - Words - Value, 90, 340);
+            double slider = Math.Clamp(e.NewSize.Width - words - Value, 90, 340);
             rows.SetValue(SliderWidthProperty, slider);
             rows.SetValue(ListWidthProperty, slider + Value);
         };

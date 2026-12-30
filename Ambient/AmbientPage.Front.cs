@@ -44,13 +44,18 @@ internal sealed partial class AmbientPage
         AutomationProperties.SetName(animations, (string)animations.ToolTip);
         animations.Click += (_, _) => { refused = AmbientMapTab.ShowAnimations(); ShowState(); };
         var blur = values.Take("blur");
-        AmbientSettings.Fit(blur);
-        (blur.Width, blur.VerticalAlignment) = (320, VerticalAlignment.Center);
+        const double Label = 36;
+        var label = ((Grid)blur.Children[0]).Children.OfType<TextBlock>().First();
+        (label.Text, label.ToolTip) = ("Blur", label.Text);
+        AmbientSettings.Fit(blur, Label);
+        blur.VerticalAlignment = VerticalAlignment.Center;
         overPicture.Click += (_, _) => screenPicture.Shown = overPicture.IsChecked == true ? MapShown.All : MapShown.Nothing;
         AutomationProperties.SetName(overPicture, "Show the LEDs over the picture");
         var heading = new DockPanel { MinHeight = 32, Margin = new(0, -4, 0, 8) };
         heading.Children.Add(title);
-        heading.Children.Add(new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { blur, overPicture, animations } }); // on two lines in a narrow column
+        heading.Children.Add(new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { blur, overPicture, animations } });
+        // the slider takes what the others leave, so that all stand on one line
+        heading.SizeChanged += (_, e) => blur.Width = Math.Clamp(Math.Floor(e.NewSize.Width - title.DesiredSize.Width - overPicture.DesiredSize.Width - animations.DesiredSize.Width), Label + 188, 320);
         DockPanel.SetDock(heading, Dock.Top); DockPanel.SetDock(screenSays, Dock.Bottom);
         screenCard = new Border { Child = new DockPanel { Children = { heading, screenSays, screenPicture } } };
         screenCard.SetResourceReference(StyleProperty, "AuxiliaryCard");
@@ -139,18 +144,19 @@ internal sealed partial class AmbientPage
         AutomationProperties.SetName(row.Unfold, $"{light.Name}: {row.Leds.Text}, {groups.Length} groups");
         AutomationProperties.SetItemStatus(row.Unfold, row.Open ? "Unfolded" : "Folded");
         if (!row.Open) return;
-        string shows = $"{light.Name}\t{light.Online}\n" + string.Join("\n", groups.Select(g => $"{g.Id}\t{g.Name}\t{g.Count}"));
+        bool away = State.Away(light);
+        string shows = $"{light.Name}\t{away}\n" + string.Join("\n", groups.Select(g => $"{g.Id}\t{g.Name}\t{g.Count}"));
         if ((string)row.Groups.Tag != shows)
         {
             row.Groups.Tag = shows;
             row.Groups.Children.Clear();
             foreach (var group in groups)
             {
-                var (map, leds, name) = (ToMap(light.Id, group.Id), Words(Leds(group.Count), 11), Words(group.Name, 12));
+                var (map, leds, name) = (ToMap(light.Id, group.Id), Words(Leds(group.Count), 11), AmbientSettings.Wrapped(Words(group.Name, 12)));
                 AutomationProperties.SetName(map, $"{light.Name}, {group.Name}: show on the light map");
                 leds.Margin = new(8, 0, 4, 0);
                 leds.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                if (!light.Online) name.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                if (away) name.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 name.ToolTip = group.Name;
                 var follows = new CheckBox { Content = name, VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(follows, $"{light.Name}, {group.Name}: follows the screen");
@@ -162,14 +168,14 @@ internal sealed partial class AmbientPage
         for (int i = 0; i < groups.Length; i++) ((CheckBox)((DockPanel)row.Groups.Children[i]).Children[2]).IsChecked = groups[i].Enabled;
     }
 
-    /// Among the lights that are connected, or among the others, which have no level to set.
-    void Place(LevelRow row, bool there)
+    /// Among the lights that are connected, or among the others, which have no level to set. at: which of them it is, in the order of the light map.
+    void Place(LevelRow row, bool there, int at)
     {
         var to = there ? lights : away;
-        if (row.Root.Parent != to)
+        if (to.Children.IndexOf(row.Root) != at)
         {
             (row.Root.Parent as Panel)?.Children.Remove(row.Root);
-            to.Children.Add(row.Root);
+            to.Children.Insert(at, row.Root);
         }
         row.Root.Margin = new(-6, 3, Between, 3);
         foreach (var part in new UIElement[] { row.Mute, row.Slider, row.Value }) part.Visibility = there ? Visibility.Visible : Visibility.Collapsed;
@@ -191,7 +197,7 @@ internal sealed partial class AmbientPage
             int leds = now.Device(light.Id) is { Leds: > 0 } device ? device.Leds : now.Leds(light.Id);
             row.Leds.Text = Leds(leds);
             ShowGroups(row, light, drafts.IsOf(now.At) ? drafts.Map.Lights.FirstOrDefault(l => l.Id == light.Id)?.Groups ?? [] : []);
-            AutomationProperties.SetHelpText(row.Follows, light.Online ? "" : "Not connected");
+            AutomationProperties.SetHelpText(row.Follows, now.Away(light) ? "Not connected" : "");
         }
     }
 }

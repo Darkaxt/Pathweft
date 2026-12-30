@@ -1,4 +1,5 @@
 // AMB-02 to AMB-05 (docs/AMBIENT.md): the light bulb's page in the main window, after OpenRGB-Ambient's intensity mixer (OfficeLightController.h) and tray menu.
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -175,7 +176,7 @@ internal sealed partial class AmbientPage : Border
     {
         var row = new LevelRow
         {
-            Root = new Grid { Margin = new(-6, 3, 0, 3) }, Name = Words(name, 12),
+            Root = new Grid { Margin = new(-6, 3, 0, 3) }, Name = AmbientSettings.Wrapped(Words(name, 12)),
             Value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true),
             Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
@@ -423,13 +424,16 @@ internal sealed partial class AmbientPage : Border
             SetLevel(AllLights, State.Levels.All);
             var ids = State.Levels.Lights.Select(l => l.Id).ToHashSet();
             foreach (string gone in rows.Keys.Where(k => k != AllLights && !ids.Contains(k)).ToArray()) { (rows[gone].Root.Parent as Panel)?.Children.Remove(rows[gone].Root); rows.Remove(gone); }
-            foreach (var light in State.Levels.Lights)
+            var map = (State.Layout as JsonArray ?? []).Select(l => l.Text("id")).ToList();
+            var (connected, others) = (0, 0);
+            foreach (var light in State.Levels.Lights.OrderBy(l => map.IndexOf(l.Id) is >= 0 and var at ? at : int.MaxValue))
             {
                 if (!rows.TryGetValue(light.Id, out var row)) row = NewRow(light.Id, light.Name);
                 else if (row.Name.Text != light.Name) Named(row, light.Name);
                 var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id));
                 (row.Sign.Text, row.Sign.ToolTip, row.Sign.Visibility) = (glyph, kind, Visibility.Visible);
-                Place(row, light.Online);
+                bool there = !State.Away(light);
+                Place(row, there, there ? connected++ : others++);
                 SetLevel(light.Id, light.Level);
             }
             ShowFollowing();

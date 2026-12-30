@@ -32,7 +32,7 @@ internal sealed partial class AmbientDevicesTab
     {
         var card = new LightCard
         {
-            Id = id, Mapped = mapped, Sign = Words("", 18), Name = Words(name, 13), State = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 6) },
+            Id = id, Mapped = mapped, Sign = Words("", 18), Name = AmbientSettings.Wrapped(Words(name, 13)), State = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 6) },
             Follows = new() { Content = "Follows the screen", VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) }, Groups = new() { Margin = new(0, 0, 0, 4) },
             Map = Command("Show on the map", name + ": show on the light map"), Hardware = Command("Hardware\u2026", name + ": device, effect, zones and driver"), Effect = Command("Effect\u2026", name + ": choose its own effect"), Keyboard = Command("Edit effects", name + ": edit its effects"),
             Identify = Command("Identify", "Identify " + name), Keep = Command("Keep in the light", name + ": write the effect into its memory"), Details = Command("Details", name + ": details"),

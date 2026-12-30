@@ -306,7 +306,7 @@ internal sealed partial class AmbientSettings : ContentControl
             follow.Click += (_, _) => { int start = (int)Math.Round(Shown(State)); Send("follow:" + id, c => c.NightLevelAsync(id, follow.IsChecked == true ? null : start)); };
             var (slider, value) = Scale("night:" + id, light.Name + ": level at night", 0, 100, 1, Percent, Shown, null, (c, v) => c.NightLevelAsync(id, (int)v));
             bindings.Add(("night:" + id, s => slider.IsEnabled = value.IsEnabled = Now(s).Night != null));
-            var (name, gone) = (new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis }, Gone("night:gone:" + id));
+            var (name, gone) = (Wrapped(new() { Text = light.Name, ToolTip = light.Name }), Gone("night:gone:" + id));
             gone.FontSize = 10.5; // both lines are no higher than the value beside them
             bindings.Add(("night:gone:" + id, s => Connected(name, gone, !s.Away(Now(s)))));
             nightRows.Children.Add(NightRow(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, gone } }, slider, value, follow));

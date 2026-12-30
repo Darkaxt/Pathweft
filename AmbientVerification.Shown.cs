@@ -119,12 +119,17 @@ public partial class MainWindow
         kept &= night.ControlForVerification<Slider>("night:l1") is { IsVisible: true, IsEnabled: true, Value: 25 };
         AmbientConnect(fake, 0, true);
         string back = await Says("l1");
+        string[] Listed() => [.. page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).Where(r => r.Slider.IsVisible).OrderBy(r => ((Panel)r.Root.Parent).Children.IndexOf(r.Root)).Select(r => r.Name.Text)];
+        string order = string.Join(", ", Listed());
+        check(order == "Desk lamp, Keyboard, Desk mouse, Laptop keyboard", "AMB-65 a light that comes back has its place in the order of the light map again: " + order);
         fake.Change(s => s["layout"][1]["enabled"] = false);
         string unasked = await Says("l2");
+        bool among = !page.GoneForVerification.IsVisible && Listed().Contains("Shelf strip") && !AmbientMuted(page.RowForVerification("l2").Name);
         fake.Change(s => s["layout"][1]["enabled"] = true);
         await page.RefreshAsync();
         check(there == Here && second == Gone && left == Gone && back == Here && kept, $"AMB-65 AMB-42 a light that goes away is gray and said to be, with its values kept to be set, until it is back: {there} / {second} / {left} / {back}, {kept}");
         check(unasked == Here, "AMB-65 a network light that is left alone was not asked, so it is not called disconnected: " + unasked);
+        check(among && page.GoneForVerification.IsVisible && !Listed().Contains("Shelf strip"), "AMB-65 nor does it stand under Not connected on the first tab, until it is to follow the screen");
     }
 
     /// The picture is asked for only while it is in sight.
@@ -178,6 +183,7 @@ public partial class MainWindow
             Rect[] parts = [.. new FrameworkElement[] { title, page.OverPictureForVerification, page.ValuesForVerification.ControlForVerification<Slider>("blur"), picture }.Select(Of)];
             var whole = (FrameworkElement)Content;
             LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), "ambient-front-1330x800");
+            check(AmbientOneLine(page), "AMB-65 the heading of the picture stands on one line at 1330");
             check(page.FrontForVerification.Wide && title.ActualHeight < 30 && parts.All(p => p.Left >= -0.5 && p.Right <= card.ActualWidth + 0.5 && p.Bottom <= card.ActualHeight + 0.5) && parts[3].Height > 100, $"AMB-65 the heading of the picture has its room in a narrow column: {string.Join(" ", parts.Select(p => $"{p.X:0},{p.Y:0},{p.Width:0}x{p.Height:0}"))} of {card.ActualWidth:0}");
 
             foreach (int wide in new[] { 1400, 1440 })
@@ -196,6 +202,67 @@ public partial class MainWindow
         }
         finally { (Width, Height) = (width, height); await AmbientDrawn(); }
     }
+
+    /// Whether the text is there whole, on as many lines as it takes.
+    static bool AmbientWhole(TextBlock text)
+    {
+        var free = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily, FontWeight = text.FontWeight, TextWrapping = text.TextWrapping };
+        bool wraps = text.TextWrapping == TextWrapping.Wrap;
+        free.Measure(new(wraps ? text.ActualWidth + 0.5 : double.PositiveInfinity, double.PositiveInfinity));
+        return text.IsVisible && free.DesiredSize.Width <= text.ActualWidth + 1 && free.DesiredSize.Height <= text.ActualHeight + 1;
+    }
+
+    static bool AmbientOneLine(AmbientPage page)
+    {
+        var card = (FrameworkElement)page.PictureForVerification.Parent;
+        FrameworkElement[] parts = [PreviewChildren<TextBlock>(card).First(t => t.Text == "Screen"), PreviewChildren<TextBlock>(card).First(t => t.Text == "Blur"), page.ValuesForVerification.ControlForVerification<Slider>("blur"), page.OverPictureForVerification, PreviewChildren<Button>(card).First(b => b.Content is "Animations")];
+        double[] middles = [.. parts.Select(p => p.TransformToAncestor(card).Transform(new(0, p.ActualHeight / 2)).Y)];
+        return parts.All(p => p.IsVisible) && middles.Max() - middles.Min() <= 4;
+    }
+
+    /// The desk before a screen of 16 to 9, whose picture leaves the left column less, with longer names.
+    Task VerifyAmbientOrdinaryDesk(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    {
+        fake.MakeDesk(wider: false);
+        var (width, height) = (Width, Height);
+        var source = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        source.AddHook(AmbientPictures.AnySize);
+        try
+        {
+            (Width, Height) = (1440, 900);
+            await page.RefreshAsync(); await AmbientPictured(page); await AmbientTop(page); await AmbientDrawn();
+            var whole = (FrameworkElement)Content;
+            void Picture(string name) => LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-{name}-desk-16x9-1440x900");
+            string[] lights = [.. page.State.Levels.Lights.Select(l => l.Name)];
+            string Cut(IEnumerable<TextBlock> names, int least) => names.ToArray() is var all && all.Length >= least ? string.Join(", ", all.Where(n => !AmbientWhole(n)).Select(n => n.Text)) : $"only {all.Length}";
+            IEnumerable<TextBlock> Names(DependencyObject part) => PreviewChildren<TextBlock>(part).Where(t => lights.Contains(t.Text));
+
+            Picture("front");
+            var scroll = (ScrollViewer)((FrameworkElement)page.FrontForVerification.Parent).Parent;
+            bool Seen(FrameworkElement part) => part is { IsVisible: true } && part.TransformToAncestor(scroll).TransformBounds(new(part.RenderSize)) is var at && at.Top >= -0.5 && at.Bottom <= scroll.ActualHeight + 0.5;
+            var rows = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
+            string cut = Cut(rows.Select(r => r.Name), 7);
+            check(cut == "", "AMB-65 on a 16:9 desk at 1440 x 900 every light's name is whole on the first tab: " + cut);
+            check(AmbientOneLine(page), "AMB-65 on a 16:9 desk at 1440 x 900 the heading of the picture stands on one line");
+            string[] below = [.. new[] { "fps", "strategy", "black_bar_detect", "saturation", "fullscreen", "smoothing_mode", "smoothing", "scene_cut", "idle" }.Where(k => !Seen(page.ValuesForVerification.ControlForVerification<FrameworkElement>(k)))];
+            check(rows.All(r => Seen(r.Root)) && below.Length == 0 && Seen(page.PictureForVerification) && page.PictureForVerification.ActualHeight >= 180 && page.SwitchesForVerification.All(s => Seen(s.Root)),
+                $"AMB-65 on a 16:9 desk at 1440 x 900 all seven lights, the picture, State and Colours and changes are in sight: {rows.Count(r => Seen(r.Root))}, picture {page.PictureForVerification.RenderSize}; {string.Join(", ", below)}");
+
+            page.Select(AmbientTab.Map); await AmbientUntil(() => page.MapForVerification.CanvasForVerification.HasPicture); await AmbientDrawn();
+            Picture("map");
+            cut = Cut(Names(page.MapForVerification.ListForVerification), 7);
+            check(cut == "", "AMB-65 on a 16:9 desk at 1440 x 900 every light's name is whole in the light map's list: " + cut);
+            page.Select(AmbientTab.Devices); await AmbientDrawn(); await AmbientDrawn();
+            Picture("devices");
+            cut = Cut(lights.Select((_, i) => page.DevicesForVerification.CardForVerification("l" + (i + 1)).Name), 7);
+            check(cut == "", "AMB-44 on a 16:9 desk at 1440 x 900 every light's name is whole on its card: " + cut);
+            page.Select(AmbientTab.Day); await AmbientUntil(() => page.DayForVerification.RowsForVerification.State != null); await AmbientDrawn();
+            Picture("day");
+            cut = Cut(Names(page.DayForVerification), 7);
+            check(cut == "" && page.DayForVerification.ScrollableHeight <= 1, "AMB-42 on a 16:9 desk at 1440 x 900 every light's name is whole on Day and night, without scrolling: " + cut);
+        }
+        finally { source.RemoveHook(AmbientPictures.AnySize); (Width, Height) = (width, height); await AmbientDrawn(); }
+    });
 
     /// A light with several groups tells how many, and unfolds them with a switch each and the way to the map.
     async Task VerifyAmbientGroups(FakeLightProgram fake, AmbientPage page, Action<bool, string> check)

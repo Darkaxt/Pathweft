@@ -77,17 +77,19 @@ internal sealed partial class FakeLightProgram
     }
 
     /// A whole desk before a wide screen: a light of each kind that has a picture or a sign, with one to four groups, three of them connected.
-    internal void MakeDesk()
+    /// wider: else the screen is an ordinary one of 16 to 9, and the names are longer.
+    internal void MakeDesk(bool wider = true)
     {
         MakeOwn(7);
-        wide = true;
-        Picture(true);
+        wide = wider;
+        Picture(wider);
         (string Name, string Kind, bool There, (string Name, int Leds)[] Groups)[] desk =
         [
             ("Wireless mouse", "mouse", true, [("Logo", 6)]), ("Shelf strip", "network", false, [("Left", 5), ("Top", 8), ("Right", 5), ("Bottom", 6)]),
             ("Laptop keyboard", "keyboard", true, [("Keys", 96), ("Front", 5)]), ("Tower light bars", "network", false, [("Left bar", 8), ("Right bar", 8)]),
             ("Office keyboard", "keyboard", true, [("Keys", 24), ("Light bar", 12), ("Logo", 2)]), ("Desk edge strip", "network", false, [("Edge", 40)]), ("Reading lamp in the corner", "network", false, [("Bulb", 1)]),
         ];
+        if (!wider) (desk[0].Name, desk[2].Name, desk[4].Name, desk[5].Name) = ("Wireless mouse with charging pad", "Laptop keyboard and light bar", "Office keyboard HE ISO (cable)", "Strip under the edge of the desk");
         Change(s =>
         {
             JsonArray online = [], colours = [], used = [];
