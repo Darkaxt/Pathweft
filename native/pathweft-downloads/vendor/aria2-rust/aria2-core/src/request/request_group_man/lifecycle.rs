@@ -291,6 +291,54 @@ impl RequestGroupMan {
         Ok(())
     }
 
+    /// Resume a paused group only if it does not wait for a file choice.
+    ///
+    /// Returns `(changed, left)` under one write guard of the group:
+    /// - waiting for choice -> `(false, true)`, nothing changes
+    /// - paused otherwise -> resumes like `unpause_group`, `(changed, false)`
+    /// - active or waiting -> `(false, false)`, nothing changes
+    /// - unknown or ended -> same error as `unpause_group`
+    pub fn unpause_chosen_group(&self, gid: GroupId) -> Result<(bool, bool)> {
+        let _lifecycle = self.lifecycle_guard();
+        let group_lock = self.find_group(gid).ok_or_else(|| {
+            crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
+        })?;
+        let changed = {
+            let mut group = group_lock.recover_mut();
+            if group.waits_for_choice() {
+                return Ok((false, true));
+            }
+            match group.status() {
+                DownloadStatus::Paused => {
+                    if matches!(
+                        group.get_halt_reason(),
+                        HaltReason::UserRequest | HaltReason::ShutdownSignal
+                    ) {
+                        return Ok((false, false));
+                    }
+                    group.resume()?;
+                    true
+                }
+                DownloadStatus::Active | DownloadStatus::Waiting => return Ok((false, false)),
+                _ => {
+                    return Err(crate::error::Aria2Error::InvalidArgument(format!(
+                        "GID#{} cannot be unpaused now",
+                        gid.to_hex_string()
+                    )));
+                }
+            }
+        };
+        if changed {
+            for related in self.metalink_graph_groups(gid) {
+                if related.recover().gid() != gid {
+                    let _ = related.recover_mut().resume();
+                }
+            }
+            info!("Resuming chosen download task #{}", gid.value());
+        }
+        Ok((changed, false))
+    }
+
     pub fn force_pause_group(&self, gid: GroupId) -> Result<()> {
         let _lifecycle = self.lifecycle_guard();
         let group_lock = self.find_group(gid).ok_or_else(|| {

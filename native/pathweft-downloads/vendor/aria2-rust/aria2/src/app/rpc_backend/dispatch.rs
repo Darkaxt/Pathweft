@@ -69,6 +69,7 @@ impl RpcBackend for CoreRpcBackend {
             BackendRequest::Pause { gid } => self.pause(gid, false),
             BackendRequest::ForcePause { gid } => self.pause(gid, true),
             BackendRequest::Unpause { gid } => self.unpause(gid),
+            BackendRequest::UnpauseChosen { gid } => self.unpause_chosen(gid),
             BackendRequest::TellStatus { gid, keys } => self.tell_status(gid, keys),
             BackendRequest::TellActive { keys } => self.tell_active(keys),
             BackendRequest::TellWaiting { offset, num, keys } => {
