@@ -324,8 +324,11 @@
     }
 
     // ---- what EditorWindow asks of the page ----
-    window.dirtyTexts = () => tabs.filter(isDirty).map(t => ({ id: t.id, text: t.model.getValue(), encoding: t.encoding }));
-    window.textOf = id => { const t = find(id); return { text: t.model.getValue(), encoding: t.encoding }; };
+    window.dirtyTexts = () => tabs.filter(isDirty).map(t => ({ id: t.id, text: t.model.getValue(), encoding: t.encoding, version: t.model.getAlternativeVersionId() }));
+    // A tab or the window is being closed: what is unsaved, and no edit after it, in one step.
+    window.hold = () => { document.body.inert = true; editor.updateOptions({ readOnly: true }); return window.dirtyTexts(); };
+    window.release = () => { document.body.inert = false; editor.updateOptions({ readOnly: false }); if (active) (active.kind === 'file' ? editor : diff).focus(); };
+    window.closeHeld = id => { const t = find(id); if (t) closeTab(t); };
     window.sessionState = () => {
       if (active && active.kind === 'file') active.view = editor.saveViewState();
       return { active: active && active.path, files: tabs.filter(t => t.kind === 'file').map(t => {
@@ -371,7 +374,8 @@
         }
         case 'saved': {
           const t = find(m.id); if (!t) break;
-          t.saved = m.version; t.forced = false; t.encoding = m.encoding; t.diskChanged = false;
+          t.saved = m.version; t.diskChanged = false;
+          if (t.encoding === m.encoding) t.forced = false; // else it was chosen while the file was being written
           post({ type: 'dirty', id: t.id, value: isDirty(t) });
           if (t === active) { renderTabs(); renderStatus(); renderDisk(); } else renderTabs();
           break;
@@ -390,7 +394,6 @@
           if (t === active) renderDisk();
           break;
         }
-        case 'close': { const t = find(m.id); if (t) closeTab(t); break; }
         case 'accent': theme(m.accent, m.appearance, m.revision); break;
       }
     });
