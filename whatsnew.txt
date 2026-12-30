@@ -1,6 +1,17 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.301 | 2026-12-31 | Faster lists, and torrents without the pauses
+- **The file list** does less while you wait. A folder that is gone, a slow drive or a cloud drive no longer holds the window. Switching tabs, scrolling the icon view, filtering and the sizes in a large folder are quicker.
+- **Windows' own right-click menu and Properties** no longer stop Pathweft while another program or a slow drive takes its time.
+- **Torrents with few peers** could stand still for up to a minute near the end. The missing pieces are now asked for again at once.
+- **Only some files of a torrent:** the space reserved for the files you did not choose is given back.
+- **Web and FTP downloads** that get no data try again as often as your settings allow, before they end with an error.
+- **Link lists you still have to choose from** keep waiting at Resume all until you have chosen.
+- **Performance, Network, Services, Maintenance and Windows apps** answer faster, and updates that run as administrator show how far they are.
+- **Settings:** long captions on buttons are no longer cut off, and all password boxes look and work the same.
+- **Renaming with one pane open** no longer leaves "The path is empty" in the bottom bar.
+
 ## 1.1.300 | 2026-12-30 | Torrents keep their folder after a restart
 - **A torrent from a .torrent address** could lose its folder when the PC restarted before it was complete, and its files then went into a folder of the downloads service. It now goes on in the folder you chose.
 - **The log of the downloads service** names the site instead of the whole download or tracker address, as an address can contain your key. For FTP and SFTP files it no longer holds their paths.
