@@ -709,7 +709,7 @@ fn stopped_rows_without_snapshot_follow_force_save_and_save_not_found() {
     );
     not_found_group.mark_error_with_code(
         crate::request::request_group::DownloadResultCode::ResourceNotFound,
-        "404",
+        "404".to_string(),
     );
     let not_found_result = not_found_group.create_download_result();
     assert!(not_found_result.option_snapshot().is_none());
@@ -723,7 +723,7 @@ fn stopped_rows_without_snapshot_follow_force_save_and_save_not_found() {
 fn stopped_snapshot_magnet_preserves_non_projected_engine_settings() {
     let mut opts = DownloadOptions::default();
     opts.bt_request_timeout = 2;
-    opts.bt_stop_timeout = 17;
+    opts.bt_stop_timeout = Some(17);
     let mut group = RequestGroup::new(
         GroupId::new(8871),
         vec!["magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string()],

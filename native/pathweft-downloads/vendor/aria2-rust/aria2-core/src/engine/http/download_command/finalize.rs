@@ -52,17 +52,15 @@ impl DownloadCommand {
                     self.group.recover().set_checksum_verified(true);
                 }
                 crate::util::pathweft_crypt::verify(&self.group, self.output_path.clone()).await?;
-                {
+                let metalink_stage = {
                     let group = self.group.recover();
                     let from_metalink = group.output_name().is_some()
                         || group.following_gid().is_some()
                         || group.options().pathweft_mark.is_some();
-                    if from_metalink {
-                        let gid = group.gid().value();
-                        let source_count = group.uris().len().max(1);
-                        drop(group);
-                        cleanup_owned_metalink_stages(&self.output_path, gid, source_count).await;
-                    }
+                    from_metalink.then(|| (group.gid().value(), group.uris().len().max(1)))
+                };
+                if let Some((gid, source_count)) = metalink_stage {
+                    cleanup_owned_metalink_stages(&self.output_path, gid, source_count).await;
                 }
 
                 self.completed = true;

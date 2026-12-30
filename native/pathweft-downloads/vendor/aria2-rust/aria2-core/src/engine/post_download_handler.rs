@@ -466,7 +466,7 @@ mod tests {
 
         let mut opts = DownloadOptions::default();
         opts.dir = Some(dir.path().to_string_lossy().into_owned());
-        opts.follow_metalink = Some(FollowMode::Enabled);
+        opts.follow_metalink = Some(FollowMode::Default);
         let group = RequestGroup::new(
             GroupId::new(8691),
             vec!["http://example.test/list.meta4".to_string()],
@@ -482,7 +482,7 @@ mod tests {
 
         #[cfg(feature = "metalink")]
         {
-            let handlers = build_handler_chain(&info);
+            let handlers = build_handler_chain(&info.options);
             let refs: Vec<&dyn PostDownloadHandler> = handlers.iter().map(|h| h.as_ref()).collect();
             let children = run_post_download_processing(&info, &refs);
             assert_eq!(children.len(), 1, "disk-mode metalink must produce a child");
@@ -498,7 +498,7 @@ mod tests {
         );
         disabled_group.set_resolved_output_path(metalink_path.to_string_lossy().into_owned());
         let disabled_info = extract_download_info(&disabled_group);
-        let handlers = build_handler_chain(&disabled_info);
+        let handlers = build_handler_chain(&disabled_info.options);
         let refs: Vec<&dyn PostDownloadHandler> = handlers.iter().map(|h| h.as_ref()).collect();
         let children = run_post_download_processing(&disabled_info, &refs);
         assert!(children.is_empty(), "disabled following must not produce a child");

@@ -140,7 +140,7 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
         .unwrap();
     ctx.group_man.fill_from_reserver();
     let active0 = ctx.group_man.find_group(gid0).expect("active group0");
-    for gen in 10..14 {
+    for generation in 10..14 {
         if active0.recover().status() != DownloadStatus::Active {
             active0.recover_mut().start().unwrap();
         }
@@ -148,7 +148,7 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
         assert!(ctx.group_man.timeout_group(gid0));
         tx.send((
             gid0,
-            gen,
+            generation,
             TaskResult::Failed(Aria2Error::DownloadFailed("Download halted".to_string())),
         ))
         .unwrap();

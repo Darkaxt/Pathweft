@@ -374,7 +374,13 @@ mod tests {
             vec![uri.clone()],
             options.clone(),
         )));
-        let cmd = MetalinkDownloadCommand::new(Arc::clone(&group), options);
+        let cmd = MetalinkDownloadCommand::new(
+            Arc::clone(&group),
+            b"<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"></metalink>",
+            &options,
+            None,
+        )
+        .expect("create metalink command");
         let task = tokio::spawn(async move { cmd.download_source_to_path(&uri, &output_path).await });
 
         tokio::time::timeout(Duration::from_secs(2), sent_rx)
@@ -383,7 +389,7 @@ mod tests {
             .expect("sent signal");
 
         // Trigger a non-terminal control-file save notification first.
-        group.recover().request_control_file_save();
+        group.recover().lifecycle_notifier().notify_waiters();
         tokio::time::sleep(Duration::from_millis(50)).await;
 
         // Now request shutdown halt: must still be forwarded and stop promptly.
