@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use aria2_protocol::bencode::{BencodeValue, encode};
+use aria2_protocol::bittorrent::bencode::codec::BencodeValue;
 use aria2_protocol::bittorrent::torrent::merkle::{file_root, piece_root, root_from_piece_layer};
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use sha1::{Digest, Sha1};
@@ -14,6 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::command::Command;
 use crate::request::request_group::{DownloadOptions, GroupId};
 
 const PIECE_LEN: usize = 1024 * 1024; // 1 MiB
@@ -48,7 +49,7 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
 
     for ((name, len), data) in FILE_SPECS.iter().zip(file_contents.iter()) {
         let mut attr = BTreeMap::new();
-        attr.insert(b"length".to_vec(), BencodeValue::Integer(*len as i64));
+        attr.insert(b"length".to_vec(), BencodeValue::Int(*len as i64));
 
         if *len <= PIECE_LEN {
             let root = file_root(data);
@@ -95,7 +96,7 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
 
     let mut info = BTreeMap::new();
     info.insert(b"file tree".to_vec(), BencodeValue::Dict(file_tree));
-    info.insert(b"meta version".to_vec(), BencodeValue::Integer(2));
+    info.insert(b"meta version".to_vec(), BencodeValue::Int(2));
     info.insert(
         b"name".to_vec(),
         BencodeValue::Bytes(if hybrid {
@@ -106,7 +107,7 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
     );
     info.insert(
         b"piece length".to_vec(),
-        BencodeValue::Integer(PIECE_LEN as i64),
+        BencodeValue::Int(PIECE_LEN as i64),
     );
     if hybrid {
         info.insert(b"files".to_vec(), BencodeValue::List(v1_files));
@@ -122,7 +123,7 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
     root.insert(b"piece layers".to_vec(), BencodeValue::Dict(piece_layers));
 
     (
-        encode(&BencodeValue::Dict(root)),
+        BencodeValue::Dict(root).encode(),
         file_contents,
         wire_pieces,
     )
@@ -130,7 +131,7 @@ fn build_torrent(tracker_url: &str, hybrid: bool) -> (Vec<u8>, Vec<Vec<u8>>, Vec
 
 fn bencode_v1_file(path: Vec<String>, len: usize) -> BencodeValue {
     let mut d = BTreeMap::new();
-    d.insert(b"length".to_vec(), BencodeValue::Integer(len as i64));
+    d.insert(b"length".to_vec(), BencodeValue::Int(len as i64));
     d.insert(
         b"path".to_vec(),
         BencodeValue::List(
@@ -227,9 +228,9 @@ async fn spawn_compact_tracker(peer_addr: SocketAddr) -> (String, tokio::task::J
             compact.extend_from_slice(&v4.port().to_be_bytes());
         }
         let mut body_dict = BTreeMap::new();
-        body_dict.insert(b"interval".to_vec(), BencodeValue::Integer(60));
+        body_dict.insert(b"interval".to_vec(), BencodeValue::Int(60));
         body_dict.insert(b"peers".to_vec(), BencodeValue::Bytes(compact));
-        let body = encode(&BencodeValue::Dict(body_dict));
+        let body = BencodeValue::Dict(body_dict).encode();
 
         while let Ok((mut stream, _)) = listener.accept().await {
             let mut req = [0u8; 1024];
