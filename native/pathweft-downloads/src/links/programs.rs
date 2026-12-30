@@ -580,7 +580,7 @@ impl Links {
         }
     }
 
-    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>) -> Result<Value, String> {
+    pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -600,10 +600,10 @@ impl Links {
         if files.is_empty() {
             return Ok(refused("not_added", "These links do not lead to any files."));
         }
-        if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_))) {
+        if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_)) && !(torbox && f.kind == Kind::TorBoxOnly)) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
         }
-        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, ..Default::default() };
+        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, torbox, ..Default::default() };
         let id = self.programs.book().begin(o, &files);
         if let Err(e) = self.programs.save() {
             let mut b = self.programs.book();

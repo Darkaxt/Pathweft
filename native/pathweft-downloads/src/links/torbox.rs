@@ -367,4 +367,19 @@ mod tests {
         assert!(matches!(l.store().jobs.as_slice(), [j] if j.paused && j.step == Step::Waiting));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn plain_program_add_takes_torbox_only_when_allowed() {
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut f = Found::default();
+        (f.kind, f.url, f.torbox) = (Kind::TorBoxOnly, "https://share.example/file.bin".into(), true);
+        let o1 = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k1".into(), fingerprint: "fp1".into(), folder: dir.to_string_lossy().into_owned() };
+        let no = Arc::clone(&l).program_add(o1, vec![Some(f.clone())], false).await.unwrap();
+        assert_eq!(no["refused"], "not_supported");
+        let o2 = super::super::programs::Order { program: "p1".into(), name: "Example".into(), key: "k2".into(), fingerprint: "fp2".into(), folder: dir.to_string_lossy().into_owned() };
+        let yes = Arc::clone(&l).program_add(o2, vec![Some(f)], true).await.unwrap();
+        assert!(yes["refused"].is_null());
+        assert_eq!(l.store().jobs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

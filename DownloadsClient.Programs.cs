@@ -65,9 +65,9 @@ internal sealed partial class DownloadsClient
     internal async Task<ProgramAnswer> ProgramFindAsync(ProgramOrder order, CancellationToken cancel = default) =>
         Submission(await CallLinksAsync("pathweft.programFind", Args(order), false, cancel));
 
-    internal async Task<ProgramAnswer> ProgramAddAsync(ProgramOrder order, string resolveId, int[] links, CancellationToken cancel = default)
+    internal async Task<ProgramAnswer> ProgramAddAsync(ProgramOrder order, string resolveId, int[] links, bool torbox = false, CancellationToken cancel = default)
     {
-        var answer = Submission(await CallLinksAsync("pathweft.programAdd", Args(order, resolveId, links), true, cancel));
+        var answer = Submission(await CallLinksAsync("pathweft.programAdd", new { program = order.Program, name = order.Name, key = order.Key, fingerprint = order.Fingerprint, folder = order.Folder, id = resolveId, links, torbox }, true, cancel));
         DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

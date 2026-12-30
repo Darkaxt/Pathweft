@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -209,7 +210,7 @@ internal static partial class DownloadsVerification
             check(Of(outside.Say, "state") == "needs_owner" && Of(dry.Say, "review") == "false" && inside.Exit == 0 && placed && inside.Say["submission"]!.AsObject()["folder"] == null,
                 $"PROG-16 without a folder that of the settings holds, and it needs no review only inside the program's own: {outside.Say.ToJsonString()} {dry.Say.ToJsonString()} {inside.Say.ToJsonString()}");
 
-            // --- PROG-14, PROG-17: TorBox ---
+            // --- PROG-14, PROG-17, #856: TorBox ---
             RemoteCredentials.Write(web.Credential, "TorBox", TestKey);
             client.UpdateSettings(s => (s.TorBox.Enabled, s.TorBox.Use, s.MaxConcurrent) = (true, "both", 5));
             await Task.Delay(2500);
@@ -218,15 +219,30 @@ internal static partial class DownloadsVerification
             var untold = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = true, ["review"] = "never" });
             var unsent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = true, ["review"] = "never" });
             list.SetRights(me.Id, r => r with { TorBox = true });
+            var autoFind = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
+            var noTbFind = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = false });
+            var noTbSent = await Ask("submit", new() { ["key"] = "film-no-tb", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = false, ["review"] = "never" });
             var told = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = true });
-            check(quiet.Exit == 0 && quiet.Say["links"]![0]!["torbox_ready"] == null && Of(untold.Say, "state") == "needs_owner" && Of(unsent.Say, "state") == "needs_owner" && (bool?)told.Say["links"]?[0]?["torbox_ready"] == true,
-                $"PROG-14, PROG-17 the account is asked only with the word and the right for it: {quiet.Say["links"]?.ToJsonString()} {untold.Say.ToJsonString()} {told.Say["links"]?.ToJsonString()}");
-            var sent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet), ["torbox"] = true });
+            check(quiet.Exit == 0 && quiet.Say["links"]![0]!["torbox_ready"] == null && Of(untold.Say, "state") == "needs_owner" && Of(unsent.Say, "state") == "needs_owner"
+                && (bool?)autoFind.Say["links"]?[0]?["torbox_ready"] == true && noTbFind.Exit == 0 && noTbFind.Say["links"]![0]!["torbox_ready"] == null && Of(noTbSent.Say, "state") == "needs_owner"
+                && (bool?)told.Say["links"]?[0]?["torbox_ready"] == true,
+                $"TBX-1..3 omitted torbox follows the right, false disables it, true without right asks: {quiet.Say["links"]?.ToJsonString()} {autoFind.Say["links"]?.ToJsonString()} {noTbFind.Say["links"]?.ToJsonString()}");
+            var sent = await Ask("submit", new() { ["key"] = "film", ["folder"] = outDir, ["links"] = new JsonArray(magnet) });
             string film = Id(sent.Say);
             (int Exit, JsonObject Say) end = default;
             bool came = await WaitUntilAsync(async () => State((end = await Ask("status", new() { ["submission"] = film })).Say) == "complete", TimeSpan.FromSeconds(60));
             check(sent.Exit == 0 && came && end.Say["submission"]!["files"]!.AsArray().Count == 2 && end.Say["submission"]!["files"]!.AsArray().All(f => File.Exists((string)f["path"])),
-                "PROG-17 a magnet comes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
+                "TBX-1 a magnet without torbox goes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
+            // TBX-4: plain request with the TorBox right keeps the plain answer format.
+            var plainReq = new JsonObject { ["protocol"] = 1, ["request"] = "find", ["program"] = new JsonObject { ["name"] = "Example", ["key"] = key }, ["links"] = new JsonArray(web.At("/programs/tbx-plain.bin")) };
+            var (plainExit, plainRaw) = await new DownloadProgramsCommand(client, ("example.exe", null)).AnswerAsync(Encoding.UTF8.GetBytes(plainReq.ToJsonString()));
+            var plainSay = JsonNode.Parse(plainRaw)!.AsObject();
+            check(plainExit == 0 && plainSay["files"] is JsonArray pf && pf.Count == 1 && plainSay["links"] == null, "TBX-4 plain find keeps plain format with TorBox right: " + plainRaw);
+            // #856: identity hash of omitted torbox matches pre-update (torbox: false) for repeated keys.
+            var repFirst = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")), ["torbox"] = false });
+            var repAgain = await Ask("submit", new() { ["key"] = "film-rep", ["folder"] = outDir, ["links"] = new JsonArray(web.At("/programs/tbx-rep.bin")) });
+            check(repFirst.Exit == 0 && repAgain.Exit == 0 && (bool?)repAgain.Say["repeated"] == true && Id(repAgain.Say) == Id(repFirst.Say),
+                $"#856 repeated key with omitted torbox matches prior hash: {repFirst.Say.ToJsonString()} {repAgain.Say.ToJsonString()}");
 
             // --- #634: starting several at once by number ---
             foreach (var i in await Mine()) await client.RemoveAndDeleteAsync(i.Gid, true);
