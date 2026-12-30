@@ -319,14 +319,14 @@ impl RequestGroupMan {
             for group_lock in self.metalink_graph_groups(gid) {
                 let mut group = group_lock.recover_mut();
                 let related_gid = group.gid();
-                if visited.insert(related_gid)
-                    && matches!(
+                if visited.insert(related_gid) {
+                    let was_running_or_waiting = matches!(
                         group.status(),
                         DownloadStatus::Active | DownloadStatus::Waiting
-                    )
-                    && group.pause().is_ok()
-                {
-                    paused.push(related_gid);
+                    );
+                    if group.pause().is_ok() && was_running_or_waiting {
+                        paused.push(related_gid);
+                    }
                 }
             }
         }
@@ -342,14 +342,14 @@ impl RequestGroupMan {
             for group_lock in self.metalink_graph_groups(gid) {
                 let mut group = group_lock.recover_mut();
                 let related_gid = group.gid();
-                if visited.insert(related_gid)
-                    && matches!(
+                if visited.insert(related_gid) {
+                    let was_running_or_waiting = matches!(
                         group.status(),
                         DownloadStatus::Active | DownloadStatus::Waiting
-                    )
-                    && group.force_pause().is_ok()
-                {
-                    paused.push(related_gid);
+                    );
+                    if group.force_pause().is_ok() && was_running_or_waiting {
+                        paused.push(related_gid);
+                    }
                 }
             }
         }

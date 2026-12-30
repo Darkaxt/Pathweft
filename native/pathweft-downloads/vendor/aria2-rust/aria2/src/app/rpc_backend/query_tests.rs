@@ -650,6 +650,7 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
     for gid in [gid_held, gid_queued] {
         let opts = DownloadOptions {
             pause_metadata: gid == gid_held,
+            index_out: Some("2=custom/second.bin".to_string()),
             ..DownloadOptions::default()
         };
         group_man
@@ -670,9 +671,16 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
         .unwrap();
     group_man.pause_group(gid_plain).unwrap();
 
-    // #782: choosing file 2 of 3 on held (paused) and queued (waiting) shows only file 2 immediately.
+    // #782: choosing file 2 of 3 on held (paused) and queued (waiting) shows only file 2 immediately,
+    // even while another caller holds a clone of the context Arc, preserving index-out paths.
     let summary_mode = StatusFileMode::from_keys(&["pathweftFiles".to_string()]);
     for gid in [gid_held, gid_queued] {
+        let _held_arc = group_man
+            .find_group(gid)
+            .unwrap()
+            .recover()
+            .get_download_context()
+            .expect("context present");
         group_man
             .change_group_options(
                 &gid.to_hex_string(),
@@ -685,6 +693,7 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
         assert_eq!(files.len(), 3);
         assert_eq!(files[0].selected, "false");
         assert_eq!(files[1].selected, "true");
+        assert!(files[1].path.ends_with("second.bin"));
         assert_eq!(files[2].selected, "false");
 
         if gid == gid_queued {

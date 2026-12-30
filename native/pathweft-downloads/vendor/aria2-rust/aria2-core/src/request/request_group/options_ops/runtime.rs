@@ -155,42 +155,9 @@ impl super::super::RequestGroup {
                 std::sync::atomic::Ordering::Release,
             );
         }
-        #[cfg(feature = "bittorrent")]
         if key == "select-file" {
             let select_file = opts.select_file.clone();
-            let mut guard = self.download_context.recover_mut();
-            if let Some(ctx) = guard.as_mut() {
-                if let Some(ctx_mut) = Arc::get_mut(ctx) {
-                    crate::engine::bittorrent::download::command::apply_select_file_filter(
-                        ctx_mut,
-                        select_file.as_deref(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                } else if let Some(bytes) = self.bt_metadata_data() {
-                    drop(guard);
-                    let dir = self.options.dir.clone();
-                    if let Ok(meta) =
-                        aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&bytes)
-                    {
-                        let base = dir.as_deref().unwrap_or(".");
-                        let path = std::path::PathBuf::from(base).join(&meta.info.name);
-                        if let Ok(mut context) =
-                            crate::engine::bittorrent::download::command::build_download_context_from_meta(
-                                &meta,
-                                path.to_string_lossy().into_owned(),
-                                &[],
-                            )
-                        {
-                            crate::engine::bittorrent::download::command::apply_select_file_filter(
-                                &mut context,
-                                select_file.as_deref(),
-                            )
-                            .map_err(|error| error.to_string())?;
-                            self.set_download_context(Arc::new(context));
-                        }
-                    }
-                }
-            }
+            self.apply_select_file_to_context(select_file.as_deref())?;
         }
 
         match key {
