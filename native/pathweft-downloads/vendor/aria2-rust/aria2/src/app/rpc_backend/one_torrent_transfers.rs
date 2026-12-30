@@ -60,10 +60,10 @@ fn real<'a>(seed: &'a Seed, files: &Files, number: usize) -> &'a [u8] {
     &seed.data[start..start + files[number - 1].1]
 }
 
-/// Ids of their own: the events of all downloads of this program go to every listener.
+/// Ids of their own, with room for those that follow: the events of all downloads of this program go to every listener.
 fn new_gid() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0x7000);
-    GroupId::new(NEXT.fetch_add(1, Ordering::SeqCst)).to_hex_string()
+    GroupId::new(NEXT.fetch_add(0x100, Ordering::SeqCst)).to_hex_string()
 }
 
 /// The backend and a running engine with one folder.
@@ -196,7 +196,7 @@ impl Host {
     async fn progress(&self, gid: &str) -> (usize, usize) {
         let request = BackendRequest::TellStatus {
             gid: gid.to_string(),
-            keys: Vec::new(),
+            keys: vec!["pathweftFiles".to_string()],
         };
         let row = self.call(request).await.into_json_value().unwrap();
         let files = row["pathweftFiles"]["selected"].as_array().unwrap();

@@ -384,7 +384,7 @@ async fn live_narrow_removes_file3_while_running_file2_completes() {
 }
 
 #[tokio::test]
-async fn stop_and_restart_between_widen_and_narrow_preserves_part_file_and_places() {
+async fn a_file_chosen_after_the_end_goes_to_its_place() {
     let tmp = tempfile::tempdir().unwrap();
     let dl_dir = tmp.path().join("dl");
     let part_dir = tmp.path().join("parts");
@@ -396,7 +396,7 @@ async fn stop_and_restart_between_widen_and_narrow_preserves_part_file_and_place
     let meta = TorrentMeta::parse(&tmp_bytes).unwrap();
     let pieces = Arc::new(pieces);
 
-    // Run 1: only file 2 chosen -> completes; file 3's leading 14 KiB stay in part file.
+    // Run 1: only file 2 chosen -> completes; with the end of the download its part file goes.
     let ctrl1 = PeerControl::new(pieces.len(), None);
     let (peer1, peer_task1) = spawn_controlled_peer(
         meta.network_info_hash(),
@@ -426,9 +426,9 @@ async fn stop_and_restart_between_widen_and_narrow_preserves_part_file_and_place
         f2_expected
     );
     assert!(!custom_file3.exists());
+    assert_eq!(std::fs::read_dir(&part_dir).unwrap().count(), 0);
 
-    // Run 2 (after restart): widen to 2,3 with custom_file3 + check_integrity so checkpoint
-    // verifies pieces 0..=2 from disk + part file without re-fetching piece 2!
+    // Run 2: 2,3 with custom_file3. What file 2 has for itself is not fetched again; the piece it shares is.
     let ctrl2 = PeerControl::new(pieces.len(), None);
     let (peer2, peer_task2) = spawn_controlled_peer(
         meta.network_info_hash(),
@@ -456,11 +456,8 @@ async fn stop_and_restart_between_widen_and_narrow_preserves_part_file_and_place
     tracker_task2.abort();
 
     assert_eq!(std::fs::read(&custom_file3).unwrap(), f3_expected);
-    assert_eq!(
-        ctrl2.requests_for(2),
-        0,
-        "shared piece 2 must come from part file on restart without re-fetching"
-    );
+    assert_eq!(ctrl2.requests_for(1), 0, "file 2 is there");
+    assert_eq!(ctrl2.requests_for(2), 1);
     assert_eq!(ctrl2.requests_for(3), 1);
 }
 

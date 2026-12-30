@@ -62,9 +62,10 @@ async fn read_bt_message(stream: &mut tokio::net::TcpStream) -> Option<BtMessage
     if len == 0 {
         return Some(BtMessage::KeepAlive);
     }
-    let mut payload = vec![0u8; len];
-    stream.read_exact(&mut payload).await.ok()?;
-    parse_message(&payload).ok().flatten()
+    let mut frame = len_buf.to_vec();
+    frame.resize(4 + len, 0);
+    stream.read_exact(&mut frame[4..]).await.ok()?;
+    parse_message(&frame).ok().flatten()
 }
 
 struct TestPeerStats {
@@ -615,6 +616,7 @@ async fn torrent_joining_searching_magnet_without_peers_starts_at_once() {
                 IncomingTorrentJoin {
                     info_hashes: keys,
                     torrent_data: Some(torrent_bytes),
+                    undecided: true,
                     ..Default::default()
                 },
             )

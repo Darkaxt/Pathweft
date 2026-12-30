@@ -502,7 +502,7 @@ mod bittorrent_one_torrent_tests {
         let mut hybrid_info = Vec::new();
         hybrid_info.extend_from_slice(b"d9:file tree");
         hybrid_info.extend_from_slice(&file_tree);
-        hybrid_info.extend_from_slice(b"5:filesld6:lengthi16384e4:pathl5:a.binee");
+        hybrid_info.extend_from_slice(b"5:filesld6:lengthi16384e4:pathl5:a.bineee");
         hybrid_info.extend_from_slice(
             b"12:meta versioni2e4:name6:hybrid12:piece lengthi16384e6:pieces20:",
         );
