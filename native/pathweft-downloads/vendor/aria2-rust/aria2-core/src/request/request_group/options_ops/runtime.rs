@@ -155,10 +155,6 @@ impl super::super::RequestGroup {
                 std::sync::atomic::Ordering::Release,
             );
         }
-        if key == "select-file" {
-            let select_file = opts.select_file.clone();
-            self.apply_select_file_to_context(select_file.as_deref())?;
-        }
 
         match key {
             "max-download-limit" => {
@@ -179,6 +175,10 @@ impl super::super::RequestGroup {
                 );
             }
             _ => {}
+        }
+        if key == "select-file" {
+            let select_file = self.options.select_file.clone();
+            self.apply_select_file_to_context(select_file.as_deref())?;
         }
         if applied {
             if let Ok(mut runtime_options) = self.runtime_options.write() {
