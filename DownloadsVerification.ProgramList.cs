@@ -249,10 +249,18 @@ internal static partial class DownloadsVerification
         client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
         {
             "aria2.tellWaiting" => args[0] is 0 ? JsonSerializer.SerializeToElement(rows) : JsonSerializer.SerializeToElement(Array.Empty<string>()),
-            "aria2.tellStatus" => JsonSerializer.SerializeToElement(rows.First(r => (string)r["gid"] == (string)args[0])),
+            "aria2.tellStatus" => rows.FirstOrDefault(r => (string)r["gid"] == (string)args[0]) is { } row ? JsonSerializer.SerializeToElement(row) : (JsonElement?)null,
             "aria2.tellActive" or "aria2.tellStopped" or "aria2.getFiles" => JsonSerializer.SerializeToElement(Array.Empty<string>()),
             _ => null,
         });
+        // The real service still names the downloads of the parts before. This engine does not have them, so the list would not be whole and `details` would refuse.
+        var usual = client.ResolverOverrideForVerification;
+        client.ResolverOverrideForVerification = (method, _) => Task.FromResult(JsonSerializer.SerializeToElement(method switch
+        {
+            "pathweft.jobs" => new JsonObject { ["jobs"] = new JsonArray(), ["notes"] = new JsonObject(), ["sources"] = new JsonObject() },
+            "pathweft.state" or "pathweft.unresolved" => new JsonObject(),
+            _ => (JsonNode)new JsonArray(),
+        }));
         Said list, details;
         string[] copied;
         try
@@ -261,7 +269,7 @@ internal static partial class DownloadsVerification
             details = await me.Ask("details", new() { ["downloads"] = new JsonArray([.. rows.Select(r => (JsonNode)(string)r["gid"])]) });
             copied = await Task.WhenAll(rows.Take(2).Select(async r => DownloadsClient.LinkOf(await client.GetStatusDetailAsync((string)r["gid"]))));
         }
-        finally { client.RpcReadOverrideForVerification = null; me.Rights(r => r with { All = false }); }
+        finally { client.RpcReadOverrideForVerification = null; client.ResolverOverrideForVerification = usual; me.Rights(r => r with { All = false }); }
         string[] links = [.. details.List("downloads").Select(d => (string)d["link"])];
         check(list.List("downloads").Count == 3 && links.Length == 3 && links[0] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c1.bin&x.private=1" && links[1] == $"magnet:?xt=urn:btih:{hash}&dn=00000000000000c2.bin" && links[2] == null
             && !list.Text.Contains(Mark, StringComparison.Ordinal) && !details.Text.Contains(Mark, StringComparison.Ordinal),
