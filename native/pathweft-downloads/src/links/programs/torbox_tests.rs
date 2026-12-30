@@ -352,19 +352,40 @@ async fn delayed_torbox_refusal_recovers_locally_after_engine_read_failure_even_
     let added_locally = Arc::new(AtomicUsize::new(0));
     let up = Arc::clone(&engine_up);
     let added = Arc::clone(&added_locally);
-    let rpc = mock_rpc(move |method, _| {
+    let added_mark = Arc::new(std::sync::Mutex::new(String::new()));
+    let mark_w = Arc::clone(&added_mark);
+    let mark_r = Arc::clone(&added_mark);
+    let rpc = mock_rpc(move |method, params| {
         if !up.load(Ordering::SeqCst) {
             return json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": -1, "message": "engine down" } });
         }
         match method {
             "aria2.addUri" => {
                 added.fetch_add(1, Ordering::SeqCst);
+                if let Some(m) = params.get(2).and_then(|o| o.get("pathweft-mark")).and_then(|v| v.as_str()) {
+                    *mark_w.lock().unwrap() = m.to_string();
+                }
                 json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "0000000000000866" })
             }
             "system.multicall" => {
-                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [[[]], [[]], [[]]] })
+                let m = mark_r.lock().unwrap().clone();
+                let waiting = if m.is_empty() {
+                    json!([])
+                } else {
+                    json!([{ "gid": "0000000000000866", "status": "waiting", "pathweftMark": m, "dir": "D:/Out", "files": [] }])
+                };
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [[[]], [waiting], [[]]] })
             }
-            "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => {
+            "aria2.tellWaiting" => {
+                let m = mark_r.lock().unwrap().clone();
+                let waiting = if m.is_empty() {
+                    json!([])
+                } else {
+                    json!([{ "gid": "0000000000000866", "status": "waiting", "pathweftMark": m, "dir": "D:/Out", "files": [] }])
+                };
+                json!({ "jsonrpc": "2.0", "id": "pathweft", "result": waiting })
+            }
+            "aria2.tellActive" | "aria2.tellStopped" => {
                 json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })
             }
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
