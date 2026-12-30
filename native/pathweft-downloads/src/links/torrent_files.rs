@@ -347,8 +347,7 @@ impl Links {
     async fn widen(&self, gid: &str, d: &Value, files: &[Want]) -> Result<Option<Wanted>, String> {
         let there = chosen(d);
         let undecided = d["pathweftChoose"] == "true";
-        let is_there = |w: &&Want| !undecided && there.iter().any(|f| f.index == w.index);
-        let (present, added): (Vec<&Want>, Vec<&Want>) = files.iter().partition(is_there);
+        let (present, added): (Vec<&Want>, Vec<&Want>) = files.iter().partition(|w| !undecided && there.iter().any(|f| f.index == w.index));
         let known: &[TorrentFile] = if undecided { &[] } else { &there };
         let before = self.keep_torrent(gid, hash(d), |t| t.want(files, known))?;
         let wanted = Wanted { gid: gid.into(), added: added.iter().map(|w| w.index).collect(), present: present.iter().map(|w| w.index).collect() };
@@ -395,8 +394,7 @@ impl Links {
         let row = self.torrent_row(gid).await?;
         let gone = self.store().torrent(gid, hash(&row)).map(|t| t.gone.clone()).unwrap_or_default();
         let there: Vec<TorrentFile> = chosen(&row).into_iter().filter(|f| !gone.contains(&f.index)).collect();
-        let is_there = |w: &&Want| there.iter().any(|f| f.index == w.index && f.state == "complete" && f.place.exists());
-        let (present, added): (Vec<&Want>, Vec<&Want>) = files.iter().partition(is_there);
+        let (present, added): (Vec<&Want>, Vec<&Want>) = files.iter().partition(|w| there.iter().any(|f| f.index == w.index && f.state == "complete" && f.place.exists()));
         let before = self.keep_torrent(gid, hash(&row), |t| t.want(files, &there))?;
         let mut wanted = Wanted { gid: gid.into(), added: added.iter().map(|w| w.index).collect(), present: present.iter().map(|w| w.index).collect() };
         if !added.is_empty() {
@@ -456,9 +454,8 @@ impl Links {
     pub(super) async fn resume_its_files(&self, gid: &str) -> Result<(), String> {
         let _turn = self.torrents.turn.lock().await;
         let d = self.torrent_row(gid).await?;
-        let files = chosen(&d);
-        let mut open = files.iter().filter(|f| f.state != "complete").peekable();
-        if d["pathweftChoose"] == "true" || open.peek().is_none() || !open.all(|f| set_paused(&d, f.index)) {
+        let open: Vec<usize> = chosen(&d).iter().filter(|f| f.state != "complete").map(|f| f.index).collect();
+        if d["pathweftChoose"] == "true" || open.is_empty() || !open.iter().all(|n| set_paused(&d, *n)) {
             return Ok(());
         }
         self.change_files(gid, json!({ PAUSED: "" })).await.map_err(said)

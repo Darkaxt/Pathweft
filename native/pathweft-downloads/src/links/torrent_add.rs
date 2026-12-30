@@ -65,8 +65,8 @@ impl Links {
         };
         // The engine's own layout needs no list, which would be long for a torrent of thousands of files.
         let dir = PathBuf::from(o["dir"].as_str().unwrap_or(""));
-        let usual = |w: &Want| f.files.iter().any(|l| l.index == w.index && w.place.as_ref().is_some_and(|p| key_of(&p.to_string_lossy()) == key_of(&dir.join(inside(f, &l.path)).to_string_lossy())));
-        if there.is_some() || !wants.iter().all(usual) {
+        let usual = wants.iter().all(|w: &Want| f.files.iter().any(|l| l.index == w.index && w.place.as_ref().is_some_and(|p| key_of(&p.to_string_lossy()) == key_of(&dir.join(inside(f, &l.path)).to_string_lossy()))));
+        if there.is_some() || !usual {
             o.insert(PLACES.into(), json!(places(wants.iter())));
         } else if let Some(name) = named.filter(|_| wants.is_empty()) {
             o.insert("out".into(), name);
