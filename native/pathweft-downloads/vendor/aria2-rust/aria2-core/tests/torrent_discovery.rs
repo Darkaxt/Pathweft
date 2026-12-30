@@ -100,9 +100,9 @@ async fn new_peers_do_not_interrupt_the_last_piece() {
     discovery_leaves_the_requests_alone(20).await;
 }
 
-/// The first peer took all requests and is silent. The one that comes later does not wait for its time limit of a minute.
+/// The first peer took all requests and is silent. The one that comes later gets its share before the limit of a minute.
 #[tokio::test]
-async fn a_new_peer_takes_over_from_a_silent_one() {
+async fn a_new_peer_gets_a_share_of_what_a_silent_one_has() {
     let (engine, swarm) = (
         Engine::start(),
         swarm(1, 2 * BLOCK, Duration::from_millis(1), 0).await,
@@ -119,11 +119,13 @@ async fn a_new_peer_takes_over_from_a_silent_one() {
         silent.asked.load(Ordering::SeqCst) == 2
     })
     .await;
-    visit(
-        port,
-        &other_peer(&swarm, b"-PW0001-helping-one1", ALL, vec![0]),
-    )
+    let helper = other_peer(&swarm, b"-PW0001-helping-one1", ALL, vec![0]);
+    visit(port, &helper).await;
+    until("the second peer gets nothing to do", || {
+        !helper.sent.lock().unwrap().is_empty()
+    })
     .await;
+    silent.allow.send_replace(ALL);
     engine.completes(gid, &swarm).await;
     engine.stop().await;
 }
