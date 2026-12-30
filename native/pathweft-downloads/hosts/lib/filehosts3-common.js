@@ -31,7 +31,7 @@ function directFail(res, name, isGone) {
 
 async function handleCaptcha(html, form, pageUrl, name) {
   if (!form) throw pw.error(`${name} did not give a download link`);
-  return solveWidgetCaptcha(html, form, pageUrl, { prefix: name, fullTurnstile: true, fullHcaptcha: true, fullRecaptcha: true });
+  return solveWidgetCaptcha(html, form, pageUrl, { prefix: name, scopeSiteKey: true, fullTurnstile: true, fullHcaptcha: true, fullRecaptcha: true });
 }
 
 function cleanName(raw) {

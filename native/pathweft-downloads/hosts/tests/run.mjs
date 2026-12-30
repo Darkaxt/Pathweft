@@ -80,6 +80,15 @@ for (const file of readdirSync(root).filter(f => f.endsWith(".js") && (!process.
   if (!existsSync(tests)) { console.log(`FAIL ${file}: no tests`); failed++; continue; }
   for (const t of JSON.parse(readFileSync(tests, "utf8"))) try { await run(file, t); passed++; } catch (e) { failed++; console.log(`FAIL ${file} "${t.name}": ${e.message}`); }
 }
+if (!process.argv[2]) {
+  try {
+    const use = name => new Function("pw", "use", ...MISSING, readFileSync(join(root, "lib", name + ".js"), "utf8"))({ captcha: async () => { throw new Error("unexpected captcha"); }, error: t => refusal("error", t) }, use);
+    const { solveWidgetCaptcha } = use("common");
+    const form = { html: "<form data-sitekey=unquoted></form>", fields: [] };
+    if (await solveWidgetCaptcha('<div data-sitekey="OTHER"></div>', form, "https://example.test/f")) throw new Error("unquoted data-sitekey triggered reCAPTCHA");
+    passed++;
+  } catch (e) { failed++; console.log(`FAIL lib/common.js "xfs unquoted data-sitekey": ${e.message}`); }
+}
 if (JSON.stringify(files()) !== JSON.stringify(kept().files)) { failed++; console.log("FAIL index.json is older than the scripts: node hosts/index.mjs"); }
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -95,7 +95,11 @@ async function solveWidgetCaptcha(html, form, pageUrl, opts = {}) {
     return true;
   }
   const scopeKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-  const hasRecap = /g-recaptcha|data-sitekey\s*=/i.test(scope) || Boolean(scopeKey) || (opts.fullRecaptcha && (/g-recaptcha/i.test(full) || (opts.fullSiteKey && /data-sitekey\s*=/i.test(full))));
+  const hasRecap =
+    /g-recaptcha/i.test(scope) ||
+    Boolean(scopeKey) ||
+    (opts.scopeSiteKey && /data-sitekey\s*=/i.test(scope)) ||
+    (opts.fullRecaptcha && (/g-recaptcha/i.test(full) || (opts.fullSiteKey && /data-sitekey\s*=/i.test(full))));
   if (hasRecap) {
     const key = scopeKey ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
     if (!key) throw pw.error(`${pre}reCAPTCHA site key not found`);

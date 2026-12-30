@@ -543,7 +543,7 @@
   },
   {
    "path": "lib/common.js",
-   "sha256": "fb7517c8331657035adf36a175655dd1c1cad0d67e04aa375f2688d7392d6bbb"
+   "sha256": "78862f5b6aeade30354a3be9c3985cf8c05576987ff566cc21f1e72b5e355f69"
   },
   {
    "path": "lib/family.js",
@@ -567,7 +567,7 @@
   },
   {
    "path": "lib/filehosts3-common.js",
-   "sha256": "fe97f0589c59aa18962d4b7420edb149f6a8fe99401347beea71da40cea4099a"
+   "sha256": "78a42397bdf3395c24623efda72efd1312f50d23d96bfa389baeacba09621fc7"
   },
   {
    "path": "lib/filehosts3-rules-1.js",
@@ -679,7 +679,7 @@
   },
   {
    "path": "lib/yeti.js",
-   "sha256": "b5210905dc46f3ae042271fad8183a3958546cbc90540ba5e23145ec32a46e00"
+   "sha256": "83ab17266343338541857c005b5beeb117e601724be8456b7a888f5dfcfa6d2f"
   }
  ]
 }

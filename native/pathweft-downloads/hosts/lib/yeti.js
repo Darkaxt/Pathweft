@@ -255,7 +255,7 @@ function refusal(step) {
 }
 
 async function handleCaptcha(html, form, pageUrl) {
-  if (await solveWidgetCaptcha(html, form, pageUrl, { fullTurnstile: true, fullHcaptcha: true, fullRecaptcha: true, fullSiteKey: true, turnstileRecaptchaField: true, capcodeField: true })) return true;
+  if (await solveWidgetCaptcha(html, form, pageUrl, { scopeSiteKey: true, fullTurnstile: true, fullHcaptcha: true, fullRecaptcha: true, fullSiteKey: true, turnstileRecaptchaField: true, capcodeField: true })) return true;
   if (/recaptcha\/api\/noscript\?k=/i.test(String(html ?? ""))) throw pw.error("Website uses unsupported reCAPTCHA v1");
   return false;
 }
