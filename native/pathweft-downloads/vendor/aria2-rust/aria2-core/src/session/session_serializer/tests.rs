@@ -82,6 +82,7 @@ fn a_download_without_given_options_is_saved_the_same_after_it_stopped() {
     let mut result = group.create_download_result();
     result.files = vec![ResultFile {
         index: 1,
+        name: String::new(),
         path: "file.bin".to_string(),
         length: 9,
         completed_length: 0,
@@ -237,6 +238,7 @@ fn test_terminal_result_force_save_is_resumable_and_policy_filtered() {
     );
     result.files = vec![ResultFile {
         index: 1,
+        name: String::new(),
         path: "/tmp/file.bin".to_string(),
         length: 10,
         completed_length: 10,
@@ -282,6 +284,7 @@ fn test_terminal_result_force_save_is_resumable_and_policy_filtered() {
     not_forced.gid = GroupId::new(7);
     not_forced.files = vec![ResultFile {
         index: 1,
+        name: String::new(),
         path: String::new(),
         length: 0,
         completed_length: 0,
@@ -665,6 +668,7 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
     let mut result = group.create_download_result();
     result.files = vec![ResultFile {
         index: 1,
+        name: String::new(),
         path: String::new(),
         length: 0,
         completed_length: 0,
@@ -754,6 +758,7 @@ fn stopped_snapshot_magnet_preserves_non_projected_engine_settings() {
     let mut result = group.create_download_result();
     result.files = vec![ResultFile {
         index: 1,
+        name: String::new(),
         path: String::new(),
         length: 0,
         completed_length: 0,
