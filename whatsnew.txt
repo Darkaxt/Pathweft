@@ -4,6 +4,7 @@
 ## 1.1.297 | 2026-12-30 | The saved downloads list is small again
 - **Less writing to your drive:** with many downloads out of one large torrent, the downloads service wrote hundreds of megabytes several times a minute. The torrent's description is now saved once, and the list itself stays small.
 - **Torrents that wait for a choice of files** no longer start whole: not with Resume all, not after a restart. Programs now see the files to choose from. Space is reserved for the chosen files only, and Pause stops it at once.
+- **Force start of several paused downloads** starts only those that get a place; the others stay paused.
 - **Your list is taken over as it is** and changed over at the first save. The old one stays until the new one is safely on the disk.
 - **The downloads card** on the Network page no longer says "Stopped" while the service is only slow.
 - **One click, one file:** with several files selected, a plain click on the first of them left all of them selected, so a Delete or Cut after it took them all. Now only the file you clicked stays selected.
