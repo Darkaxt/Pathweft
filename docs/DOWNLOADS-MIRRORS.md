@@ -60,6 +60,7 @@ The owner's list said "List incomplete: The request was canceled due to the conf
 - Ruling: a part of a file from an address for one request that gives no name is dropped - a second request would use the address up - that file starts again.
 - Ruling: by speed a finished download is not replaced by itself; every start is a decision of its own, and changing between number and speed pauses nothing - a number lent to the engine let it start rows nobody had decided on - none known.
 - Ruling: Force start by speed starts one more and pauses nothing; by number it changes nothing when the engine's number cannot be read - guessing it paused the wrong download - the user presses it again.
+- Ruling: Force start of several by number works out who gets a place and who makes room before it changes anything; one without a place stays paused, as it was - resuming all first started downloads that had just been refused - none known.
 - Ruling: a sign-in typed into a link stays in memory only, so after a restart such a download asks without it and stays failed - it must not be written to a file - the user adds the link again.
 - Ruling: a site whose name has no address counts as one out of reach and is tried again; when Control D blocks the name the tries stop - a DNS server that is away for a moment is no reason to end a download - none known.
 - Ruling: a replacement starts only while the engine still reports the old download as failed, and the change is final once the session is saved - otherwise a late rescue started the same file twice - none known.

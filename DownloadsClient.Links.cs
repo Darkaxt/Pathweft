@@ -415,14 +415,6 @@ internal sealed partial class DownloadsClient
             (int)ParseLong(told, "waiting"), told.GetProperty("ids").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal));
     }
 
-    /// CHO-2, DL-25: of several that are to start at once, the paused ones are let go by the service first; those it leaves or refuses are not started.
-    internal async Task<(DownloadItem[] Ready, ResumedMany Told)> LetGoAsync(DownloadItem[] targets)
-    {
-        var told = await ResumeManyAsync([.. targets.Where(i => i.Status == "paused").Select(i => i.Gid)]);
-        var stay = told.Left.Concat(told.Errors.Select(e => e.Id)).ToHashSet();
-        return ([.. targets.Where(i => !stay.Contains(i.Gid))], told);
-    }
-
     internal const string WaitingUnread = "Everything that could be was started; whether torrents still wait for a choice of their files could not be read.";
 
     /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.

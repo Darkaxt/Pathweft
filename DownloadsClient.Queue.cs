@@ -135,14 +135,19 @@ internal sealed partial class DownloadsClient
         var targetList = targets.ToList();
         var errors = new List<(string, string)>();
         int? places = null;
-        Dictionary<string, (DownloadItem Target, DownloadItem Displace, bool CanStart)> plan = null;
+        Queue<(DownloadItem Displace, bool CanStart)> room = null;
         // One that cannot be started does not keep the others from it.
         for (int i = 0; i < targetList.Count; i++)
         {
             var one = targetList[i];
+            bool whole = alone && WaitsForChoice(one);
+            if (!whole && WaitsForChoice(one))
+            {
+                errors.Add((one.Gid, ChooseFirst));
+                continue;
+            }
             try
             {
-                bool whole = alone && WaitsForChoice(one);
                 // The service knows which of the two is in force; it may change between two of them.
                 var (started, left) = await ForceStartAsync(one.Gid, whole);
                 if (left) errors.Add((one.Gid, ChooseFirst));
@@ -154,14 +159,21 @@ internal sealed partial class DownloadsClient
                     errors.AddRange(targetList.Skip(i).Select(t => (t.Gid, why)));
                     break;
                 }
-                plan ??= PlanStartByNumber(targetList.Skip(i), list, most).ToDictionary(s => s.Target.Gid, StringComparer.Ordinal);
-                var step = plan[one.Gid];
-                if (!step.CanStart)
+                // Who gets a place and who makes room is known before anything changes; one without a place stays as it is (#786).
+                room ??= new(PlanStartByNumber(targetList.Skip(i).Where(t => whole || !WaitsForChoice(t)), list, most).Select(s => (s.Displace, s.CanStart)));
+                var place = room.Peek();
+                if (!place.CanStart)
                 {
                     errors.Add((one.Gid, $"Only {most} {(most == 1 ? "download" : "downloads")} may run at once; it cannot start now."));
                     continue;
                 }
-                if (await StartByNumberAsync(one, step.Displace, whole, errors)) errors.Add((one.Gid, ChooseFirst));
+                room.Dequeue();
+                // Left as it was, it takes no place: the next one gets it.
+                if (await StartByNumberAsync(one, place.Displace, whole, errors))
+                {
+                    errors.Add((one.Gid, ChooseFirst));
+                    room = new(room.Prepend(place));
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
         }

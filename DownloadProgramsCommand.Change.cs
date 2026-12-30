@@ -204,14 +204,11 @@ internal sealed partial class DownloadProgramsCommand
             foreach (var (id, error) in await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue)) fail(id, error);
         }
         if (!ask.StartNow) return;
-        // CHO-2: of several, those whose files are still to be chosen are left alone.
-        if (ask.All || ids.Count > 1)
-        {
-            (ready, var told) = await client.LetGoAsync(ready);
-            foreach (var (id, error) in told.Errors) fail(id, error);
-            Left(ask, told, fail);
-        }
-        foreach (var (id, error) in await client.StartNowAsync(ready, list, alone)) fail(id, error);
+        var errors = await client.StartNowAsync(ready, list, alone);
+        // CHO-2: with all of them it is told how many torrents still wait.
+        int waiting = ask.All ? errors.RemoveAll(e => e.Error == DownloadsClient.ChooseFirst) : 0;
+        foreach (var (id, error) in errors) fail(id, error);
+        if (waiting > 0) fail(null, DownloadsClient.StillWait(waiting));
     }
 
     /// CHO-2: with all of them how many torrents still wait, else each that was named.

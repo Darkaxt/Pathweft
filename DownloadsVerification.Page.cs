@@ -205,6 +205,7 @@ internal static partial class DownloadsVerification
             await VerifySummaryAndCutListAsync(check);
             await VerifyChoiceNumbersAsync(check);
             await VerifyMakingRoomAsync(check);
+            await VerifyStartOfSeveralAsync(check);
         }
         finally
         {
@@ -407,8 +408,12 @@ internal static partial class DownloadsVerification
             string files = await ResumeRowsAsync("job-1", "job-2");
             await SelectRowsAsync(["0000000000000006", "0000000000000007", "0000000000000008"]);
             await panel.ForceStartSelectedAsync();
-            check(files == allOne && resumed.SequenceEqual(["job-1+job-2", "0000000000000006+0000000000000007"]) && started.SequenceEqual(["0000000000000007", "0000000000000008"]) && panel.DownloadsMessageForVerification.Contains(allOne, StringComparison.Ordinal),
-                $"CHO-2: the files of a torrent at TorBox are resumed in one request, and Force start of several starts only what the service let go: {files}; {string.Join(", ", resumed)}; {string.Join(", ", started)}; {panel.DownloadsMessageForVerification}");
+            check(files == allOne && resumed.SequenceEqual(["job-1+job-2"]) && started.SequenceEqual(["0000000000000007", "0000000000000008"]) && panel.DownloadsMessageForVerification.Contains(allOne, StringComparison.Ordinal),
+                $"CHO-2: the files of a torrent at TorBox are resumed in one request, and Force start of several leaves the one that waits: {files}; {string.Join(", ", resumed)}; {string.Join(", ", started)}; {panel.DownloadsMessageForVerification}");
+            started.Clear();
+            await SelectRowsAsync(["0000000000000006"]);
+            await panel.ForceStartSelectedAsync();
+            check(started.SequenceEqual(["0000000000000006 whole"]), "CHO-2: Force start of one row that waits for a choice is the user's own start: " + string.Join(", ", started));
             string behind = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == "0000000000000008")?.StatusText;
             check(behind == "Waiting (Another download of this torrent is running)", "CHO-6: a second download of a running torrent says what it waits for: " + behind);
 
