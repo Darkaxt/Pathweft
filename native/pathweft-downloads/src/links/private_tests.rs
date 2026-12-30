@@ -149,3 +149,87 @@ async fn the_engine_looks_up_no_private_magnet() {
     assert!(!asked.lock().unwrap().contains(&private.seed.hash), "the private one was looked up");
     s.end().await;
 }
+
+/// The torrents a tracker was asked for.
+fn hashes(queries: &[String]) -> Vec<Vec<u8>> {
+    let of = |query: &String| {
+        let mut rest = query.split("info_hash=").nth(1)?.split('&').next()?.bytes();
+        let mut hash = Vec::new();
+        while let Some(byte) = rest.next() {
+            hash.push(if byte == b'%' { u8::from_str_radix(std::str::from_utf8(&[rest.next()?, rest.next()?]).ok()?, 16).ok()? } else { byte });
+        }
+        Some(hash)
+    };
+    queries.iter().filter_map(of).collect()
+}
+
+#[tokio::test]
+async fn a_private_torrent_leaves_the_trackers_of_the_settings_alone() {
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let more = local_swarm::tracker(vec![], vec![], 300).await;
+    let mut engine = engine_options(&dir, port);
+    engine.insert("bt-tracker".into(), more.announce_url());
+    let s = Service::start_with(&dir, &site, 5, engine).await;
+
+    // For the files the next tracker is asked only when the torrent's own one fails. That of a magnet does so once it named
+    // the peer twice for the description, which then gives the files too; that of a "lost" file always does.
+    let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+    let all = [
+        ("private", "7:privatei1e", Some(3)),
+        ("public", "", Some(3)),
+        ("private file", "7:privatei1e6:source1:a", None),
+        ("private lost file", "7:privatei1e6:source1:b", Some(1)),
+        ("public lost file", "6:source1:b", Some(1)),
+    ];
+    let (mut swarms, mut own, mut magnets) = (Vec::new(), Vec::new(), Vec::new());
+    for (folder, described, fails_from) in all {
+        let allow = if folder.ends_with("file") { ALL } else { 0 };
+        let swarm = swarm_with(&file, described, LENGTH, BLOCK, Duration::from_millis(1), allow).await;
+        let tracker = local_swarm::mock_tracker::MockTrackerServer::start_with_dynamic_announce_list(vec![swarm.port], 300, vec![], fails_from).await;
+        let url = tracker.announce_url();
+        if folder.ends_with("file") {
+            let bytes = [format!("d8:announce{}:{url}4:info", url.len()).as_bytes(), &swarm.seed.info, b"e"].concat();
+            let options = Map::from_iter([("dir".to_string(), json!(s.out.join(folder).to_string_lossy()))]);
+            s.rpc.add_file(false, STANDARD.encode(bytes), &options).await.unwrap();
+        } else {
+            let mark = if described.is_empty() { "" } else { "&x.private=1" };
+            magnets.push(add(&s, &format!("{}{mark}", local_swarm::magnet_of(&swarm.hash, &[url])), folder).await);
+        }
+        swarms.push(swarm);
+        own.push(tracker);
+    }
+    // How often, for the description (nothing is left of a size that is not known) or for the files.
+    let asked = async |at: usize, files: bool| {
+        let queries: Vec<String> = more.captured_queries().await.into_iter().filter(|q| q.contains("&left=0&") != files).collect();
+        hashes(&queries).iter().filter(|hash| **hash == swarms[at].seed.hash).count()
+    };
+    until("the settings' tracker is asked for the description", async || (asked(1, false).await > 0).then_some(())).await;
+    until("and for the files of the lost one", async || (asked(4, true).await > 0).then_some(())).await;
+    until("the private one tried its own", async || (!own[3].captured_queries().await.is_empty()).then_some(())).await;
+
+    // Changed while they run, both start again.
+    for (at, gid) in magnets.iter().enumerate() {
+        until("its own tracker is asked", async || (!own[at].captured_queries().await.is_empty()).then_some(())).await;
+        let change = json!({ "bt-tracker": more.announce_url(), "pathweft-restart": "true" });
+        s.rpc.call("aria2.changeOption", vec![json!(gid), change]).await.unwrap();
+        until("it starts again", async || (own[at].captured_queries().await.len() == 2).then_some(())).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for swarm in &swarms {
+        swarm.seed.allow.send_replace(ALL);
+    }
+    s.ended("complete", 3).await;
+    for (at, (folder, ..)) in all.iter().enumerate() {
+        if !folder.contains("lost") {
+            assert!(std::fs::read(s.out.join(folder).join(NAME)).unwrap() == swarms[at].seed.data, "{folder}");
+        }
+        let times = (asked(at, false).await, asked(at, true).await);
+        let right = match *folder {
+            "public" => times.0 > 0 && times.1 > 0,
+            "public lost file" => times.1 > 0,
+            _ => times == (0, 0),
+        };
+        assert!(right, "{folder}: {times:?}");
+    }
+    s.end().await;
+}

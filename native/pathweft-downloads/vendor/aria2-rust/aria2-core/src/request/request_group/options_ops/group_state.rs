@@ -18,6 +18,7 @@ fn look_nowhere_else(options: &mut super::super::DownloadOptions) {
     options.enable_peer_exchange = false;
     options.bt_enable_lpd = false;
     options.enable_public_trackers = false;
+    options.bt_tracker = None;
 }
 
 impl super::super::RequestGroup {
@@ -149,6 +150,7 @@ impl super::super::RequestGroup {
     pub fn tell_own_trackers_only(&self, options: &mut HashMap<String, serde_json::Value>) {
         if self.is_private_torrent() {
             options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
+            options.remove("bt-tracker");
         }
     }
 
@@ -247,9 +249,17 @@ mod tests {
                 group.try_update_option(&name, value).unwrap();
             }
             assert_eq!(looks(&group), [public; 6], "changed");
+            let more = ("bt-tracker", "http://127.0.0.1/more");
+            group.try_update_option(more.0, more.1.into()).unwrap();
+            assert_eq!(group.options().bt_tracker.is_some(), public);
             group.set_pending_options(on.into());
+            group.set_pending_options([(more.0.to_string(), more.1.into())].into());
             let (typed, told) = group.options_to_save();
             let told = told.unwrap();
+            assert_eq!(
+                (typed.bt_tracker.is_some(), told.contains_key(more.0)),
+                (public, public)
+            );
             // Public trackers are saved with the typed options only.
             assert_eq!(typed.enable_public_trackers, public);
             for name in &super::NOT_IF_PRIVATE[..4] {
@@ -257,6 +267,11 @@ mod tests {
             }
             group.apply_pending_options();
             assert_eq!(looks(&group), [public; 6], "started again");
+            assert_eq!(
+                group.options().bt_tracker.is_some(),
+                public,
+                "started again"
+            );
         }
     }
 }
