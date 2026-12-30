@@ -52,8 +52,31 @@ fn recent_moved_drops_old_entries_but_keeps_open_moving_intents() {
     assert_eq!(m.get("inflight").and_then(Value::as_str), Some("next"));
 }
 
-pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+/// The body of one whole request, however many pieces it comes in. None when it ends early or is longer than any test sends.
+async fn request_body(stream: &mut tokio::net::TcpStream) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    const MOST: usize = 1 << 20;
+    let (mut got, mut piece) = (Vec::new(), [0u8; 8192]);
+    while got.len() <= MOST {
+        if let Some(start) = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4) {
+            let head = String::from_utf8_lossy(&got[..start]);
+            let stated = head.lines().filter_map(|line| line.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+            let end = start + stated.map_or(Some(0), |(_, length)| length.trim().parse().ok()).filter(|length| *length <= MOST)?;
+            if got.len() >= end {
+                return Some(got[start..end].to_vec());
+            }
+        }
+        match stream.read(&mut piece).await {
+            Ok(n) if n > 0 => got.extend(&piece[..n]),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// An engine that answers with what `handler` gives, and its port.
+async fn mock_server(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> u16 {
+    use tokio::io::AsyncWriteExt;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let handler = Arc::new(handler);
@@ -61,13 +84,10 @@ pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value +
         while let Ok((mut stream, _)) = listener.accept().await {
             let handler = Arc::clone(&handler);
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 8192];
-                let Ok(n) = stream.read(&mut buf).await else { return };
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
-                let v: Value = serde_json::from_str(body).unwrap_or_default();
-                let method = v["method"].as_str().unwrap_or("");
-                let reply = handler(method, &v["params"]);
+                let Some(body) = request_body(&mut stream).await else { return };
+                let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+                // A handler may wait. On a thread of the runtime it would hold up the next connection too (#846).
+                let reply = tokio::task::spawn_blocking(move || handler(v["method"].as_str().unwrap_or(""), &v["params"])).await.unwrap();
                 let payload = serde_json::to_string(&reply).unwrap();
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -78,8 +98,32 @@ pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value +
             });
         }
     });
+    port
+}
+
+pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    RpcClient::new(port, "s").unwrap()
+    RpcClient::new(mock_server(handler).await, "s").unwrap()
+}
+
+/// #846: cut in the headers, between them and the body, and in the body.
+#[tokio::test]
+async fn the_simulated_engine_waits_for_the_whole_request() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let port = mock_server(|method, params| json!({ "method": method, "params": params })).await;
+    let body = json!({ "method": "aria2.tellStatus", "params": ["s", "b"] }).to_string();
+    let head = format!("POST /jsonrpc HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len());
+    let request = format!("{head}{body}");
+    for cut in [10, head.len(), head.len() + 5] {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut answer = String::new();
+        stream.write_all(&request.as_bytes()[..cut]).await.unwrap();
+        let early = tokio::time::timeout(std::time::Duration::from_millis(50), stream.read_to_string(&mut answer)).await;
+        assert!(early.is_err(), "answered after {cut} bytes");
+        stream.write_all(&request.as_bytes()[cut..]).await.unwrap();
+        stream.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer.split_once("\r\n\r\n").unwrap().1, body, "cut after {cut} bytes");
+    }
 }
 
 pub(in crate::links) fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
