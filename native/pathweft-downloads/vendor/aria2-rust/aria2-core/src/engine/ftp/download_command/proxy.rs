@@ -287,7 +287,6 @@ impl FtpDownloadCommand {
             self.group.recover_mut().complete()?;
         }
         info!(
-            path = %self.output_path.display(),
             bytes = self.completed_bytes,
             "FTP proxy GET download completed"
         );

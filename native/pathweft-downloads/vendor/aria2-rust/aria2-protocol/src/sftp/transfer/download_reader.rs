@@ -12,6 +12,16 @@ pub enum SftpDownloadReadError {
     UnexpectedEof { offset: u64, total_size: u64 },
 }
 
+impl SftpDownloadReadError {
+    /// What went wrong, for the log.
+    pub fn kind(&self) -> String {
+        match self {
+            Self::Remote(error) => error.kind(),
+            Self::UnexpectedEof { .. } => self.to_string(),
+        }
+    }
+}
+
 /// Reads a known-size SFTP file in bounded chunks.
 ///
 /// The caller owns the destination and its progress/checkpoint policy. This

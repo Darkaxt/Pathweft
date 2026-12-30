@@ -149,11 +149,8 @@ impl FtpDownloadCommand {
         };
 
         info!(
-            "FtpDownloadCommand created (shared group): {} -> {}:{} [resume_offset={}]",
-            path.display(),
-            target.host,
-            target.port,
-            resume_offset
+            "FtpDownloadCommand created (shared group): {}:{} [resume_offset={}]",
+            target.host, target.port, resume_offset
         );
 
         Ok(Self {

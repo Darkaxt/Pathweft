@@ -59,7 +59,7 @@ impl MetalinkDownloadCommand {
                     direct_failed = true;
                     warn!(
                         path = %command.output_path.display(),
-                        error = %crate::session::session_entry::text_for_log(&error),
+                        error = %error.kind(),
                         "Shared Metalink direct mirror failed"
                     );
                 }
@@ -175,7 +175,7 @@ impl MetalinkDownloadCommand {
                     return Ok(());
                 }
                 Err(e) => {
-                    warn!(url = %crate::session::session_entry::uri_for_log(&mu.url), error = %crate::session::session_entry::text_for_log(&e), "Torrent metaurl failed");
+                    warn!(url = %crate::session::session_entry::uri_for_log(&mu.url), error = %e.kind(), "Torrent metaurl failed");
                     if matches!(
                         e,
                         Aria2Error::Recoverable(RecoverableError::MaxFileNotFound)
@@ -319,7 +319,7 @@ impl MetalinkDownloadCommand {
                     return Ok(());
                 }
                 Err(error) => {
-                    warn!(url = %crate::session::session_entry::uri_for_log(&metadata_uri), error = %crate::session::session_entry::text_for_log(&error), "Shared torrent metaurl failed");
+                    warn!(url = %crate::session::session_entry::uri_for_log(&metadata_uri), error = %error.kind(), "Shared torrent metaurl failed");
                     if matches!(
                         error,
                         Aria2Error::Recoverable(RecoverableError::MaxFileNotFound)

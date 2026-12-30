@@ -158,7 +158,10 @@ impl RawFtpControl {
                 Ok(true)
             }
             Ok(response) => {
-                warn!(code = response.code, message = %response.message, "Unexpected FTP transfer completion response");
+                warn!(
+                    code = response.code,
+                    "Unexpected FTP transfer completion response"
+                );
                 Ok(false)
             }
             Err(error) => {

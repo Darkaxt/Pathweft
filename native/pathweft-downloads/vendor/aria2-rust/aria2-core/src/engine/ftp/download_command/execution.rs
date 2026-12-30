@@ -51,12 +51,7 @@ impl Command for FtpDownloadCommand {
             self.started = true;
         }
 
-        info!(
-            "FTP download starting: {}:{} -> {}",
-            self.host,
-            self.port,
-            self.output_path.display()
-        );
+        info!("FTP download starting: {}:{}", self.host, self.port);
 
         let in_memory_download = self.group.recover().is_in_memory_download();
 
@@ -72,9 +67,8 @@ impl Command for FtpDownloadCommand {
 
         run_single_work_item(self).await?;
         info!(
-            "FTP download completed successfully: {} ({} bytes)",
-            self.output_path.display(),
-            self.completed_bytes
+            "FTP download completed successfully: {}:{} ({} bytes)",
+            self.host, self.port, self.completed_bytes
         );
         Ok(())
     }
@@ -171,13 +165,14 @@ impl SingleWorkAdapter for FtpDownloadCommand {
                 attempt,
                 self.retry_policy.max_tries(),
                 wait,
-                error
+                error.kind()
             );
             Some(wait)
         } else {
             error!(
                 "FTP download failed permanently after {} attempts: {}",
-                attempt, error
+                attempt,
+                error.kind()
             );
             None
         }
@@ -246,8 +241,7 @@ impl FtpDownloadCommand {
             .and_then(|file| file.set_modified(remote_modified_time));
         if let Err(error) = result {
             warn!(
-                path = %self.output_path.display(),
-                %error,
+                error = ?error.kind(),
                 "Failed to apply FTP remote modification time"
             );
         }
@@ -270,7 +264,7 @@ impl FtpDownloadCommand {
         match writer.finalize().await {
             Ok(_) => self.flush_checkpoint().await,
             Err(error) => tracing::warn!(
-                %error,
+                error = %error.kind(),
                 "FTP output was not durably finalized; retaining the previous checkpoint"
             ),
         }

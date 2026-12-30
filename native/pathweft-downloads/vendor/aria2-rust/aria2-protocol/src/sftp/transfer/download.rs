@@ -72,11 +72,7 @@ impl<'a> SftpTransfer<'a> {
             return Err(TransferError::Cancelled);
         }
 
-        info!(
-            "[SFTP] Download start: {} -> {}",
-            remote_path,
-            local_path.display()
-        );
+        info!("[SFTP] Download start");
 
         // Step 1: Stat the remote file to verify it exists and get its size
         let remote_attr = self
@@ -182,7 +178,10 @@ impl<'a> SftpTransfer<'a> {
                 Ok(None) => break,
                 Err(error) => {
                     if let Err(close_error) = remote_reader.close().await {
-                        warn!("[SFTP] Error closing remote file after read failure: {close_error}");
+                        warn!(
+                            "[SFTP] Error closing remote file after read failure: {}",
+                            close_error.kind()
+                        );
                     }
                     let offset = remote_reader.offset();
                     let source = match error {
@@ -207,7 +206,8 @@ impl<'a> SftpTransfer<'a> {
             if let Err(error) = tokio::io::AsyncWriteExt::write_all(&mut local_file, &data).await {
                 if let Err(close_error) = remote_reader.close().await {
                     warn!(
-                        "[SFTP] Error closing remote file after local write failure: {close_error}"
+                        "[SFTP] Error closing remote file after local write failure: {}",
+                        close_error.kind()
                     );
                 }
                 return Err(TransferError::local(
@@ -245,7 +245,7 @@ impl<'a> SftpTransfer<'a> {
 
         // Step 6: Cleanup
         if let Err(e) = remote_reader.close().await {
-            warn!("[SFTP] Error closing remote file handle: {}", e);
+            warn!("[SFTP] Error closing remote file handle: {}", e.kind());
         }
         let local_file = local_file.into_std().await;
 

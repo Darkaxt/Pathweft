@@ -237,7 +237,7 @@ impl SingleWorkAdapter for MetalinkMetadataUrlWork<'_> {
             attempt = attempt.saturating_add(1),
             max_attempts = self.retry_policy.max_tries(),
             ?wait,
-            error = %crate::session::session_entry::text_for_log(&error),
+            error = %error.kind(),
             "Metalink torrent metaurl failed, retrying"
         );
         Some(wait)

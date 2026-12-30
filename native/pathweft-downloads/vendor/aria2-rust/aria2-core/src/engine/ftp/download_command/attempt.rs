@@ -300,7 +300,6 @@ impl FtpDownloadCommand {
                     self.group.recover_mut().complete()?;
                     self.complete_checkpoint().await;
                     info!(
-                        path = %self.output_path.display(),
                         size = actual_size,
                         "FTP target already matches remote SIZE and checksum"
                     );
@@ -309,10 +308,7 @@ impl FtpDownloadCommand {
                     return Ok(());
                 }
 
-                warn!(
-                    path = %self.output_path.display(),
-                    "FTP target checksum mismatch; restarting from byte zero"
-                );
+                warn!("FTP target checksum mismatch; restarting from byte zero");
                 truncate_target(&self.output_path, "truncate checksum-mismatched FTP target")?;
                 self.resume_offset = 0;
                 self.flush_checkpoint().await;

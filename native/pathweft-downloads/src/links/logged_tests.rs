@@ -1,6 +1,7 @@
 //! #871: the log names the site of an address and nothing else of it; a path or a query can hold the user's key.
 
 use super::*;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 const KEY: &str = "mArKeR871";
 
@@ -110,4 +111,119 @@ async fn no_line_of_the_log_holds_the_private_part_of_an_address() {
     assert!(again.contains("Restoring download task") && again.contains("127.0.0.1"), "{again}");
     let told: Vec<&str> = first.lines().chain(again.lines()).filter(|line| line.contains(KEY)).collect();
     assert!(told.is_empty(), "the log holds:\n{}", told.join("\n"));
+}
+
+/// A tracker that lets everybody in and then refuses, with an address in its words.
+async fn refusing_tracker() -> String {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("udp://{}/{KEY}/announce?passkey={KEY}", socket.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut asked = [0u8; 1500];
+        loop {
+            // A client that has gone is told as an error here.
+            let Ok((length, from)) = socket.recv_from(&mut asked).await else { continue };
+            if length < 16 {
+                continue;
+            }
+            let connects = asked[8..12] == [0; 4];
+            let mut answer = if connects { vec![0, 0, 0, 0] } else { vec![0, 0, 0, 3] };
+            answer.extend(&asked[12..16]);
+            answer.extend(if connects { vec![7; 8] } else { format!("moved to http://127.0.0.1/{KEY}/announce?passkey={KEY}").into_bytes() });
+            let _ = socket.send_to(&answer, from).await;
+        }
+    });
+    url
+}
+
+/// A file server that repeats the path in its answers. It refuses one file, and ends the others with a code that is not the usual one.
+async fn file_server() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ftp://{}/{KEY}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (asks, mut answers) = stream.into_split();
+                let mut asks = BufReader::new(asks).lines();
+                let mut data = None;
+                let _ = answers.write_all(b"220 ready\r\n").await;
+                while let Ok(Some(line)) = asks.next_line().await {
+                    let (what, name) = line.split_once(' ').unwrap_or((&line, ""));
+                    let answer = match what {
+                        "USER" => "331 go on".to_string(),
+                        "PASS" => "230 in".into(),
+                        "PWD" => "257 \"/\"".into(),
+                        "CWD" => format!("250 now in {name}"),
+                        "SIZE" => "213 4".into(),
+                        "REST" => "350 go on".into(),
+                        "PASV" => {
+                            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                            let port = listener.local_addr().unwrap().port();
+                            data = Some(listener);
+                            format!("227 here (127,0,0,1,{},{})", port / 256, port % 256)
+                        }
+                        "RETR" if name.starts_with("refused") => format!("553 {name} of /{KEY} is not for you"),
+                        "RETR" => {
+                            let _ = answers.write_all(b"150 it comes\r\n").await;
+                            let (mut stream, _) = data.take().unwrap().accept().await.unwrap();
+                            let _ = stream.write_all(b"data").await;
+                            format!("250 {name} of /{KEY} is done")
+                        }
+                        "QUIT" => "221 bye".into(),
+                        _ => "200 fine".into(),
+                    };
+                    if answers.write_all(format!("{answer}\r\n").as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    address
+}
+
+/// #877, #878: what a tracker or a file server says, and the path of the file there, are not in the log.
+#[tokio::test]
+async fn no_line_of_the_log_holds_the_words_or_the_paths_of_a_server() {
+    let said = Said::default();
+    let _heard = tracing::subscriber::set_default(said.clone());
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let mut engine = engine_options(&dir, port);
+    engine.insert("max-tries".into(), "1".into());
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+
+    let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+    let swarm = swarm_with(&file, "6:source1:u", LENGTH, BLOCK, Duration::from_millis(1), 0).await;
+    let url = refusing_tracker().await;
+    let torrent = [format!("d8:announce{}:{url}4:info", url.len()).as_bytes(), &swarm.seed.info, b"e"].concat();
+    let options = |folder: &str| Map::from_iter([("dir".to_string(), json!(s.out.join(folder).to_string_lossy()))]);
+    s.rpc.add_file(false, STANDARD.encode(torrent), &options("torrent")).await.unwrap();
+
+    let server = file_server().await;
+    let (refused, whole) = (format!("{server}/refused-{KEY}.bin"), format!("{server}/{KEY}.bin"));
+    let mut files = Vec::new();
+    for (address, end) in [(&refused, "error"), (&whole, "complete")] {
+        // With a sign-in it stays in the engine's list.
+        let mut options = options(end);
+        options.insert("ftp-user".into(), json!("somebody"));
+        let gid = s.rpc.call("aria2.addUri", vec![json!([address]), options.into()]).await.unwrap();
+        files.push((gid.as_str().unwrap().to_string(), end));
+    }
+    let list = format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"a.bin\"><size>4</size><url>{refused}</url></file></metalink>");
+    files.push((s.rpc.add_file(true, STANDARD.encode(list), &options("list")).await.unwrap(), "error"));
+
+    for (gid, end) in &files {
+        let row = until("it ends", async || s.rpc.tell_status(gid).await.ok().filter(|row| row["status"] == "error" || row["status"] == "complete")).await;
+        assert_eq!(row["status"], *end, "{row}");
+    }
+    // The list still tells what the server said.
+    let row = s.rpc.tell_status(&files[0].0).await.unwrap();
+    assert!(row["errorMessage"].as_str().unwrap().contains(KEY), "{row}");
+    until("the tracker refuses", async || said.0.lock().unwrap().contains("Tracker error from").then_some(())).await;
+    s.end().await;
+
+    let log = std::mem::take(&mut *said.0.lock().unwrap());
+    let told: Vec<&str> = log.lines().filter(|line| line.contains(KEY)).collect();
+    assert!(told.is_empty(), "the log holds:\n{}", told.join("\n"));
+    assert!(log.contains("Unexpected FTP transfer completion response") && log.contains("code=250"), "{log}");
+    assert!(log.matches("FTP protocol error (553)").count() >= 2, "{log}");
 }

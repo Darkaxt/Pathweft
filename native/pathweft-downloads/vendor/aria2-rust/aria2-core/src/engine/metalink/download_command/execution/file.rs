@@ -183,7 +183,7 @@ impl MetalinkDownloadCommand {
                     warn!(
                         "Mirror download failed {}: {}",
                         crate::session::session_entry::uri_for_log(&url_entry.url),
-                        crate::session::session_entry::text_for_log(&e)
+                        e.kind()
                     );
                     if self.lifecycle_error().is_some() {
                         global_registry().release(&resolved_output_path).await;

@@ -47,6 +47,24 @@ fn optional_path_suffix(path: &str) -> String {
 }
 
 impl FileOpError {
+    /// What went wrong, for the log: without the path and the words of the server.
+    pub fn kind(&self) -> String {
+        match self {
+            Self::NotFound { .. } => "File not found".into(),
+            Self::PermissionDenied { .. } => "Permission denied".into(),
+            Self::Network { .. } => "Connection lost".into(),
+            Self::Session { operation, source } => match source {
+                SftpSessionError::Ssh(error) => {
+                    format!("{operation} request failed: {}", error.kind())
+                }
+                _ => format!("{operation} request failed"),
+            },
+            Self::Other { message } => {
+                crate::reply_code::with_reply_code("SFTP request failed", message)
+            }
+        }
+    }
+
     pub(super) fn other(message: String) -> Self {
         Self::Other { message }
     }
