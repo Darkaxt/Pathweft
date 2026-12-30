@@ -1,4 +1,5 @@
 // Shared XFileSharingPro helper. After JDownloader's XFileSharingProBasic.java (https://jdownloader.org).
+const { row, fieldValue, setField, isDirect: isDirectDownloadResponse, filenameFromDisposition, parseJson, waitAndCaptcha, solveWidgetCaptcha } = use("common");
 
 const FUID_PATTERNS = [
   /^\/(?:d|e|file)\/([a-z0-9]{12})(?:\/|$)/i,
@@ -161,16 +162,6 @@ function regexWaittime(html) {
   );
 }
 
-function fieldValue(form, name) {
-  return form.fields.find(f => f[0] === name)?.[1] ?? null;
-}
-
-function setField(form, name, value) {
-  const idx = form.fields.findIndex(f => f[0] === name);
-  if (idx >= 0) form.fields[idx][1] = value;
-  else form.fields.push([name, value]);
-}
-
 function removeField(form, name) {
   form.fields = form.fields.filter(f => f[0] !== name);
 }
@@ -206,37 +197,9 @@ function isPasswordProtected(html, form) {
 
 async function handleCaptcha(html, form, pageUrl) {
   if (!form) return false;
+  if (await solveWidgetCaptcha(html, form, pageUrl)) return true;
   const scope = form.html ?? "";
   const full = String(html ?? "");
-
-  // Cloudflare Turnstile
-  if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(scope)) {
-    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!siteKey) throw pw.error("Turnstile CAPTCHA site key not found");
-    const token = await pw.captcha({ kind: "turnstile", siteKey, page: pageUrl });
-    setField(form, "cf-turnstile-response", token);
-    return true;
-  }
-
-  // hCaptcha
-  if (/h-captcha|hcaptcha\.com/i.test(scope)) {
-    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!siteKey) throw pw.error("hCaptcha site key not found");
-    const token = await pw.captcha({ kind: "hcaptcha", siteKey, page: pageUrl });
-    setField(form, "h-captcha-response", token);
-    setField(form, "g-recaptcha-response", token);
-    return true;
-  }
-
-  // reCAPTCHA v2
-  const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-  if (/g-recaptcha/i.test(scope) || siteKey) {
-    const key = siteKey ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
-    if (!key) throw pw.error("reCAPTCHA site key not found");
-    const token = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: pageUrl });
-    setField(form, "g-recaptcha-response", token);
-    return true;
-  }
 
   // Digits written into the page: the user types them like any other CAPTCHA (HOST-05)
   if (/;background:#ccc;text-align/i.test(scope) || /;background:#ccc;text-align/i.test(full)) {
@@ -487,24 +450,6 @@ function pageWords(html, fileName) {
   return found[0] ?? found[1] ?? found[2] ?? found[3] ?? found[4] ?? heading ?? title ?? null;
 }
 
-function isDirectDownloadResponse(res) {
-  if (typeof res.file === "boolean") return res.file;
-  const cd = res.headers?.["content-disposition"] ?? "";
-  if (/attachment/i.test(cd)) return true;
-  const ct = (res.headers?.["content-type"] ?? "").toLowerCase();
-  if (ct && !ct.includes("text/html") && !ct.includes("application/xhtml") && !ct.includes("application/json") && !ct.includes("text/plain")) {
-    return true;
-  }
-  return false;
-}
-
-function filenameFromDisposition(res) {
-  const cd = res.headers?.["content-disposition"] ?? "";
-  const m = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
-  if (!m) return null;
-  try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
-}
-
 /** A video site often leaves the file's ending out of its names. */
 function videoName(name) {
   return !name || /\.(?:mp4|mkv|avi|mov|webm|wmv|flv|m4v|mpe?g|m2?ts|ogv|3gp|mp3|m4a|zip|rar|7z|iso|srt|\d{3})$/i.test(name) ? name : name + ".mp4";
@@ -512,7 +457,7 @@ function videoName(name) {
 
 /** The answer of a site's own address, which has to be JSON. */
 function json(res, site) {
-  try { return JSON.parse(res.text); } catch { throw pw.error(`${site} did not answer as expected`); }
+  return parseJson(res.text, site);
 }
 
 /** The steps of one site: the shared ones, or its own. */
@@ -565,11 +510,6 @@ function steps(opts) {
 
   return { opts, address, hostHeaders, video, submitForm, nameFromReport, fuid: doFuid, isOffline: doIsOffline, isPasswordProtected: doIsPasswordProtected, scanInfo: doScanInfo, regexWaittime: doRegexWaittime,
     findForm1: doFindForm1, findForm2: doFindForm2, handleCaptcha: doHandleCaptcha, getDllink: doGetDllink, checkErrors: doCheckErrors };
-}
-
-/** What `list` answers for a page of one file. */
-function row(url, name, size, gone = false) {
-  return { package: null, files: [{ page: url.href, name, size, folder: [], gone }], folders: [], links: [] };
 }
 
 /** The name and size on the file's page. */
@@ -648,15 +588,11 @@ async function directShared(site, url, password) {
         setField(form2, "password", password);
       }
 
-      if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
-      const t0 = Date.now();
-      const asked = await site.handleCaptcha(res.text, form2, res.url);
-
-      if (waitSeconds > 0 && !long) {
-        const elapsed = Math.floor((Date.now() - t0) / 1000);
-        const remaining = waitSeconds - elapsed;
-        if (remaining > 0) await pw.wait(remaining, `${opts.name}: ${remaining} s`);
-      }
+      const asked = await waitAndCaptcha(
+        waitSeconds,
+        () => site.handleCaptcha(res.text, form2, res.url),
+        `${opts.name}: ${waitSeconds} s`
+      );
 
       res = await site.submitForm(form2, res.url, baseHeaders);
       if (isDirectDownloadResponse(res)) {
