@@ -179,7 +179,9 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Queue == null && !ask.StartNow) return;
 
         var waits = downloads.SelectMany(d => d).ToArray();
-        await TryAsync(waits, () => PlaceAsync(ask, [.. downloads.Select(d => d.Key)], (id, message) => failures.Add(downloads[id], message)));
+        // The one download of all that were named; with files chosen in the same request it is never started whole.
+        bool alone = ask.Take == null && found.Length == numbers.Length && found.DistinctBy(d => d.Id).Count() == 1;
+        await TryAsync(waits, () => PlaceAsync(ask, [.. downloads.Select(d => d.Key)], alone, (id, message) => failures.Add(downloads[id], message)));
 
         async Task TryAsync(IEnumerable<int> of, Func<Task> act)
         {
@@ -188,8 +190,8 @@ internal sealed partial class DownloadProgramsCommand
         }
     }
 
-    /// The place in the queue, and starting at once.
-    async Task PlaceAsync(Request ask, HashSet<string> ids, Action<string, string> fail)
+    /// The place in the queue, and starting at once. alone: it is the one download that was named (CHO-2).
+    async Task PlaceAsync(Request ask, HashSet<string> ids, bool alone, Action<string, string> fail)
     {
         var list = await WholeListAsync();
         var places = list.Where(i => ids.Contains(i.Gid)).ToDictionary(i => i.Gid);
@@ -209,7 +211,7 @@ internal sealed partial class DownloadProgramsCommand
             foreach (var (id, error) in told.Errors) fail(id, error);
             Left(ask, told, fail);
         }
-        foreach (var (id, error) in await client.StartNowAsync(ready, list)) fail(id, error);
+        foreach (var (id, error) in await client.StartNowAsync(ready, list, alone)) fail(id, error);
     }
 
     /// CHO-2: with all of them how many torrents still wait, else each that was named.

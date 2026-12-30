@@ -353,7 +353,7 @@ internal sealed partial class DownloadProgramsCommand
             case "change":
                 if (ask.Files.Length > 0) await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files));
                 if (ask.Plan.Options != null) await Each(i => !DownloadRowEnded(i), "It is finished; its options are no longer used.", async i => { if (!await ChangeOneAsync(ask, i.Gid)) throw new IOException(client.LastError ?? "The options could not be changed"); });
-                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, Fail);
+                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: ask.Downloads.Length == 1 && ask.Files.Length == 0, Fail);
                 break;
         }
         DownloadProgressWatcher.NotifyChanged();

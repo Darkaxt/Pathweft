@@ -370,7 +370,7 @@ internal static partial class DownloadsVerification
                 if (method == "pathweft.jobs") return Task.FromResult(JsonDocument.Parse("""
                     {"jobs":[{"id":"job-1","name":"a.bin","state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"},{"id":"job-2","name":"b.bin","state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"}],"notes":{}}
                     """).RootElement.Clone());
-                if (method == "pathweft.forceStart") { started.Add(JsonSerializer.SerializeToElement(args).GetProperty("gid").GetString()); return Task.FromResult(JsonDocument.Parse("{\"started\":true}").RootElement.Clone()); }
+                if (method == "pathweft.forceStart") { var one = JsonSerializer.SerializeToElement(args); started.Add(one.GetProperty("id").GetString() + (one.GetProperty("whole").GetBoolean() ? " whole" : "")); return Task.FromResult(JsonDocument.Parse("{\"started\":true,\"left\":false}").RootElement.Clone()); }
                 if (method != "pathweft.resume") return Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
                 var sent = JsonSerializer.SerializeToElement(args);
                 string[] several = sent.TryGetProperty("ids", out var all) ? [.. all.EnumerateArray().Select(g => g.GetString())] : null;

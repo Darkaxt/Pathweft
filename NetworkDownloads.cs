@@ -673,7 +673,7 @@ internal sealed partial class PerformancePanel
                 (targets, var told) = await DownloadsClientInstance.LetGoAsync(targets);
                 AddResumed(said, told, rows);
             }
-            var errors = await DownloadsClientInstance.StartNowAsync(targets, rows);
+            var errors = await DownloadsClientInstance.StartNowAsync(targets, rows, alone: SelectedDownloadRows().Length == 1);
             said.AddRange(errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { said.Add(ex.Message); }

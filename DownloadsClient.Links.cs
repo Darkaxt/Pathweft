@@ -436,9 +436,13 @@ internal sealed partial class DownloadsClient
         return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. left != null ? new[] { left } : []];
     }
 
-    /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.
-    internal async Task<bool> ForceStartAsync(string gid, CancellationToken cancel = default) =>
-        (await CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel)).GetProperty("started").GetBoolean();
+    /// DL-48: by speed, one more start for this download without pausing another. Not started, with nothing changed, while the engine starts them by
+    /// number. Left, with nothing changed: its files are still to be chosen. whole: the user started this one row that he saw waiting for that (#766).
+    internal async Task<(bool Started, bool Left)> ForceStartAsync(string gid, bool whole = false, CancellationToken cancel = default)
+    {
+        var told = await CallLinksAsync("pathweft.forceStart", new { id = gid, whole }, true, cancel);
+        return (told.GetProperty("started").GetBoolean(), told.GetProperty("left").GetBoolean());
+    }
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName
