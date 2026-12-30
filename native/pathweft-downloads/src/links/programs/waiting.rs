@@ -56,9 +56,12 @@ fn in_engine(id: &str) -> bool {
     !id.is_empty() && !id.starts_with("job-")
 }
 
-/// 0 while the description of a torrent is not there.
-pub(super) fn length(d: &Value) -> u64 {
-    d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
+/// What a row must have for `described`.
+const DESCRIBED: &[&str] = &["gid", "status", "totalLength", "bittorrent", "pathweftChoose"];
+
+/// The description of a torrent is there: the engine tells what is in it, or holds the torrent for a choice. All its files may be empty (#780).
+pub(super) fn described(d: &Value) -> bool {
+    d["bittorrent"].is_object() || d["pathweftChoose"] == "true" || d["totalLength"].as_str().is_some_and(|n| n != "0" && !n.is_empty())
 }
 
 fn torrent(d: &Value) -> Option<&str> {
@@ -335,7 +338,7 @@ impl Links {
         };
         let mut new = Vec::new();
         for gid in &gids {
-            let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && length(d) > 0) else { continue };
+            let Some(d) = rows.iter().find(|d| d["gid"] == gid.as_str() && described(d)) else { continue };
             let torrent = torrent(d).unwrap_or(gid);
             let there = {
                 let b = self.programs.book();
@@ -399,8 +402,8 @@ impl Links {
         if waits.is_empty() {
             return Ok(());
         }
-        let rows = self.rpc.tell_waiting_all_keys(&["gid", "status", "totalLength", "pathweftChoose"]).await.map_err(|_| "The engine did not answer, so nothing was started")?;
-        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && length(d) > 0) {
+        let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await.map_err(|_| "The engine did not answer, so nothing was started")?;
+        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && described(d)) {
             let Some(gid) = d["gid"].as_str().filter(|g| waits.contains(*g)) else { continue };
             self.mark_waiting(gid).await.map_err(|e| {
                 let why = match e {
@@ -461,7 +464,7 @@ impl Links {
                 }
             }
             for id in rows {
-                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(["gid", "status", "totalLength", "pathweftChoose"])]).await {
+                let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(id), json!(DESCRIBED)]).await {
                     Ok(d) => d,
                     Err(CallError::Uncertain(_)) => {
                         fail(&id, "The engine did not answer".into());
@@ -470,7 +473,7 @@ impl Links {
                     Err(CallError::Rejected(_)) => json!({ "status": "error" }),
                 };
                 match d["status"].as_str() {
-                    Some("paused") if length(&d) > 0 && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
+                    Some("paused") if described(&d) && (d["pathweftChoose"] == "true" || self.programs.awaits_choice(&id)) => {
                         torrents.insert(id.clone());
                         left.push(id);
                     }

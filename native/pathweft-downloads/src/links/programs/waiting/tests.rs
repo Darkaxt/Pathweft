@@ -9,6 +9,8 @@ struct Torrent {
     /// The engine itself holds it for a choice.
     flag: bool,
     known: bool,
+    /// Its files have nothing in them.
+    empty: bool,
     files: usize,
     list: String,
 }
@@ -28,18 +30,22 @@ struct Engine {
 type Shared = Arc<Mutex<Engine>>;
 
 fn paused(files: usize, flag: bool) -> Torrent {
-    Torrent { status: "paused", flag, known: true, files, list: String::new() }
+    Torrent { status: "paused", flag, known: true, files, ..Default::default() }
 }
 
 fn files(t: &Torrent) -> Value {
-    (1..=t.files).map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/Set/sub/{n}.bin"), "length": "4", "completedLength": "0", "selected": "true" })).collect()
+    (1..=t.files).map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/Set/sub/{n}.bin"), "length": if t.empty { "0" } else { "4" }, "completedLength": "0", "selected": "true" })).collect()
 }
 
 /// All downloads are of one torrent.
 fn row(gid: &str, t: &Torrent) -> Value {
-    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known { (t.files * 4).to_string() } else { "0".into() },
-        "infoHash": "00112233445566778899aabbccddeeff00112233", "bittorrent": { "info": { "name": "Set" } },
+    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
+        "infoHash": "00112233445566778899aabbccddeeff00112233",
         "pathweftFiles": { "count": t.files, "selectedCount": t.files, "first": { "index": "1", "path": "D:/Out/Set/sub/1.bin", "length": "4", "completedLength": "0" } } });
+    // As the engine has it: both only with the description.
+    if t.known {
+        d["bittorrent"] = json!({ "announceList": [], "mode": "multi", "info": { "name": "Set" } });
+    }
     if t.flag && t.known && t.status == "paused" {
         d["pathweftChoose"] = json!("true");
     }
@@ -165,6 +171,34 @@ async fn a_waiting_torrent_shows_its_files_and_keeps_no_copy() {
     assert_eq!((&f["number"], &f["source"], &f["file"], &f["name"], &f["size"], &f["state"]), (&json!(2), &json!("s"), &json!(2), &json!("sub/2.bin"), &json!(4), &json!("choose_files")));
     assert_eq!(f["path"], r"D:\Out\Set\sub\2.bin");
     assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len()), (vec![(0, State::Open)], 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #780: nothing in any file is not "no description".
+#[tokio::test]
+async fn a_torrent_of_empty_files_offers_them_and_a_magnet_without_its_description_does_not() {
+    // One that the engine holds for the choice, one that it only knows as paused, and one that is not described yet.
+    let empty = |flag| Torrent { empty: true, ..paused(3, flag) };
+    let (l, dir, e) = engine(&[("held", empty(true)), ("old", empty(false)), ("new", Torrent { known: false, ..paused(3, true) })]).await;
+    ["held", "old", "new"].iter().for_each(|g| submit(&mut l.programs.book(), g, true));
+    l.finish_lists().await;
+    for gid in ["held", "old"] {
+        let v = l.program_status(&format!("sub-{gid}")).await.unwrap()["submission"].clone();
+        assert_eq!((v["state"].as_str(), v["files"].as_array().map(Vec::len)), (Some("choose_files"), Some(3)), "{gid}");
+        assert_eq!((&v["files"][1]["name"], &v["files"][1]["size"]), (&json!("sub/2.bin"), &Value::Null));
+    }
+    let v = l.program_status("sub-new").await.unwrap()["submission"].clone();
+    assert_eq!(v["files"].as_array().map(Vec::len), Some(1));
+    let early = l.program_take("sub-new", &[("s".into(), vec![2])]).await.unwrap();
+    assert_eq!(early["refused"], "not_ready");
+    // The magnet goes on to its description; the others are left alone.
+    let v = l.resume_many(&["held", "old", "new"].map(String::from)).await.unwrap();
+    assert_eq!((&v["left"], ["held", "old", "new"].map(|g| status(&e, g))), (&json!(["held", "old"]), ["paused", "paused", "active"]));
+    assert_eq!(l.program_take("sub-held", &[("s".into(), vec![2])]).await.unwrap()["errors"], json!([]));
+    assert_eq!((rows(&l, 0), status(&e, "held"), e.lock().unwrap().rows["held"].list.clone()), (vec![(2, State::Open)], "active", "2".to_string()));
+    // Everything at once: the one that is only paused is held for the choice first.
+    assert_eq!(l.resume_all().await, Ok((Vec::new(), Some(1))));
+    assert_eq!(status(&e, "old"), "paused");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

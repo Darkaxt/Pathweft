@@ -104,7 +104,7 @@ impl Book {
 
 /// The files a torrent's row names, by their place inside the torrent; none while its description is not there.
 pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
-    if waiting::length(d) == 0 {
+    if !waiting::described(d) {
         return Vec::new();
     }
     let dir = PathBuf::from(d["dir"].as_str().unwrap_or(""));
@@ -154,7 +154,7 @@ impl Links {
         let mut changed = false;
         for (id, part, gid) in open {
             let Some(d) = all.iter().find(|d| d["gid"] == gid.as_str()) else { continue };
-            if waiting::length(d) == 0 {
+            if !waiting::described(d) {
                 continue;
             }
             // CHO-5: one that waits for a choice keeps its one row.
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_magnet_tells_its_files_when_it_knows_them() {
-        let row = |total: &str| json!({ "gid": "g", "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": total, "bittorrent": { "info": { "name": "Set" } },
+        let row = |total: &str| json!({ "gid": "g", "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": total, "bittorrent": (total != "0").then(|| json!({ "info": { "name": "Set" } })),
             "files": [{ "index": "1", "path": "D:/Out/Set/a.bin", "length": "4" }, { "index": "2", "path": "D:/Out/Set/sub/b.bin", "length": "5" }] });
         assert!(named(&row("0")).is_empty());
         let files = named(&row("9"));
