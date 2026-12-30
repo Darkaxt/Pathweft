@@ -16,6 +16,10 @@ use super::CoreRpcBackend;
 #[path = "creation_tests.rs"]
 mod tests;
 
+#[cfg(all(test, feature = "bittorrent"))]
+#[path = "one_torrent_transfers.rs"]
+mod one_torrent_transfers;
+
 impl CoreRpcBackend {
     pub(super) fn add_group(
         &self,

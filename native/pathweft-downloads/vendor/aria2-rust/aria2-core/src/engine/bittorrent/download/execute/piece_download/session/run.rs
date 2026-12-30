@@ -201,6 +201,7 @@ impl PieceDownloadSession<'_> {
                     let group = self.command.group.recover();
                     (group.uri_generation_handle(), group.uri_notifier())
                 };
+                let live_change = wait_for_live_change(Arc::clone(&self.command.group), seen);
                 let peer_event = self.command.wait_for_swarm_peer_event(self.swarm, deadline);
                 let event = tokio::select! {
                     event = peer_event => NoPeerWaitEvent::Peer(event),
@@ -215,7 +216,7 @@ impl PieceDownloadSession<'_> {
                         uri_notifier,
                         observed_uri_generation,
                     ) => NoPeerWaitEvent::UriChanged,
-                    _ = wait_for_live_change(Arc::clone(&self.command.group), seen) => NoPeerWaitEvent::LiveChange,
+                    _ = live_change => NoPeerWaitEvent::LiveChange,
                 };
                 let event = match event {
                     NoPeerWaitEvent::WebSeed(Some(Ok((piece_index, result)))) => {
@@ -315,6 +316,8 @@ impl PieceDownloadSession<'_> {
                                 let group = self.command.group.recover();
                                 (group.uri_generation_handle(), group.uri_notifier())
                             };
+                            let live_change =
+                                wait_for_live_change(Arc::clone(&self.command.group), seen);
                             let peer_event =
                                 self.command.wait_for_swarm_peer_event(self.swarm, deadline);
                             let uri_changed = wait_for_uri_generation(
@@ -322,8 +325,6 @@ impl PieceDownloadSession<'_> {
                                 uri_notifier,
                                 observed_uri_generation,
                             );
-                            let live_change =
-                                wait_for_live_change(Arc::clone(&self.command.group), seen);
                             let event = tokio::select! {
                                 event = peer_event => NoPeerWaitEvent::Peer(event),
                                 joined = web_seed_tasks.join_next() => NoPeerWaitEvent::WebSeed(joined),
@@ -401,6 +402,8 @@ impl PieceDownloadSession<'_> {
                         let deadline = self
                             .next_snub_check_deadline()
                             .map_or(deadline, |snub_deadline| deadline.min(snub_deadline));
+                        let live_change =
+                            wait_for_live_change(Arc::clone(&self.command.group), seen);
                         let peer_event =
                             self.command.wait_for_swarm_peer_event(self.swarm, deadline);
                         let event = tokio::select! {
@@ -408,7 +411,7 @@ impl PieceDownloadSession<'_> {
                             joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
                                 NoPeerWaitEvent::PeerDial(joined)
                             }
-                            _ = wait_for_live_change(Arc::clone(&self.command.group), seen) => NoPeerWaitEvent::LiveChange,
+                            _ = live_change => NoPeerWaitEvent::LiveChange,
                         };
                         let event = match event {
                             NoPeerWaitEvent::PeerDial(Some(result)) => {

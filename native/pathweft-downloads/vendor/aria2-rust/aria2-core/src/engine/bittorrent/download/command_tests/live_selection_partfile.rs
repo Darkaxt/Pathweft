@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use aria2_protocol::bencode::{BencodeValue, encode};
+use aria2_protocol::bittorrent::bencode::codec::BencodeValue;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::command::Command;
 use crate::engine::download_event_hooks::{DownloadEventHooks, DownloadNotification};
 use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
@@ -78,7 +79,7 @@ fn build_three_file_torrent(tracker_url: &str) -> (Vec<u8>, [Vec<u8>; 3], Vec<Ve
     );
     root.insert(b"info".to_vec(), BencodeValue::Dict(info));
 
-    (encode(&BencodeValue::Dict(root)), [f1, f2, f3], pieces)
+    (BencodeValue::Dict(root).encode(), [f1, f2, f3], pieces)
 }
 
 struct PeerControl {
@@ -201,7 +202,7 @@ async fn spawn_tracker(peer_addr: SocketAddr) -> (String, tokio::task::JoinHandl
         let mut body_dict = BTreeMap::new();
         body_dict.insert(b"interval".to_vec(), BencodeValue::Integer(60));
         body_dict.insert(b"peers".to_vec(), BencodeValue::Bytes(compact));
-        let body = encode(&BencodeValue::Dict(body_dict));
+        let body = BencodeValue::Dict(body_dict).encode();
 
         while let Ok((mut stream, _)) = listener.accept().await {
             let mut req = [0u8; 1024];
@@ -226,7 +227,7 @@ fn base_options(
     options.dir = Some(dl_dir.to_string_lossy().into_owned());
     options.pathweft_part_dir = Some(part_dir.to_string_lossy().into_owned());
     options.select_file = Some(select_file.to_string());
-    options.bt_piece_selection = Some("sequential".to_string());
+    options.bt_piece_selection_strategy = "sequential".to_string();
     options.seed_time = Some(0.0);
     options.enable_dht = false;
     options.enable_dht6 = false;

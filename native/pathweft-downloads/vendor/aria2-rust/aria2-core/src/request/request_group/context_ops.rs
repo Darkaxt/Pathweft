@@ -207,29 +207,6 @@ impl super::RequestGroup {
         }
     }
 
-    /// Apply `select-file` directly to the live `DownloadContext` without cloning it.
-    pub fn apply_select_file_to_context(&self, select_file: Option<&str>) -> Result<(), String> {
-        let Some(context) = self.get_download_context() else {
-            return Ok(());
-        };
-        let entries = context.get_file_entries();
-        let trimmed = select_file.map(str::trim).filter(|s| !s.is_empty());
-        match trimmed {
-            None => {
-                for entry in entries {
-                    entry.set_requested_live(true);
-                }
-            }
-            Some(spec) => {
-                let selected = super::file_selection::parse_index_list(spec)?;
-                for (idx, entry) in entries.iter().enumerate() {
-                    entry.set_requested_live(selected.contains(&(idx + 1)));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Apply `pathweft-file-places` directly to the live `DownloadContext`
     /// without cloning it, and clear any previous per-file write errors.
     pub fn apply_file_places_to_context(&self, places: Option<&str>) -> Result<(), String> {

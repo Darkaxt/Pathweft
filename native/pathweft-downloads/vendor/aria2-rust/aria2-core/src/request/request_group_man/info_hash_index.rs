@@ -701,7 +701,7 @@ fn incoming_from_group(group: &RequestGroup) -> IncomingTorrentJoin {
             let (trackers, web_seeds) = trackers_and_web_seeds_from_meta(&meta);
             incoming.trackers = trackers;
             incoming.web_seeds = web_seeds;
-            incoming.is_private = meta.info.private;
+            incoming.is_private = meta.is_private();
         }
         incoming.torrent_data = Some(data.as_ref().clone());
     }

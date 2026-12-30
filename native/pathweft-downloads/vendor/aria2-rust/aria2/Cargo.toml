@@ -44,10 +44,14 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 futures.workspace = true
 rand.workspace = true
+sha1 = "0.11"
 socket2 = "0.6"
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 url = "2.5"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [features]
 default = []

@@ -66,7 +66,7 @@ impl super::super::RequestGroup {
         changes: HashMap<String, serde_json::Value>,
         is_running: bool,
     ) -> Result<RuntimeOptionChanges, String> {
-        let is_bt = self.get_bt_metadata_data().is_some() || self.get_bt_info_hash_hex().is_some();
+        let is_bt = self.knows_torrent() || self.get_bt_info_hash_hex().is_some();
         let mut classified = RuntimeOptionChanges::default();
         for (key, value) in changes {
             // Pathweft TORR-02/06: file selection, per-file pause, and per-file priority

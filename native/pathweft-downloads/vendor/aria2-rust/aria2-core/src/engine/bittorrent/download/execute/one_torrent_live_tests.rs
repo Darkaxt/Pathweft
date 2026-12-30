@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use aria2_protocol::bittorrent::message::types::{BtMessage, parse_message, serialize_message};
-use aria2_protocol::bittorrent::peer::handshake::Handshake;
+use aria2_protocol::bittorrent::message::factory::parse_message;
+use aria2_protocol::bittorrent::message::handshake::Handshake;
+use aria2_protocol::bittorrent::message::serializer::serialize;
+use aria2_protocol::bittorrent::message::types::BtMessage;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -16,7 +18,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::engine::bittorrent::download::command::{BtDownloadCommand, BtRuntimeState};
 use crate::engine::bittorrent::download::execute::BtTrackerAnnouncerActor;
-use crate::engine::bittorrent::magnet::MagnetDownloadCommand;
+use crate::engine::bittorrent::magnet::download_command::MagnetDownloadCommand;
 use crate::engine::bittorrent::tracker::communication::TrackerAnnouncer;
 use crate::engine::command::Command;
 use crate::request::request_group::{AtomicProgress, DownloadOptions, RequestGroup};
@@ -37,8 +39,8 @@ fn build_real_two_file_torrent(tracker_url: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>)
 
     let mut info = Vec::new();
     info.extend_from_slice(b"d5:filesl");
-    info.extend_from_slice(format!("d6:lengthi{piece_len}e4:pathl5:a.bine").as_bytes());
-    info.extend_from_slice(format!("d6:lengthi{piece_len}e4:pathl5:b.bine").as_bytes());
+    info.extend_from_slice(format!("d6:lengthi{piece_len}e4:pathl5:a.binee").as_bytes());
+    info.extend_from_slice(format!("d6:lengthi{piece_len}e4:pathl5:b.binee").as_bytes());
     info.extend_from_slice(b"e4:name4:pack");
     info.extend_from_slice(format!("12:piece lengthi{piece_len}e6:pieces40:").as_bytes());
     info.extend_from_slice(&pieces);
@@ -62,7 +64,7 @@ async fn read_bt_message(stream: &mut tokio::net::TcpStream) -> Option<BtMessage
     }
     let mut payload = vec![0u8; len];
     stream.read_exact(&mut payload).await.ok()?;
-    parse_message(&payload).ok()
+    parse_message(&payload).ok().flatten()
 }
 
 struct TestPeerStats {
@@ -108,24 +110,22 @@ async fn spawn_test_peer(
                 }
                 let mut peer_id = [0u8; 20];
                 peer_id.copy_from_slice(b"-PW0001-TESTPEER0001");
-                let reply = Handshake::new(info_hash, peer_id);
+                let reply = Handshake::new(&info_hash, &peer_id);
                 if stream.write_all(&reply.to_bytes()).await.is_err() {
                     return;
                 }
                 // Advertise both pieces and unchoke immediately.
-                let bf = BtMessage::Bitfield(vec![0b1100_0000]);
-                let _ = stream.write_all(&serialize_message(&bf)).await;
-                let _ = stream
-                    .write_all(&serialize_message(&BtMessage::Unchoke))
-                    .await;
+                let bf = BtMessage::Bitfield {
+                    data: vec![0b1100_0000],
+                };
+                let _ = stream.write_all(&serialize(&bf)).await;
+                let _ = stream.write_all(&serialize(&BtMessage::Unchoke)).await;
 
                 while let Some(msg) = read_bt_message(&mut stream).await {
                     match msg {
-                        BtMessage::Request {
-                            index,
-                            begin,
-                            length,
-                        } => {
+                        BtMessage::Request { request } => {
+                            let (index, begin, length) =
+                                (request.index, request.begin, request.length);
                             {
                                 let mut map = stats.piece_requests.lock().await;
                                 *map.entry(index).or_insert(0) += 1;
@@ -140,9 +140,9 @@ async fn spawn_test_peer(
                                 let reply = BtMessage::Piece {
                                     index,
                                     begin,
-                                    data: piece[start..end].to_vec(),
+                                    data: piece[start..end].to_vec().into(),
                                 };
-                                if stream.write_all(&serialize_message(&reply)).await.is_err() {
+                                if stream.write_all(&serialize(&reply)).await.is_err() {
                                     break;
                                 }
                                 if index == 0 {
@@ -150,7 +150,8 @@ async fn spawn_test_peer(
                                 }
                             }
                         }
-                        BtMessage::Cancel { index, .. } => {
+                        BtMessage::Cancel { request } => {
+                            let index = request.index;
                             stats.cancels_seen.lock().await.push(index);
                             if index == 1 {
                                 stats.release_piece1.notify_waiters();
@@ -248,7 +249,7 @@ async fn widen_while_sharing_uses_same_peer_connection_and_never_fetches_piece_t
     opts.enable_peer_exchange = false;
     opts.bt_enable_lpd = false;
     opts.enable_public_trackers = false;
-    opts.seed_time = Some(15);
+    opts.seed_time = Some(15.0);
 
     man.add_group_with_gid(
         gid,
@@ -347,7 +348,7 @@ async fn narrow_with_piece_in_flight_sends_cancel_to_peer_without_peer_fault() {
     opts.enable_peer_exchange = false;
     opts.bt_enable_lpd = false;
     opts.enable_public_trackers = false;
-    opts.seed_time = Some(0);
+    opts.seed_time = Some(0.0);
 
     man.add_group_with_gid(
         gid,
@@ -430,7 +431,7 @@ async fn pause_and_resume_file_preserves_choice_and_downloads_after_resume() {
     opts.enable_peer_exchange = false;
     opts.bt_enable_lpd = false;
     opts.enable_public_trackers = false;
-    opts.seed_time = Some(15);
+    opts.seed_time = Some(15.0);
 
     man.add_group_with_gid(
         gid,
@@ -520,7 +521,7 @@ async fn joined_trackers_are_announced_to_live_and_persisted_after_restart() {
         *b"-PW0001-TESTTRACKER1",
         32768,
         Arc::new(AtomicProgress::new()),
-        Arc::new(BtRuntimeState::new()),
+        Arc::new(BtRuntimeState::new(Arc::new(AtomicUsize::new(55)))),
         false,
         None,
     )
@@ -544,7 +545,7 @@ async fn joined_trackers_are_announced_to_live_and_persisted_after_restart() {
     assert!(hits2.load(Ordering::SeqCst) >= 1);
 
     // Verify tracker 2 is persisted in bt_metadata_data (survives restart) and NOT in group.uris!
-    assert!(!group.uris().iter().any(|u| u == &trk2_url));
+    assert!(!group.uris().iter().any(|u| u.as_ref() == trk2_url));
     let persisted = group.get_bt_metadata_data().unwrap();
     let parsed = TorrentMeta::parse(&persisted).unwrap();
     let all_persisted_trackers: Vec<&str> = parsed
@@ -690,14 +691,17 @@ async fn http_address_to_held_torrent_downloads_and_joins_with_followed_by() {
     http_opts.dir = Some(dir.path().to_string_lossy().into_owned());
     http_opts.select_file = Some("2".into());
     http_opts.follow_torrent = Some(crate::request::request_group::FollowMode::Memory);
-    man.add_group_with_gid(http_gid, vec![torrent_url], http_opts)
+    man.add_group_with_gid(http_gid, vec![torrent_url.clone()], http_opts.clone())
         .unwrap();
     let _ = man.fill_from_reserver();
     let http_group = man.find_group(http_gid).unwrap();
 
-    let mut http_cmd = crate::engine::http::download_command::HttpDownloadCommand::new_with_group(
+    let mut http_cmd = crate::engine::http::download_command::DownloadCommand::new_with_group(
         Arc::clone(&http_group),
+        &torrent_url,
+        &http_opts,
         dir.path().to_str(),
+        None,
     )
     .unwrap();
     http_cmd

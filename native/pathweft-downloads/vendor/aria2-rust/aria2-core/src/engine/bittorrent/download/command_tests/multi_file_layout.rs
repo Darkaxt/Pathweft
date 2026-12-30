@@ -69,7 +69,7 @@ fn test_multi_file_layout_created_for_multi_torrent() {
     let expected_path = std::path::PathBuf::from("d:/tmp/multitest")
         .join("multitest")
         .join("dir1/file1.txt");
-    assert_eq!(layout.file_absolute_path(0).unwrap(), &expected_path);
+    assert_eq!(layout.file_absolute_path(0).unwrap(), expected_path);
 
     let context = cmd
         .group
@@ -138,11 +138,11 @@ fn test_index_out_updates_context_and_writer_layout() {
     let layout = cmd.multi_file_layout.as_ref().expect("multi-file layout");
     assert_eq!(
         layout.file_absolute_path(0).unwrap(),
-        &base_dir.join("first.iso")
+        base_dir.join("first.iso")
     );
     assert_eq!(
         layout.file_absolute_path(1).unwrap(),
-        &base_dir.join("nested/second.dat")
+        base_dir.join("nested/second.dat")
     );
 }
 

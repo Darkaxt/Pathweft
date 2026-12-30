@@ -583,7 +583,7 @@ mod bittorrent_one_torrent_tests {
         let promoted = man.fill_from_reserver();
         assert_eq!(promoted.len(), 1);
         assert_eq!(promoted[0].recover().gid(), gid1);
-        assert_eq!(man.reserved_count(), 1);
+        assert_eq!(man.get_waiting_groups().len(), 1);
 
         // Once gid1 leaves active, gid2 is promoted cleanly.
         man.remove_group_by_id(gid1);
@@ -631,7 +631,7 @@ mod bittorrent_one_torrent_tests {
             .unwrap();
         assert!(o2.joined);
         let existing = man.find_group(gid1).unwrap();
-        let uris: Vec<String> = existing.recover().uris().to_vec();
+        let uris = existing.recover().uris().to_vec();
         assert!(!uris.iter().any(|u| u.contains("priv2.example")));
     }
 
@@ -682,11 +682,10 @@ mod bittorrent_one_torrent_tests {
             .unwrap();
 
         let group = man.find_group(gid).unwrap();
-        let mut ctx = DownloadContext::new();
-        ctx.add_file_entry(FileEntry::new("a.bin".into(), 16384, 0, vec![]));
+        let mut ctx = DownloadContext::new(16384, 32768, String::new());
         let mut f2 = FileEntry::new("b.bin".into(), 16384, 16384, vec![]);
         f2.set_requested(false);
-        ctx.add_file_entry(f2);
+        ctx.set_file_entries(vec![FileEntry::new("a.bin".into(), 16384, 0, vec![]), f2]);
         {
             let mut g = group.recover_mut();
             g.set_download_context(Arc::new(ctx));
@@ -730,7 +729,9 @@ mod bittorrent_one_torrent_tests {
         opts.pathweft_file_pause = Some("1".into());
         opts.pathweft_file_priority = Some("2=high".into());
 
-        let entry = SessionEntry::from_options(vec!["bt://1".into()], &opts);
+        let entry = SessionEntry::new(1, vec!["bt://1".into()]).with_options(
+            crate::session::session_entry::download_options_to_map(&opts),
+        );
         assert_eq!(
             entry.options.get("pathweft-file-pause").map(String::as_str),
             Some("1")
@@ -743,7 +744,7 @@ mod bittorrent_one_torrent_tests {
             Some("2=high")
         );
 
-        let restored = DownloadOptions::from_string_map(&entry.options);
+        let restored = DownloadOptions::from_option_strings(&entry.options);
         let paused = parse_index_list(restored.pathweft_file_pause.as_deref().unwrap()).unwrap();
         let prios =
             parse_file_priorities(restored.pathweft_file_priority.as_deref().unwrap()).unwrap();
@@ -752,9 +753,11 @@ mod bittorrent_one_torrent_tests {
 
         // File 1: bytes 0..24576 (pieces 0, 1); File 2: bytes 24576..49152 (pieces 1, 2).
         // Piece 1 is shared; pausing file 1 drops piece 0 but keeps shared piece 1 and piece 2.
-        let mut ctx = DownloadContext::new();
-        ctx.add_file_entry(FileEntry::new("f1.bin".into(), 24576, 0, vec![]));
-        ctx.add_file_entry(FileEntry::new("f2.bin".into(), 24576, 24576, vec![]));
+        let mut ctx = DownloadContext::new(16384, 49152, String::new());
+        ctx.set_file_entries(vec![
+            FileEntry::new("f1.bin".into(), 24576, 0, vec![]),
+            FileEntry::new("f2.bin".into(), 24576, 24576, vec![]),
+        ]);
         let allowed = allowed_piece_indices_with_pause(&ctx, 16384, 3, &paused).unwrap();
         assert_eq!(allowed, vec![1, 2]);
         let piece_prios = piece_priorities_from_files(&ctx, 16384, 3, &paused, &prios);
@@ -765,14 +768,16 @@ mod bittorrent_one_torrent_tests {
     fn large_14000_file_torrent_add_and_selection_change_are_fast() {
         let man = RequestGroupMan::new();
         let gid = man.next_available_gid();
-        let mut ctx = DownloadContext::new();
+        let mut ctx = DownloadContext::new(16384, 14_000 * 4096, String::new());
+        let mut entries = Vec::new();
         let mut offset = 0u64;
         for i in 0..14_000usize {
             let mut f = FileEntry::new(format!("dir/file_{i}.bin"), 4096, offset, vec![]);
             f.set_requested(i < 500);
-            ctx.add_file_entry(f);
+            entries.push(f);
             offset += 4096;
         }
+        ctx.set_file_entries(entries);
         let mut opts = DownloadOptions::default();
         opts.select_file = Some("1-500".into());
 

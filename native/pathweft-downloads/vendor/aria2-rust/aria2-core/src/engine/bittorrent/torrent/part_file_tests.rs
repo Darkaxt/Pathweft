@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use aria2_protocol::bittorrent::torrent::parser::{FileInfo as ParserFileInfo, InfoDict};
+use aria2_protocol::bittorrent::torrent::parser::{FileEntry as ParserFileInfo, InfoDict};
 use bytes::Bytes;
 use sha1::{Digest, Sha1};
 
@@ -36,13 +36,13 @@ fn make_v1_info(name: &str, piece_length: u32, files: Vec<(&str, u64)>, data: &[
                 .map(|(p, length)| ParserFileInfo {
                     length,
                     path: p.split('/').map(ToString::to_string).collect(),
-                    md5sum: None,
                 })
                 .collect(),
         ),
         private: None,
         meta_version: None,
         v2_files: None,
+        pieces_root: None,
     }
 }
 
@@ -393,7 +393,6 @@ async fn fourteen_thousand_files_one_chosen_creates_one_file_fast() {
         .map(|i| ParserFileInfo {
             length: 100,
             path: vec![format!("dir_{}", i / 100), format!("f_{i}.bin")],
-            md5sum: None,
         })
         .collect();
     let info = InfoDict {
@@ -405,6 +404,7 @@ async fn fourteen_thousand_files_one_chosen_creates_one_file_fast() {
         private: None,
         meta_version: None,
         v2_files: None,
+        pieces_root: None,
     };
 
     let start = Instant::now();
@@ -547,12 +547,10 @@ async fn v2_torrent_aligned_files_with_part_file() {
             ParserFileInfo {
                 length: 60,
                 path: vec!["a.bin".to_string()],
-                md5sum: None,
             },
             ParserFileInfo {
                 length: 50,
                 path: vec!["b.bin".to_string()],
-                md5sum: None,
             },
         ]),
     };

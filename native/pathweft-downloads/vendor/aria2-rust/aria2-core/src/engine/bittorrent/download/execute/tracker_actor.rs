@@ -347,7 +347,6 @@ async fn run_tracker_actor(
                                 downloaded,
                                 left,
                                 uploaded,
-                                download_complete,
                             )
                             .await;
                             let peers = results_to_peer_addrs(results);
