@@ -143,13 +143,13 @@ public partial class MainWindow
                 await Task.Delay(200);
                 return settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights);
             }
-            bool hiddenBeforeOpen = !await Found("Thinnest band") && !await Found("Its brightness");
+            bool hiddenBeforeOpen = await Found("Thinnest band") && !await Found("Its brightness"); // the first is told, gray, while it does not count
             settings.SelectLights();
             var page = settings.AmbientForVerification;
             await AmbientUntil(() => page is { IsVisible: true, State: not null });
             await page.RefreshAsync();
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
-            bool hiddenAfterRefresh = !await Found("Thinnest band") && !await Found("Its brightness");
+            bool hiddenAfterRefresh = await Found("Thinnest band") && !await Found("Its brightness");
             fake.Change(s => { s["settings"]["strategy"] = "adaptive"; s["settings"]["standby"] = "rotate"; });
             await page.RefreshAsync();
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);

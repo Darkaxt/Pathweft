@@ -38,6 +38,7 @@ public partial class MainWindow
             await Part(() => VerifyAmbientMapTab(check));
             await Part(() => VerifyAmbientTabs(check));
             await Part(() => VerifyAmbientFront(check));
+            await Part(() => VerifyAmbientShown(check));
             await Part(() => VerifyAmbientFrontSizes(check));
             await Part(() => VerifyAmbientDesk(check));
             await Part(() => VerifyAmbientTurns(check));
@@ -326,6 +327,11 @@ public partial class MainWindow
             WholePagePicture(settings, "settings-ambient-narrow");
             settings.Width = before;
             await AmbientDrawn(); settings.UpdateLayout();
+            string away = AmbientAwayRows(page, "l2"), here = AmbientAwayRows(page, "l1");
+            AmbientConnect(fake, 1, true); await Settled();
+            string back = AmbientAwayRows(page, "l2");
+            AmbientConnect(fake, 1, false); await Settled();
+            check(away.StartsWith("night Not connected gray", StringComparison.Ordinal) && here.StartsWith("night there white", StringComparison.Ordinal) && back.StartsWith("night there white", StringComparison.Ordinal) && AmbientAwayRows(page, "l2") == away, $"AMB-42 Settings says which lights are not connected, also when that changes: {away} / {here} / {back}");
             check(usual == "" && small == "", $"AMB-42 the levels at night can be read and set in Settings at its usual and its smallest width: {usual} / {small}");
 
             void Tick(string key) { var box = Get<CheckBox>(key); box.IsChecked = box.IsChecked != true; box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }

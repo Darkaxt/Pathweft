@@ -25,6 +25,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     readonly TextBox step = new TextBox { Width = 58 }.Styled(true), blurred = new TextBox { Width = 58 }.Styled(true);
     readonly Slider blur = new() { Maximum = 10, TickFrequency = 0.1, IsSnapToTickEnabled = true, SmallChange = 0.1, LargeChange = 1, IsMoveToPointEnabled = true, Width = 90, VerticalAlignment = VerticalAlignment.Center };
     readonly Slider stepping = new() { Minimum = 0.5, Maximum = 20, TickFrequency = 0.1, IsSnapToTickEnabled = true, SmallChange = 0.1, LargeChange = 1, IsMoveToPointEnabled = true, Width = 90, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBox[] middles = new TextBox[2]; // from the left, from the top
     readonly DockPanel steps, blurs;
     readonly Button[] shown;
     readonly Border listCard, selectionCard, viewCard;
@@ -50,20 +51,20 @@ internal sealed partial class AmbientMapTab : DockPanel
         var arrange = Command("Arrange all", map.Arrange, "Place every group as a strip, one under the other"); arrange.ToolTip = "Place every group as a strip, one under the other";
         calibrate = Command("Calibrate", Calibrate, "Show on the lights where each LED is in the picture");
         calibrate.ToolTip = "Red grows to the right and green to the top";
-        centre = Command("Middle \u25BE", () => MiddleMenu().IsOpen = true, "Middle of the turning effect");
-        centre.ToolTip = "Middle of the turning effect";
+        centre = Command(MiddleName + " \u25BE", () => MiddleMenu().IsOpen = true, MiddleName);
+        centre.ToolTip = "Five places, and a cross to drag in the picture";
         var animations = Command("Animations", OpenAnimations, "Moving pictures and sound effects to try the lights with, in the browser");
         animations.ToolTip = "Moving pictures and sound effects to try the lights with, in the browser";
         steps = BuildSteps();
         blurs = BuildBlur();
         var tools = new WrapPanel { Margin = new(0, 0, 0, 8) };
-        foreach (var part in shown.Concat<FrameworkElement>([colours, undo, redo, fit, arrange, calibrate, animations, centre])) { part.Margin = new(0, 0, 6, 6); tools.Children.Add(part); }
+        foreach (var part in shown.Concat<FrameworkElement>([colours, undo, redo, fit, arrange, calibrate, animations])) { part.Margin = new(0, 0, 6, 6); tools.Children.Add(part); }
 
         BuildSelection();
 
         (listCard, selectionCard) = (Card(list), Card(selection));
         snap.Margin = new(6, 0, 0, 0); grid.Margin = new(0);
-        viewCard = Card(new StackPanel { Children = { new UniformGrid { Rows = 1, Children = { grid, snap } }, steps, blurs } });
+        viewCard = Card(new StackPanel { Children = { new UniformGrid { Rows = 1, Children = { grid, snap } }, steps, blurs, BuildMiddle() } });
         static ScrollViewer Beside(Thickness margin) => new() { Margin = margin, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = new StackPanel() };
         (side, listSide) = (Beside(new(12, 0, 0, 0)), Beside(new(0, 0, 12, 0)));
         Stand(false);
@@ -104,6 +105,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     internal ComboBox LedForVerification => oneLed;
     internal Slider BlurForVerification => blur;
     internal Slider StepsForVerification => stepping;
+    internal TextBox[] MiddleFieldsForVerification => middles;
     internal ContextMenu MiddlesForVerification() => MiddleMenu();
     internal void MiddleForVerification(Point at) => SetMiddle(at);
     internal static Action<string> OpenPageForVerification;
@@ -247,6 +249,42 @@ internal sealed partial class AmbientMapTab : DockPanel
 
     void SetMiddle(Point at) => drafts.ChangeOutput(s => (s["effect_center_x"], s["effect_center_y"]) = (Math.Round(at.X, 3), Math.Round(at.Y, 3)));
 
+    const string MiddleName = "Middle of the turning colours";
+    static string Tenths(double share) => (share * 100).ToString("0.#", CultureInfo.CurrentCulture) + "%";
+
+    /// The same two values as in Settings, beside the picture that shows the place.
+    StackPanel BuildMiddle()
+    {
+        (centre.Margin, centre.HorizontalAlignment) = (new(-10, 8, 0, 0), HorizontalAlignment.Left);
+        var fields = new UniformGrid { Columns = 2, Margin = new(0, 2, 0, 0) };
+        for (int i = 0; i < 2; i++)
+        {
+            bool down = i == 1;
+            double Now() => down ? Middle.Y : Middle.X;
+            void Put(double percent)
+            {
+                double share = Math.Clamp(Math.Round(percent, 1), 0, 100) / 100;
+                SetMiddle(down ? new(Middle.X, share) : new(share, Middle.Y));
+            }
+            var box = middles[i] = new TextBox { Width = 54 }.Styled(true);
+            string name = MiddleName + (down ? ", from the top" : ", from the left");
+            AutomationProperties.SetName(box, name + " in percent");
+            void Taken()
+            {
+                if (filling) return;
+                if (box.Text.Trim() != Tenths(Now()) && AmbientSettings.Amount(box.Text.Trim()) is { } typed) Put(typed);
+                box.Text = Tenths(Now());
+            }
+            box.LostKeyboardFocus += (_, _) => Taken();
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Taken(); e.Handled = true; } };
+            var stepped = AmbientSteps.Beside(box, name, by => { Taken(); Put(Now() * 100 + by * 0.1); box.Text = Tenths(Now()); });
+            SetDock(stepped, Dock.Right);
+            stepped.HorizontalAlignment = HorizontalAlignment.Right;
+            fields.Children.Add(new DockPanel { Margin = new(down ? 6 : 0, 2, 0, 2), Children = { stepped, Words(down ? "Top" : "Left", 12) } });
+        }
+        return new() { Children = { centre, fields } };
+    }
+
     /// The five places whichever standby effect is chosen, and the cross in the picture for any other.
     ContextMenu MiddleMenu()
     {
@@ -319,6 +357,7 @@ internal sealed partial class AmbientMapTab : DockPanel
             ShowSelection();
             if (!step.IsKeyboardFocused) step.Text = Percent(map.Grid * 100);
             if (!stepping.IsMouseCaptureWithin) stepping.Value = map.Grid * 100;
+            for (int i = 0; i < 2; i++) if (!middles[i].IsKeyboardFocused) middles[i].Text = Tenths(i == 0 ? Middle.X : Middle.Y);
             if (!blur.IsMouseCaptureWithin) blur.Value = Math.Clamp(drafts.Output.Now.Number("blur", 0), 0, 10);
         }
         finally { filling = false; }

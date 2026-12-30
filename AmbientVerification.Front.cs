@@ -105,11 +105,11 @@ public partial class MainWindow
         await AmbientDrawn(); await AmbientDrawn();
         Rect Of(FrameworkElement part) => part.TransformToAncestor(tab).TransformBounds(new(part.RenderSize));
         Rect list = Of(tab.ListForVerification), picture = Of(tab.CanvasForVerification), inspector = Of(tab.SelectionForVerification);
-        var tools = tab.ToolsForVerification.Where(t => t.Content is not ("Grid" or "Snap")).Select(Of).ToArray();
+        var tools = tab.ToolsForVerification.Where(t => t.Content is not ("Grid" or "Snap") && t.Content is string words && !words.StartsWith("Middle", StringComparison.Ordinal)).Select(Of).ToArray();
         string places = $"list {list}, picture {picture}, inspector {inspector}, tools {tools.Min(t => t.Top):0} to {tools.Max(t => t.Top):0}, of {tab.RenderSize}";
         bool seen = inspector.Top >= 0 && inspector.Bottom <= tab.ActualHeight + 0.5 && inspector.Right <= tab.ActualWidth + 0.5;
         if (wide == 1000) check(seen && inspector.Bottom <= list.Top && picture.Width >= 300, $"AMB-65 {desk}in a narrow window the inspector stands over the lights: " + places);
-        else check(seen && list.Right <= picture.Left && picture.Right <= inspector.Left && picture.Width > list.Width + inspector.Width && tools.Max(t => t.Top) - tools.Min(t => t.Top) < 2 && CompleteView(tab.StepsForVerification) && CompleteView(tab.BlurForVerification),
+        else check(seen && list.Right <= picture.Left && picture.Right <= inspector.Left && picture.Width > list.Width + inspector.Width && tools.Max(t => t.Top) - tools.Min(t => t.Top) < 2 && CompleteView(tab.StepsForVerification) && CompleteView(tab.BlurForVerification) && tab.MiddleFieldsForVerification.All(CompleteView),
             $"AMB-65 {desk}at {wide} x {high} the lights, the picture and the inspector are seen together, under one row of tools: {places}");
         var whole = (FrameworkElement)Content;
         LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-map-{desk}{wide}x{high}");
@@ -207,13 +207,13 @@ public partial class MainWindow
                 bool Seen(FrameworkElement part) => part is { IsVisible: true } && Of(part) is var r && r.Top >= -0.5 && r.Bottom <= scroll.ActualHeight + 0.5;
                 FrameworkElement Row(string key) => page.ValuesForVerification.ControlForVerification<FrameworkElement>(key);
                 string[] first = ["fps", "strategy", "black_bar_detect", "saturation", "fullscreen", "smoothing_mode", "smoothing", "scene_cut"];
-                string[] below = [.. first.Where(k => !Seen(Row(k)))];
+                string[] below = [.. first.Append("idle").Where(k => !Seen(Row(k)))];
                 double[] tops = [.. first.Select(k => Row(k) is { } row ? Of(row).Top : 0)];
                 var all = page.State.Levels.Lights.Select(l => page.RowForVerification(l.Id)).ToArray();
                 bool rowsSeen = all.All(r => Seen(r.Root)) && page.SwitchesForVerification.All(s => Seen(s.Root)) && Seen(page.ToProgramsForVerification);
                 check(below.Length == 0 && rowsSeen && tops.SequenceEqual(tops.Order()) && Of(Row("brightness")).Top > tops[^1], $"AMB-65 {desk}at {wide} x {high} what the old program shows at once is seen at once, with all {all.Length} lights: {string.Join(", ", below)}");
                 AmbientDrafts.Shared.ChangeOutput(o => o["strategy"] = "adaptive"); await AmbientDrawn();
-                string[] band = [.. first.Append("adaptive_min").Append("adaptive_max").Where(k => !Seen(Row(k)))];
+                string[] band = [.. first.Append("adaptive_min").Append("adaptive_max").Append("idle").Where(k => !Seen(Row(k)))];
                 AmbientDrafts.Shared.DiscardLights(); await AmbientDrawn();
                 check(band.Length == 0, $"AMB-65 {desk}at {wide} x {high} the rows for a band that fits the picture are seen too: {string.Join(", ", band)}");
                 AmbientClick(page.ToProgramsForVerification); await AmbientDrawn();
@@ -221,6 +221,12 @@ public partial class MainWindow
                 scroll.ScrollToEnd(); await AmbientDrawn();
                 LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{desk}{wide}x{high}-end");
                 scroll.ScrollToTop();
+                if (desk == "") continue;
+                foreach (string id in new[] { "l2", "l5" }) AmbientClick(page.RowForVerification(id).Unfold);
+                await AmbientDrawn(); await AmbientDrawn();
+                LaptopPicture(whole, (int)Math.Ceiling(whole.ActualWidth), (int)Math.Ceiling(whole.ActualHeight), $"ambient-front-{desk}{wide}x{high}-groups");
+                foreach (string id in new[] { "l2", "l5" }) AmbientClick(page.RowForVerification(id).Unfold);
+                await AmbientDrawn(); await AmbientDrawn();
             }
         }
         finally { source.RemoveHook(AmbientPictures.AnySize); (Width, Height) = (width, height); await AmbientDrawn(); }

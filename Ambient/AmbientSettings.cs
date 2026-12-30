@@ -173,9 +173,10 @@ internal sealed partial class AmbientSettings : ContentControl
         return box;
     }
 
+    /// with: the choice it counts with; without that one it is among the values that are only shown.
     /// live: it counts at once, for the lights that are there; a slider that is held is then sent when it is let go.
     FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Action<double> write, Func<AmbientState, bool> when = null,
-        string hint = null, Func<AmbientClient, double, Task> live = null)
+        string hint = null, Func<AmbientClient, double, Task> live = null, string with = null)
     {
         var (slider, value) = Scale(key, label, low, high, step, say, read, write, live);
         Sized(slider, SliderWidthProperty);
@@ -183,6 +184,7 @@ internal sealed partial class AmbientSettings : ContentControl
         row.ToolTip = hint;
         to.Children.Add(row);
         if (when != null) Only(row, when, key);
+        if (with != null) Idle(key, label, s => say(read(s)), s => !when(s), (hint == null ? "" : hint + ". ") + $"Counts with \u201C{with}\u201D");
         return row;
     }
 
@@ -264,7 +266,7 @@ internal sealed partial class AmbientSettings : ContentControl
         Range(output, "saturation", "Colour strength", 0, 250, 5, Percent, s => Out(s, "saturation", 1) * 100, v => Out("saturation", Math.Round(v) / 100));
         Range(output, "brightness", "Brightness", 0, 200, 5, Percent, s => Out(s, "brightness", 1) * 100, v => Out("brightness", Math.Round(v) / 100));
         BuildSmoothing();
-        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), v => Out("smoothing_ms", (int)v), s => !Shares(s));
+        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), v => Out("smoothing_ms", (int)v), s => !Shares(s), with: Smoothing[0].Name);
         Range(output, "fps", "Updates per second", 1, 60, 1, v => $"{v:0}", s => Out(s, "fps", 15), v => Out("fps", (int)v));
         Pick(output, "strategy", "Colour of a light", Strategies, s => s.Settings.Text("strategy"), id => Out("strategy", id));
         BuildSampling();
@@ -290,7 +292,7 @@ internal sealed partial class AmbientSettings : ContentControl
 
     void BuildNightRows(AmbientLight[] lights)
     {
-        foreach (string id in nightIds) { controls.Remove("night:" + id); controls.Remove("night:" + id + ".value"); controls.Remove("follow:" + id); }
+        foreach (string id in nightIds) { controls.Remove("night:" + id); controls.Remove("night:" + id + ".value"); controls.Remove("night:gone:" + id); controls.Remove("follow:" + id); }
         bindings.RemoveAll(b => b.Key.StartsWith("night:", StringComparison.Ordinal) || b.Key.StartsWith("follow:", StringComparison.Ordinal));
         nightRows.Children.Clear();
         nightIds = lights.Select(l => l.Id).ToArray();
@@ -304,7 +306,10 @@ internal sealed partial class AmbientSettings : ContentControl
             follow.Click += (_, _) => { int start = (int)Math.Round(Shown(State)); Send("follow:" + id, c => c.NightLevelAsync(id, follow.IsChecked == true ? null : start)); };
             var (slider, value) = Scale("night:" + id, light.Name + ": level at night", 0, 100, 1, Percent, Shown, null, (c, v) => c.NightLevelAsync(id, (int)v));
             bindings.Add(("night:" + id, s => slider.IsEnabled = value.IsEnabled = Now(s).Night != null));
-            nightRows.Children.Add(NightRow(light.Name, slider, value, follow));
+            var (name, gone) = (new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis }, Gone("night:gone:" + id));
+            gone.FontSize = 10.5; // both lines are no higher than the value beside them
+            bindings.Add(("night:gone:" + id, s => Connected(name, gone, !s.Away(Now(s)))));
+            nightRows.Children.Add(NightRow(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, gone } }, slider, value, follow));
         }
     }
 

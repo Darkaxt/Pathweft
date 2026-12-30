@@ -139,7 +139,7 @@ public partial class MainWindow
             check(Near(tab.CanvasForVerification.Reach, 0.03) && Out().Number("blur") != 3 && !map.Changed && bar.IsVisible, "AMB-40 AMB-52 the blur is tried in the picture, and is a draft until it is saved");
             bar.Press();
             check(await AmbientUntil(() => Out().Number("blur") == 3 && !bar.IsVisible), "AMB-40 and Save writes it");
-            bool none = Tool("Middle \u25BE").IsVisible && tab.CanvasForVerification.Middle == null;
+            bool none = Tool("Middle of the turning colours \u25BE").IsVisible && tab.CanvasForVerification.Middle == null;
             AmbientChoose(AmbientEntry(tab.MiddlesForVerification(), "Drag it in the picture")); await Settled();
             bool handle = tab.CanvasForVerification.Middle is { X: 0.5, Y: 0.5 };
             AmbientChoose(AmbientEntry(tab.MiddlesForVerification(), "Top")); await Settled();
@@ -148,6 +148,19 @@ public partial class MainWindow
             bool waits = Out().Number("effect_center_x", 0.5) == 0.5;
             bar.Press();
             check(none && handle && top && waits && await AmbientUntil(() => Out().Number("effect_center_x") == 0.25 && Out().Number("effect_center_y") == 0.75), $"AMB-40 AMB-58 the turning effect's middle is one of five places or dragged, whatever effect is chosen, and is saved with the rest: {none}, {handle}, {top}, {waits}");
+            var fields = tab.MiddleFieldsForVerification;
+            string Fields() => string.Join(" ", fields.Select(f => f.Text));
+            string Percents(double x, double y) => $"{x:0.#}% {y:0.#}%";
+            bool shows = fields.All(f => f.IsVisible) && Fields() == Percents(25, 75);
+            AmbientLeave(fields[0], $"{37.5:0.0}%"); AmbientLeave(fields[1], $"{68.2:0.0}"); await Settled();
+            var placed = AmbientDrafts.Shared.Output.Now;
+            bool typed = placed.Number("effect_center_x") == 0.375 && placed.Number("effect_center_y") == 0.682 && Out().Number("effect_center_x") == 0.25 && tab.CanvasForVerification.Middle is { X: 0.375, Y: 0.682 };
+            AmbientLeave(fields[0], "left"); AmbientLeave(fields[1], "150"); await Settled();
+            bool bounds = Fields() == Percents(37.5, 100);
+            tab.MiddleForVerification(new(0.1, 0.2)); await Settled();
+            check(shows && typed && bounds && Fields() == Percents(10, 20), $"AMB-40 the middle is typed beside the map to a tenth of a percent, and is the same draft as the handle: {shows}, {typed}, {bounds}, {Fields()}");
+            AmbientDraftBar.AskForVerification = _ => true;
+            AmbientClick(bar.DiscardForVerification); await Settled();
             int asked = 0;
             AmbientDraftBar.AskForVerification = _ => ++asked > 1;
             tab.BlurForVerification.Value = 5;

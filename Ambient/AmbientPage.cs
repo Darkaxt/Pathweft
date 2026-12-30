@@ -18,9 +18,11 @@ internal sealed partial class AmbientPage : Border
     internal sealed class LevelRow
     {
         internal Grid Root;
-        internal TextBlock Name, Sign, Leds;
+        internal TextBlock Name, Sign, Leds, Parts;
         internal CheckBox Follows;
-        internal Button Map;
+        internal Button Map, Unfold; // Unfold: in the place of Leds where the light has several groups
+        internal StackPanel Groups;
+        internal bool Open;
         internal TextBox Value;
         internal Button Mute;
         internal Slider Slider;
@@ -41,7 +43,7 @@ internal sealed partial class AmbientPage : Border
     static readonly TimeSpan Usual = TimeSpan.FromSeconds(1), Quick = TimeSpan.FromMilliseconds(100);
     readonly DispatcherTimer poll = new() { Interval = Usual };
     readonly StackPanel switches = new();
-    readonly UniformGrid lights = new(), away = new(); // those that are connected, with a slider, and the others
+    readonly AmbientPairs lights = new(), away = new(); // those that are connected, with a slider, and the others
     readonly TextBlock gone = Words("Not connected", 11.5); // over the others
     readonly DockPanel head = new() { MinHeight = 34 };
     readonly AmbientDrafts drafts = AmbientDrafts.Shared;
@@ -179,7 +181,7 @@ internal sealed partial class AmbientPage : Border
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
         };
         foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), GridLength.Auto }) row.Root.ColumnDefinitions.Add(new() { Width = width });
-        row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto }); row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        for (int i = 0; i < 3; i++) row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         row.Name.Margin = new(6, 0, 0, 2);
         row.Sign = Icon("", 13);
         row.Sign.Margin = new(6, 0, 0, 2);
@@ -425,7 +427,7 @@ internal sealed partial class AmbientPage : Border
                 SetLevel(light.Id, light.Level);
             }
             ShowFollowing();
-            FitLevels();
+            gone.Visibility = away.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             values.Know(State);
             ShowSwitch(lightsSwitch, State.LightsSay, !State.Screen.Lights.Active && State.Settings.Yes("enabled", true));
             ShowSwitch(screenSwitch, State.Screen.Say, State.Screen is { Managed: true, Pause.Active: false });

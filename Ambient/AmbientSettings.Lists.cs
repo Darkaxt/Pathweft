@@ -105,12 +105,15 @@ internal sealed partial class AmbientSettings
 
     // ---- how colours are taken
 
+    const string Shorter = "In percent of the shorter side of the screen";
+
     void BuildSampling()
     {
-        Range(output, "depth", "Depth of the band", 0.1, 50, 0.1, Tenth, s => Out(s, "depth", 10), v => Out("depth", v), s => s.Settings.Text("strategy") == "fixed", hint: "In percent of the shorter side of the screen");
+        Range(output, "depth", "Depth of the band", 0.1, 50, 0.1, Tenth, s => Out(s, "depth", 10), v => Out("depth", v), s => s.Settings.Text("strategy") == "fixed", hint: Shorter, with: Strategies[1].Name);
         bool Adaptive(AmbientState s) => s.Settings.Text("strategy") == "adaptive";
-        Range(output, "adaptive_min", "Thinnest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_min", 3), v => Out(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive);
-        Range(output, "adaptive_max", "Deepest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_max", 20), v => Out(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive);
+        Range(output, "adaptive_min", "Thinnest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_min", 3), v => Out(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive, hint: Shorter, with: Strategies[2].Name);
+        Range(output, "adaptive_max", "Deepest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_max", 20), v => Out(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive, hint: Shorter, with: Strategies[2].Name);
+        BuildIdle();
         Range(output, "blur", "Blur the picture", 0, 10, 0.1, Tenth, s => Out(s, "blur", 0), v => Out("blur", v));
         Range(output, "min_luminance", "Never darker than (of 255)", 0, 255, 1, v => $"{v:0}", s => Out(s, "min_luminance", 0), v => Out("min_luminance", v));
     }
@@ -118,9 +121,46 @@ internal sealed partial class AmbientSettings
     void BuildSmoothing()
     {
         Pick(output, "smoothing_mode", "How changes are smoothed", Smoothing, s => s.Settings.Text("smoothing_mode"), id => Out("smoothing_mode", id));
-        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, v => Out("ema_alpha", Math.Round(v) / 100), Shares, hint: "Less is smoother");
+        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, v => Out("ema_alpha", Math.Round(v) / 100), Shares, hint: "Less is smoother", with: Smoothing[1].Name);
         Range(output, "scene_cut", "Change at once from a step of", 0, 255, 1, v => v >= 255 ? "Never" : $"{v:0}", s => Out(s, "scene_cut", 255), v => Out("scene_cut", v));
     }
+
+    readonly UniformGrid idle = new() { Columns = 2, Margin = new(0, 0, -16, 0) };
+
+    /// AMB-65: a value that does not count with what is chosen now: gray, without a control, and with what it counts with as its hint.
+    void Idle(string key, string label, Func<AmbientState, string> say, Func<AmbientState, bool> when, string hint)
+    {
+        var (cell, value) = Told(label, hint);
+        cell.Margin = new(0, 2, 16, 2);
+        idle.Children.Add(cell);
+        Shown(cell, false);
+        bindings.Add((key, s => { value.Text = say(s); Shown(cell, when(s)); }));
+    }
+
+    /// A name and its value to read. The value is named, so that the settings search passes it over.
+    static (DockPanel Line, TextBlock Value) Told(string label, string hint)
+    {
+        var (words, value) = (new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis }, new TextBlock { Name = "Value", Margin = new(8, 0, 0, 0) });
+        foreach (var text in new[] { words, value }) { text.FontSize = 11.5; text.ToolTip = hint; text.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); }
+        DockPanel.SetDock(value, Dock.Right);
+        return (new() { Children = { value, words } }, value);
+    }
+
+    /// How the picture is taken: there is one way only, so it is told and not chosen.
+    void BuildIdle()
+    {
+        var (capture, method) = Told("Capture", "Of the one window that is followed, or of the wallpaper. A capture of the whole display would have the floating windows in it");
+        (method.Text, capture.Margin) = ("Windows Graphics Capture", new(0, 2, 0, 2));
+        var all = new StackPanel { Margin = new(0, 4, 0, 4), Children = { idle, capture } };
+        controls["idle"] = all;
+        Only(all, _ => true);
+        output.Children.Add(all);
+    }
+
+#if DEBUG
+    /// The values that are only shown, as they are read.
+    internal string[] IdleForVerification => [.. idle.Children.OfType<DockPanel>().Append(((Panel)controls["idle"]).Children[1]).OfType<DockPanel>().Where(l => l.IsVisible).Select(l => $"{((TextBlock)l.Children[1]).Text}: {((TextBlock)l.Children[0]).Text}")];
+#endif
 
     static readonly string[] StandbyKeys = ["standby", "standby_brightness", "effect_center_x", "effect_center_y"];
 
@@ -248,11 +288,14 @@ internal sealed partial class AmbientSettings
             var common = new TextBlock { VerticalAlignment = VerticalAlignment.Center, ToolTip = "The level in fullscreen programs counts" };
             common.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             controls["program:common:" + id] = common;
-            DockPanel.SetDock(sign, Dock.Left); DockPanel.SetDock(common, Dock.Right);
-            line.Children.Add(sign); line.Children.Add(common);
+            var gone = Gone("program:gone:" + id);
+            gone.Margin = new(8, 0, 12, 0);
+            DockPanel.SetDock(sign, Dock.Left); DockPanel.SetDock(common, Dock.Right); DockPanel.SetDock(gone, Dock.Right);
+            line.Children.Add(sign); line.Children.Add(common); line.Children.Add(gone);
             programRows.Children.Add(line);
-            Check(line, own, light.Name, s => Level(s) != null, on => { double start = State.Levels.Fullscreen; Out(o => Put(o, on ? start : null)); });
+            var use = Check(line, own, light.Name, s => Level(s) != null, on => { double start = State.Levels.Fullscreen; Out(o => Put(o, on ? start : null)); });
             AutomationProperties.SetName(controls[own], $"{light.Name}: a level of its own in {name}");
+            bindings.Add((own, s => Connected(use, gone, !s.Away(s.Levels.Lights.FirstOrDefault(l => l.Id == id) ?? light))));
             bindings.Add((own, s => { common.Text = Percent(s.Levels.Fullscreen); Shown(common, Level(s) == null); }));
             Range(programRows, level, "Level", 0, 100, 1, Percent, s => Level(s) ?? s.Levels.Fullscreen, v => Out(o => Put(o, v)), s => Level(s) != null);
             AutomationProperties.SetName(controls[level], $"{light.Name}: level in {name}");

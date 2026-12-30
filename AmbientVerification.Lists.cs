@@ -134,6 +134,7 @@ public partial class MainWindow
     static async Task VerifyAmbientSampling(AmbientRows rows, Action<bool, string> check)
     {
         bool none = !rows.Shown("depth") && !rows.Shown("adaptive_min");
+        check(rows.Page.IdleForVerification.SequenceEqual(AmbientIdleTimed), "AMB-65 Settings tells the values that do not count now too: " + string.Join("; ", rows.Page.IdleForVerification));
         await rows.Choose("strategy", "fixed"); await rows.Slide("depth", 22);
         bool band = rows.Shown("depth") && !rows.Shown("adaptive_min") && rows.Out.Number("depth") == 22;
         await rows.Choose("strategy", "adaptive"); await rows.Slide("adaptive_min", 25);

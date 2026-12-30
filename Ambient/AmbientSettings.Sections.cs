@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 
 namespace FileExplorer.Ambient;
 
@@ -10,7 +11,7 @@ internal sealed partial class AmbientSettings
     /// The rows of each section by their keys, in the order they have there.
     static readonly Dictionary<string, string[]> Sections = new()
     {
-        ["follow"] = ["fps", "strategy", "depth", "adaptive_min", "adaptive_max", "black_bar_detect", "saturation", "fullscreen", "fullscreen_now", "smoothing_mode", "smoothing", "ema_alpha", "scene_cut"],
+        ["follow"] = ["fps", "strategy", "depth", "adaptive_min", "adaptive_max", "black_bar_detect", "saturation", "fullscreen", "fullscreen_now", "smoothing_mode", "smoothing", "ema_alpha", "scene_cut", "idle"],
         ["blur"] = ["blur"],
         ["rest"] = ["brightness", "min_luminance", "follow_display_brightness", "display_now", "standby", "standby_brightness", "effect_center_x", "effect_center_y", "standby_preview", "ready"],
         ["screen"] = ["managed", "imported", "DayT", "DayB", "NightT", "NightB"],
@@ -41,10 +42,25 @@ internal sealed partial class AmbientSettings
         return to;
     }
 
-    /// The light's name, its level in the room that is left, and its switch.
-    Grid NightRow(string light, Slider slider, FrameworkElement value, CheckBox follow)
+    /// The words for a light that is away. Named, so that the settings search passes them over.
+    TextBlock Gone(string key)
     {
-        var name = new TextBlock { Text = light, ToolTip = light, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var gone = new TextBlock { Text = "Not connected", Name = "Gone", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        gone.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        controls[key] = gone;
+        return gone;
+    }
+
+    /// What is kept for a light can be set while it is away too.
+    static void Connected(FrameworkElement name, TextBlock gone, bool there)
+    {
+        gone.Visibility = there ? Visibility.Collapsed : Visibility.Visible;
+        if (there) name.ClearValue(TextElement.ForegroundProperty); else name.SetResourceReference(TextElement.ForegroundProperty, "Muted");
+    }
+
+    /// The light's name, its level in the room that is left, and its switch.
+    Grid NightRow(StackPanel name, Slider slider, FrameworkElement value, CheckBox follow)
+    {
         var row = new Grid { Margin = new(0, 2, 0, 2) };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto, SharedSizeGroup = "NightName" });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
@@ -64,7 +80,7 @@ internal sealed partial class AmbientSettings
         const double OneRow = 500;
         double room = nightRows.ActualWidth;
         bool narrow = room is > 0 and < OneRow;
-        var name = (TextBlock)row.Children[0];
+        var name = (FrameworkElement)row.Children[0];
         Grid.SetColumnSpan(name, narrow ? 4 : 1);
         name.MaxWidth = narrow || room == 0 ? double.PositiveInfinity : room * 0.3;
         ((Slider)row.Children[1]).Margin = new(narrow ? 0 : 12, 0, 0, 0);

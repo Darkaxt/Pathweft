@@ -64,7 +64,7 @@ Rows from C-149 on are in [commands and state](commands-and-state.md).
 
 | # | In the old program | Old source | In Pathweft | Requirement | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| C-44 | One row for each light in the map, also one that is not connected | OfficeScreenPanel.inc:34-52 | "Night levels" on the day tab and in Settings, all lights of the map (`Ambient/AmbientSettings.cs`, `BuildNightRows`) | AMB-16, AMB-27 | **same** |
+| C-44 | One row for each light in the map, also one that is not connected | OfficeScreenPanel.inc:34-52 | "Night levels" on the day tab and in Settings, all lights of the map; one that is not connected has a gray name and "Not connected" (`Ambient/AmbientSettings.cs`, `BuildNightRows`) | AMB-16, AMB-27 | **same** |
 | C-45 | Switch "Follow screen" for each light, default on | OfficeScreenPanel.inc:43,48 | "Follows the screen", default on (`Ambient/AmbientSettings.cs`, `BuildNightRows`) | AMB-16 | **same** |
 | C-46 | Night level 0 to 100 %, step 1, page step 5, with its percent | OfficeScreenPanel.inc:44-46 | "Level at night" 0 to 100 by 1, page step 5; the number can also be typed (`Ambient/AmbientSettings.cs`, `BuildNightRows`) | AMB-16 | **same** |
 | C-47 | While a light follows, its slider is grey and shows the screen's night brightness | OfficeScreenPanel.inc:53-59 | The slider is hidden while it follows; the value stands in "Night brightness" (`Ambient/AmbientSettings.cs`, `Only`) | AMB-27 | **same**: hidden instead of grey |

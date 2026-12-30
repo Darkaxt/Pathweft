@@ -45,7 +45,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal IReadOnlyList<(string Text, Rect At)> LabelsForVerification => drawnLabels;
 #endif
 
-    /// look: only to look at, with every light that is connected.
+    /// look: only to look at, with every light that is connected, or with Shown Nothing the bare picture.
     internal AmbientMapCanvas(AmbientMap map, bool look = false)
     {
         (this.map, this.look) = (map, look);
@@ -53,7 +53,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         map.Edited += InvalidateVisual;
         Focusable = !look;
         ClipToBounds = true;
-        MinHeight = 200;
+        MinHeight = look ? 120 : 200; // to look at, it is rather small than cut off
         AutomationProperties.SetName(this, look ? "Picture of the screen" : "Light map");
     }
 
@@ -66,7 +66,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     /// The picture has other proportions now.
     internal event Action Reshaped;
 
-    internal MapShown Shown { get => shown; set { shown = value; InvalidateVisual(); } }
+    internal MapShown Shown { get => shown; set { shown = value; if (look) over = null; InvalidateVisual(); } }
     internal bool ShowGrid { get => grid; set { grid = value; InvalidateVisual(); } }
     /// The lights' own colours over the picture.
     internal bool Colours { get => withColours; set { withColours = value; InvalidateVisual(); } }
@@ -142,7 +142,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     bool Online(int light) => light >= online.Length || online[light];
 
-    bool IsShown(int light, int led) => look ? Online(light) : shown switch
+    bool IsShown(int light, int led) => look ? shown != MapShown.Nothing && Online(light) : shown switch
     {
         MapShown.All => true,
         MapShown.Nothing => false,

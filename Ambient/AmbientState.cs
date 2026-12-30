@@ -231,6 +231,9 @@ internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode
 
     internal AmbientDevice Device(string id) => Devices?.FirstOrDefault(d => d.Id == id);
 
+    /// It is not connected. A network light that is left alone is not asked, so that is not said of it.
+    internal bool Away(AmbientLight light) => Device(light.Id) is { } device ? !device.Online && (device.Network == null || Follows(light.Id)) : !light.Online;
+
     /// AMB-22: switched on for Ambilight in the light map.
     internal bool Follows(string id) => (Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == id) is { } light && light.Yes("enabled", true);
 
