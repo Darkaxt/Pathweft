@@ -244,6 +244,30 @@ async fn the_files_of_a_list_with_a_name_keep_their_own_over_a_restart() {
     s.end().await;
 }
 
+/// An FTP proxy that gives one byte after the other until it may give the rest, as one that is silent holds a stop up.
+async fn trickling(body: Vec<u8>) -> (String, watch::Sender<bool>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (go, wait) = watch::channel(false);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (body, wait) = (body.clone(), wait.clone());
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                let mut given = 0;
+                while !*wait.borrow() && given < body.len() && stream.write_all(&body[given..=given]).await.is_ok() {
+                    given += 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = stream.write_all(&body[given..]).await;
+            });
+        }
+    });
+    (address, go)
+}
+
 fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
@@ -272,10 +296,10 @@ async fn the_part_of_an_interrupted_list_file_goes_and_a_pair_with_such_a_name_s
     s.rpc.call("aria2.addUri", vec![json!([format!("{page}/x.bin")]), options]).await.unwrap();
     until("the ordinary download ends", async || s.rpc.tell_status(GID).await.ok().filter(|row| row["status"] == "complete")).await;
 
-    // The list: the server of the second file is also the FTP proxy of the first.
+    // The list: one file from a web server, one over FTP.
     let (web, ftp) = (content(90 * KIB), content(50 * KIB));
     let (mirror, go) = held(web.clone()).await;
-    let (proxy, go_ftp) = held(ftp.clone()).await;
+    let (proxy, go_ftp) = trickling(ftp.clone()).await;
     let file = |name: &str, size: usize, url: String| format!("<file name=\"{name}\"><size>{size}</size><url>{url}</url></file>");
     let list = format!(
         "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}</metalink>",
