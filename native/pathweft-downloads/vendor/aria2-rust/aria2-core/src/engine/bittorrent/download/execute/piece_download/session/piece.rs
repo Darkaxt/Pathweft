@@ -11,7 +11,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 use tracing::info;
 
 use super::super::super::checkpoint::sync_payload;
-use super::lifecycle::{save_snapshot, stops_pieces, sync_failed};
+use super::lifecycle::{save_snapshot, sync_failed};
 use super::piece_storage::{MultiFileWriteLimits, stage_received_block};
 use super::{PieceDownloadSession, PieceLoopAction};
 
@@ -184,7 +184,7 @@ impl PieceDownloadSession<'_> {
                     _ = &mut lifecycle_wait => {
                         lifecycle_wait.set(lifecycle_notify.notified());
                         lifecycle_wait.as_mut().enable();
-                        if stops_pieces(group) {
+                        if group.recover().must_stop() {
                             break None;
                         }
                         if group.recover().is_save_control_file_requested() {
@@ -349,7 +349,7 @@ impl PieceDownloadSession<'_> {
                     _ = &mut lifecycle_wait => {
                         lifecycle_wait.set(lifecycle_notify.notified());
                         lifecycle_wait.as_mut().enable();
-                        if stops_pieces(group) {
+                        if group.recover().must_stop() {
                             break None;
                         }
                         if group.recover().is_save_control_file_requested() {

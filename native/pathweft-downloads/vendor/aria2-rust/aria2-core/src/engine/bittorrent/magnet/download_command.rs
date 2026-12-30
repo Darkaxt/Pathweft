@@ -29,6 +29,8 @@ pub struct MagnetDownloadCommand {
     local_peer_id: [u8; 20],
     #[cfg(feature = "bittorrent")]
     initial_peer_swarm: Option<crate::engine::bittorrent::peer::message_handler::PeerSwarm>,
+    /// The peers that are asked for the description now; held here so that a stop can close them.
+    metadata_swarm: Option<crate::engine::bittorrent::magnet::metadata_swarm::MetadataPeerSwarm>,
     dht_engines: DhtEngineSet,
     /// Process-wide rate limiter from `DownloadEngine::global_limiter`.
     /// Carried through to the internally-created `BtDownloadCommand`.
@@ -162,6 +164,7 @@ impl MagnetDownloadCommand {
             ),
             #[cfg(feature = "bittorrent")]
             initial_peer_swarm: None,
+            metadata_swarm: None,
             dht_engines: DhtEngineSet::default(),
             global_limiter: None,
             outbound_network_policy: Arc::new(crate::network::OutboundNetworkPolicy::direct()),
@@ -280,6 +283,7 @@ fn sanitize_magnet_display_name(name: &str) -> Option<String> {
 #[async_trait]
 impl Command for MagnetDownloadCommand {
     async fn shutdown(&mut self) {
+        self.close_metadata_swarm().await;
         #[cfg(feature = "bittorrent")]
         if let Some(mut swarm) = self.initial_peer_swarm.take() {
             swarm.shutdown_all().await;

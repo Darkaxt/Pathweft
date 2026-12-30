@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::http::client_identity::ClientTlsConfig;
 use crate::request::request_group::DownloadOptions;
 use crate::util::rwlock_ext::RwLockRecover;
-use aria2_protocol::bittorrent::tracker::url::{TrackerTransport, classify_tracker_url};
+use aria2_protocol::bittorrent::tracker::url::classify_tracker_url;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -155,8 +155,8 @@ impl MagnetDownloadCommand {
         &self,
         engines: &DhtEngineSet,
         info_hash: &[u8; 20],
+        attempts: usize,
     ) -> Vec<std::net::SocketAddr> {
-        const MAX_ATTEMPTS: usize = 4;
         const RETRY_DELAYS: [Duration; 3] = [
             Duration::from_millis(500),
             Duration::from_secs(1),
@@ -179,7 +179,7 @@ impl MagnetDownloadCommand {
             }
         }
 
-        for attempt in 0..MAX_ATTEMPTS {
+        for attempt in 0..attempts {
             match engines.find_peers(info_hash).await {
                 Ok(result) if !result.peers.is_empty() => {
                     info!(
@@ -195,20 +195,22 @@ impl MagnetDownloadCommand {
                         "Magnet: DHT lookup found no peers (contacted {} nodes, attempt {}/{})",
                         result.nodes_contacted,
                         attempt + 1,
-                        MAX_ATTEMPTS
+                        attempts
                     );
                 }
                 Err(error) => {
                     warn!(
                         "Magnet: DHT find_peers failed (attempt {}/{}): {}",
                         attempt + 1,
-                        MAX_ATTEMPTS,
+                        attempts,
                         error
                     );
                 }
             }
 
-            if let Some(delay) = RETRY_DELAYS.get(attempt) {
+            if attempt + 1 < attempts
+                && let Some(delay) = RETRY_DELAYS.get(attempt)
+            {
                 tokio::time::sleep(*delay).await;
             }
         }
@@ -216,138 +218,76 @@ impl MagnetDownloadCommand {
         Vec::new()
     }
 
-    pub(super) async fn discover_magnet_tracker_peers(
+    /// One announcer for each tracker: each keeps to the interval its tracker gave.
+    pub(super) fn magnet_tracker_announcers(
         &self,
         magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
         options: &DownloadOptions,
-    ) -> Vec<SocketAddr> {
-        let tracker_urls = metadata_tracker_urls(magnet, options);
-        if tracker_urls.is_empty() {
-            return Vec::new();
-        }
-
-        let peer_id = self.local_peer_id;
-        let tracker_tls = ClientTlsConfig::from_download_options(options);
-        let max_tracker_timeout = Duration::from_secs(options.bt_tracker_timeout.max(1));
-        let connect_timeout = Duration::from_secs(options.bt_tracker_connect_timeout.max(1));
+    ) -> Vec<TrackerAnnouncer> {
         let announce_port = options
             .listen_port
             .as_deref()
             .and_then(|value| value.split(['-', ',']).next())
             .and_then(|value| value.parse::<u16>().ok())
             .unwrap_or(0);
-        let mut discovered_peers = Vec::new();
+        metadata_tracker_urls(magnet, options)
+            .into_iter()
+            .take(MAX_MAGNET_TRACKERS_TO_TRY)
+            .map(|url| {
+                let mut announcer = TrackerAnnouncer::new(&[vec![url]], &None);
+                announcer.set_outbound_network_policy(Arc::clone(&self.outbound_network_policy));
+                announcer.set_dns_resolver(crate::dns::DnsResolver::new(
+                    Arc::clone(&self.dns_cache),
+                    options.async_dns,
+                ));
+                announcer.set_http_tls_config(ClientTlsConfig::from_download_options(options));
+                announcer.set_websocket_options(options);
+                announcer
+                    .set_user_defined_interval(Duration::from_secs(options.bt_tracker_interval));
+                announcer.set_tcp_port(announce_port);
+                announcer
+            })
+            .collect()
+    }
 
-        for tracker_url in tracker_urls.into_iter().take(MAX_MAGNET_TRACKERS_TO_TRY) {
-            if matches!(
-                classify_tracker_url(&tracker_url),
-                Some(TrackerTransport::WebSocket)
-            ) {
-                match crate::engine::bittorrent::tracker::websocket::announce_with_policy(
-                    &tracker_url,
-                    crate::engine::bittorrent::tracker::websocket::AnnounceRequest {
-                        info_hash: &magnet.info_hash,
-                        peer_id: &peer_id,
-                        downloaded: 0,
-                        left: magnet.exact_length.unwrap_or(0),
-                        uploaded: 0,
-                        numwant: 50,
-                        port: announce_port,
-                        event: crate::engine::bittorrent::tracker::communication::AnnounceEvent::Started,
-                        request_timeout: max_tracker_timeout,
-                        connect_timeout,
-                        options,
-                    },
-                    &self.outbound_network_policy,
-                    Some(&crate::dns::DnsResolver::new(
-                        Arc::clone(&self.dns_cache),
-                        options.async_dns,
-                    )),
-                )
-                .await
-                {
-                    Ok(response) if !response.peers.is_empty() => {
-                        info!(
-                            tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&tracker_url),
-                            peers = response.peers.len(),
-                            "WebSocket tracker announce returned peers"
-                        );
-                        append_unique_tracker_peers(&mut discovered_peers, response.peers);
-                    }
-                    Ok(_) => {
-                        warn!(
-                            tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&tracker_url),
-                            "WebSocket tracker returned no TCP peers"
-                        );
-                    }
-                    Err(error) => {
-                        warn!(
-                            tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&tracker_url),
-                            %error,
-                            "WebSocket tracker announce failed"
-                        );
-                    }
+    /// Ask the trackers whose time has come, all at once: a dead one must not hold up the others or DHT.
+    pub(super) async fn discover_magnet_tracker_peers(
+        announcers: &mut [TrackerAnnouncer],
+        magnet: &aria2_protocol::bittorrent::magnet::MagnetLink,
+        peer_id: &[u8; 20],
+    ) -> Vec<SocketAddr> {
+        let left = magnet.exact_length.unwrap_or(0);
+        let answers =
+            futures::future::join_all(announcers.iter_mut().map(|announcer| async move {
+                if !announcer.is_default_announce_ready() {
+                    return None;
                 }
-                if discovered_peers.len() >= MAX_MAGNET_TRACKER_PEERS {
-                    break;
+                let answer = announcer
+                    .announce(&magnet.info_hash, peer_id, 0, left, 0)
+                    .await;
+                if announcer.is_all_announce_failed() {
+                    // As aria2 (TrackerWatcherCommand, resetAnnounce): asked again after the interval, 120 seconds without one.
+                    announcer.reset_announce();
                 }
-                continue;
-            }
+                answer
+            }))
+            .await;
 
-            let tracker_tiers = vec![vec![tracker_url.clone()]];
-            let mut announcer = TrackerAnnouncer::new(&tracker_tiers, &None);
-            announcer.set_outbound_network_policy(Arc::clone(&self.outbound_network_policy));
-            announcer.set_dns_resolver(crate::dns::DnsResolver::new(
-                Arc::clone(&self.dns_cache),
-                options.async_dns,
-            ));
-            announcer.set_http_tls_config(tracker_tls.clone());
-            announcer.set_websocket_options(options);
-            announcer.set_timeouts(max_tracker_timeout, connect_timeout);
-            announcer.set_tcp_port(announce_port);
-
-            let result = announcer
-                .announce(
-                    &magnet.info_hash,
-                    &peer_id,
-                    0,
-                    magnet.exact_length.unwrap_or(0),
-                    0,
-                )
-                .await;
-
-            let Some(result) = result else {
-                warn!(
-                    tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&tracker_url),
-                    "Magnet tracker announce failed"
-                );
-                continue;
-            };
-
-            let peers: Vec<SocketAddr> = result
+        let mut discovered = Vec::new();
+        for answer in answers.into_iter().flatten() {
+            info!(
+                tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&answer.tracker_url),
+                peers = answer.peers.len(),
+                "Magnet tracker announce returned peers"
+            );
+            let peers = answer
                 .peers
                 .iter()
                 .filter_map(|(ip, port)| tracker_peer_socket_addr(ip, *port))
                 .collect();
-            info!(
-                tracker = %aria2_protocol::http::redirect::url_origin_for_logging(&tracker_url),
-                peers = peers.len(),
-                "Magnet tracker announce returned peers"
-            );
-            append_unique_tracker_peers(&mut discovered_peers, peers);
-
-            if discovered_peers.len() >= MAX_MAGNET_TRACKER_PEERS {
-                break;
-            }
+            append_unique_tracker_peers(&mut discovered, peers);
         }
-
-        if !discovered_peers.is_empty() {
-            info!(
-                peers = discovered_peers.len(),
-                "Magnet tracker peer discovery completed"
-            );
-        }
-        discovered_peers
+        discovered
     }
 
     pub(super) async fn shutdown_dht_engine(&mut self) {

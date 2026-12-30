@@ -108,6 +108,15 @@ impl super::RequestGroup {
         self.control_flags.is_force_pause_requested()
     }
 
+    /// Whether a torrent's work has to end now. A notification alone is no reason: a save sends one too, and
+    /// giving up the pieces for it would cancel their open requests (#816).
+    pub(crate) fn must_stop(&self) -> bool {
+        self.is_force_halt_requested()
+            || self.is_halt_requested()
+            || self.is_pause_requested()
+            || !matches!(self.status(), super::DownloadStatus::Active)
+    }
+
     /// Non-blocking check whether a restart has been requested.
     pub fn is_restart_requested(&self) -> bool {
         self.control_flags.is_restart_requested()

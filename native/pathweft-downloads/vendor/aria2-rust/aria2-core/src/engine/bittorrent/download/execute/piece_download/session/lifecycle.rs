@@ -2,7 +2,7 @@ use crate::engine::bittorrent::persistence::checkpoint::BtCheckpoint;
 use crate::engine::work_scheduler::WorkScheduler;
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFileInFlightPiece;
-use crate::request::request_group::{DownloadResultCode, DownloadStatus, HaltReason, RequestGroup};
+use crate::request::request_group::{DownloadResultCode, HaltReason, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -14,16 +14,6 @@ pub(super) enum DownloadHalt {
     Continue,
     Timeout,
     Requested,
-}
-
-/// Whether the pieces on their way must be given up. A save alone is no reason: their open requests
-/// would be cancelled, and blocks that come meanwhile asked for again (#816).
-pub(super) fn stops_pieces(group: &RwLock<RequestGroup>) -> bool {
-    let group = group.recover();
-    group.is_force_halt_requested()
-        || group.is_halt_requested()
-        || group.is_pause_requested()
-        || !matches!(group.status(), DownloadStatus::Active)
 }
 
 pub(super) fn sync_failed(error: Aria2Error) -> Aria2Error {

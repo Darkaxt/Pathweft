@@ -36,7 +36,11 @@ const ALL: usize = usize::MAX;
 
 /// What the peer has, and what it was asked for.
 struct Seed {
+    hash: [u8; 20],
+    id: [u8; 20],
     info: Vec<u8>,
+    /// How often it gave the description.
+    described: AtomicUsize,
     data: Vec<u8>,
     piece: usize,
     pace: Duration,
@@ -52,6 +56,7 @@ struct Swarm {
     torrent: Vec<u8>,
     hash: String,
     magnet: String,
+    port: u16,
     _tracker: mock_tracker::MockTrackerServer,
 }
 
@@ -73,22 +78,12 @@ async fn swarm(pieces: usize, piece: usize, pace: Duration, allow: usize) -> Swa
     data.chunks(piece).for_each(|p| info.extend(hash(p)));
     info.push(b'e');
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let tracker =
-        mock_tracker::MockTrackerServer::start(listener.local_addr().unwrap().port()).await;
-    let url = tracker.announce_url();
-    let mut torrent = format!("d8:announce{}:{url}4:info", url.len()).into_bytes();
-    torrent.extend(&info);
-    torrent.push(b'e');
-    let hash = hash(&info)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    let url = url.replace(':', "%3A").replace('/', "%2F");
-    let magnet = format!("magnet:?xt=urn:btih:{hash}&dn={NAME}&tr={url}");
-
+    let info_hash = hash(&info);
     let seed = Arc::new(Seed {
+        hash: info_hash,
+        id: *b"-PW0001-slow-peer-01",
         info,
+        described: AtomicUsize::new(0),
         data,
         piece,
         pace,
@@ -96,19 +91,46 @@ async fn swarm(pieces: usize, piece: usize, pace: Duration, allow: usize) -> Swa
         sent: Mutex::default(),
         again: AtomicUsize::new(0),
     });
-    let peer = Arc::clone(&seed);
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, Arc::clone(&peer)));
-        }
-    });
+    let port = listen(&seed).await;
+    let tracker = mock_tracker::MockTrackerServer::start(port).await;
+    let url = tracker.announce_url();
+    let mut torrent = format!("d8:announce{}:{url}4:info", url.len()).into_bytes();
+    torrent.extend(&seed.info);
+    torrent.push(b'e');
+    let hash = info_hash
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let magnet = magnet(&hash, &tracker);
+
     Swarm {
         seed,
         torrent,
         hash,
         magnet,
+        port,
         _tracker: tracker,
     }
+}
+
+fn magnet(hash: &str, tracker: &mock_tracker::MockTrackerServer) -> String {
+    let url = tracker
+        .announce_url()
+        .replace(':', "%3A")
+        .replace('/', "%2F");
+    format!("magnet:?xt=urn:btih:{hash}&dn={NAME}&tr={url}")
+}
+
+async fn listen(seed: &Arc<Seed>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seed = Arc::clone(seed);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(serve(stream, Arc::clone(&seed)));
+        }
+    });
+    port
 }
 
 async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
@@ -127,9 +149,7 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
         "d1:md11:ut_metadatai3ee13:metadata_sizei{}ee",
         seed.info.len()
     );
-    let mut start = Handshake::new(&hash(&seed.info), b"-PW0001-slow-peer-01")
-        .to_bytes()
-        .to_vec();
+    let mut start = Handshake::new(&seed.hash, &seed.id).to_bytes().to_vec();
     start.extend(serialize(&BtMessage::Extended {
         ext_id: 0,
         payload: extensions.into_bytes(),
@@ -189,6 +209,7 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>) {
         }
         if description_asked && *allow.borrow() > 0 {
             description_asked = false;
+            seed.described.fetch_add(1, Ordering::SeqCst);
             let payload = UtMetadataMessage::Data {
                 piece: 0,
                 total_size: seed.info.len() as u32,
@@ -560,6 +581,177 @@ async fn a_timed_out_torrent_starts_again_with_its_pieces() {
         swarm.seed.again.load(Ordering::SeqCst),
         0,
         "a checked piece was fetched again"
+    );
+    engine.stop().await;
+}
+
+/// A tracker that names `first` to who starts, and `later` to who asks again after `interval` seconds.
+async fn tracker(
+    first: Vec<u16>,
+    later: Vec<u16>,
+    interval: u64,
+) -> mock_tracker::MockTrackerServer {
+    mock_tracker::MockTrackerServer::start_with_event_peers(first, later, interval).await
+}
+
+async fn quick_swarm() -> Swarm {
+    swarm(2, BLOCK, Duration::from_millis(1), ALL).await
+}
+
+#[tokio::test]
+async fn a_magnet_waits_until_its_tracker_names_a_peer() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let tracker = tracker(Vec::new(), vec![swarm.port], 2).await;
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
+    assert!(
+        tracker
+            .wait_for_query_count(1, Duration::from_secs(5))
+            .await
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let asked = tracker.captured_queries().await.len();
+    assert_eq!(asked, 1, "asked before the interval of the tracker");
+    engine.completes(gid, &swarm).await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_goes_on_after_a_peer_that_is_not_there() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let tracker = tracker(vec![port], vec![port, swarm.port], 1).await;
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
+    engine.completes(gid, &swarm).await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_goes_on_after_a_wrong_description() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let real = &swarm.seed;
+    let wrong = NAME.replace('f', "g");
+    let mut info = real.info.clone();
+    let at = info
+        .windows(NAME.len())
+        .position(|part| part == NAME.as_bytes())
+        .unwrap();
+    info[at..at + NAME.len()].copy_from_slice(wrong.as_bytes());
+    let liar = Arc::new(Seed {
+        hash: real.hash,
+        id: *b"-PW0001-wrong-one-01",
+        info,
+        described: AtomicUsize::new(0),
+        data: real.data.clone(),
+        piece: real.piece,
+        pace: real.pace,
+        allow: watch::channel(ALL).0,
+        sent: Mutex::default(),
+        again: AtomicUsize::new(0),
+    });
+    let port = listen(&liar).await;
+    let tracker = tracker(vec![port], vec![port, swarm.port], 1).await;
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
+    engine.completes(gid, &swarm).await;
+    let (wrong, asked) = (
+        liar.described.load(Ordering::SeqCst),
+        tracker.captured_queries().await.len(),
+    );
+    assert!(
+        wrong >= 1 && wrong <= asked,
+        "{wrong} times in {asked} rounds"
+    );
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_that_waits_is_paused_at_once_and_goes_on() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let tracker = tracker(Vec::new(), vec![swarm.port], 2).await;
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, engine.options());
+    assert!(
+        tracker
+            .wait_for_query_count(1, Duration::from_secs(5))
+            .await
+    );
+    engine.commands.send(EngineCommand::Pause { gid }).unwrap();
+    let group = engine.man.find_group(gid).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while group.read().unwrap().num_commands() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("it still looks for the description");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(group.read().unwrap().status(), DownloadStatus::Paused);
+    assert_eq!(tracker.captured_queries().await.len(), 1);
+
+    engine
+        .commands
+        .send(EngineCommand::Unpause { gid })
+        .unwrap();
+    engine.completes(gid, &swarm).await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_that_waits_is_removed_or_shut_down_at_once() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let tracker = tracker(Vec::new(), Vec::new(), 3600).await;
+    let uri = magnet(&swarm.hash, &tracker);
+    let gid = engine.add(1, &uri, None, engine.options());
+    assert!(
+        tracker
+            .wait_for_query_count(1, Duration::from_secs(5))
+            .await
+    );
+    engine
+        .commands
+        .send(EngineCommand::RemoveDownload { gid })
+        .unwrap();
+    assert_eq!(engine.ended(gid, 1).await.status, DownloadStatus::Removed);
+
+    engine.add(2, &uri, None, engine.options());
+    assert!(
+        tracker
+            .wait_for_query_count(2, Duration::from_secs(5))
+            .await
+    );
+    tokio::time::timeout(Duration::from_secs(2), engine.stop())
+        .await
+        .expect("the engine waits for the magnet");
+}
+
+#[tokio::test]
+async fn bt_stop_timeout_still_ends_a_magnet_that_waits() {
+    let (engine, swarm) = (Engine::start(), quick_swarm().await);
+    let tracker = tracker(Vec::new(), Vec::new(), 3600).await;
+    let options = DownloadOptions {
+        bt_stop_timeout: Some(1),
+        ..engine.options()
+    };
+    let gid = engine.add(1, &magnet(&swarm.hash, &tracker), None, options);
+    let result = engine.ended(gid, 5).await;
+    assert_eq!(result.code, DownloadResultCode::TimeOut);
+    assert_eq!(result.message, "Download timed out");
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_magnet_with_nowhere_to_look_ends_with_its_message() {
+    let engine = Engine::start();
+    let uri = format!("magnet:?xt=urn:btih:{}", "ab".repeat(20));
+    let gid = engine.add(1, &uri, None, engine.options());
+    let result = engine.ended(gid, 5).await;
+    assert!(matches!(result.status, DownloadStatus::Error(_)));
+    assert!(
+        result
+            .message
+            .contains("No peers found via trackers or DHT"),
+        "{}",
+        result.message
     );
     engine.stop().await;
 }
