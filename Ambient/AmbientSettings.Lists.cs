@@ -42,7 +42,7 @@ internal sealed partial class AmbientSettings
     };
 
     readonly StackPanel programs = new(), programRows = new(), left = new(), leftRows = new(), shortcuts = new(), spans = new(), spanRows = new(), network = new(), networkRows = new(), foundRows = new();
-    readonly ComboBox program = new() { Width = 242 };
+    readonly ComboBox program = new();
     readonly Dictionary<string, string> built = []; // what each list shows now
     readonly List<Action<AmbientState>> lists = []; // run before the bindings, because they add and remove some
     string programNow;
@@ -197,6 +197,7 @@ internal sealed partial class AmbientSettings
     void BuildPrograms()
     {
         programs.Children.Add(Heading("Levels in fullscreen programs"));
+        Sized(program, ListWidthProperty);
         program.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(program, "Program with its own levels");
         controls["program"] = program;

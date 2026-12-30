@@ -17,6 +17,8 @@ internal enum AmbientParts { Output = 1, Night = 2, Screen = 4, Awake = 8, All =
 internal sealed partial class AmbientSettings : ContentControl
 {
     readonly StackPanel[] parts;
+    readonly AmbientParts show;
+    readonly bool apart;
     internal sealed record Choice(string Id, string Name);
 
     internal static readonly Choice[] Strategies =
@@ -62,24 +64,26 @@ internal sealed partial class AmbientSettings : ContentControl
     internal bool QuietForVerification => later.Count == 0 && sending.Count == 0;
 #endif
 
-    internal AmbientSettings(AmbientParts show = AmbientParts.All)
+    /// apart: the rows are handed out by Take, and this control holds only what is to be said about them.
+    internal AmbientSettings(AmbientParts show = AmbientParts.All, bool apart = false)
     {
+        (this.show, this.apart) = (show, apart);
         parts = [.. new[] { (AmbientParts.Output, output), (AmbientParts.Night, night), (AmbientParts.Screen, screen), (AmbientParts.Awake, awake) }.Where(p => show.HasFlag(p.Item1)).Select(p => p.Item2)];
         Focusable = false;
         Content = page;
         AutomationProperties.SetName(this, "Lights that follow the screen");
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         bool all = show == AmbientParts.All;
-        BuildOutput(); BuildNight(); BuildScreen(all); BuildAwake();
+        BuildOutput(); BuildNight(); BuildScreen(all || apart); BuildAwake();
         page.Children.Add(notes);
-        foreach (var part in parts) page.Children.Add(part);
-        if (all) { BuildNetwork(); BuildFiles(); }
-        else if (parts[0].Children[0] is FrameworkElement first) first.Margin = new(0, 0, 0, 6); // nothing stands above it
+        if (!apart) foreach (var part in parts) page.Children.Add(part);
+        if (all && !apart) { BuildNetwork(); BuildFiles(); }
+        else if (!apart && parts[0].Children[0] is FrameworkElement first) first.Margin = new(0, 0, 0, 6); // nothing stands above it
         Visibility = Visibility.Collapsed;
         poll.Tick += (_, _) =>
         {
             if (Window.GetWindow(this)?.WindowState == WindowState.Minimized) EndTest();
-            _ = RefreshAsync();
+            else _ = RefreshAsync();
         };
         // The parent's visibility: this control hides itself while there is no light program, and still has to look for it.
         Loaded += (_, _) => { Follow(); drafts.Edited -= Edited; drafts.Edited += Edited; };
@@ -140,7 +144,7 @@ internal sealed partial class AmbientSettings : ContentControl
         var row = new Grid { Margin = new(0, 2, 0, 4), Background = System.Windows.Media.Brushes.Transparent }; // for its hint
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
+        row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
         Grid.SetColumn(control, 1);
         row.Children.Add(control);
         return row;
@@ -172,7 +176,8 @@ internal sealed partial class AmbientSettings : ContentControl
     FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Action<double> write, Func<AmbientState, bool> when = null,
         string hint = null, Func<AmbientClient, double, Task> live = null)
     {
-        var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, Width = 180, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, VerticalAlignment = VerticalAlignment.Center };
+        Sized(slider, SliderWidthProperty);
         // AMB-38: the value can be typed too, finer than the slider's steps
         var value = new TextBox { Width = 72, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
         AutomationProperties.SetName(value, label + ": value");
@@ -206,7 +211,8 @@ internal sealed partial class AmbientSettings : ContentControl
 
     FrameworkElement Pick(Panel to, string key, string label, Choice[] choices, Func<AmbientState, string> read, Action<string> chosen)
     {
-        var box = new ComboBox { Width = 242, ItemsSource = choices, DisplayMemberPath = nameof(Choice.Name) };
+        var box = new ComboBox { ItemsSource = choices, DisplayMemberPath = nameof(Choice.Name) };
+        Sized(box, ListWidthProperty);
         box.SetResourceReference(StyleProperty, "PreviewClipCombo");
         Bind(key, box, label, s => { if (!box.IsDropDownOpen) box.SelectedItem = choices.FirstOrDefault(c => c.Id == read(s)); });
         box.SelectionChanged += (_, _) => { if (!filling && box.SelectedItem is Choice c) chosen(c.Id); };
@@ -458,14 +464,14 @@ internal sealed partial class AmbientSettings : ContentControl
             notes.Children.Add(chip);
             notes.Visibility = Visibility.Visible;
         }
-        Note(problem ?? unreachable, "RiskHigh");
+        bool front = apart && !show.HasFlag(AmbientParts.Screen); // the first tab says the rest itself
+        Note(problem ?? (front ? null : unreachable), "RiskHigh");
         files.Visibility = State == null ? Visibility.Collapsed : Visibility.Visible;
         if (State == null) { network.Visibility = Visibility.Collapsed; return; }
         Note(TwoWriters(), "Palette.E8EEF6");
-        if (State.Screen.Lights.Active) Note("Lights: " + State.LightsSay.ToLowerInvariant(), "Accent");
-        if (State.Screen.Managed && State.Screen.Pause.Active) Note("Warm screen: " + State.Screen.Say.ToLowerInvariant(), "Accent");
-        Note(State.Screen.Error, "Palette.E8EEF6");
-        Note(State.Awake.Error, "Palette.E8EEF6");
+        if (!front && State.Screen.Lights.Active) Note("Lights: " + State.LightsSay.ToLowerInvariant(), "Accent");
+        if (!front && State.Screen.Managed && State.Screen.Pause.Active) Note("Warm screen: " + State.Screen.Say.ToLowerInvariant(), "Accent");
+        foreach (string error in front ? [] : new[] { State.Screen.Error, State.Awake.Error }) Note(error, "Palette.E8EEF6");
         filling = true;
         try
         {
