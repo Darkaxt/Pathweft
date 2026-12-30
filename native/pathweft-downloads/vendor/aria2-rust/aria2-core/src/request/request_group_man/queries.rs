@@ -251,6 +251,14 @@ impl RequestGroupMan {
         self.stopped.get_range(offset, count)
     }
 
+    /// Read the stopped results in place: a copy of one carries all its files.
+    pub fn with_stopped_results<R>(
+        &self,
+        read: impl FnOnce(&[crate::request::request_group::DownloadResult]) -> R,
+    ) -> R {
+        self.stopped.with_all(read)
+    }
+
     /// Find a stopped result by GID hex string.
     pub fn find_stopped_result(
         &self,

@@ -385,7 +385,7 @@ async fn in_memory_http_redirect_strips_cross_origin_sensitive_headers() {
         .expect("in-memory redirect should download successfully");
 
     assert_eq!(
-        group.recover().in_memory_data().as_deref(),
+        group.recover().in_memory_data().as_deref().map(Vec::as_slice),
         Some(b"ok\n".as_slice())
     );
     source.await.unwrap();

@@ -291,6 +291,55 @@ impl RequestGroupMan {
         Ok(())
     }
 
+    /// Resume a paused group only if it does not wait for a file choice.
+    ///
+    /// Returns `(changed, left)` under one write guard of the group:
+    /// - waiting for choice -> `(false, true)`, nothing changes
+    /// - paused otherwise -> resumes like `unpause_group`, `(changed, false)`
+    /// - active or waiting -> `(false, false)`, nothing changes
+    /// - unknown or ended -> same error as `unpause_group`
+    pub fn unpause_chosen_group(&self, gid: GroupId) -> Result<(bool, bool)> {
+        let _lifecycle = self.lifecycle_guard();
+        let group_lock = self.find_group(gid).ok_or_else(|| {
+            crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
+        })?;
+        let changed = {
+            let mut group = group_lock.recover_mut();
+            if group.waits_for_choice() {
+                return Ok((false, true));
+            }
+            match group.status() {
+                DownloadStatus::Paused => {
+                    if matches!(
+                        group.get_halt_reason(),
+                        HaltReason::UserRequest | HaltReason::ShutdownSignal
+                    ) {
+                        return Ok((false, false));
+                    }
+                    group.resume()?;
+                    true
+                }
+                DownloadStatus::Active | DownloadStatus::Waiting => return Ok((false, false)),
+                _ => {
+                    return Err(crate::error::Aria2Error::InvalidArgument(format!(
+                        "GID#{} cannot be unpaused now",
+                        gid.to_hex_string()
+                    )));
+                }
+            }
+        };
+        if changed {
+            for related in self.metalink_graph_groups(gid) {
+                let mut related = related.recover_mut();
+                if related.gid() != gid && !related.waits_for_choice() {
+                    let _ = related.resume();
+                }
+            }
+            info!("Resuming chosen download task #{}", gid.value());
+        }
+        Ok((changed, false))
+    }
+
     pub fn force_pause_group(&self, gid: GroupId) -> Result<()> {
         let _lifecycle = self.lifecycle_guard();
         let group_lock = self.find_group(gid).ok_or_else(|| {
@@ -310,46 +359,75 @@ impl RequestGroupMan {
         Ok(())
     }
 
-    pub fn pause_all(&self) {
+    pub fn pause_all(&self) -> Vec<GroupId> {
         let _lifecycle = self.lifecycle_guard();
         let gids: Vec<_> = self.groups.iter().map(|entry| *entry.key()).collect();
         let mut visited = HashSet::with_capacity(gids.len());
+        let mut paused = Vec::new();
         for gid in gids {
             for group_lock in self.metalink_graph_groups(gid) {
-                let related_gid = group_lock.recover().gid();
+                let mut group = group_lock.recover_mut();
+                let related_gid = group.gid();
                 if visited.insert(related_gid) {
-                    let _ = group_lock.recover_mut().pause();
+                    let was_running_or_waiting = matches!(
+                        group.status(),
+                        DownloadStatus::Active | DownloadStatus::Waiting
+                    );
+                    if group.pause().is_ok() && was_running_or_waiting {
+                        paused.push(related_gid);
+                    }
                 }
             }
         }
+        paused
     }
 
-    pub fn force_pause_all(&self) {
+    pub fn force_pause_all(&self) -> Vec<GroupId> {
         let _lifecycle = self.lifecycle_guard();
         let gids: Vec<_> = self.groups.iter().map(|entry| *entry.key()).collect();
         let mut visited = HashSet::with_capacity(gids.len());
+        let mut paused = Vec::new();
         for gid in gids {
             for group_lock in self.metalink_graph_groups(gid) {
-                let related_gid = group_lock.recover().gid();
+                let mut group = group_lock.recover_mut();
+                let related_gid = group.gid();
                 if visited.insert(related_gid) {
-                    let _ = group_lock.recover_mut().force_pause();
+                    let was_running_or_waiting = matches!(
+                        group.status(),
+                        DownloadStatus::Active | DownloadStatus::Waiting
+                    );
+                    if group.force_pause().is_ok() && was_running_or_waiting {
+                        paused.push(related_gid);
+                    }
                 }
             }
         }
+        paused
     }
 
-    pub fn unpause_all(&self) {
+    pub fn unpause_all(&self) -> Vec<GroupId> {
         let _lifecycle = self.lifecycle_guard();
         let gids: Vec<_> = self.groups.iter().map(|entry| *entry.key()).collect();
         let mut visited = HashSet::with_capacity(gids.len());
+        let mut resumed = Vec::new();
         for gid in gids {
             for group_lock in self.metalink_graph_groups(gid) {
-                let related_gid = group_lock.recover().gid();
-                if visited.insert(related_gid) {
-                    let _ = group_lock.recover_mut().resume();
+                let mut group = group_lock.recover_mut();
+                let related_gid = group.gid();
+                if visited.insert(related_gid)
+                    && group.status().is_paused()
+                    && !group.waits_for_choice()
+                    && !matches!(
+                        group.get_halt_reason(),
+                        HaltReason::UserRequest | HaltReason::ShutdownSignal
+                    )
+                    && group.resume().is_ok()
+                {
+                    resumed.push(related_gid);
                 }
             }
         }
+        resumed
     }
 
     // ── Halt ────────────────────────────────────────────────────────────

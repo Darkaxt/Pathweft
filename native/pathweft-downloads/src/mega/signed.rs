@@ -201,11 +201,11 @@ impl Account {
         }
     }
 
-    /// Whether the saved sign-in has a durable refusal (I3, I6). Never looks at passing trouble text.
-    pub fn is_refused(&self, user: &str) -> bool {
-        let Ok(Some(owner)) = self.current_owner(user) else { return false };
+    /// Whether the snapshotted sign-in identity has a durable refusal (I3, I6), without re-reading settings.json (#725).
+    pub fn is_refused_for(&self, before: &Revision) -> bool {
+        let Some(owner) = before.owner.as_ref() else { return false };
         if let Ok(st) = self.state.try_lock()
-            && st.owner.as_ref() == Some(&owner)
+            && st.owner.as_ref() == Some(owner)
         {
             return st.refusal.is_some();
         }
@@ -490,8 +490,13 @@ impl Account {
         loop {
             let session = self.session(http, before, user, code, ended.as_ref(), true).await?;
             let answer = account::standing(http, &session, now).await;
+            // The sign-in is another one by now: a transfer limit is still told, as it is that of the account that was asked (#707).
+            let changed = || match &answer {
+                Err(limit @ SignInError::Mega(MegaError::Limit { .. })) => limit.clone(),
+                _ => SignInError::Changed,
+            };
             if !self.unchanged(before, user) {
-                return Err(SignInError::Changed);
+                return Err(changed());
             }
             if matches!(answer, Err(SignInError::Mega(MegaError::SignedOut))) && ended.is_none() {
                 ended = Some(session);
@@ -499,9 +504,9 @@ impl Account {
             }
             let mut state = self.state.lock().await;
             if !self.unchanged(before, user) {
-                return Err(SignInError::Changed);
+                return Err(changed());
             }
-            let Some(owner) = before.owner.as_ref() else { return Err(SignInError::Changed) };
+            let Some(owner) = before.owner.as_ref() else { return Err(changed()) };
             self.apply_standing(&mut state, owner, &answer, now, true);
             return answer;
         }

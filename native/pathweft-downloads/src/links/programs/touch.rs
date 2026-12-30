@@ -32,12 +32,24 @@ impl Book {
     /// and whether another uses it.
     fn downloads(&self, id: &str, files: &[usize]) -> Option<Value> {
         let s = self.submissions.iter().find(|s| s.id == id)?;
-        let asked = |n: usize| files.is_empty() || files.contains(&(n + 1));
+        let named: HashSet<usize> = files.iter().copied().collect();
+        let asked = |n: usize| files.is_empty() || named.contains(&n);
         let there = |i: &Item| !i.id.is_empty() && i.state != State::Cancelled;
-        let list: Vec<Value> = s.items.iter().enumerate().filter(|(n, i)| asked(*n) && there(i)).map(|(n, i)| {
-            let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(m) || o.state == State::Cancelled);
-            json!({ "number": n + 1, "id": i.id, "whole": whole, "with": others(&s.items, n, files), "shared": self.uses(&i.id, id) })
+        let mut unchosen: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (n, at, _) in self.numbered(s).into_iter().filter(|(_, _, file)| file.is_some()) {
+            unchosen.entry(at).or_default().push(n);
+        }
+        let rows: Vec<usize> = (0..s.items.len()).filter(|at| named.contains(&s.number(*at))).collect();
+        let mut list: Vec<Value> = s.items.iter().enumerate().filter(|(at, i)| asked(s.number(*at)) && there(i) && !unchosen.contains_key(at)).map(|(at, i)| {
+            let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(s.number(m)) || o.state == State::Cancelled);
+            json!({ "number": s.number(at), "id": i.id, "whole": whole, "with": others(s, at, &rows), "shared": self.uses(&i.id, id) })
         }).collect();
+        // Files that are only shown are one download, by all of their numbers. A few of the others say enough.
+        for (at, numbers) in unchosen {
+            let (of, left): (Vec<usize>, Vec<usize>) = numbers.into_iter().partition(|n| asked(*n));
+            let (gid, shared) = (&s.items[at].id, self.uses(&s.items[at].id, id));
+            list.extend(of.iter().map(|n| json!({ "number": n, "id": gid, "whole": left.is_empty(), "with": left[..left.len().min(10)], "shared": shared })));
+        }
         Some(json!({ "downloads": list, "own": self.own(|o| o.id == id || !s.program.is_empty() && o.program == s.program) }))
     }
 
@@ -65,16 +77,17 @@ impl Book {
     }
 }
 
-/// The unfinished files of this file's download that were not named. A download stops, starts and takes limits as a whole.
-fn others(items: &[Item], at: usize, files: &[usize]) -> Vec<usize> {
+/// The numbers of the unfinished files of this file's download that were not named; `rows`: the places of those that were. A download stops,
+/// starts and takes limits as a whole.
+fn others(s: &Submission, at: usize, rows: &[usize]) -> Vec<usize> {
     let open = |i: &Item| i.file > 0 && matches!(i.state, State::Open | State::Failed);
-    let Some(one) = items.get(at).filter(|i| open(i) && !i.id.is_empty() && !files.is_empty()) else { return Vec::new() };
-    items.iter().enumerate().filter(|(n, i)| i.id == one.id && open(i) && !files.contains(&(n + 1))).map(|(n, _)| n + 1).collect()
+    let Some(one) = s.items.get(at).filter(|i| open(i) && !i.id.is_empty() && !rows.is_empty()) else { return Vec::new() };
+    s.items.iter().enumerate().filter(|(n, i)| i.id == one.id && open(i) && !rows.contains(n)).map(|(n, _)| s.number(n)).collect()
 }
 
 /// Why a file cannot be paused or resumed by itself.
-pub(super) fn not_alone(items: &[Item], at: usize, files: &[usize], action: &str) -> Option<String> {
-    let with = others(items, at, files);
+pub(super) fn not_alone(s: &Submission, at: usize, rows: &[usize], action: &str) -> Option<String> {
+    let with = others(s, at, rows);
     let list = with.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
     let (word, them) = if with.len() == 1 { ("file", "it") } else { ("files", "them") };
     (!with.is_empty()).then(|| format!("It shares its download with {word} {list}, which would {} too. Name {them} as well, or choose the files with \"take\".", if action == "pause" { "stop" } else { "start" }))
@@ -101,10 +114,18 @@ impl Programs {
 
 impl Links {
     pub async fn program_downloads(&self, id: &str, files: &[usize]) -> Result<Value, String> {
+        if !files.is_empty() {
+            let _one = self.programs.one.lock().await;
+            self.name_files().await; // a number means a file once these are known (#769)
+        }
         // As they are now: one that is gone is not given.
         self.look_at(Some(id), true).await?;
         let _lists = self.store();
-        Ok(self.programs.book().downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
+        let b = self.programs.book();
+        if let Err(why) = b.meant(id, files) {
+            return Ok(why);
+        }
+        Ok(b.downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
     }
 
     /// PROG-21: which of the whole list are this program's own, and which more than one submission or the owner has.
@@ -121,8 +142,12 @@ impl Links {
     pub async fn program_deleted(&self, id: &str, files: &[usize], deleted: bool) -> Result<Value, String> {
         {
             let mut b = self.programs.book();
+            // They are gone already: also of a torrent whose files cannot be read any more its row says so.
+            let rows = b.meant(id, files).map(|(rows, _)| rows).unwrap_or_else(|_| {
+                b.submissions.iter().filter(|s| s.id == id).flat_map(|s| (0..s.items.len()).filter(move |at| files.contains(&s.number(*at)))).collect()
+            });
             let items = b.submissions.iter_mut().find(|s| s.id == id).map(|s| &mut s.items).into_iter().flatten().enumerate();
-            for (_, i) in items.filter(|(n, i)| files.contains(&(n + 1)) && (deleted || i.state != State::Complete)) {
+            for (_, i) in items.filter(|(at, i)| rows.contains(at) && (deleted || i.state != State::Complete)) {
                 i.state = State::Cancelled;
                 i.error = if deleted { "Its files were deleted".into() } else { String::new() };
                 if deleted {

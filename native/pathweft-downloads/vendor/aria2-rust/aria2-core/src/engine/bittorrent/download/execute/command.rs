@@ -35,7 +35,7 @@ impl Command for BtDownloadCommand {
         #[cfg(feature = "bittorrent")]
         let _bt_connection_guard = BtConnectionGuard::new(Arc::clone(&self.group));
         if !self.started {
-            self.group.recover_mut().start()?;
+            self.group.recover_mut().ensure_runnable_or_start()?;
             self.started = true;
             self.started_at = Some(Instant::now());
         }
@@ -162,37 +162,58 @@ impl Command for BtDownloadCommand {
             use crate::filesystem::file_allocation_man;
             let strategy = AllocationStrategy::from_str(&self.file_allocation);
             if strategy != AllocationStrategy::None {
-                let gid = self.group.recover().gid().value();
+                let (gid, cancel, notify) = {
+                    let group = self.group.recover();
+                    (
+                        group.gid().value(),
+                        group.allocation_cancel_token(),
+                        Arc::clone(&group.lifecycle_notify),
+                    )
+                };
                 let man = file_allocation_man::shared();
+                let selected_files = self.allocation_files(total_size);
                 let allocation_files = if self.hash_check_completed {
                     integrity_finished_action
                         .file_allocation
-                        .clone()
-                        .unwrap_or_else(|| self.integrity_files(total_size))
+                        .as_ref()
+                        .map(|files| {
+                            let wanted: std::collections::HashSet<&std::path::Path> =
+                                selected_files.iter().map(|f| f.path.as_path()).collect();
+                            files
+                                .iter()
+                                .filter(|f| wanted.contains(f.path.as_path()))
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or(selected_files)
                 } else {
-                    self.integrity_files(total_size)
+                    selected_files
                 };
                 if self.multi_file_layout.is_some() {
                     let files: Vec<(std::path::PathBuf, u64)> = allocation_files
                         .into_iter()
                         .map(|file| (file.path, file.length))
                         .collect();
-                    file_allocation_man::enqueue_multi(
+                    file_allocation_man::enqueue_multi_with_cancel(
                         &man,
                         files,
                         strategy,
                         self.secure_falloc,
                         gid,
+                        cancel,
+                        Some(notify),
                     )
                     .await?;
                 } else {
-                    file_allocation_man::enqueue_path(
+                    file_allocation_man::enqueue_path_with_cancel(
                         &man,
                         &self.output_path,
                         total_size,
                         strategy,
                         self.secure_falloc,
                         gid,
+                        cancel,
+                        Some(notify),
                     )
                     .await?;
                 }

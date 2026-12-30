@@ -234,7 +234,10 @@ async fn test_json_session_roundtrip_preserves_metalink_graph_descriptor() {
     assert_eq!(descriptor.2.len(), 1);
     assert_eq!(descriptor.2[0].max_connection_per_server, 3);
     assert!(descriptor.2[0].unique_protocol);
-    assert_eq!(payload.recover().bt_metadata_data(), Some(torrent_data));
+    assert_eq!(
+        payload.recover().bt_metadata_data().as_deref(),
+        Some(torrent_data.as_slice())
+    );
 
     let metadata = restored
         .iter()

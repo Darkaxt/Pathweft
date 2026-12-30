@@ -21,7 +21,8 @@ internal sealed record DownloadItem(
     long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
     string Unpack = null, // DL-29: what happened to the archive
     long Uploaded = 0, bool Seeding = false, bool WithAccount = false,
-    int SelectedFileCount = 0)
+    int SelectedFileCount = 0, string InfoHash = null,
+    string Chooses = null) // CHO-2: the torrent whose files are still to be chosen, the same for each of its rows
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -431,7 +432,7 @@ internal sealed partial class DownloadsClient
     // a pause/resume/add/remove does not lose it. Best effort: the service also saves periodically.
     static readonly HashSet<string> CheckpointMethods = new(StringComparer.Ordinal)
     {
-        "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause",
+        "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause", "aria2.unpauseChosen",
         "aria2.pauseAll", "aria2.unpauseAll", "aria2.remove", "aria2.removeDownloadResult",
         "aria2.purgeDownloadResult", "aria2.changeOption", "aria2.changePosition"
     };
@@ -666,6 +667,10 @@ internal sealed partial class DownloadsClient
     {
         return IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
     }
+    /// CHO-2, #766: every resume that is not the user's start of one row. The engine decides in one step: true when the files are still to be chosen
+    /// and nothing was changed.
+    internal async Task<bool> UnpauseChosenAsync(string gid, CancellationToken cancel = default) =>
+        (await CallWriteAsync("aria2.unpauseChosen", [gid], cancel) ?? throw new InvalidOperationException(LastError ?? "The downloads service did not answer.")).GetProperty("left").GetBoolean();
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
         var waiting = await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
@@ -782,10 +787,11 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        if (string.IsNullOrEmpty(note) && Str(el, "pathweftChoose") == "true") note = "Choose files";
+        bool choose = Str(el, "pathweftChoose") == "true";
+        if (string.IsNullOrEmpty(note) && choose) note = "Choose files";
         return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
             From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address),
-            SelectedFileCount: selectedFileCount);
+            SelectedFileCount: selectedFileCount, InfoHash: Str(el, "infoHash"), Chooses: choose ? gid : null);
     }
 
     static string Str(JsonElement el, string prop) =>

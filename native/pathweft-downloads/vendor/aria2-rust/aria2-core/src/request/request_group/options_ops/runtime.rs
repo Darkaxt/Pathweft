@@ -176,6 +176,10 @@ impl super::super::RequestGroup {
             }
             _ => {}
         }
+        if key == "select-file" {
+            let select_file = self.options.select_file.clone();
+            self.apply_select_file_to_context(select_file.as_deref())?;
+        }
         if applied {
             if let Ok(mut runtime_options) = self.runtime_options.write() {
                 runtime_options.insert(key.to_string(), value);

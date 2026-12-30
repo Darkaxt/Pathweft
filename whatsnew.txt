@@ -1,6 +1,15 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.297 | 2026-12-30 | The saved downloads list is small again
+- **Less writing to your drive:** with many downloads out of one large torrent, the downloads service wrote hundreds of megabytes several times a minute. The torrent's description is now saved once, and the list itself stays small.
+- **Torrents that wait for a choice of files** no longer start whole: not with Resume all, not after a restart. Programs now see the files to choose from. Space is reserved for the chosen files only, and Pause stops it at once.
+- **Force start of several paused downloads** starts only those that get a place; the others stay paused.
+- **Pause and then Resume** in quick succession no longer leaves the download paused.
+- **Your list is taken over as it is** and changed over at the first save. The old one stays until the new one is safely on the disk.
+- **The downloads card** on the Network page no longer says "Stopped" while the service is only slow.
+- **One click, one file:** with several files selected, a plain click on the first of them left all of them selected, so a Delete or Cut after it took them all. Now only the file you clicked stays selected.
+
 ## 1.1.296 | 2026-12-30 | The Downloads page answers again with large torrents
 - **An empty Downloads page:** when several downloads came from one torrent with thousands of files, the page could stay empty with "The downloads service is slow to answer". The list is now read with a short summary of each download, so it shows at once.
 - **Until the first answer** the page says that the downloads service has not answered yet and is asked again.

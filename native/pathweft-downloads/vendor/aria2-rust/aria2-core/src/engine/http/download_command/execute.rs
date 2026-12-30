@@ -515,11 +515,25 @@ impl DownloadCommand {
                 }).transpose()?;
                 match checkpoint_before_allocation(&self.output_path, total_length, piece_length, &mut resume_state).await {
                     Ok(true) => {
-                        let gid = self.group.recover().gid().value();
-                        file_allocation_man::enqueue_path(
-                            &file_allocation_man::shared(), &self.output_path, total_length,
-                            strategy, self.secure_falloc, gid,
-                        ).await?;
+                        let (gid, cancel, notify) = {
+                            let group = self.group.recover();
+                            (
+                                group.gid().value(),
+                                group.allocation_cancel_token(),
+                                Arc::clone(&group.lifecycle_notify),
+                            )
+                        };
+                        file_allocation_man::enqueue_path_with_cancel(
+                            &file_allocation_man::shared(),
+                            &self.output_path,
+                            total_length,
+                            strategy,
+                            self.secure_falloc,
+                            gid,
+                            cancel,
+                            Some(notify),
+                        )
+                        .await?;
                     }
                     Ok(false) => (),
                     Err(error) => warn!(%error, "Skipping HTTP allocation without a durable checkpoint"),

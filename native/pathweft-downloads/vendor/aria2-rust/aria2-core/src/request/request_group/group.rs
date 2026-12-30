@@ -173,6 +173,9 @@ pub struct RequestGroup {
     /// Reason why the download was halted.
     pub halt_reason: std::sync::RwLock<HaltReason>,
 
+    /// Token shared with in-flight file allocation entries for this run.
+    pub(super) alloc_cancel: std::sync::RwLock<Arc<AtomicBool>>,
+
     /// Last error code recorded for this download.
     pub last_error_code: std::sync::RwLock<DownloadResultCode>,
 
@@ -238,9 +241,13 @@ pub struct RequestGroup {
     /// data-only and does not itself imply a generated child.
     pub metadata_info: std::sync::RwLock<Option<super::metadata_info::MetadataInfo>>,
 
-    /// In-memory torrent metadata supplied by a CLI/RPC caller.
+    /// In-memory torrent metadata supplied by a CLI/RPC caller (shared via Arc).
     #[cfg(feature = "bittorrent")]
-    pub bt_metadata_data: std::sync::RwLock<Option<Vec<u8>>>,
+    pub bt_metadata_data: std::sync::RwLock<Option<crate::session::bt_metadata_store::BtMetadata>>,
+    /// What a save keeps of a description that `bt_metadata_data` does not hold; it counts for nothing else.
+    #[cfg(feature = "bittorrent")]
+    pub saved_bt_metadata:
+        std::sync::RwLock<Option<crate::session::bt_metadata_store::SavedBtMetadata>>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -249,7 +256,7 @@ pub struct RequestGroup {
     /// eventually parsed by a post-download handler.
     pub in_memory_download: AtomicBool,
     /// Bytes collected by an in-memory source download.
-    pub in_memory_data: std::sync::RwLock<Option<Vec<u8>>>,
+    pub in_memory_data: std::sync::RwLock<Option<std::sync::Arc<Vec<u8>>>>,
     /// Content-Type observed for the source response.
     pub content_type: std::sync::RwLock<Option<String>>,
 
@@ -317,6 +324,7 @@ impl RequestGroup {
             lifecycle_notify: Arc::new(Notify::new()),
             activity_signal: OnceLock::new(),
             halt_reason: std::sync::RwLock::new(HaltReason::None),
+            alloc_cancel: std::sync::RwLock::new(Arc::new(AtomicBool::new(false))),
             last_error_code: std::sync::RwLock::new(DownloadResultCode::UnknownError),
             last_error_message: std::sync::RwLock::new(String::new()),
             connection_contexts: std::sync::RwLock::new(Vec::new()),
@@ -335,6 +343,8 @@ impl RequestGroup {
             metadata_info: std::sync::RwLock::new(None),
             #[cfg(feature = "bittorrent")]
             bt_metadata_data: std::sync::RwLock::new(None),
+            #[cfg(feature = "bittorrent")]
+            saved_bt_metadata: std::sync::RwLock::new(None),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),

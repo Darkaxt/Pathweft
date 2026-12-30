@@ -46,7 +46,7 @@ pub fn shared() -> SharedFileAllocationMan {
 }
 
 #[cfg(test)]
-pub(super) fn test_manager() -> SharedFileAllocationMan {
+pub(crate) fn test_manager() -> SharedFileAllocationMan {
     let manager = Arc::new(RwLock::new(FileAllocationMan::new()));
     tokio::spawn(worker_loop(Arc::clone(&manager)));
     manager
@@ -103,6 +103,9 @@ async fn run_entry_allocation(entry: &mut FileAllocationEntry) -> Result<()> {
                 return Ok(());
             }
             for (path, length) in files {
+                if entry.is_cancelled() {
+                    return Err(cancelled_error());
+                }
                 if *length == 0 {
                     continue;
                 }

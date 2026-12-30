@@ -232,7 +232,7 @@ internal sealed partial class PerformancePanel
             var first = single ? sel[0].Item : null;
             open.IsEnabled = single && first.Status == "complete";
             show.IsEnabled = single && first.FirstFile is { Length: > 0 };
-            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
+            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || DownloadsClient.WaitsForChoice(first))
                 ? Visibility.Visible : Visibility.Collapsed;
             limit.IsEnabled = any && sel.Any(r => !DownloadsClient.IsJob(r.Gid));
             bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
@@ -337,23 +337,48 @@ internal sealed partial class PerformancePanel
         downloadsCardTask = RefreshDownloadsCardAsync();
     }
 
+    const string CardWaiting = "Waiting for downloads service", CardStopped = "Service not running";
+
+    /// #747: whether the card shows totals the service gave.
+    bool downloadsCardRead;
+
+    /// #747: a service that runs and is slow has not stopped: the last totals stay.
+    void ShowDownloadsCardWaiting()
+    {
+        if (downloadsCardRead) return;
+        downloadsCardValue.Text = "Loading...";
+        downloadsCardText.Text = CardWaiting;
+    }
+
+    void ShowDownloadsCardStopped()
+    {
+        downloadsCardRead = false;
+        downloadsCardValue.Text = "Stopped";
+        downloadsCardText.Text = CardStopped;
+    }
+
     async Task RefreshDownloadsCardAsync()
     {
         // #218: views may recover a stale descriptor once (bounded by the client's recovery counter).
         var stat = await DownloadsClientInstance.GetGlobalStatAsync();
         if (stat == null)
         {
-            downloadsCardValue.Text = "Stopped";
-            downloadsCardText.Text = "Service not running";
+            if (DownloadsClientInstance.ServiceProcessRunning) ShowDownloadsCardWaiting();
+            else ShowDownloadsCardStopped();
             return;
         }
         string sched = await GetScheduleBadgeAsync();
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
         downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
-        var items = total == 0 ? [] : await DownloadsClientInstance.ListAllAsync() ?? [];
+        downloadsCardRead = true;
+        if (downloadsCardText.Text == CardStopped) downloadsCardText.Text = CardWaiting; // it runs again; the line comes with the list
+        var list = total == 0 ? null : await DownloadsClientInstance.ListAllPagedAsync();
+        if (total > 0 && list is not { Complete: true }) return; // #747: no list is not "Idle"; the line stays as last read
+        var items = list?.Items ?? [];
         string line = total > 0 && items.Count == 0 ? "Idle" : DownloadsLine(items);
-        if (await DownloadsClientInstance.CaptchasForUserAsync() is { } asks)
-            ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? line : $"{line} · {sched}", asks.Length > 0, items.Any(i => i.Status == "error"));
+        var asks = await DownloadsClientInstance.CaptchasForUserAsync();
+        if (asks != null || downloadsCardText.Text is CardWaiting or CardStopped)
+            ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? line : $"{line} · {sched}", asks is { Length: > 0 }, items.Any(i => i.Status == "error"));
     }
 
     async Task<string> GetScheduleBadgeAsync()
@@ -393,13 +418,12 @@ internal sealed partial class PerformancePanel
                 if (!downloadsEverLoaded)
                 {
                     downloadsWaitingLine = "The downloads service has not answered yet (" + why + "). Trying again.";
-                    downloadsCardValue.Text = "Loading...";
-                    downloadsCardText.Text = "Waiting for downloads service";
                 }
                 else
                 {
                     downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + why + ").";
                 }
+                ShowDownloadsCardWaiting();
                 downloadsStoppedBanner.Visibility = Visibility.Collapsed;
                 ShowDownloadsMessage(downloadsWaitingLine);
                 return;
@@ -408,8 +432,7 @@ internal sealed partial class PerformancePanel
             string stoppedWhy = DownloadsClientInstance.LastError;
             downloadsStoppedText.Text = string.IsNullOrEmpty(stoppedWhy) ? "The downloads service stopped." : "The downloads service is not answering: " + stoppedWhy;
             downloadsStoppedBanner.Visibility = Visibility.Visible;
-            downloadsCardValue.Text = "Stopped";
-            downloadsCardText.Text = "Service not running";
+            ShowDownloadsCardStopped();
             return;
         }
         downloadsStoppedBanner.Visibility = Visibility.Collapsed;
@@ -418,14 +441,13 @@ internal sealed partial class PerformancePanel
             if (!downloadsEverLoaded)
             {
                 downloadsWaitingLine = "The downloads service has not answered yet (" + result.Error + "). Trying again.";
-                downloadsCardValue.Text = "Loading...";
-                downloadsCardText.Text = "Waiting for downloads service";
             }
             else
             {
                 // DL-43: half a list changes nothing; the rows stay as last read, and the line goes with the next whole answer.
                 downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + result.Error + ").";
             }
+            ShowDownloadsCardWaiting();
             ShowDownloadsMessage(downloadsWaitingLine);
             return;
         }
@@ -481,6 +503,7 @@ internal sealed partial class PerformancePanel
         ShowDownloadsAllow();
         int active = items.Count(i => i.Status == "active");
         downloadsCardValue.Text = active > 0 ? $"{active} active" : $"{items.Count}";
+        downloadsCardRead = true;
         string line = DownloadsLine(items);
         ShowDownloadsCardText(string.IsNullOrEmpty(schedBadge) ? line : $"{line} · {schedBadge}", items.Any(i => i.ModuleNote == DownloadsClient.CaptchaNote), items.Any(i => i.Status == "error"));
         await RefreshCaptchasAsync(items);
@@ -526,8 +549,30 @@ internal sealed partial class PerformancePanel
         async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); });
 
     // DL-34, DL-46: a failed one starts again too. A waiting row of ours (job or returning engine error) asks at once.
-    Task ResumeSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid)),
-        "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+    // CHO-2: of several, the service leaves those alone whose files are still to be chosen; one alone starts.
+    async Task ResumeSelectedAsync()
+    {
+        static bool Fits(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
+        var selected = SelectedDownloadRows();
+        var rows = selected.Where(r => Fits(r.Item)).Select(r => r.Item).ToArray();
+        if (selected.Length < 2 || rows.Length == 0)
+        {
+            await DownloadsActionSelectedAsync(Fits, "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+            return;
+        }
+        var said = new List<string>();
+        try { AddResumed(said, await DownloadsClientInstance.ResumeManyAsync([.. rows.Select(i => i.Gid)]), rows); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { said.Add(ex.Message); }
+        if (said.Count > 0) ShowDownloadsMessage(string.Join("\n", said));
+        DownloadProgressWatcher.NotifyChanged();
+        await RefreshDownloadsAsync();
+    }
+
+    static void AddResumed(List<string> said, DownloadsClient.ResumedMany told, DownloadItem[] rows)
+    {
+        said.AddRange(told.Errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Id)?.Name is { } name ? name + ": " : "") + e.Error));
+        if (told.Waiting > 0) said.Add(DownloadsClient.StillWait(told.Waiting));
+    }
 
     /// Each selected row by itself: one that is refused is named, and the others still go on.
     async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action)
@@ -617,11 +662,22 @@ internal sealed partial class PerformancePanel
 
     internal async Task ForceStartSelectedAsync()
     {
-        var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
+        var selected = SelectedDownloadRows();
+        bool alone = selected.Length == 1;
+        var targets = selected.Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).Select(r => r.Item).ToArray();
         if (targets.Length == 0) return;
         var rows = downloadsRows.Select(r => r.Item).ToArray();
-        var errors = await DownloadsClientInstance.StartNowAsync(targets, rows);
-        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error)));
+        var said = new List<string>();
+        try
+        {
+            var errors = await DownloadsClientInstance.StartNowAsync(targets, rows, alone);
+            // CHO-2: of several, how many torrents still wait.
+            int waiting = alone ? 0 : errors.RemoveAll(e => e.Error == DownloadsClient.ChooseFirst);
+            if (waiting > 0) said.Add(DownloadsClient.StillWait(waiting));
+            said.AddRange(errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { said.Add(ex.Message); }
+        if (said.Count > 0) ShowDownloadsMessage(string.Join("\n", said));
         await RefreshDownloadsAsync();
     }
 
@@ -726,6 +782,8 @@ internal sealed partial class PerformancePanel
     internal DownloadsAtOnce AtOnceForVerification => downloadsAtOnce;
     internal FrameworkElement DownloadsPageForVerification => downloadsPage;
     internal static string[] QueueKeysForVerification => [.. QueueKeys.Values];
+    internal string DownloadsCardShownForVerification => downloadsCardValue.Text + " / " + downloadsCardText.Text;
+    internal Task RefreshDownloadsCardForVerificationAsync() => RefreshDownloadsCardAsync();
     internal string DownloadsMessageForVerification => downloadsActionStatus.Text;
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;

@@ -64,7 +64,7 @@ internal sealed partial class DownloadProgramsCommand
     /// A row of the page.
     static JsonObject Row(DownloadItem i, string note) => new()
     {
-        ["id"] = i.Gid, ["name"] = Public(i.Name), ["state"] = i.ModuleNote == "Choose files" ? "choose_files" : i.Status, ["status"] = Public(DownloadRow.StatusOf(i, note)), ["folder"] = i.Dir,
+        ["id"] = i.Gid, ["name"] = Public(i.Name), ["state"] = DownloadsClient.WaitsForChoice(i) ? "choose_files" : i.Status, ["status"] = Public(DownloadRow.StatusOf(i, note)), ["folder"] = i.Dir,
         ["size"] = i.TotalLength > 0 ? i.TotalLength : null, ["done"] = i.CompletedLength, ["progress"] = Math.Round(i.Progress, 1), ["speed"] = i.DownloadSpeed, ["upload_speed"] = i.UploadSpeed, ["uploaded"] = i.Uploaded,
         ["seconds_left"] = DownloadRow.SecondsLeft(i) is { } left ? (long)Math.Ceiling(left) : null, ["torrent"] = i.IsTorrent, ["seeding"] = i.Seeding && i.Status == "active",
         ["source"] = i.From?.Site, ["torbox"] = i.From?.TorBox, ["with_account"] = i.WithAccount, ["mirrors"] = i.From is { Mirrors.Length: > 1 } from ? Array(from.Mirrors.Select(m => m.Site)) : null,
@@ -150,14 +150,8 @@ internal sealed partial class DownloadProgramsCommand
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission));
         Own(a, allowed);
-        Known(ask, a);
         var ids = Taken(await client.ProgramDownloadsAsync(ask.Submission, ask.Files)).Downloads.Select(d => d.Id).ToHashSet();
         return await DetailsOfAsync(ids);
-    }
-
-    static void Known(Request ask, ProgramAnswer a)
-    {
-        if (ask.Files.Any(n => n > FilesOf(a).Length)) throw new Refusal(Refused, "refused", "unknown_submission", "The submission has no file of that number.");
     }
 
     async Task<JsonObject> DetailsOfAsync(HashSet<string> ids)
@@ -313,10 +307,10 @@ internal sealed partial class DownloadProgramsCommand
                 if (fits(i)) await TryAsync(i.Gid, () => act(i));
                 else if (!ask.All) Fail(i.Gid, not); // with all of them, one that does not fit is left as it is
         }
-        async Task TryAsync(string id, Func<Task> act)
+        async Task<bool> TryAsync(string id, Func<Task> act)
         {
-            try { await act(); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail(id, ex.Message); }
+            try { await act(); return true; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail(id, ex.Message); return false; }
         }
         IOException Silent() => new(client.LastError ?? "The downloads service did not answer.");
 
@@ -325,7 +319,23 @@ internal sealed partial class DownloadProgramsCommand
             case "pause" when ask.All && seen == null: if (await client.PauseAllAsync() == null) throw Silent(); break;
             case "resume" when ask.All && seen == null: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
             case "pause": await Each(CanPause, "Only a download that is running or waiting can be paused.", async i => { if (await client.PauseAsync(i.Gid) == null) throw Silent(); }); break;
-            case "resume": await Each(CanResume, "Only a paused or failed download can be resumed.", async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid)); break;
+            case "resume":
+                const string notResumed = "Only a paused or failed download can be resumed.";
+                // CHO-2: one that is named alone starts, with all of its files.
+                if (!ask.All && items.Length == 1)
+                {
+                    await Each(CanResume, notResumed, async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid));
+                    break;
+                }
+                if (!ask.All) foreach (var i in items.Where(i => !CanResume(i))) Fail(i.Gid, notResumed);
+                await TryAsync(null, async () =>
+                {
+                    var told = await client.ResumeManyAsync([.. items.Where(CanResume).Select(i => i.Gid)]);
+                    foreach (var (id, error) in told.Errors) Fail(id, error);
+                    ids.UnionWith(told.Now.Values);
+                    Left(ask, told, Fail);
+                });
+                break;
             case "cancel":
                 // Contract 6: what another submission or the owner uses too keeps its files, with the third right as well.
                 HashSet<string> shared = ask.Delete ? [.. await client.ProgramSharedAsync()] : [];
@@ -341,9 +351,10 @@ internal sealed partial class DownloadProgramsCommand
                 });
                 break;
             case "change":
-                if (ask.Files.Length > 0) await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files));
+                // Without the choice the rest of the request would be for all of its files (#785).
+                if (ask.Files.Length > 0 && !await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files))) break;
                 if (ask.Plan.Options != null) await Each(i => !DownloadRowEnded(i), "It is finished; its options are no longer used.", async i => { if (!await ChangeOneAsync(ask, i.Gid)) throw new IOException(client.LastError ?? "The options could not be changed"); });
-                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, Fail);
+                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: ask.Downloads.Length == 1 && ask.Files.Length == 0, Fail);
                 break;
         }
         DownloadProgressWatcher.NotifyChanged();
@@ -365,7 +376,7 @@ internal sealed partial class DownloadProgramsCommand
         var files = await client.GetFilesAsync(i.Gid);
         if (files.Length == 0) throw new IOException(client.LastError ?? "Its files could not be read.");
         if (numbers.Except(files.Select(f => f.Index)).Any()) throw new InvalidOperationException("It has no file of that number.");
-        await client.ChooseFilesAsync(i.Gid, numbers, i.ModuleNote == "Choose files");
+        await client.ChooseFilesAsync(i.Gid, numbers, DownloadsClient.WaitsForChoice(i));
     }
 
     // --- the rest of the page ---

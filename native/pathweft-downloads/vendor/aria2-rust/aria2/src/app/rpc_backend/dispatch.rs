@@ -6,11 +6,11 @@ use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::session::save_session_command::SaveSessionCommand;
 use aria2_rpc::{
     BackendError, BackendEvent, BackendMetadata, BackendReadSnapshot, BackendRequest,
-    BackendResponse, BackendResult, RpcBackend,
+    BackendResponse, BackendResult, RpcBackend, StatusFileMode,
 };
 use async_trait::async_trait;
 
-use super::query::paginate;
+use super::query::{page_of, snapshot_statuses};
 use super::{CoreRpcBackend, RPC_SHUTDOWN_GRACE};
 
 #[async_trait]
@@ -69,6 +69,7 @@ impl RpcBackend for CoreRpcBackend {
             BackendRequest::Pause { gid } => self.pause(gid, false),
             BackendRequest::ForcePause { gid } => self.pause(gid, true),
             BackendRequest::Unpause { gid } => self.unpause(gid),
+            BackendRequest::UnpauseChosen { gid } => self.unpause_chosen(gid),
             BackendRequest::TellStatus { gid, keys } => self.tell_status(gid, keys),
             BackendRequest::TellActive { keys } => self.tell_active(keys),
             BackendRequest::TellWaiting { offset, num, keys } => {
@@ -151,30 +152,33 @@ impl RpcBackend for CoreRpcBackend {
                 Err(BackendError::Unsupported("BitTorrent is disabled".into()))
             }
             BackendRequest::PauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.pause_all();
-                self.send(EngineCommand::PauseAll)?;
+                let gids = self.group_man.pause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadPause).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadPause(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::ForcePauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.force_pause_all();
-                self.send(EngineCommand::ForcePauseAll)?;
+                let gids = self.group_man.force_pause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadPause).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadPause(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::UnpauseAll => {
-                let gids = self.lifecycle_gids();
-                self.group_man.unpause_all();
-                self.send(EngineCommand::UnpauseAll)?;
+                let gids = self.group_man.unpause_all();
+                self.send(EngineCommand::Wake)?;
                 Ok(BackendResult::with_events(
                     BackendResponse::Text("OK".into()),
-                    gids.into_iter().map(BackendEvent::DownloadStart).collect(),
+                    gids.into_iter()
+                        .map(|gid| BackendEvent::DownloadStart(gid.to_hex_string()))
+                        .collect(),
                 ))
             }
             BackendRequest::ChangeUri {
@@ -245,8 +249,9 @@ impl RpcBackend for CoreRpcBackend {
 
     async fn capture_read_snapshot(
         &self,
+        files: StatusFileMode,
     ) -> Result<Option<Arc<BackendReadSnapshot>>, BackendError> {
-        Ok(Some(Arc::new(self.capture_snapshot())))
+        Ok(Some(Arc::new(self.capture_snapshot(files))))
     }
 
     async fn execute_with_snapshot(
@@ -254,32 +259,16 @@ impl RpcBackend for CoreRpcBackend {
         request: BackendRequest,
         snapshot: Option<Arc<BackendReadSnapshot>>,
     ) -> Result<BackendResult, BackendError> {
-        let wants_summary = match &request {
-            BackendRequest::TellActive { keys }
-            | BackendRequest::TellWaiting { keys, .. }
-            | BackendRequest::TellStopped { keys, .. }
-            | BackendRequest::TellStatus { keys, .. } => {
-                keys.iter().any(|k| k == "pathweftFiles")
-            }
-            _ => false,
-        };
-        if wants_summary {
-            return self.execute(request).await;
-        }
         match (&request, snapshot) {
-            (BackendRequest::TellActive { .. }, Some(snapshot)) => Ok(BackendResult::response(
-                BackendResponse::Statuses(snapshot.active.clone()),
-            )),
-            (BackendRequest::TellWaiting { offset, num, .. }, Some(snapshot)) => {
-                Ok(BackendResult::response(BackendResponse::Statuses(
-                    paginate(snapshot.waiting.clone(), *offset, *num),
-                )))
+            (BackendRequest::TellActive { keys }, Some(snapshot)) => {
+                Ok(snapshot_statuses(&snapshot.active, keys))
             }
-            (BackendRequest::TellStopped { offset, num, .. }, Some(snapshot)) => {
-                Ok(BackendResult::response(BackendResponse::Statuses(
-                    paginate(snapshot.stopped.clone(), *offset, *num),
-                )))
-            }
+            (BackendRequest::TellWaiting { offset, num, keys }, Some(snapshot)) => Ok(
+                snapshot_statuses(page_of(&snapshot.waiting, *offset, *num), keys),
+            ),
+            (BackendRequest::TellStopped { offset, num, keys }, Some(snapshot)) => Ok(
+                snapshot_statuses(page_of(&snapshot.stopped, *offset, *num), keys),
+            ),
             (BackendRequest::GetGlobalStat, Some(snapshot)) => Ok(BackendResult::response(
                 BackendResponse::GlobalStat(snapshot.global_stat.clone()),
             )),

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::backend::{
     BackendMetadata, BackendReadSnapshot, BackendRequest, BackendResponse, RpcBackend,
-    UnsupportedBackend,
+    StatusFileMode, UnsupportedBackend,
 };
 use crate::handlers::{self, backend_error};
 use crate::json_rpc::{JsonRpcRequest, JsonRpcResponse};
@@ -25,7 +25,7 @@ use crate::server::{AuthConfig, RpcAuthMiddleware};
 use crate::types::SessionInfo;
 use crate::websocket::EventPublisher;
 
-use policy::multicall_requires_mutation;
+use policy::{multicall_requires_mutation, snapshot_file_mode};
 
 pub struct RpcEngine {
     pub(crate) backend: Arc<dyn RpcBackend>,
@@ -162,6 +162,7 @@ impl RpcEngine {
             "aria2.pause" => handlers::task::parse_pause(&mut req),
             "aria2.forcePause" => handlers::task::parse_force_pause(&mut req),
             "aria2.unpause" => handlers::task::parse_unpause(&mut req),
+            "aria2.unpauseChosen" => handlers::task::parse_unpause_chosen(&mut req),
             "aria2.tellStatus" => handlers::task::parse_tell_status(&mut req),
             "aria2.tellActive" => handlers::status::parse_tell_active(&mut req),
             "aria2.tellWaiting" => handlers::status::parse_tell_waiting(&mut req),
@@ -333,9 +334,19 @@ impl RpcEngine {
                     .is_none_or(rpc_method_is_mutating)
             })
         {
+            let files = calls
+                .iter()
+                .filter_map(|call| {
+                    let method = call.get("methodName")?.as_str()?;
+                    // As below: anything but an array counts as no parameters.
+                    let none = serde_json::Value::Null;
+                    let params = call.get("params").filter(|params| params.is_array());
+                    Some(snapshot_file_mode(method, params.unwrap_or(&none)))
+                })
+                .fold(StatusFileMode::default(), StatusFileMode::with);
             snapshot = self
                 .backend
-                .capture_read_snapshot()
+                .capture_read_snapshot(files)
                 .await
                 .map_err(backend_error)?;
         }

@@ -54,6 +54,11 @@ impl super::RequestGroupMan {
 
         let mut promoted = Vec::new();
         let mut pending = Vec::new(); // Paused/dependency-blocked/unpermitted groups
+        let mut active_hashes: std::collections::HashSet<String> = self
+            .active
+            .iter()
+            .filter_map(|entry| entry.value().recover().known_info_hash_hex())
+            .collect();
         let mut inspected = 0;
 
         // Inspect each group that was queued at the start at most once. A
@@ -113,6 +118,21 @@ impl super::RequestGroupMan {
                 continue;
             }
 
+            // CHO-6: a torrent whose info hash another running download already
+            // owns waits in place without consuming a slot or start permit.
+            let candidate_hash = group.recover().known_info_hash_hex();
+            if let Some(ref hash) = candidate_hash
+                && active_hashes.contains(hash)
+            {
+                debug!(
+                    gid = gid.value(),
+                    info_hash = %hash,
+                    "Deferring torrent until running download with same info hash finishes"
+                );
+                pending.push(group);
+                continue;
+            }
+
             // ── Drop piece storage before promotion ────────────────────
             // C++: `groupToAdd->dropPieceStorage()` — paused downloads
             // hold piece storage references; releasing them prevents stale
@@ -159,6 +179,9 @@ impl super::RequestGroupMan {
 
             if by_permit {
                 self.start_permits.take(gid);
+            }
+            if let Some(hash) = candidate_hash {
+                active_hashes.insert(hash);
             }
 
             // Insert into active DashMap.

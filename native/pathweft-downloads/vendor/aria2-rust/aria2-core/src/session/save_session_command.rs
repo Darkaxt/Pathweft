@@ -37,10 +37,7 @@ impl Command for SaveSessionCommand {
         debug!("Starting session save to {}", self.path.display());
 
         self.request_group_man.request_control_file_saves();
-        let groups = self.request_group_man.list_groups();
-        let stopped_results = self.request_group_man.get_stopped_results(0, usize::MAX);
-        session_serializer::save_to_file_with_results(&self.path, &groups, &stopped_results)
-            .await?;
+        session_serializer::save_manager(&self.path, &self.request_group_man).await?;
 
         self.status = CommandStatus::Completed;
         info!("Session saved to {}", self.path.display());
@@ -154,7 +151,7 @@ mod tests {
         cmd.execute().await.unwrap();
 
         assert!(path.exists(), "Target file should exist");
-        let tmp_path = path.with_extension("sess.tmp");
+        let tmp_path = crate::session::bt_metadata_store::beside_session(&path, ".sess.tmp");
         assert!(
             !tmp_path.exists(),
             "Temp file should have been renamed away"

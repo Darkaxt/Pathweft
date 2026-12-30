@@ -67,7 +67,8 @@ async fn configured_request_timeout_bounds_ftp_control_response() {
             .await
             .expect("read TYPE command");
         assert_eq!(command, "TYPE I\r\n");
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Held open and silent: only the configured limit can end the command.
+        reader
     });
 
     let client = TcpStream::connect(address)
@@ -83,13 +84,11 @@ async fn configured_request_timeout_bounds_ftp_control_response() {
     );
     control.set_request_timeout(Some(Duration::from_millis(30)));
 
-    let started_at = Instant::now();
-    let result = timeout(Duration::from_millis(100), control.set_transfer_type("I"))
+    let result = timeout(Duration::from_secs(5), control.set_transfer_type("I"))
         .await
         .expect("configured FTP timeout should fire before the outer guard");
     assert!(result.is_err(), "FTP command unexpectedly succeeded");
-    assert!(started_at.elapsed() < Duration::from_millis(100));
-    server.await.expect("FTP timeout test server should finish");
+    drop(server.await.expect("FTP timeout test server should finish"));
 }
 
 #[tokio::test]
@@ -101,16 +100,16 @@ async fn configured_request_timeout_bounds_ftp_greeting() {
         .local_addr()
         .expect("read FTP greeting timeout listener address");
     let server = tokio::spawn(async move {
-        let (_stream, _) = listener
+        let (stream, _) = listener
             .accept()
             .await
             .expect("accept FTP greeting timeout test stream");
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Held open and silent, as above.
+        stream
     });
 
-    let started_at = Instant::now();
     let result = timeout(
-        Duration::from_millis(100),
+        Duration::from_secs(5),
         RawFtpControl::connect_at(
             "127.0.0.1",
             address.port(),
@@ -122,8 +121,9 @@ async fn configured_request_timeout_bounds_ftp_greeting() {
     .await
     .expect("configured FTP timeout should fire before the outer guard");
     assert!(result.is_err(), "FTP greeting unexpectedly succeeded");
-    assert!(started_at.elapsed() < Duration::from_millis(100));
-    server
-        .await
-        .expect("FTP greeting timeout server should finish");
+    drop(
+        server
+            .await
+            .expect("FTP greeting timeout server should finish"),
+    );
 }

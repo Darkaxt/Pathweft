@@ -53,6 +53,8 @@ pub mod update_check;
 // (`rpc::CoreEventBridge`) without spinning up a real RPC server.
 pub mod rpc;
 mod session;
+#[cfg(all(test, feature = "bittorrent"))]
+mod session_tests;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -71,6 +73,8 @@ pub struct App {
     explicit_timeout: bool,
     /// The explicit CLI value, if `--enable-rpc` was supplied.
     explicit_rpc: Option<bool>,
+    /// GIDs that must be restored waiting for a file choice (`pause-metadata=true`).
+    wait_for_choice_gids: std::collections::HashSet<aria2_core::request::request_group::GroupId>,
 }
 
 fn console_progress_enabled(show_console_readout: bool, quiet: bool) -> bool {
@@ -125,6 +129,19 @@ impl App {
             detected_inputs: Vec::new(),
             explicit_timeout: false,
             explicit_rpc: None,
+            wait_for_choice_gids: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Mark restored session entries (by hex GID) that must come back waiting
+    /// for a file choice (`pause-metadata=true`), whatever their saved state.
+    pub fn wait_for_choice(&mut self, gids: Vec<String>) {
+        self.wait_for_choice_gids.clear();
+        for gid in gids {
+            if let Some(parsed) = aria2_core::request::request_group::GroupId::from_hex_string(&gid)
+            {
+                self.wait_for_choice_gids.insert(parsed);
+            }
         }
     }
 

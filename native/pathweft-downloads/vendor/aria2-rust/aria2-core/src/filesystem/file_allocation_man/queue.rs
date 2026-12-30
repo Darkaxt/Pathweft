@@ -29,6 +29,7 @@ pub(crate) struct FileAllocationEntry {
 }
 
 impl FileAllocationEntry {
+    #[cfg(test)]
     pub(crate) fn single(
         gid: u64,
         path: PathBuf,
@@ -47,11 +48,31 @@ impl FileAllocationEntry {
         }
     }
 
-    pub(crate) fn multi(
+    pub(crate) fn single_with_cancel(
+        gid: u64,
+        path: PathBuf,
+        length: u64,
+        strategy: AllocationStrategy,
+        secure_falloc: bool,
+        cancelled: Arc<AtomicBool>,
+        done_tx: oneshot::Sender<Result<()>>,
+    ) -> Self {
+        Self {
+            gid,
+            kind: AllocationKind::Path { path, length },
+            strategy,
+            secure_falloc,
+            cancelled,
+            done_tx: Some(done_tx),
+        }
+    }
+
+    pub(crate) fn multi_with_cancel(
         gid: u64,
         files: Vec<(PathBuf, u64)>,
         strategy: AllocationStrategy,
         secure_falloc: bool,
+        cancelled: Arc<AtomicBool>,
         done_tx: oneshot::Sender<Result<()>>,
     ) -> Self {
         Self {
@@ -59,17 +80,17 @@ impl FileAllocationEntry {
             kind: AllocationKind::Multi { files },
             strategy,
             secure_falloc,
-            cancelled: Arc::new(AtomicBool::new(false)),
+            cancelled,
             done_tx: Some(done_tx),
         }
     }
 
     pub(crate) fn mark_cancelled(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::Release);
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        self.cancelled.load(Ordering::Acquire)
     }
 }
 
@@ -104,6 +125,15 @@ impl FileAllocationMan {
     }
 
     pub(crate) fn push_entry(&mut self, entry: FileAllocationEntry) {
+        // #773: reject already-cancelled entries under the queue lock before
+        // admission so a pause/remove/choice-change between prep and enqueue
+        // never reserves space.
+        if entry.is_cancelled() {
+            if let Some(sender) = entry.done_tx {
+                let _ = sender.send(Err(cancelled_error()));
+            }
+            return;
+        }
         debug!(
             gid = entry.gid,
             queue_len = self.queue.len(),
@@ -126,6 +156,11 @@ impl FileAllocationMan {
 
     pub(super) fn drop_picked(&mut self) {
         self.picked = None;
+    }
+
+    pub(crate) fn has_gid(&self, gid: u64) -> bool {
+        self.picked.as_ref().is_some_and(|meta| meta.gid == gid)
+            || self.queue.iter().any(|entry| entry.gid == gid)
     }
 
     #[cfg(test)]

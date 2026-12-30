@@ -271,6 +271,7 @@ impl PostDownloadHandler for BtTorrentPostDownloadHandler {
             std::fs::read(path).map_err(|e| {
                 Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
             })?
+            .into()
         };
 
         if torrent_data.is_empty() {
@@ -297,6 +298,7 @@ impl PostDownloadHandler for BtTorrentPostDownloadHandler {
             std::fs::read(path).map_err(|e| {
                 Aria2Error::Io(format!("Failed to read torrent file '{}': {}", path, e))
             })?
+            .into()
         };
 
         if torrent_data.is_empty() {

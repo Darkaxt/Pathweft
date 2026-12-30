@@ -107,6 +107,7 @@ fn base_method_names() -> Vec<String> {
         "aria2.pauseAll",
         "aria2.forcePauseAll",
         "aria2.unpause",
+        "aria2.unpauseChosen",
         "aria2.unpauseAll",
         "aria2.forceRemove",
         "aria2.changePosition",
@@ -194,6 +195,9 @@ pub enum BackendRequest {
         gid: String,
     },
     Unpause {
+        gid: String,
+    },
+    UnpauseChosen {
         gid: String,
     },
     TellStatus {
@@ -286,6 +290,41 @@ pub enum BackendRequest {
     },
 }
 
+/// Which file lists of a download a status answer has. A torrent can have thousands of files, so nothing else is built.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StatusFileMode {
+    /// `files`: every file.
+    pub include_files: bool,
+    /// `pathweftFiles`: the short form.
+    pub include_summary: bool,
+}
+
+impl StatusFileMode {
+    /// What the `keys` of one request ask for; without keys it is the complete answer of aria2.
+    pub fn from_keys<S: AsRef<str>>(keys: &[S]) -> Self {
+        let has = |name: &str| keys.iter().any(|key| key.as_ref() == name);
+        Self {
+            include_files: keys.is_empty() || has("files"),
+            include_summary: has("pathweftFiles"),
+        }
+    }
+
+    pub fn full() -> Self {
+        Self {
+            include_files: true,
+            include_summary: false,
+        }
+    }
+
+    /// What this and `other` need together.
+    pub fn with(self, other: Self) -> Self {
+        Self {
+            include_files: self.include_files || other.include_files,
+            include_summary: self.include_summary || other.include_summary,
+        }
+    }
+}
+
 /// A consistent read view used by a polling batch.
 #[derive(Debug, Clone)]
 pub struct BackendReadSnapshot {
@@ -333,6 +372,7 @@ pub enum BackendResponse {
     Ok,
     Text(String),
     Gid(String),
+    UnpauseChosen { gid: String, left: bool },
     Gids(Vec<String>),
     Status(StatusInfo),
     Statuses(Vec<StatusInfo>),
@@ -356,6 +396,10 @@ impl BackendResponse {
             Self::Ok => Ok(serde_json::json!("OK")),
             Self::Text(text) => Ok(serde_json::Value::String(text)),
             Self::Gid(gid) => Ok(serde_json::json!(gid)),
+            Self::UnpauseChosen { gid, left } => Ok(serde_json::json!({
+                "gid": gid,
+                "left": left,
+            })),
             Self::Gids(gids) => serde_json::to_value(gids),
             Self::Status(status) => serde_json::to_value(status),
             Self::Statuses(statuses) => serde_json::to_value(statuses),
@@ -404,9 +448,11 @@ pub trait RpcBackend: Send + Sync {
     async fn execute(&self, request: BackendRequest) -> Result<BackendResult, BackendError>;
 
     /// Capture one read view for a concurrent polling batch. Backends that do
-    /// not need a snapshot can keep the default implementation.
+    /// not need a snapshot can keep the default implementation. `files` is
+    /// what the lists of the batch ask for together.
     async fn capture_read_snapshot(
         &self,
+        _files: StatusFileMode,
     ) -> Result<Option<Arc<BackendReadSnapshot>>, BackendError> {
         Ok(None)
     }
@@ -446,7 +492,7 @@ mod tests {
     #[test]
     fn method_catalog_is_feature_specific() {
         let base = BackendMetadata::base("test");
-        assert_eq!(base.methods.len(), 36);
+        assert_eq!(base.methods.len(), 37);
         assert!(
             !base
                 .methods
@@ -455,7 +501,7 @@ mod tests {
         );
 
         let bittorrent = base.with_bittorrent();
-        assert_eq!(bittorrent.methods.len(), 44);
+        assert_eq!(bittorrent.methods.len(), 45);
         assert_eq!(bittorrent.methods[1], "aria2.addTorrent");
         assert_eq!(bittorrent.methods[9], "aria2.remove");
     }

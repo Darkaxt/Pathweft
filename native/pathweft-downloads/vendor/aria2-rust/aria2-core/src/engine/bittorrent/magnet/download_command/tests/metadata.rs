@@ -149,7 +149,11 @@ async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() 
 async fn a_magnet_waits_for_the_choice_of_files() {
     use crate::request::request_group::DownloadStatus;
     let temp_dir = tempfile::tempdir().expect("temporary metadata directory");
-    let torrent = build_test_torrent();
+    let mut torrent = b"d8:announce0:4:infod6:lengthi16384e4:name4:test\
+        12:piece lengthi16384e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
     let info_hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&torrent)
         .expect("test torrent parses")
         .info_hash
@@ -177,6 +181,7 @@ async fn a_magnet_waits_for_the_choice_of_files() {
         assert_eq!(group.status(), DownloadStatus::Paused);
         assert!(group.is_pause_requested());
         assert!(group.waits_for_choice());
+        assert_eq!(group.total_length(), 16384);
         assert!(group.bt_metadata_data().is_some());
         let context = group.get_download_context().expect("its files are known");
         assert!(!context.get_file_entries().is_empty());

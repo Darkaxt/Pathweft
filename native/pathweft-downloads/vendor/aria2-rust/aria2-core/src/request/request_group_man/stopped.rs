@@ -134,6 +134,11 @@ impl StoppedResults {
         results.iter().skip(start).take(count).cloned().collect()
     }
 
+    /// Read all results in place; nothing is copied.
+    pub fn with_all<R>(&self, read: impl FnOnce(&[DownloadResult]) -> R) -> R {
+        read(&self.results.recover())
+    }
+
     /// Iterate over all results (read-only snapshot).
     #[allow(dead_code)]
     pub fn iter_snapshot(&self) -> Vec<DownloadResult> {

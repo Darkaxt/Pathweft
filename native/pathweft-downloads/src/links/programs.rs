@@ -18,8 +18,10 @@ mod full;
 mod lists;
 mod routes;
 mod touch;
+mod waiting;
 pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use routes::Stands;
+pub use waiting::waiting_for_choice;
 
 const KEPT: usize = 1000;
 /// How long a file must be in no list before it counts as finished or removed: the engine moves one between its lists
@@ -60,6 +62,9 @@ struct Item {
     part: usize,
     #[serde(default, skip_serializing_if = "none")]
     file: usize,
+    /// Its number in the submission, 0 while that is its place in the list.
+    #[serde(default, skip_serializing_if = "none")]
+    number: usize,
     /// Where a file of a link list goes: a torrent in it numbers its files in its own way.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place: String,
@@ -99,12 +104,6 @@ fn no(b: &bool) -> bool {
     !*b
 }
 
-impl Submission {
-    fn waits_for_choice(&self, i: &Item) -> bool {
-        self.parts.get(i.part).is_some_and(|p| p.choose && !p.names)
-    }
-}
-
 #[derive(Default, Serialize, Deserialize)]
 struct Book {
     #[serde(default)]
@@ -117,6 +116,9 @@ struct Book {
     adding: Option<String>,
     #[serde(skip)]
     moves: Vec<(String, String)>,
+    /// The files of torrents that wait for a choice, as they were read last.
+    #[serde(skip)]
+    shown: waiting::Shown,
 }
 
 /// Who submits what (PROG-03).
@@ -175,6 +177,7 @@ impl Item {
             error: CUT_OFF.into(),
             part: 0,
             file: 0,
+            number: 0,
             place: String::new(),
             alone: false,
             shared: false,
@@ -271,7 +274,8 @@ impl Book {
     /// changed that must be written down.
     fn look(&mut self, asked: &HashSet<String>, seen: &HashMap<String, Seen>, at: Instant) -> (HashMap<String, Live>, bool) {
         let (mut lives, mut changed) = (HashMap::new(), false);
-        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()) {
+        let rows = self.submissions.iter_mut().flat_map(|Submission { parts, items, .. }| items.iter_mut().map(move |i| (i.file == 0 && parts.get(i.part).is_some_and(|p| p.choose && !p.names), i)));
+        for (unchosen, i) in rows {
             // One that was renewed since the lists were read has another id now.
             if !matches!(i.state, State::Open | State::Failed) || !asked.contains(&i.id) {
                 continue;
@@ -281,7 +285,7 @@ impl Book {
                     continue;
                 }
                 // The engine sets the space of a torrent's files aside at once: there the size alone says nothing.
-                if i.size > 0 && (i.file == 0 || i.alone || i.done >= i.size) && whole(&i.path, i.size) {
+                if i.size > 0 && !unchosen && (i.file == 0 || i.alone || i.done >= i.size) && whole(&i.path, i.size) {
                     (i.state, i.done) = (State::Complete, i.size);
                     i.error.clear();
                     changed = true;
@@ -325,36 +329,6 @@ impl Book {
             Some(s) => json!({ "submission": self.view(s, lives) }),
             None => refused("unknown_submission", "Pathweft has no such submission."),
         }
-    }
-
-    fn view(&self, s: &Submission, lives: &HashMap<String, Live>) -> Value {
-        let mut states = Vec::new();
-        let files: Vec<Value> = s.items.iter().enumerate().map(|(n, i)| {
-            let live = lives.get(&i.id);
-            let state = match i.state {
-                State::Uncertain if self.adding.as_deref() == Some(&s.id) => "waiting",
-                State::Uncertain => "uncertain",
-                State::Complete => "complete",
-                State::Cancelled => "cancelled",
-                State::Failed => "failed",
-                State::Open if live.is_some_and(|l| l.state == "paused") && s.waits_for_choice(i) => "choose_files",
-                State::Open => live.map_or("waiting", |l| l.state),
-            };
-            states.push(state);
-            let error = if state == "waiting" { "" } else { &i.error };
-            let mut told = json!({ "number": n + 1, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
-                "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": live.and_then(|l| text(&l.note)),
-                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
-            if let Some(p) = s.parts.get(i.part) {
-                told["source"] = json!(p.source);
-                told["file"] = json!((i.file > 0).then_some(i.file));
-                told["torbox"] = json!(live.map(|l| l.torbox));
-                told["download"] = json!(text(&i.id));
-            }
-            told
-        }).collect();
-        let state = ["uncertain", "needs_owner", "choose_files", "downloading", "waiting", "paused", "failed", "cancelled"].into_iter().find(|w| states.contains(w)).unwrap_or("complete");
-        json!({ "id": s.id, "key": s.key, "program": s.program, "name": s.name, "folder": s.folder, "created": s.created, "state": state, "files": files })
     }
 }
 
@@ -422,7 +396,12 @@ impl Programs {
         for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
             i.state = State::Open;
         }
-        Ok(Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default(), go: tokio::sync::Mutex::default() }))
+        let shorter = book.shorten();
+        let programs = Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default(), go: tokio::sync::Mutex::default() };
+        if shorter {
+            let _ = programs.save();
+        }
+        Ok(Arc::new(programs))
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -523,6 +502,10 @@ impl Links {
             return Ok((lives, view));
         }
         let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
+        if let Some(id) = only {
+            self.read_files(id, &rows).await;
+        }
+        let running = waiting::running(&rows);
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let turn = self.turn();
         let (lives, view, changed) = {
@@ -543,6 +526,9 @@ impl Links {
                 };
                 if let Some(note) = goes_on {
                     (row.live.state, row.live.note, row.error) = ("waiting", note, String::new());
+                }
+                if let Some(note) = waiting::behind(&running, d) {
+                    row.live.note = note;
                 }
                 row.live.torbox = s.downloads.get(gid).is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
                 row.live.with_account = s.downloads.get(gid).is_some_and(|h| !h.account_user.is_empty());
@@ -574,6 +560,7 @@ impl Links {
                 }
             });
             let (lives, changed) = b.look(&ids, &seen, Instant::now());
+            b.notice(&lives);
             let view = only.map(|id| b.told(id, &lives));
             (lives, view, changed)
         };
@@ -664,21 +651,26 @@ impl Links {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
         self.settle_choices().await;
+        if !files.is_empty() {
+            self.name_files().await; // a number means a file once these are known (#769)
+        }
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
-        if files.iter().any(|n| *n == 0 || *n > items.len()) {
-            return Ok(refused("unknown_submission", "The submission has no file of that number."));
-        }
-        let (mut errors, mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let named = |at: usize| files.is_empty() || files.contains(&(at + 1));
+        let meant = self.programs.book().meant(id, files);
+        let (rows, only_shown) = match meant { Ok(all) => all, Err(why) => return Ok(why) };
+        let number = |at: usize| of.as_ref().map_or(at + 1, |s| s.number(at));
+        let (all, files) = (files.is_empty(), &rows[..]);
+        let mut errors: Vec<Value> = only_shown.iter().map(|n| json!({ "number": n, "message": waiting::CHOOSE_FIRST })).collect();
+        let (mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
+        let named = |at: usize| all || files.contains(&at);
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
             let state = lives.get(&i.id).map_or("waiting", |l| l.state);
             let stays = !i.id.is_empty() && items.iter().enumerate().any(|(n, o)| o.id == i.id && !named(n) && !matches!(o.state, State::Cancelled));
             let before = told.get(i.id.as_str()).filter(|_| !i.id.is_empty() && !(action == "cancel" && stays)).cloned();
-            let apart = if action == "cancel" { None } else { touch::not_alone(&items, at, files, action) };
+            let apart = if action == "cancel" { None } else { of.as_ref().and_then(|s| touch::not_alone(s, at, files, action)) };
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
@@ -693,12 +685,12 @@ impl Links {
                     Ok(held) if state != "paused" => self.pause_one(&i.id, true).await.map_err(|e| if held > 0 { format!("The new choice of files does not start it by itself any more, but the pause was not confirmed: {e}") } else { e }),
                     r => r.map(|_| ()),
                 },
-                ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err("Its files are still to be chosen".into()),
+                ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err(waiting::CHOOSE_FIRST.into()),
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
                 ("cancel", _) => match self.cancel_file(id, at, i, stays).await {
-                    Ok(()) => { off.push(at + 1); self.programs.cancelled(id, at, &i.id); Ok(()) }
+                    Ok(()) => { off.push(number(at)); self.programs.cancelled(id, at, &i.id); Ok(()) }
                     Err(e) => Err(e),
                 },
                 _ => Ok(()),
@@ -710,13 +702,13 @@ impl Links {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
                 Ok(()) if action == "pause" => {
                     self.programs.book().paused(id, at);
-                    held.push(at + 1);
+                    held.push(number(at));
                     if i.state == State::Open && state != "paused" && !i.id.starts_with("job-") {
-                        stopped.push(at + 1);
+                        stopped.push(number(at));
                     }
                 }
                 Ok(()) => {}
-                Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
+                Err(message) => errors.push(json!({ "number": number(at), "message": message })),
             }
         }
         // The engine writes first: what the submission calls cancelled must not come back with an older session.
@@ -733,15 +725,15 @@ impl Links {
     }
 
     pub(super) async fn engine_does(&self, method: &str, gid: &str) -> Result<(), String> {
-        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(|e| match e {
-            CallError::Rejected(m) => super::plain_error(&m),
-            CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),
-        })
+        self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(waiting::said)
     }
 
     async fn pause_one(&self, id: &str, paused: bool) -> Result<(), String> {
         if !id.starts_with("job-") {
-            return self.engine_does(if paused { "aria2.pause" } else { "aria2.unpause" }, id).await;
+            if paused {
+                return self.engine_does("aria2.pause", id).await;
+            }
+            return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }
         if self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }

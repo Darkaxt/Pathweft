@@ -280,10 +280,10 @@ async fn refusal_survives_restart_and_clears_on_new_revision() {
         let mega = Mega::new(&[ADDRESS], ADDRESS);
         *mega.standing.lock().unwrap() = standing.into();
         let _ = acc.check_at(&mega, EMAIL, None, 1000).await;
-        assert!(acc.is_refused(EMAIL));
+        assert!(acc.is_refused_for(&acc.revision(EMAIL)));
         // Fresh Account over the same store (simulating service restart): refusal and trouble persist (#717, I3).
         let restarted = Account::new(Box::new(Arc::clone(&store)));
-        assert!(restarted.is_refused(EMAIL));
+        assert!(restarted.is_refused_for(&restarted.revision(EMAIL)));
         assert!(restarted.trouble().unwrap().contains(needle));
         mega.asked();
         let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
@@ -293,7 +293,7 @@ async fn refusal_survives_restart_and_clears_on_new_revision() {
         // Same user saved again with a new revision drops the refusal and signs in fresh (I1, I2, I3).
         *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-2".into()));
         *mega.standing.lock().unwrap() = r#"[{"utype":1}]"#.into();
-        assert!(!restarted.is_refused(EMAIL));
+        assert!(!restarted.is_refused_for(&restarted.revision(EMAIL)));
         mega.asked();
         let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
         assert!(used);

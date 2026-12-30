@@ -39,6 +39,42 @@ impl super::RequestGroup {
 
     // ── Status Transitions ───────────────────────────────────────────────
 
+    /// Return the cancellation token for the current run's file allocations.
+    pub fn allocation_cancel_token(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.alloc_cancel.recover())
+    }
+
+    /// Signal any queued or running file allocation for this group to stop.
+    pub fn cancel_allocation(&self) {
+        self.alloc_cancel
+            .recover()
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.lifecycle_notify.notify_waiters();
+    }
+
+    /// Verify the group is runnable at command entry without restarting a
+    /// halted/paused group or replacing its promotion's allocation token.
+    ///
+    /// Promotion (`fill_from_reserver`) already starts the group; direct
+    /// command callers that never went through promotion (status `Waiting`
+    /// with no pause/halt) are transitioned to `Active` here.
+    pub fn ensure_runnable_or_start(&mut self) -> Result<()> {
+        if self.is_paused_flag() || self.is_pause_requested() {
+            return Err(crate::error::Aria2Error::DownloadFailed(
+                "Download paused".to_string(),
+            ));
+        }
+        if self.is_removed() || self.is_halt_requested() || self.is_force_halt_requested() {
+            return Err(crate::error::Aria2Error::DownloadFailed(
+                "Download cancelled".to_string(),
+            ));
+        }
+        if matches!(self.status(), DownloadStatus::Waiting) {
+            self.start()?;
+        }
+        Ok(())
+    }
+
     /// Transition to `Active` status and record the start time.
     ///
     /// Mirrors C++ `RequestGroup::setState(STATE_ACTIVE)`.
@@ -48,6 +84,7 @@ impl super::RequestGroup {
 
         *status = DownloadStatus::Active;
         *start_time = Some(std::time::Instant::now());
+        *self.alloc_cancel.recover_mut() = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.progress.reset_network_activity();
         let _ = self.progress.take_download_payload_bytes();
         // The speed of the run before says nothing about this one.
@@ -68,12 +105,14 @@ impl super::RequestGroup {
 
         if matches!(*status, DownloadStatus::Active | DownloadStatus::Waiting) {
             *status = DownloadStatus::Paused;
+            self.cancel_allocation();
             self.control_flags.request_halt();
             self.request_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Pausing download task #{}", self.gid.value());
         } else if status.is_paused() {
             // Pathweft DL-26: one that was only stopped to start again stays paused now.
+            self.cancel_allocation();
             self.control_flags.clear_restart();
         }
 
@@ -87,11 +126,13 @@ impl super::RequestGroup {
 
         if matches!(*status, DownloadStatus::Active | DownloadStatus::Waiting) {
             *status = DownloadStatus::Paused;
+            self.cancel_allocation();
             self.control_flags.request_force_halt();
             self.control_flags.request_force_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Force-pausing download task #{}", self.gid.value());
         } else if status.is_paused() {
+            self.cancel_allocation();
             self.control_flags.clear_restart();
         }
 
@@ -108,6 +149,13 @@ impl super::RequestGroup {
     /// Resume a paused download. Running commands remain Active; stopped groups
     /// transition to Waiting so the request group manager can schedule them.
     pub fn resume(&mut self) -> Result<()> {
+        // #777: a terminal halt (user removal or shutdown) must never be cleared by resume().
+        if matches!(
+            self.get_halt_reason(),
+            HaltReason::UserRequest | HaltReason::ShutdownSignal
+        ) {
+            return Ok(());
+        }
         // Pathweft DL-26: the command that still ends knows nothing of the options that wait: it starts again once that is gone.
         if self.status().is_paused()
             && self.num_commands() > 0
@@ -140,6 +188,7 @@ impl super::RequestGroup {
             self.clear_command_failure();
             self.clear_pause();
             self.control_flags.clear_halt();
+            *self.halt_reason.recover_mut() = HaltReason::None;
             // Also clear a pending restart intent so a group that was paused
             // by `reduce_to_limit()` (which sets the restart flag alongside
             // pause) does not carry a stale flag after a manual unpause.
@@ -162,6 +211,7 @@ impl super::RequestGroup {
         *status = DownloadStatus::Removed;
         *end_time = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
+        self.cancel_allocation();
         self.notify_lifecycle_changed();
 
         tracing::info!("Removing download task #{}", self.gid.value());
@@ -173,6 +223,7 @@ impl super::RequestGroup {
         *self.status.recover_mut() = DownloadStatus::Removed;
         *self.end_time.recover_mut() = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
+        self.cancel_allocation();
         self.notify_lifecycle_changed();
         tracing::info!(gid = self.gid.value(), "Marked download as removed");
     }
@@ -180,6 +231,7 @@ impl super::RequestGroup {
     /// Request a graceful halt (let in-flight chunks finish).
     /// Mirrors C++ `setHaltRequested(true, reason)`.
     pub fn request_halt(&self, reason: HaltReason) {
+        self.cancel_allocation();
         self.control_flags.request_halt();
         *self.halt_reason.recover_mut() = reason;
         self.notify_lifecycle_changed();
@@ -189,6 +241,7 @@ impl super::RequestGroup {
     /// Request a forced halt (abort immediately, even mid-write).
     /// Mirrors C++ `setForceHaltRequested(true, reason)`.
     pub fn request_force_halt(&self, reason: HaltReason) {
+        self.cancel_allocation();
         self.control_flags.request_force_halt();
         *self.halt_reason.recover_mut() = reason;
         self.notify_lifecycle_changed();

@@ -308,4 +308,31 @@ impl super::RequestGroup {
     pub fn get_bt_info_hash_hex(&self) -> Option<String> {
         self.bt_info_hash_hex.recover().clone()
     }
+
+    /// Known BT info hash hex (lowercase), from parsed metadata or a magnet URI.
+    pub fn known_info_hash_hex(&self) -> Option<String> {
+        if let Some(hex) = self.get_bt_info_hash_hex().or_else(|| self.info_hash_hex()) {
+            return Some(hex.to_ascii_lowercase());
+        }
+        #[cfg(feature = "bittorrent")]
+        {
+            if let Some(bytes) = self.bt_metadata_data()
+                && let Ok(meta) =
+                    aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&bytes)
+            {
+                let hex = meta.info_hash.as_hex().to_ascii_lowercase();
+                // Kept: one that waits is asked at every promotion, and a description can have many megabytes.
+                *self.bt_info_hash_hex.recover_mut() = Some(hex.clone());
+                return Some(hex);
+            }
+            for uri in self.get_all_uris() {
+                if uri.starts_with("magnet:")
+                    && let Ok(ml) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(&uri)
+                {
+                    return Some(ml.info_hash_hex().to_ascii_lowercase());
+                }
+            }
+        }
+        None
+    }
 }

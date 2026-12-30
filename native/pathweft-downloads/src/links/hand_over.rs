@@ -93,7 +93,7 @@ impl Links {
             }
             let Some(wanted) = self.store().jobs.iter().find(|j| j.id == job.id).map(|j| j.paused) else { return };
             if paused != Some(wanted) {
-                paused = match self.rpc.call_checked(if wanted { "aria2.pause" } else { "aria2.unpause" }, vec![json!(gid)]).await {
+                paused = match self.rpc.call_checked(if wanted { "aria2.pause" } else { "aria2.unpauseChosen" }, vec![json!(gid)]).await {
                     Ok(_) => Some(wanted),
                     // It is so already, it has ended, or the change before this one is still under way.
                     Err(CallError::Rejected(_)) => match self.there(gid, Duration::ZERO).await.as_ref().and_then(|d| d["status"].as_str()) {

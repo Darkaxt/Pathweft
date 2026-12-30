@@ -41,18 +41,42 @@ pub(super) struct Part {
     /// It goes to the head of the queue before any of it is let go.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) first: bool,
+    /// The numbers of a torrent's files that were to be chosen: file 1 has `from`, and so on for `count` files, chosen or not. 0: each row has its own.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) from: usize,
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) count: usize,
+    /// The number of file 1 when it stands apart from the others: two magnets of an earlier version. `from` is no number of this link then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) head: usize,
     /// Its downloads were let go in this run; a pause since then stays one while that is written down.
     #[serde(skip)]
     pub(super) released: bool,
     /// This run gave it to the engine, whose answer may still be on its way.
     #[serde(skip)]
     pub(super) here: bool,
+    /// It waited for a choice and was seen to run.
+    #[serde(skip)]
+    pub(super) started: bool,
+}
+
+impl Part {
+    /// The number of this file in the submission.
+    pub(super) fn number(&self, file: usize) -> Option<usize> {
+        (1..=self.count).contains(&file).then(|| if file == 1 && self.head > 0 { self.head } else { self.from + file - 1 })
+    }
+
+    /// This number is one of its files', chosen or not.
+    pub(super) fn has(&self, number: usize) -> bool {
+        self.count > 0 && (self.head > 0 && number == self.head || (self.from + usize::from(self.head > 0)..self.from + self.count).contains(&number))
+    }
 }
 
 /// A download that carries the mark of a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     id: String,
+    /// To be let go; not one that has its description and waits for a choice.
     waits: bool,
     /// It has a place in the queue.
     queued: bool,
@@ -84,7 +108,7 @@ fn marked(all: &[Value], mark: &str, gone: impl Fn(&str) -> bool) -> Vec<Held> {
         let (Some(id), Some(numbers)) = (d["gid"].as_str(), d["pathweftMark"].as_str().and_then(|m| numbers(m, mark))) else { continue };
         // One can stand in two of the engine's lists that were read one after the other.
         if !gone(id) && rows.iter().all(|r| r.id != id) {
-            rows.push(Held { id: id.into(), waits: d["status"] == "paused", queued: d["status"] == "paused" || d["status"] == "waiting", numbers });
+            rows.push(Held { id: id.into(), waits: d["status"] == "paused" && d["pathweftChoose"] != "true", queued: d["status"] == "paused" || d["status"] == "waiting", numbers });
         }
     }
     rows
@@ -163,6 +187,9 @@ impl Links {
         if bytes.is_none() {
             // The owner's setting for magnets is for his own; a program says what it wants.
             o.insert("pause-metadata".into(), json!(plan.choose.to_string()));
+        } else if plan.choose && !metalink {
+            // Its files are known already: it waits for the choice from the moment it is there, before its row is written down here (#766).
+            o.insert("pathweft-choose".into(), json!("true"));
         }
         if metalink && !upload {
             o.insert("pathweft-no-torrents".into(), json!("true"));
@@ -201,7 +228,11 @@ impl Links {
             }
             rows
         };
-        if self.programs.save().is_err() {
+        let done = self.programs.commit(|b| {
+            b.shorten();
+            true
+        }).is_ok();
+        if !done {
             return;
         }
         if !self.programs.book().part(id, part).is_some_and(|(p, _)| p.released) {
@@ -231,7 +262,10 @@ impl Links {
         }
         for r in rows.iter().filter(|r| r.waits) {
             if !self.stays_paused(id, part) {
-                self.engine_does("aria2.unpause", &r.id).await?;
+                // Nobody starts it by hand here: one that waits for a choice is left.
+                self.resume_or_leave(&r.id).await?;
+            } else {
+                self.hold_for_choice(&r.id).await?;
             }
         }
         Ok(())
@@ -285,11 +319,11 @@ mod tests {
                     *there.lock().unwrap() = true;
                     if answers { ok(json!(["plain", "helper", "torrent"])) } else { json!({}) }
                 }
-                "aria2.unpause" => {
+                "aria2.unpauseChosen" => {
                     let id = params[1].as_str().unwrap_or("").to_string();
                     noted.lock().unwrap().push(format!("go {id}"));
                     free.lock().unwrap().insert(id.clone());
-                    ok(json!(id))
+                    ok(json!({ "gid": id, "left": false }))
                 }
                 "aria2.pause" => {
                     free.lock().unwrap().remove(params[1].as_str().unwrap_or(""));

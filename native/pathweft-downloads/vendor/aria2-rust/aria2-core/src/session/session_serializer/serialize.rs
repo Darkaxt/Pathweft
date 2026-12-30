@@ -1,15 +1,21 @@
 //! Serialization logic for converting RequestGroups to session file format
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
-use crate::error::Result;
+use crate::error::{Aria2Error, Result};
 use crate::request::request_group::{
     DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, RequestGroup,
+};
+use crate::session::bt_metadata_store::{
+    BT_METADATA_REF_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
+    torrents_dir_for_session, write_metadata_file,
 };
 use crate::util::rwlock_ext::RwLockRecover;
 
 use super::SessionEntry;
+use super::file_io::same_session;
 use super::download_options_to_map_with_snapshot;
 
 /// Converts a RequestGroup to a SessionEntry for serialization
@@ -31,6 +37,35 @@ use super::download_options_to_map_with_snapshot;
 ///
 /// This function extracts information from synchronous fields and methods on the RequestGroup.
 pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
+    group_to_entry_parts(group).map(whole_entry)
+}
+
+/// The entry with its description inside; of one that could not be read it keeps the reference.
+fn whole_entry((mut entry, saved): SessionPart) -> SessionEntry {
+    match saved {
+        Some(SavedBtMetadata::Here(meta)) => insert_description(&mut entry, &meta),
+        Some(SavedBtMetadata::NotRead { sha256, .. }) => {
+            entry.options.insert(BT_METADATA_REF_KEY.to_string(), sha256);
+        }
+        None => {}
+    }
+    entry
+}
+
+/// Writes the description into the entry itself.
+fn insert_description(entry: &mut SessionEntry, meta: &BtMetadata) {
+    #[cfg(feature = "bittorrent")]
+    if let Ok(encoded) = encode_descriptor(&meta.as_slice()) {
+        entry.options.insert(
+            crate::session::bt_metadata_store::BT_METADATA_DATA_KEY.to_string(),
+            encoded,
+        );
+    }
+    #[cfg(not(feature = "bittorrent"))]
+    let _ = (entry, meta);
+}
+
+fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
     // aria2 does not persist generated child groups. They are recreated by
     // the parent metadata handler after restart, so persisting them would
     // duplicate work and break the parent-child lifecycle.
@@ -44,13 +79,21 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
         DownloadStatus::Complete | DownloadStatus::Removed | DownloadStatus::Error(_) => None,
         _ => {
             let mut gid = group.gid().value();
+            #[cfg(feature = "bittorrent")]
+            let saved = group.bt_metadata_to_save();
+            #[cfg(not(feature = "bittorrent"))]
+            let saved: Option<SavedBtMetadata> = None;
             // aria2 writes remaining URIs first and spent URIs second, while
             // suppressing duplicates. The RequestGroup's initial URI list is
             // stale once a DownloadContext has dispatched a request.
+            // Pathweft: not that of a torrent. Its addresses hang on its files, and only on the chosen ones here, so without its own
+            // address first it could have none and be left out of the session.
+            let own_uris = if saved.is_some() { group.uris() } else { &[] };
             let mut seen_uris = HashSet::new();
-            let mut uris = group
-                .get_remaining_uris()
-                .into_iter()
+            let mut uris = own_uris
+                .iter()
+                .map(|uri| uri.to_string())
+                .chain(group.get_remaining_uris())
                 .chain(group.get_spent_uris())
                 .filter(|uri| seen_uris.insert(uri.clone()))
                 .collect::<Vec<_>>();
@@ -116,12 +159,6 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
                 }
             }
 
-            #[cfg(feature = "bittorrent")]
-            if let Some(data) = group.bt_metadata_data()
-                && let Ok(encoded) = encode_descriptor(&data)
-            {
-                options.insert("aria2-rust-bt-metadata-data".to_string(), encoded);
-            }
             // Pathweft DL-26: stopped only to start again with new options, it goes on after a restart too.
             let restarts = status.is_paused() && group.is_restart_requested();
             let paused = status.is_paused() && !restarts;
@@ -157,7 +194,7 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
             let piece_length = group.get_bt_piece_length();
             let info_hash_hex = group.get_bt_info_hash_hex();
 
-            Some(SessionEntry {
+            Some((SessionEntry {
                 gid,
                 uris,
                 options,
@@ -191,7 +228,7 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
                 } else {
                     None
                 },
-            })
+            }, saved))
         }
     }
 }
@@ -203,12 +240,22 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
 /// policy). A terminal result is written as a waiting session task so the
 /// restore path does not discard it as already complete or removed.
 pub fn download_result_to_entry(result: &DownloadResult) -> Option<SessionEntry> {
+    download_result_to_entry_parts(result).map(whole_entry)
+}
+
+fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart> {
     if result.belongs_to.is_some() {
         return None;
     }
 
     let mut seen_uris = HashSet::new();
     let mut uris = Vec::new();
+    #[cfg(feature = "bittorrent")]
+    for uri in result.torrent_uris() {
+        if seen_uris.insert(uri.clone()) {
+            uris.push(uri.clone());
+        }
+    }
     for file in &result.files {
         for uri in file.uris.iter().filter(|uri| uri.status == "waiting") {
             if seen_uris.insert(uri.uri.clone()) {
@@ -243,15 +290,9 @@ pub fn download_result_to_entry(result: &DownloadResult) -> Option<SessionEntry>
         .unwrap_or_default();
 
     #[cfg(feature = "bittorrent")]
-    let options = {
-        let mut options = options;
-        if let Some(data) = result.bt_metadata_data()
-            && let Ok(encoded) = encode_descriptor(&data)
-        {
-            options.insert("aria2-rust-bt-metadata-data".to_string(), encoded);
-        }
-        options
-    };
+    let saved = result.bt_metadata_to_save().cloned();
+    #[cfg(not(feature = "bittorrent"))]
+    let saved: Option<SavedBtMetadata> = None;
 
     let bitfield = if result.bitfield.is_empty() {
         None
@@ -259,7 +300,7 @@ pub fn download_result_to_entry(result: &DownloadResult) -> Option<SessionEntry>
         super::decode_hex(&result.bitfield).ok()
     };
 
-    Some(SessionEntry {
+    Some((SessionEntry {
         gid: result.gid.value(),
         uris,
         options,
@@ -276,7 +317,7 @@ pub fn download_result_to_entry(result: &DownloadResult) -> Option<SessionEntry>
         piece_length: (result.piece_length > 0).then_some(result.piece_length),
         info_hash_hex: (!result.info_hash.is_empty()).then(|| result.info_hash.clone()),
         resume_offset: (result.completed_length > 0).then_some(result.completed_length),
-    })
+    }, saved))
 }
 
 fn result_option_bool(result: &DownloadResult, key: &str, default: bool) -> bool {
@@ -384,4 +425,86 @@ pub fn serialize_groups_with_results(
     }
 
     Ok(output)
+}
+
+/// An entry and what is kept of its description.
+pub(crate) type SessionPart = (SessionEntry, Option<SavedBtMetadata>);
+
+/// The entries of a save, without their descriptions copied.
+pub(crate) fn group_parts(groups: &[Arc<std::sync::RwLock<RequestGroup>>]) -> Vec<SessionPart> {
+    groups
+        .iter()
+        .filter_map(|group| group_to_entry_parts(&group.recover()))
+        .collect()
+}
+
+/// The entries of the stopped results that a save keeps.
+pub(crate) fn result_parts(results: &[DownloadResult]) -> Vec<SessionPart> {
+    results
+        .iter()
+        .filter(|result| should_save_download_result(result))
+        .filter_map(download_result_to_entry_parts)
+        .collect()
+}
+
+/// Serializes the entries of a save, writing BitTorrent metadata
+/// blobs to `<session>-torrents/<sha256>` sidecar files outside any group lock.
+///
+/// If a sidecar file cannot be written, that entry falls back to the inline
+/// `aria2-rust-bt-metadata-data` option so nothing is lost. A description that
+/// was not read and belongs to another session is read from there; when that
+/// is not possible the save fails, as its reference would point to nothing.
+pub(crate) fn serialize_parts_to_sidecar(
+    session_path: &Path,
+    parts: Vec<SessionPart>,
+) -> Result<(String, HashSet<String>)> {
+    let torrents_dir = torrents_dir_for_session(session_path);
+    let mut write_cache: HashMap<String, bool> = HashMap::new();
+    let mut referenced: HashSet<String> = HashSet::new();
+    let mut output = String::new();
+
+    for (mut entry, saved) in parts {
+        let description = match saved {
+            Some(SavedBtMetadata::NotRead {
+                sha256,
+                session_path: source,
+            }) => {
+                if same_session(&source, session_path)
+                    || referenced.contains(&sha256)
+                    || load_metadata_from_ref(session_path, &sha256).is_some()
+                {
+                    entry
+                        .options
+                        .insert(BT_METADATA_REF_KEY.to_string(), sha256.clone());
+                    referenced.insert(sha256);
+                    None
+                } else {
+                    Some(load_metadata_from_ref(&source, &sha256).ok_or_else(|| {
+                        Aria2Error::Io(
+                            "A torrent description of another session cannot be read, so this session is not saved"
+                                .to_string(),
+                        )
+                    })?)
+                }
+            }
+            Some(SavedBtMetadata::Here(meta)) => Some(meta),
+            None => None,
+        };
+        if let Some(meta) = description {
+            let sha = meta.sha256().to_string();
+            let written = *write_cache
+                .entry(sha.clone())
+                .or_insert_with(|| write_metadata_file(&torrents_dir, &meta).is_ok());
+            if written {
+                entry.options.insert(BT_METADATA_REF_KEY.to_string(), sha.clone());
+                referenced.insert(sha);
+            } else {
+                insert_description(&mut entry, &meta);
+            }
+        }
+        output.push_str(&entry.serialize());
+        output.push('\n');
+    }
+
+    Ok((output, referenced))
 }

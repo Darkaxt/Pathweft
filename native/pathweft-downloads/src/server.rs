@@ -325,12 +325,20 @@ impl Api {
                     "accounts": self.links.account_troubles(),
                 }))
             }
+            // CHO-2: several that were named, without the torrents whose files are still to be chosen.
+            "pathweft.resume" if p["ids"].is_array() => {
+                let ids: Vec<String> = p["ids"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                self.links.resume_many(&ids).await
+            }
             "pathweft.resume" => match text("id") {
                 Some(id) => {
                     self.links.started_by_hand(&id);
                     Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] }))
                 }
-                None => Ok(json!({ "errors": self.links.resume_all().await? })),
+                None => {
+                    let (errors, waiting) = self.links.resume_all().await?;
+                    Ok(json!({ "errors": errors, "waiting": waiting }))
+                }
             },
             "pathweft.jobs" => {
                 let ids = |name: &str| p[name].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
@@ -357,8 +365,9 @@ impl Api {
             }
             "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {
-                let gid = text("gid").ok_or("Missing gid")?;
-                Ok(json!({ "started": self.links.force_start(&gid).await? }))
+                let gid = text("id").or_else(|| text("gid")).ok_or("Missing id")?;
+                let (started, left) = self.links.force_start(&gid, flag("whole")).await?;
+                Ok(json!({ "started": started, "left": left }))
             }
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programDownloads" | "pathweft.programDeleted" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
