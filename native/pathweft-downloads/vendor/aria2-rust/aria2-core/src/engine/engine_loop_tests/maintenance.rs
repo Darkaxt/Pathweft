@@ -71,20 +71,18 @@ async fn server_stat_timeout_controls_stale_cleanup() {
 #[tokio::test]
 async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     let ctx = test_ctx(false);
-    let mut opts = crate::request::request_group::RequestGroupOptions::default();
-    opts.max_tries = 2;
-    let group = crate::request::request_group::RequestGroup::with_options(
-        GroupId::new(8211),
-        vec!["http://example.test/file.bin".to_string()],
-        opts,
-    );
-    group.set_completed_length(512);
-    let gid = ctx.group_man.add_group(group);
+    let mut opts = crate::request::request_group::DownloadOptions::default();
+    opts.max_retries = 2;
+    let gid = ctx
+        .group_man
+        .add_group(vec!["http://example.test/file.bin".to_string()], opts)
+        .unwrap();
     ctx.group_man.fill_from_reserver();
     let active = ctx.group_man.find_group(gid).expect("active group");
+    active.recover().set_completed_length(512);
     active.recover().inc_commands();
 
-    // First stall: within max_tries (1 < 2), so it requeues as Waiting with partial progress intact.
+    // First stall: within max_retries (1 < 2), so it requeues as Waiting with partial progress intact.
     assert!(ctx.group_man.timeout_group(gid));
     let (tx, mut rx) = mpsc::unbounded_channel();
     tx.send((
@@ -100,7 +98,7 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     assert_eq!(active.recover().completed_length(), 512);
 
     // Payload arrives before the next stall -> consecutive no-progress counter resets!
-    active.recover().mark_active();
+    active.recover_mut().start().unwrap();
     active.recover().set_completed_length(1024);
     active.recover().inc_commands();
     assert!(ctx.group_man.timeout_group(gid));
@@ -117,8 +115,8 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
         "stalls separated by payload progress must reset the retry counter"
     );
 
-    // Next stall WITHOUT new payload: exhausts max_tries (2 >= 2), so it ends as timed out.
-    active.recover().mark_active();
+    // Next stall WITHOUT new payload: exhausts max_retries (2 >= 2), so it ends as timed out.
+    active.recover_mut().start().unwrap();
     active.recover().inc_commands();
     assert!(ctx.group_man.timeout_group(gid));
     tx.send((
@@ -133,19 +131,19 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
         DownloadStatus::Error(_)
     ));
 
-    // max_tries = 0 never ends on inactivity timeout.
-    let mut opts0 = crate::request::request_group::RequestGroupOptions::default();
-    opts0.max_tries = 0;
-    let group0 = crate::request::request_group::RequestGroup::with_options(
-        GroupId::new(8210),
-        vec!["http://example.test/unlimited.bin".to_string()],
-        opts0,
-    );
-    let gid0 = ctx.group_man.add_group(group0);
+    // max_retries = 0 never ends on inactivity timeout.
+    let mut opts0 = crate::request::request_group::DownloadOptions::default();
+    opts0.max_retries = 0;
+    let gid0 = ctx
+        .group_man
+        .add_group(vec!["http://example.test/unlimited.bin".to_string()], opts0)
+        .unwrap();
     ctx.group_man.fill_from_reserver();
     let active0 = ctx.group_man.find_group(gid0).expect("active group0");
     for gen in 10..14 {
-        active0.recover().mark_active();
+        if active0.recover().status() != DownloadStatus::Active {
+            active0.recover_mut().start().unwrap();
+        }
         active0.recover().inc_commands();
         assert!(ctx.group_man.timeout_group(gid0));
         tx.send((
@@ -159,14 +157,12 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     }
 
     // Explicit user stop is not overwritten by timeout_group and stays terminal.
-    let mut opts2 = crate::request::request_group::RequestGroupOptions::default();
-    opts2.max_tries = 5;
-    let group2 = crate::request::request_group::RequestGroup::with_options(
-        GroupId::new(8212),
-        vec!["http://example.test/file2.bin".to_string()],
-        opts2,
-    );
-    let gid2 = ctx.group_man.add_group(group2);
+    let mut opts2 = crate::request::request_group::DownloadOptions::default();
+    opts2.max_retries = 5;
+    let gid2 = ctx
+        .group_man
+        .add_group(vec!["http://example.test/file2.bin".to_string()], opts2)
+        .unwrap();
     ctx.group_man.fill_from_reserver();
     let active2 = ctx.group_man.find_group(gid2).expect("active group2");
     active2.recover().inc_commands();
@@ -174,7 +170,7 @@ async fn inactivity_timeout_uses_max_tries_and_keeps_explicit_stops_terminal() {
     assert!(!ctx.group_man.timeout_group(gid2));
     tx.send((
         gid2,
-        3,
+        20,
         TaskResult::Failed(Aria2Error::DownloadFailed("Download halted".to_string())),
     ))
     .unwrap();

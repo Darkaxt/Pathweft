@@ -150,7 +150,7 @@ fn handle_timeout_completion(
     group_man: &RequestGroupMan,
     group: &crate::request::request_group::RequestGroup,
 ) {
-    let max_tries = group.options().max_tries;
+    let max_tries = group.options().max_retries;
     let attempts = group_man.record_timeout_attempt(group.gid(), group.completed_length());
     if max_tries == 0 || attempts < max_tries {
         // Pathweft #821: route inactivity timeouts through the retry budget
