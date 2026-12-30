@@ -727,7 +727,9 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
     use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
     use aria2_rpc::backend::{BackendEvent, BackendRequest, BackendResponse, RpcBackend};
 
-    let mut torrent = b"d4:infod6:lengthi4096e4:name8:hold.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    let mut torrent =
+        b"d8:announce0:4:infod6:lengthi4096e4:name8:hold.bin12:piece lengthi4096e6:pieces20:"
+            .to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 
@@ -760,7 +762,7 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
     prepare_group_metadata(Arc::clone(&g_wait), &torrent, &opts, None, &[]).unwrap();
     {
         let mut g = g_wait.recover_mut();
-        g.set_bt_metadata_data(torrent);
+        g.set_bt_metadata_data(torrent.clone());
         g.pause().unwrap();
     }
 
@@ -858,4 +860,46 @@ async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_la
     let files = build_file_infos(&g_wait.recover(), 0);
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].selected, "true");
+
+    // #766: unpauseChosen on a metalink metadata group must not resume a related payload that waits for a choice.
+    let gid_meta = GroupId::new(933);
+    let gid_payload = GroupId::new(934);
+    group_man
+        .add_group_with_gid(
+            gid_meta,
+            vec!["https://example.test/meta.torrent".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man
+        .add_group_with_gid(
+            gid_payload,
+            vec![format!("bt://{}", gid_meta.to_hex_string())],
+            opts.clone(),
+        )
+        .unwrap();
+    let g_meta = group_man.find_group(gid_meta).unwrap();
+    let g_payload = group_man.find_group(gid_payload).unwrap();
+    g_meta.recover().set_belongs_to_gid(gid_payload);
+    prepare_group_metadata(Arc::clone(&g_payload), &torrent, &opts, None, &[]).unwrap();
+    {
+        let mut p = g_payload.recover_mut();
+        p.set_bt_metadata_data(torrent);
+        p.pause().unwrap();
+    }
+    group_man.pause_group(gid_meta).unwrap();
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_meta.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert_eq!(g_meta.recover().status(), DownloadStatus::Waiting);
+    assert_eq!(g_payload.recover().status(), DownloadStatus::Paused);
+    assert!(g_payload.recover().waits_for_choice());
 }

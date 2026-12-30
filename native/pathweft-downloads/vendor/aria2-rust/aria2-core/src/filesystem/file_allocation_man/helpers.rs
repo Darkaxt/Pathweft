@@ -27,7 +27,7 @@ async fn await_allocation(
         notified.as_mut().enable();
         if cancel.load(Ordering::Acquire) {
             manager.write().await.cancel_gid(gid);
-            return Err(cancelled_error());
+            return receiver.await.map_err(|_| cancelled_error())?;
         }
         tokio::select! {
             biased;
@@ -37,7 +37,7 @@ async fn await_allocation(
             _ = notified => {
                 if cancel.load(Ordering::Acquire) {
                     manager.write().await.cancel_gid(gid);
-                    return Err(cancelled_error());
+                    return receiver.await.map_err(|_| cancelled_error())?;
                 }
             }
         }

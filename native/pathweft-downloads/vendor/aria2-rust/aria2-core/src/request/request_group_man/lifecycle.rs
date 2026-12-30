@@ -330,8 +330,9 @@ impl RequestGroupMan {
         };
         if changed {
             for related in self.metalink_graph_groups(gid) {
-                if related.recover().gid() != gid {
-                    let _ = related.recover_mut().resume();
+                let mut related = related.recover_mut();
+                if related.gid() != gid && !related.waits_for_choice() {
+                    let _ = related.resume();
                 }
             }
             info!("Resuming chosen download task #{}", gid.value());

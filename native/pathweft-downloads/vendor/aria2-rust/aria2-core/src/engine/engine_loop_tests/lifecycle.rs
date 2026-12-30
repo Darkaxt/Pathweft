@@ -804,7 +804,9 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
     use crate::engine::bittorrent::download::command::BtDownloadCommand;
     use crate::engine::command::Command;
 
-    let mut torrent = b"d4:infod6:lengthi16384e4:name8:race.bin12:piece lengthi16384e6:pieces20:".to_vec();
+    let mut torrent =
+        b"d8:announce0:4:infod6:lengthi16384e4:name8:race.bin12:piece lengthi16384e6:pieces20:"
+            .to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 
@@ -840,4 +842,68 @@ async fn bt_command_paused_between_construction_and_execute_stays_paused_without
     assert!(err.to_string().contains("paused"));
     assert_eq!(group.recover().status(), DownloadStatus::Paused);
     assert!(!temp.path().join("race.bin").exists());
+}
+
+#[tokio::test]
+async fn cancelled_running_allocation_returns_only_after_worker_releases_file() {
+    use crate::filesystem::file_allocation::AllocationStrategy;
+    use crate::filesystem::file_allocation_man::{enqueue_path_with_cancel, shared};
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let man = shared();
+    let ctx = test_ctx(false);
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/running_cancel.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    let (cancel, notify) = {
+        let g = ctx.group_man.find_group(gid).unwrap();
+        let g = g.recover();
+        (g.allocation_cancel_token(), Arc::clone(&g.lifecycle_notify))
+    };
+
+    let path = temp.path().join("running_cancel.bin");
+    let task = tokio::spawn({
+        let man = Arc::clone(&man);
+        let path = path.clone();
+        async move {
+            enqueue_path_with_cancel(
+                &man,
+                &path,
+                64 * 1024 * 1024,
+                AllocationStrategy::Prealloc,
+                false,
+                gid.value(),
+                cancel,
+                Some(notify),
+            )
+            .await
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !man.read().await.is_picked_gid(gid.value()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("worker should pick running allocation");
+
+    ctx.group_man.pause_group(gid).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("running allocation must stop on pause")
+            .expect("join")
+            .is_err()
+    );
+    // Worker must have closed the file and dropped the picked entry before returning.
+    assert!(!man.read().await.is_picked_gid(gid.value()));
+    if path.exists() {
+        std::fs::remove_file(&path).expect("worker must have released file handle");
+    }
 }
