@@ -244,7 +244,7 @@ public partial class MainWindow
             check(held && last && asked == 2 &&
                  !drafts.Changed && fake.Take().Count(r => r.Contains("\"command\":\"save\"")) == 1, $"AMB-52 Save saves first and closes the window afterwards: {closing}{told}");
         }
-        finally { Closing -= Stay; LeaveForVerification = null; }
+        finally { Closing -= Stay; LeaveForVerification = null; quitting = false; }
     });
 
     /// Help leads to the pages it speaks of, and what the light program tells of itself is judged.

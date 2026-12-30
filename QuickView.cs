@@ -44,8 +44,10 @@ public partial class MainWindow
             // saves before the dispatcher and its completion handlers disappear.
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             await FinishUndoWork();
+            await ClosePanelsAsync();
             ResetPreviewHosts();
-            previewCloseAccepted = true;
+            // Only a real exit gets here. Quit has given its mark back since, and the notification area would keep the window without it.
+            previewCloseAccepted = quitting = true;
             _ = Dispatcher.BeginInvoke(Close);
         };
         Closed += (_, _) => { foreach(var card in Cards)card.Session.Dispose(); Archive.ForgetPasswords(); ArchiveContent.ReleaseNested(); }; // nested archives were written back as they changed

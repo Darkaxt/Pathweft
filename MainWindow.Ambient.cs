@@ -29,7 +29,8 @@ public partial class MainWindow
         IsVisibleChanged += (_, _) => { if (!startHidden) _ = AmbientEnd.WindowAsync(IsVisible); };
         Closed += (_, _) => { if (!lightsSignOut) AmbientEnd.WindowAsync(false).Wait(LightsPatience); }; // the process ends with it
         Application.Current.SessionEnding += (_, _) => lightsSignOut = true;
-        Closing += (_, e) => e.Cancel = e.Cancel || !LeaveLightsDraft();
+        // Asked at the first Close only: at the later ones of the same exit everything else has ended already.
+        Closing += (_, e) => e.Cancel = e.Cancel || !previewCloseAccepted && !LeaveLightsDraft();
     }
 
     static readonly TimeSpan LightsPatience = TimeSpan.FromSeconds(12);
