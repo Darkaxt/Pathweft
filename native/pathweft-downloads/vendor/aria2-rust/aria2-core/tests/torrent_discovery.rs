@@ -1,0 +1,129 @@
+//! Looking for peers beside a running torrent: the whole engine with peers, trackers and DHT nodes on this PC.
+#![cfg(all(feature = "bittorrent", feature = "metalink"))]
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use aria2_core::request::request_group::DownloadOptions;
+
+#[allow(dead_code)]
+#[path = "fixtures/local_swarm.rs"]
+mod local_swarm;
+
+use local_swarm::*;
+
+/// Another peer of the same torrent.
+fn other_peer(swarm: &Swarm, id: &[u8; 20], allow: usize, have: Vec<usize>) -> Arc<Seed> {
+    let real = &swarm.seed;
+    let peer = Seed::new(
+        id,
+        real.hash,
+        real.info.clone(),
+        real.data.clone(),
+        real.piece,
+        Duration::from_millis(1),
+        allow,
+    );
+    peer.have.send_replace(have);
+    peer
+}
+
+async fn until(what: &str, happened: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !happened() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+/// One piece comes slowly. Meanwhile a DHT lookup ends, a peer calls, another lookup finds a peer and that is dialed.
+/// None of them has the piece: each block is asked for once.
+async fn discovery_leaves_the_requests_alone(endgame: u32) {
+    const BLOCKS: usize = 90;
+    let swarm = swarm(1, BLOCKS * BLOCK, Duration::from_millis(80), ALL).await;
+    let (ours, store, announcer) = (dht_node().await, dht_node().await, dht_node().await);
+    let store_address = here(store.local_addr().port());
+    ours.add_node(store_address).await;
+    announcer.add_node(store_address).await;
+
+    let engine = Engine::start_in(tempfile::tempdir().unwrap(), Some(Arc::clone(&ours)));
+    let port = free_port().await;
+    let options = DownloadOptions {
+        enable_dht: true,
+        listen_port: Some(port.to_string()),
+        bt_endgame_threshold: endgame,
+        ..engine.options()
+    };
+    let gid = engine.add(1, "bt://1", Some(&swarm.torrent), options);
+    let seed = &swarm.seed;
+    until("the piece does not come", || {
+        !seed.sent.lock().unwrap().is_empty()
+    })
+    .await;
+    let dialed = other_peer(&swarm, b"-PW0001-dialed-one-1", 0, Vec::new());
+    announcer
+        .announce_peer(&seed.hash, listen(&dialed).await)
+        .await
+        .unwrap();
+    // The next lookup is due after five seconds; the turn that a caller brings starts it.
+    let callers = [b"-PW0001-calling-one1", b"-PW0001-calling-one2"]
+        .map(|id| other_peer(&swarm, id, 0, Vec::new()));
+    visit(port, &callers[0]).await;
+    tokio::time::sleep(Duration::from_millis(5300)).await;
+    visit(port, &callers[1]).await;
+    until("no peer is dialed", || {
+        dialed.met.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    let sent = seed.sent.lock().unwrap().len();
+    assert!(sent < BLOCKS, "the piece was over before the peers came");
+    assert!(callers.iter().all(|c| c.met.load(Ordering::SeqCst) == 1));
+
+    engine.completes(gid, &swarm).await;
+    assert_eq!(seed.asked.load(Ordering::SeqCst), BLOCKS);
+    engine.stop().await;
+    for node in [ours, store, announcer] {
+        node.shutdown_async().await;
+    }
+}
+
+#[tokio::test]
+async fn new_peers_do_not_interrupt_a_piece() {
+    discovery_leaves_the_requests_alone(0).await;
+}
+
+#[tokio::test]
+async fn new_peers_do_not_interrupt_the_last_piece() {
+    discovery_leaves_the_requests_alone(20).await;
+}
+
+/// The first peer took all requests and is silent. The one that comes later does not wait for its time limit of a minute.
+#[tokio::test]
+async fn a_new_peer_takes_over_from_a_silent_one() {
+    let (engine, swarm) = (
+        Engine::start(),
+        swarm(1, 2 * BLOCK, Duration::from_millis(1), 0).await,
+    );
+    let port = free_port().await;
+    let options = DownloadOptions {
+        listen_port: Some(port.to_string()),
+        bt_endgame_threshold: 0,
+        ..engine.options()
+    };
+    let gid = engine.add(1, "bt://1", Some(&swarm.torrent), options);
+    let silent = &swarm.seed;
+    until("the first peer is not asked", || {
+        silent.asked.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    visit(
+        port,
+        &other_peer(&swarm, b"-PW0001-helping-one1", ALL, vec![0]),
+    )
+    .await;
+    engine.completes(gid, &swarm).await;
+    engine.stop().await;
+}

@@ -9,11 +9,12 @@ use tracing::{debug, warn};
 
 use super::lifecycle::DownloadHalt;
 use super::peer_dials::{PeerDialConfig, PeerDialQueue};
-use super::wait::{NoPeerWaitEvent, PieceDownloadWait, wait_for_incoming_peer};
+use super::wait::NoPeerWaitEvent;
 use super::web_seed::{MAX_WEB_SEED_PIECES_IN_FLIGHT, wait_for_uri_generation};
 use super::work::{requeue_interrupted_piece_work, retry_bt_piece_work};
 use super::{PieceDownloadSession, PieceLoopAction, bt_work_scheduler_error};
 
+mod fetch;
 mod peer_discovery;
 
 impl PieceDownloadSession<'_> {
@@ -483,76 +484,16 @@ impl PieceDownloadSession<'_> {
                 .into_iter()
                 .map(|lease| (*lease.payload(), lease))
                 .collect::<HashMap<_, _>>();
-            let incoming_receiver = self.command.incoming_peers.clone();
-            let wait = if let Some(deadline) = self.stop_timeout.deadline() {
-                tokio::select! {
-                    actions = self.download_piece_batch(&selected_pieces) => PieceDownloadWait::Completed(actions?),
-                    incoming = wait_for_incoming_peer(incoming_receiver) => PieceDownloadWait::Incoming(incoming.map(Box::new)),
-                    joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
-                        PieceDownloadWait::PeerDial(joined)
-                    }
-                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
-                        PieceDownloadWait::StopTimeout
-                    }
-                }
-            } else {
-                tokio::select! {
-                    actions = self.download_piece_batch(&selected_pieces) => PieceDownloadWait::Completed(actions?),
-                    incoming = wait_for_incoming_peer(incoming_receiver) => PieceDownloadWait::Incoming(incoming.map(Box::new)),
-                    joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
-                        PieceDownloadWait::PeerDial(joined)
-                    }
-                }
-            };
-            let action = match wait {
-                PieceDownloadWait::Completed(action) => action,
-                PieceDownloadWait::Incoming(Some(incoming)) => {
-                    let context = self.peer_actor_admission_context();
-                    self.command
-                        .admit_incoming_peer_to_swarm(self.swarm, *incoming, &context);
-                    self.announce_available_pieces().await;
-                    requeue_interrupted_piece_work(
-                        &mut piece_work_queue,
-                        &mut self.piece_picker,
-                        &mut active_work,
-                    )?;
-                    continue;
-                }
-                PieceDownloadWait::Incoming(None) => {
-                    self.command.incoming_peers = None;
-                    requeue_interrupted_piece_work(
-                        &mut piece_work_queue,
-                        &mut self.piece_picker,
-                        &mut active_work,
-                    )?;
-                    continue;
-                }
-                PieceDownloadWait::PeerDial(Some(result)) => {
-                    self.handle_peer_dial_batch_result(result).await;
-                    self.start_next_peer_dial_batch(&mut peer_dials, &peer_dial_config);
-                    requeue_interrupted_piece_work(
-                        &mut piece_work_queue,
-                        &mut self.piece_picker,
-                        &mut active_work,
-                    )?;
-                    continue;
-                }
-                PieceDownloadWait::PeerDial(None) => {
-                    requeue_interrupted_piece_work(
-                        &mut piece_work_queue,
-                        &mut self.piece_picker,
-                        &mut active_work,
-                    )?;
-                    continue;
-                }
-                PieceDownloadWait::StopTimeout => {
-                    requeue_interrupted_piece_work(
-                        &mut piece_work_queue,
-                        &mut self.piece_picker,
-                        &mut active_work,
-                    )?;
-                    continue;
-                }
+            let Some(action) = self
+                .fetch_pieces(&selected_pieces, &mut peer_dials, &peer_dial_config)
+                .await?
+            else {
+                requeue_interrupted_piece_work(
+                    &mut piece_work_queue,
+                    &mut self.piece_picker,
+                    &mut active_work,
+                )?;
+                continue;
             };
             let mut refresh_progress = false;
             for (piece_index, action) in action {

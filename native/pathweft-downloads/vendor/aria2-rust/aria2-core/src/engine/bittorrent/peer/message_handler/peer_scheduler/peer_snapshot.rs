@@ -65,13 +65,26 @@ impl PeerSchedulingSnapshot {
     }
 
     pub(super) fn capture(swarm: &PeerSwarm) -> Self {
-        let mut peers = Vec::with_capacity(swarm.len());
-        let mut indices_by_actor_id = HashMap::with_capacity(swarm.len());
-        let mut indices_by_identity = HashMap::with_capacity(swarm.len());
+        let mut snapshot = Self {
+            peers: Vec::with_capacity(swarm.len()),
+            indices_by_actor_id: HashMap::with_capacity(swarm.len()),
+            indices_by_identity: HashMap::with_capacity(swarm.len()),
+            indices_by_address: OnceLock::new(),
+        };
+        snapshot.add_joined(swarm);
+        snapshot
+    }
+
+    /// Append the peers that are not in here yet; the others keep their index.
+    pub(super) fn add_joined(&mut self, swarm: &PeerSwarm) {
+        self.indices_by_address = OnceLock::new();
         for actor in swarm.iter().filter(|actor| !actor.dead) {
-            let index = peers.len();
+            if self.indices_by_actor_id.contains_key(&actor.actor_id) {
+                continue;
+            }
+            let index = self.peers.len();
             let identity = PeerIdentity::from(&actor.stats);
-            peers.push(PeerSchedulingEntry {
+            self.peers.push(PeerSchedulingEntry {
                 actor_id: actor.actor_id,
                 address: Some(actor.endpoint),
                 bitfield: actor.bitfield.clone(),
@@ -81,16 +94,20 @@ impl PeerSchedulingSnapshot {
                 max_outstanding_requests: actor.max_outstanding_requests,
                 identity,
             });
-            indices_by_actor_id.insert(actor.actor_id, index);
-            indices_by_identity.insert(identity, index);
+            self.indices_by_actor_id.insert(actor.actor_id, index);
+            self.indices_by_identity.insert(identity, index);
         }
+    }
 
-        Self {
-            peers,
-            indices_by_actor_id,
-            indices_by_identity,
-            indices_by_address: OnceLock::new(),
-        }
+    /// The swarm's entries of the peers from `index` on.
+    pub(super) fn actors_from<'a>(
+        &'a self,
+        index: usize,
+        swarm: &'a PeerSwarm,
+    ) -> impl Iterator<Item = &'a super::peer_registry::PeerActorEntry> {
+        self.peers[index..]
+            .iter()
+            .filter_map(|peer| swarm.actor(peer.actor_id))
     }
 
     pub(super) fn len(&self) -> usize {

@@ -2,12 +2,10 @@
 //! A program of its own, as the engine's caches, budgets and events belong to the process and disturb other tests.
 #![cfg(all(feature = "bittorrent", feature = "metalink"))]
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use aria2_protocol::bittorrent::dht::engine::{DhtEngine, DhtEngineConfig};
 use tokio::net::{TcpListener, UdpSocket};
 
 use aria2_core::engine::engine_command::EngineCommand;
@@ -457,14 +455,6 @@ async fn a_magnet_does_not_wait_for_a_silent_peer() {
     let gid = engine.add(1, &uri, None, engine.options());
     knows_the_torrent(&engine, gid, 5).await;
     engine.stop().await;
-}
-
-async fn dht_node() -> Arc<DhtEngine> {
-    DhtEngine::start(DhtEngineConfig::local()).await.unwrap()
-}
-
-fn here(port: u16) -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], port))
 }
 
 #[tokio::test]
