@@ -230,7 +230,7 @@ impl Links {
             let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
             let given = (list || magnet) && !routes.through_torbox(&t.found);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], first: plan.start == "next", from: 0, count: 0, here: true, released: false, started: false });
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], first: plan.start == "next", from: 0, count: 0, head: 0, here: true, released: false, started: false });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));

@@ -2,6 +2,8 @@ use super::super::super::replacement::tests::{mock_rpc, test_links};
 use super::super::lists::Part;
 use super::*;
 
+mod settled;
+
 /// A torrent in the engine.
 #[derive(Clone, Default)]
 struct Torrent {
@@ -376,12 +378,12 @@ async fn a_submission_with_an_open_choice_is_shortened_after_it() {
     }
     l.programs.save().unwrap();
     l.finish_lists().await;
-    let now = vec![(1, State::Cancelled), (2, State::Open), (3, State::Cancelled), (0, State::Open)];
-    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 4, 0));
+    let now = vec![(2, State::Open), (0, State::Open)];
+    assert_eq!((rows(&l, 0), saved(&l).submissions[0].items.len(), saved(&l).choices.len()), (now, 2, 0));
     assert_eq!((status(&e, "a"), status(&e, "b")), ("active", "paused"));
     // The second file of "b" is still the fifth.
-    assert_eq!(l.programs.book().submissions[0].number(3), 4);
-    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[4], (5, "s-b".to_string(), 2));
+    assert_eq!(l.programs.book().submissions[0].number(1), 4);
+    assert_eq!(told(&l.program_status("sub-two").await.unwrap())[2], (5, "s-b".to_string(), 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

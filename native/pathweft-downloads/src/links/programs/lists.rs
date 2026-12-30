@@ -46,6 +46,9 @@ pub(super) struct Part {
     pub(super) from: usize,
     #[serde(default, skip_serializing_if = "none")]
     pub(super) count: usize,
+    /// The number of file 1 when it stands apart from the others: two magnets of an earlier version. `from` is no number of this link then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(super) head: usize,
     /// Its downloads were let go in this run; a pause since then stays one while that is written down.
     #[serde(skip)]
     pub(super) released: bool,
@@ -60,7 +63,12 @@ pub(super) struct Part {
 impl Part {
     /// The number of this file in the submission.
     pub(super) fn number(&self, file: usize) -> Option<usize> {
-        (1..=self.count).contains(&file).then(|| self.from + file - 1)
+        (1..=self.count).contains(&file).then(|| if file == 1 && self.head > 0 { self.head } else { self.from + file - 1 })
+    }
+
+    /// This number is one of its files', chosen or not.
+    pub(super) fn has(&self, number: usize) -> bool {
+        self.count > 0 && (self.head > 0 && number == self.head || (self.from + usize::from(self.head > 0)..self.from + self.count).contains(&number))
     }
 }
 

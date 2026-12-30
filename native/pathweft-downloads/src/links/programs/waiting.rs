@@ -210,7 +210,7 @@ impl Book {
                 Some((at, false)) if !unread(*at) => rows.push(*at),
                 Some(_) => return Err(refused("not_ready", UNREAD)),
                 None if all.values().any(|(at, file)| !file && unread(*at)) => return Err(refused("not_ready", UNREAD)),
-                None if s.parts.iter().any(|p| (p.from..p.from + p.count).contains(&n)) => return Err(refused("unknown_submission", &format!("File {n} was not chosen."))),
+                None if s.parts.iter().any(|p| p.has(n)) => return Err(refused("unknown_submission", &format!("File {n} was not chosen."))),
                 None => return Err(refused("unknown_submission", &format!("The submission has no file of the number {n}."))),
             }
         }
@@ -314,6 +314,46 @@ impl Book {
             }
         }
         any
+    }
+
+    /// The first choice in a list of an earlier version, which had a row for each file: those at `never`, in their order and all of one link, were
+    /// never chosen and go, as in a list of today. Their numbers stay taken, and a file that is chosen later has its old one (#787).
+    pub(super) fn drop_unchosen(&mut self, id: &str, never: &[usize]) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(part) = never.first().and_then(|at| s.items.get(*at)).map(|i| i.part) else { return };
+        // Their places change now, their numbers don't.
+        for at in 0..s.items.len() {
+            s.items[at].number = s.number(at);
+        }
+        let mut rows: Vec<(usize, usize)> = s.items.iter().filter(|i| i.part == part && i.file > 0).map(|i| (i.file, i.number)).collect();
+        rows.sort_unstable();
+        if rows.len() <= never.len() {
+            return; // nothing would stand for the link any more
+        }
+        let count = rows[rows.len() - 1].0;
+        // Where file 1 is when they follow each other, and none of these numbers is another link's.
+        let from = |rows: &[(usize, usize)], skip: usize| {
+            let (file, n) = *rows.first()?;
+            let from = (n + 1).checked_sub(file).filter(|from| *from > 0 && rows.iter().all(|(file, n)| *n + 1 == from + file))?;
+            let mut range = from + skip..from + count;
+            let others = s.items.iter().any(|i| i.part != part && range.contains(&i.number));
+            (!others && !range.any(|n| s.parts.iter().enumerate().any(|(at, p)| at != part && p.has(n)))).then_some(from)
+        };
+        let (from, head) = match (from(&rows, 0), from(&rows[1..], 1)) {
+            (Some(from), _) => (from, 0),
+            (None, Some(from)) if rows[0].0 == 1 => (from, rows[0].1),
+            // In no order: the rows keep theirs, and a file without one gets a new number.
+            _ => (s.given() + 1, 0),
+        };
+        let p = &mut s.parts[part];
+        (p.from, p.count, p.head) = (from, count, head);
+        let mut at = 0;
+        s.items.retain(|_| {
+            at += 1;
+            never.binary_search(&(at - 1)).is_err()
+        });
+        // Another choice that is still open names its rows by their places.
+        self.choices.iter_mut().for_each(|c| c.rows_went(id, never));
     }
 
     /// One that waited runs: somebody started it by hand. The next round looks at it.

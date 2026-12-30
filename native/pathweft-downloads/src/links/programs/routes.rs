@@ -308,7 +308,11 @@ impl Links {
                     let choice = self.programs.book().choice(gid, d, files, Some(id)).and_start(held);
                     self.choose(choice).await
                 }
-                None => self.choose_among(&s, part, files, held).await,
+                None => {
+                    // The choice before this one can have taken rows out.
+                    let now = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
+                    self.choose_among(now.as_ref().unwrap_or(&s), part, files, held).await
+                }
             };
             if let Err(message) = done {
                 errors.push(json!({ "source": s.parts[part].source, "message": message }));
