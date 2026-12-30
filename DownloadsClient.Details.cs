@@ -77,7 +77,7 @@ internal sealed partial class DownloadsClient
         }
         return new DownloadStatusDetail(
             item.Gid, item.Name, item.Status, item.Dir,
-            item.TotalLength, item.CompletedLength, ParseLong(el, "uploadLength"),
+            ParseLong(el, "totalLength"), ParseLong(el, "completedLength"), ParseLong(el, "uploadLength"),
             item.DownloadSpeed, item.UploadSpeed, (int)ParseLong(el, "connections"),
             item.ErrorCode, item.ErrorMessage, item.IsTorrent,
             bitfield, pieceLength, numPieces, Math.Max(0, completedPieces),
