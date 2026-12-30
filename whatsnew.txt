@@ -3,6 +3,8 @@
 
 ## 1.1.298 | 2026-12-30 | Torrents wait for peers instead of failing
 - **"Download timed out" on a torrent:** a torrent that got nothing for 60 seconds ended as an error, also right after the PC woke up. That limit is meant for web downloads. A torrent now waits until somebody sends again.
+- **Magnet links** go on looking for somebody who has the files, instead of ending with "No peers found".
+- **The last part of a torrent** from a slow source finishes now. Each save of the downloads list used to cancel it.
 - **Torrents that already failed this way** go on with Resume or Resume all. The parts already checked are kept.
 
 ## 1.1.297 | 2026-12-30 | The saved downloads list is small again
