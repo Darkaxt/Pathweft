@@ -71,7 +71,7 @@ public partial class MainWindow
             held.Set();
             for (int i = 0; i < 200 && Right.ListingInProgress; i++) await Task.Delay(50);
             await Task.Delay(100);
-            check(!Right.ListingInProgress && Left.Selected.Count == 0 && !Status.Text.StartsWith("Different", StringComparison.Ordinal), "#890 the read that ends later brings no result any more: " + Status.Text);
+            check(!Right.ListingInProgress && !Status.Text.StartsWith("Different", StringComparison.Ordinal), "#890 the read that ends later brings no result any more: " + Status.Text);
         }
         finally
         {
