@@ -146,7 +146,14 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Delete) return await DeleteFilesAsync(ask);
         if (ask.Kind != "change") return Told(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files)));
         var failures = new Failures();
-        if (ask.Take != null) failures.AddAll(Taken(await client.ProgramTakeAsync(ask.Submission, ask.Take)).Errors);
+        // A link whose choice failed stays as it was: the rest of the request would be for the files it had before (#785).
+        HashSet<string> notChosen = [];
+        if (ask.Take != null)
+        {
+            var errors = Taken(await client.ProgramTakeAsync(ask.Submission, ask.Take)).Errors;
+            failures.AddAll(errors);
+            notChosen.UnionWith((errors as JsonArray ?? []).OfType<JsonObject>().Select(e => (string)e["source"]));
+        }
         if (ask.OfFiles)
         {
             var files = Numbered(Taken(await client.ProgramStatusAsync(ask.Submission)));
@@ -158,16 +165,22 @@ internal sealed partial class DownloadProgramsCommand
                 failures.Add(all.Where(n => !files.ContainsKey(n)), "It was not chosen");
                 failures.Add(all.Where(files.ContainsKey).Except(open), "It is finished or was cancelled");
             }
-            if (open.Length > 0) await ChangeDownloadsAsync(ask, open, failures);
+            var stay = files.Where(f => notChosen.Contains((string)f.Value["source"])).Select(f => f.Key).ToHashSet();
+            open = [.. open.Where(n => !stay.Contains(n))];
+            if (open.Length > 0) await ChangeDownloadsAsync(ask, open, stay, failures);
         }
         return Told(Taken(await client.ProgramStatusAsync(ask.Submission)) with { Errors = failures.List });
     }
 
-    async Task ChangeDownloadsAsync(Request ask, int[] numbers, Failures failures)
+    /// stay: the files whose choice failed; a download that has one of them is left as it is.
+    async Task ChangeDownloadsAsync(Request ask, int[] numbers, HashSet<int> stay, Failures failures)
     {
         var meant = numbers.ToHashSet();
-        var found = (await BehindAsync(ask, numbers)).Downloads.Where(d => meant.Contains(d.Number)).ToArray();
+        var behind = (await BehindAsync(ask, numbers)).Downloads;
+        var found = behind.Where(d => meant.Contains(d.Number)).ToArray();
         failures.Add(numbers.Except(found.Select(d => d.Number)), "It has no download in the list");
+        var untouched = behind.Where(d => stay.Contains(d.Number)).Select(d => d.Id).ToHashSet();
+        found = [.. found.Where(d => !untouched.Contains(d.Id))];
         // PROG-07: a download takes options and a place as a whole.
         foreach (var d in found.Where(d => d.With.Length > 0))
             failures.Add([d.Number], $"It shares its download with {(d.With.Length == 1 ? "file" : "files")} {string.Join(", ", d.With)}, which would change too. Name {(d.With.Length == 1 ? "it" : "them")} as well, or choose the files with \"take\".");

@@ -206,6 +206,7 @@ internal static partial class DownloadsVerification
             await VerifyChoiceNumbersAsync(check);
             await VerifyMakingRoomAsync(check);
             await VerifyStartOfSeveralAsync(check);
+            await VerifyFailedChoiceAsync(check);
         }
         finally
         {

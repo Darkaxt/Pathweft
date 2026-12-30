@@ -144,5 +144,49 @@ internal static partial class DownloadsVerification
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
     }
+
+    /// #785: a choice of files that failed never lets the rest of the request work on the files the torrent had before.
+    static async Task VerifyFailedChoiceAsync(Action<bool, string> check)
+    {
+        const string A = StartFixture.A, B = StartFixture.B, R = StartFixture.R;
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-failed-choice-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            var f = new StartFixture(scratch);
+            JsonObject Limit() => new() { ["download_limit_kb"] = 20 };
+            foreach (bool bySpeed in new[] { false, true })
+            {
+                f.BySpeed = bySpeed;
+                f.Service = (method, _) => method == "pathweft.chooseFiles" ? throw new IOException("The choice could not be written down") : null;
+                foreach (var (file, why) in new[] { (4, "no file of that number"), (2, "could not be written down") })
+                {
+                    var told = await f.ChangeAsync(new JsonObject { ["downloads"] = new JsonArray(JsonValue.Create(A)), ["files"] = new JsonArray(JsonValue.Create(file)), ["options"] = Limit(), ["queue"] = "top" }, (A, "paused", true), (R, "active", false));
+                    check(f.Said.Count == 0 && f.Rows[A] == ("paused", true) && f.Rows[R] == ("active", false) && ErrorsAre(told, (A, why)), $"#785 change with file {file}, whose choice fails, does nothing else{(bySpeed ? " by speed" : "")}: " + f.Told(told));
+                }
+
+                // A submission of two torrents: the choice in the first fails, the second goes on.
+                object Submission() => new
+                {
+                    id = "sub-1", key = "k", program = f.Program, name = "Starter", folder = scratch, created = 1, state = "choose_files",
+                    files = Enumerable.Range(1, 4).Select(n => new { number = n, url = "magnet:?xt=urn:btih:00", name = $"{n}.bin", state = n < 4 ? "choose_files" : "paused", size = 4, done = 0, source = n < 4 ? "s" : "t", file = n < 4 ? n : 0, path = Path.Combine(scratch, $"{n}.bin") }).ToArray(),
+                };
+                f.Service = (method, _) => method switch
+                {
+                    "pathweft.programStatus" => new { submission = Submission() },
+                    "pathweft.programTake" => new { submission = Submission(), errors = new[] { new { source = "s", message = "The choice could not be written down" } } },
+                    "pathweft.programDownloads" => new { downloads = Enumerable.Range(1, 4).Select(n => new { number = n, id = n < 4 ? A : B, whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { A, B } },
+                    _ => (object)null,
+                };
+                var take = await f.ChangeAsync(new JsonObject { ["submission"] = "sub-1", ["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(JsonValue.Create(2)) }), ["options"] = Limit() }, (A, "paused", true), (B, "paused", false));
+                check(f.Rows[A] == ("paused", true) && f.Said.SequenceEqual(["changeOption " + B, bySpeed ? "forceStart " + B : "unpauseChosen " + B])
+                    && take["errors"] is JsonArray { Count: 1 } only && (string)only[0]["source"] == "s", $"#785 take that could not be written leaves its torrent alone, and the other one starts{(bySpeed ? " by speed" : "")}: " + f.Told(take));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
+    }
 }
 #endif
