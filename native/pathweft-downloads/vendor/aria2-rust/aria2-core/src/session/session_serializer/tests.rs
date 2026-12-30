@@ -638,3 +638,51 @@ async fn a_save_that_waited_writes_the_downloads_of_its_own_turn() {
     assert_eq!(save.await.unwrap().unwrap(), 2);
     assert_eq!(load_from_file(&path).await.unwrap().len(), 2);
 }
+
+#[test]
+fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
+    let address = "https://mirror.example/archive-123.bin".to_string();
+    let mut group = RequestGroup::new(
+        GroupId::new(8821),
+        vec![address.clone()],
+        DownloadOptions::default(),
+    );
+    group.set_option_snapshot(HashMap::from([(
+        "dir".to_string(),
+        serde_json::json!("/chosen"),
+    )]));
+    group.set_output_name("declared-name.iso");
+
+    let mut result = group.create_download_result();
+    result.files = vec![ResultFile {
+        index: 1,
+        path: String::new(),
+        length: 0,
+        completed_length: 0,
+        selected: true,
+        uris: vec![UriEntry {
+            uri: address.clone(),
+            status: "waiting".to_string(),
+        }],
+    }];
+    let entry = download_result_to_entry(&result).expect("stopped entry");
+    assert_eq!(
+        entry.options.get("aria2-rust-output-name").map(String::as_str),
+        Some("declared-name.iso"),
+        "declared metalink name must survive stop with snapshot"
+    );
+
+    // Explicit `out` override takes precedence over the separate declared name.
+    group.set_option_snapshot(HashMap::from([
+        ("dir".to_string(), serde_json::json!("/chosen")),
+        ("out".to_string(), serde_json::json!("override.iso")),
+    ]));
+    let mut overridden = group.create_download_result();
+    overridden.files = result.files;
+    let entry = download_result_to_entry(&overridden).expect("overridden entry");
+    assert_eq!(entry.options.get("out").map(String::as_str), Some("override.iso"));
+    assert!(
+        !entry.options.contains_key("aria2-rust-output-name"),
+        "explicit out override must not be shadowed by aria2-rust-output-name"
+    );
+}

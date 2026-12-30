@@ -156,6 +156,9 @@ pub struct DownloadResult {
     // ── Metadata ───────────────────────────────────────────────────────
     /// Download context attributes (e.g. CTX_ATTR_ED2K for aria2-next).
     pub attrs: std::collections::HashMap<String, String>,
+    /// Declared output name (e.g. from a Metalink file entry) preserved across stops (#882).
+    #[serde(skip)]
+    output_name: Option<String>,
     /// Whether this was an in-memory download (metadata exchange only).
     pub in_memory_download: bool,
     /// Session download length (bytes downloaded since session start).
@@ -202,6 +205,7 @@ impl DownloadResult {
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
+            output_name: None,
             in_memory_download: false,
             session_download_length: 0,
             session_time: 0,
@@ -276,6 +280,7 @@ impl DownloadResult {
             torrent_uris: Vec::new(),
             own_trackers: Vec::new(),
             attrs: std::collections::HashMap::new(),
+            output_name: None,
             in_memory_download: false,
             session_download_length: 0,
             session_time: 0,
@@ -337,6 +342,11 @@ impl DownloadResult {
     /// Fill in progress stats from the given `RequestGroup`.
     ///
     /// Reads completed-byte counters, `dir`, and `info_hash` from the group.
+    /// Return the declared output name captured from the group when it stopped.
+    pub fn output_name(&self) -> Option<&str> {
+        self.output_name.as_deref()
+    }
+
     /// Transfer speeds are always zero in a stopped result, matching aria2's
     /// `gatherStoppedDownload` contract; live speeds remain on the active
     /// `RequestGroup` status path.
@@ -348,6 +358,7 @@ impl DownloadResult {
         self.upload_speed = 0;
         self.session_time = group.elapsed_time().map_or(0, |elapsed| elapsed.as_secs());
         self.dir = group.options().dir.clone().unwrap_or_default();
+        self.output_name = group.output_name();
         self.info_hash = group
             .info_hash_hex()
             .or_else(|| group.get_bt_info_hash_hex())

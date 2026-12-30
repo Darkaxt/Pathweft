@@ -301,6 +301,12 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
     if result.attrs.contains_key("pathweftPrivate") {
         options.insert(BT_PRIVATE_KEY.to_string(), "true".to_string());
     }
+    if let Some(name) = result.output_name()
+        && !options.contains_key("out")
+        && !options.contains_key("pathweft-output")
+    {
+        options.insert("aria2-rust-output-name".to_string(), name.to_string());
+    }
 
     #[cfg(feature = "bittorrent")]
     let saved = result.bt_metadata_to_save().cloned();
