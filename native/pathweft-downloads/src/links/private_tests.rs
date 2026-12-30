@@ -54,6 +54,8 @@ fn engine_options(dir: &Scratch, observer: u16) -> BTreeMap<String, String> {
         ("dht-file-path", dir.0.join("dht.dat").to_string_lossy().into_owned()),
         ("enable-public-trackers", "false".into()),
         ("disable-ipv6", "true".into()),
+        // A block is lost when a lookup ends just after it was asked for; it is asked for again after this.
+        ("bt-request-timeout", "2".into()),
         ("file-allocation", "none".into()),
     ]
     .map(|(name, value)| (name.to_string(), value))
@@ -113,4 +115,37 @@ async fn a_private_torrent_is_tried_again_without_a_lookup() {
         assert!(!asked.lock().unwrap().contains(&private.seed.hash), "all: {all}: the private one was looked up");
         s.end().await;
     }
+}
+
+/// Given to the engine itself: nothing the service sets for such a magnet is there.
+async fn add(s: &Service, magnet: &str, folder: &str) -> String {
+    let options = json!({ "dir": s.out.join(folder).to_string_lossy() });
+    let gid = s.rpc.call("aria2.addUri", vec![json!([magnet]), options]).await.unwrap();
+    gid.as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_engine_looks_up_no_private_magnet() {
+    let (dir, site, (port, asked)) = (Scratch::new(), Site::start().await, observer().await);
+    let file = format!("6:lengthi{LENGTH}e4:name{}:{NAME}", NAME.len());
+    let quick = Duration::from_millis(1);
+    // They give nothing until DHT was asked.
+    let private = swarm_with(&file, "7:privatei1e", LENGTH, BLOCK, quick, 0).await;
+    let public = swarm_with(&file, "", LENGTH, BLOCK, quick, 0).await;
+    let s = Service::start_with(&dir, &site, 4, engine_options(&dir, port)).await;
+    let gid = add(&s, &format!("{}&x.private=1", private.magnet), "private").await;
+    add(&s, &public.magnet, "public").await;
+    until("DHT is asked for the public one", async || asked.lock().unwrap().contains(&public.seed.hash).then_some(())).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(s.rpc.get_option(&gid).await.unwrap()["enable-dht"], "false");
+
+    for swarm in [&private, &public] {
+        swarm.seed.allow.send_replace(ALL);
+    }
+    s.ended("complete", 2).await;
+    for (folder, swarm) in [("private", &private), ("public", &public)] {
+        assert!(std::fs::read(s.out.join(folder).join(NAME)).unwrap() == swarm.seed.data, "{folder}");
+    }
+    assert!(!asked.lock().unwrap().contains(&private.seed.hash), "the private one was looked up");
+    s.end().await;
 }

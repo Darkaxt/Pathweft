@@ -106,6 +106,7 @@ impl MagnetDownloadCommand {
         group: Arc<std::sync::RwLock<RequestGroup>>,
         output_dir: Option<&str>,
     ) -> Result<Self> {
+        group.recover_mut().keep_to_own_trackers();
         let (magnet_uri, options) = {
             let g = group.recover();
             let uri = g.uris().first().cloned().ok_or_else(|| {
@@ -427,11 +428,14 @@ impl Command for MagnetDownloadCommand {
         }
 
         use crate::engine::bittorrent::download::command::BtDownloadCommand;
-        let gid = self.group.recover().gid();
+        let (gid, options) = {
+            let group = self.group.recover();
+            (group.gid(), group.options_arc())
+        };
         let mut bt_cmd = BtDownloadCommand::new_with_group_and_mappings_with_policy(
             Arc::clone(&self.group),
             &torrent_bytes,
-            self.group.recover().options(),
+            &options,
             self.output_path.parent().and_then(|p| p.to_str()),
             &[],
             &self.outbound_network_policy,

@@ -4,12 +4,21 @@ use std::sync::Arc;
 use crate::util::rwlock_ext::RwLockRecover;
 
 /// The options that look for peers without the torrent's own trackers.
-const NOT_IF_PRIVATE: [&str; 4] = [
+const NOT_IF_PRIVATE: [&str; 5] = [
     "enable-dht",
     "enable-dht6",
     "enable-peer-exchange",
     "bt-enable-lpd",
+    "enable-public-trackers",
 ];
+
+fn look_nowhere_else(options: &mut super::super::DownloadOptions) {
+    options.enable_dht = false;
+    options.enable_dht6 = false;
+    options.enable_peer_exchange = false;
+    options.bt_enable_lpd = false;
+    options.enable_public_trackers = false;
+}
 
 impl super::super::RequestGroup {
     pub(crate) fn bt_peer_exchange_enabled(&self) -> Arc<std::sync::atomic::AtomicBool> {
@@ -122,6 +131,25 @@ impl super::super::RequestGroup {
             std::sync::atomic::Ordering::Release,
         );
         self.option_snapshot = Some(snapshot);
+        self.keep_to_own_trackers();
+    }
+
+    /// Pathweft (#852): a private torrent asks its own trackers only. This is the one place that sees to it: everything
+    /// that looks for peers reads these options. The two torrent commands call it before they look anywhere, and so does
+    /// whatever changes the options later.
+    pub(crate) fn keep_to_own_trackers(&mut self) {
+        if self.is_private_torrent() {
+            look_nowhere_else(Arc::make_mut(&mut self.options));
+            self.bt_peer_exchange_enabled
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// The same for options that are told or saved.
+    pub fn tell_own_trackers_only(&self, options: &mut HashMap<String, serde_json::Value>) {
+        if self.is_private_torrent() {
+            options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
+        }
     }
 
     /// Pathweft (#841): whether the torrent's description, or the magnet made of it, says that it is private.
@@ -143,9 +171,7 @@ impl super::super::RequestGroup {
     pub fn effective_option_snapshot(&self) -> Option<HashMap<String, serde_json::Value>> {
         let mut options = self.option_snapshot.clone()?;
         options.extend(self.runtime_options());
-        if self.is_private_torrent() {
-            options.extend(NOT_IF_PRIVATE.map(|name| (name.to_string(), "false".into())));
-        }
+        self.tell_own_trackers_only(&mut options);
         Some(crate::config::project_initial_options(options))
     }
 
@@ -164,15 +190,73 @@ impl super::super::RequestGroup {
             let _ = super::runtime_update::apply_runtime_option_value(&mut options, key, value);
         }
         if self.is_private_torrent() {
-            options.enable_dht = false;
-            options.enable_dht6 = false;
-            options.enable_peer_exchange = false;
-            options.bt_enable_lpd = false;
+            look_nowhere_else(&mut options);
         }
         let snapshot = self.effective_option_snapshot().map(|mut snapshot| {
             snapshot.extend(pending);
+            self.tell_own_trackers_only(&mut snapshot);
             crate::config::project_initial_options(snapshot)
         });
         (options, snapshot)
+    }
+}
+
+#[cfg(all(test, feature = "bittorrent"))]
+mod tests {
+    use super::super::super::{DownloadOptions, GroupId, RequestGroup};
+    use crate::engine::bittorrent::magnet::download_command::MagnetDownloadCommand;
+    use std::sync::{Arc, RwLock};
+
+    /// What it may look with, now and with its next start.
+    fn looks(group: &RequestGroup) -> [bool; 6] {
+        let options = group.options();
+        [
+            options.enable_dht,
+            options.enable_dht6,
+            options.enable_peer_exchange,
+            options.bt_enable_lpd,
+            options.enable_public_trackers,
+            group
+                .bt_peer_exchange_enabled
+                .load(std::sync::atomic::Ordering::Acquire),
+        ]
+    }
+
+    #[test]
+    fn a_private_torrent_cannot_be_told_to_look_elsewhere() {
+        for (mark, public) in [("&x.private=1", false), ("", true)] {
+            let magnet = format!("magnet:?xt=urn:btih:{}{mark}", "ab".repeat(20));
+            let options = DownloadOptions {
+                enable_dht: true,
+                enable_dht6: true,
+                enable_peer_exchange: true,
+                bt_enable_lpd: true,
+                enable_public_trackers: true,
+                ..DownloadOptions::default()
+            };
+            let group = RequestGroup::new(GroupId::new(9), vec![magnet], options);
+            let group = Arc::new(RwLock::new(group));
+            let _command = MagnetDownloadCommand::new_with_group(Arc::clone(&group), None).unwrap();
+            let mut group = group.write().unwrap();
+            assert_eq!(looks(&group), [public; 6], "started");
+
+            let on = super::NOT_IF_PRIVATE.map(|name| (name.to_string(), "true".into()));
+            group.set_option_snapshot(on.clone().into());
+            assert_eq!(looks(&group), [public; 6], "restored");
+            for (name, value) in on.clone() {
+                group.try_update_option(&name, value).unwrap();
+            }
+            assert_eq!(looks(&group), [public; 6], "changed");
+            group.set_pending_options(on.into());
+            let (typed, told) = group.options_to_save();
+            let told = told.unwrap();
+            // Public trackers are saved with the typed options only.
+            assert_eq!(typed.enable_public_trackers, public);
+            for name in &super::NOT_IF_PRIVATE[..4] {
+                assert_eq!(told[*name].to_string().contains("true"), public, "{name}");
+            }
+            group.apply_pending_options();
+            assert_eq!(looks(&group), [public; 6], "started again");
+        }
     }
 }

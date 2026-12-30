@@ -176,7 +176,11 @@ impl BtTorrentPostDownloadHandler {
 
         // If no trackers, use magnet URI as fallback
         if uris.is_empty() {
-            let magnet = format!("magnet:?xt=urn:btih:{}", info_hash_hex);
+            let mut magnet = format!("magnet:?xt=urn:btih:{}", info_hash_hex);
+            if meta.is_private() {
+                magnet.push('&');
+                magnet.push_str(aria2_protocol::bittorrent::magnet::PRIVATE_MARK);
+            }
             uris.push(magnet);
         }
 

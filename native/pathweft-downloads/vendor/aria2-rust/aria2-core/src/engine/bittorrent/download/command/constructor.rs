@@ -147,6 +147,7 @@ impl BtDownloadCommand {
             }
             external.set_rate_limiter(command.torrent_upload_limiter.clone());
         }
+        group.recover_mut().keep_to_own_trackers();
         command.group = group;
         command.bt_runtime = std::sync::Arc::new(super::BtRuntimeState::new(live_max_peers));
         command.progress = command.group.recover().progress.clone();
@@ -251,7 +252,7 @@ impl BtDownloadCommand {
         let filename = meta.info.name.clone();
         let path = std::path::PathBuf::from(&dir).join(&filename);
 
-        let group = RequestGroup::new(
+        let mut group = RequestGroup::new(
             gid,
             vec![format!("bt://{}", meta.info_hash.as_hex())],
             options.clone(),
@@ -276,6 +277,7 @@ impl BtDownloadCommand {
         apply_index_out_paths(&mut ctx, options.index_out.as_deref(), &dir)?;
         apply_select_file_filter(&mut ctx, options.select_file.as_deref())?;
         group.set_download_context(std::sync::Arc::new(ctx));
+        group.keep_to_own_trackers();
 
         let seed_time = options.seed_time.and_then(|t| {
             if t <= 0.0 || !t.is_finite() {

@@ -176,6 +176,7 @@ impl super::super::RequestGroup {
             }
             _ => {}
         }
+        self.keep_to_own_trackers();
         if key == "select-file" {
             let select_file = self.options.select_file.clone();
             self.apply_select_file_to_context(select_file.as_deref())?;
