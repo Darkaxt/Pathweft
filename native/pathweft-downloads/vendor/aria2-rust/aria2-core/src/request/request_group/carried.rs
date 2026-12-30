@@ -1,23 +1,50 @@
 //! Pathweft: what a download carries over a stop, a save and a restart beside its options.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
+use serde::{Serialize, de::DeserializeOwned};
 
 use super::RequestGroup;
+use crate::session::session_entry::strip_uri_userinfo;
 use crate::util::rwlock_ext::RwLockRecover;
 
 const STAGES_KEY: &str = "aria2-rust-metalink-stages";
-#[cfg(feature = "bittorrent")]
 const WEB_SEEDS_KEY: &str = "aria2-rust-web-seeds";
+const CHANGED_FILES_KEY: &str = "aria2-rust-changed-uris";
+const TOLD_SEEDS_KEY: &str = "aria2-rust-told-web-seeds";
 
-fn encoded(list: &[String]) -> Option<String> {
-    let json = serde_json::to_vec(list).ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(json))
+/// It goes from a download to its result, to the session, and to the download that replaces it. No caller can set it and no
+/// answer shows it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Carried {
+    /// The parts that files of its link list were fetched into and that may still be there.
+    stages: Vec<PathBuf>,
+    /// The web seeds of its torrent. See `RequestGroup::web_seeds`.
+    web_seeds: Vec<String>,
+    /// The web addresses of each file of a torrent whose addresses were changed, by its place from 0. The web seeds stay as
+    /// they were given, as another file may still use one.
+    changed_files: BTreeMap<usize, Vec<String>>,
+    /// The web seeds to tell while there is such a change and the files are not known.
+    told_seeds: Vec<String>,
 }
 
-fn decoded(options: &HashMap<String, String>, key: &str) -> Vec<String> {
+#[cfg(feature = "bittorrent")]
+fn is_web(uri: &str) -> bool {
+    uri.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
+}
+
+fn put(options: &mut HashMap<String, String>, key: &str, value: &impl Serialize) {
+    if let Ok(json) = serde_json::to_vec(value) {
+        let text = base64::engine::general_purpose::STANDARD.encode(json);
+        options.insert(key.to_string(), text);
+    }
+}
+
+fn read<T: DeserializeOwned + Default>(options: &HashMap<String, String>, key: &str) -> T {
     options
         .get(key)
         .and_then(|value| base64::engine::general_purpose::STANDARD.decode(value).ok())
@@ -25,12 +52,44 @@ fn decoded(options: &HashMap<String, String>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+impl Carried {
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn web_seeds(&self) -> &[String] {
+        &self.web_seeds
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn told_web_seeds(&self) -> &[String] {
+        if self.changed_files.is_empty() { &self.web_seeds } else { &self.told_seeds }
+    }
+
+    /// Puts it into the options that a session keeps, without sign-ins.
+    fn save(&self, options: &mut HashMap<String, String>) {
+        let clean = |list: &[String]| -> Vec<String> {
+            list.iter().map(|uri| strip_uri_userinfo(uri)).collect()
+        };
+        let stages: Vec<&str> = self.stages.iter().filter_map(|part| part.to_str()).collect();
+        if !stages.is_empty() {
+            put(options, STAGES_KEY, &stages);
+        }
+        if !self.web_seeds.is_empty() {
+            put(options, WEB_SEEDS_KEY, &clean(&self.web_seeds));
+        }
+        if !self.changed_files.is_empty() {
+            let files: BTreeMap<_, _> =
+                self.changed_files.iter().map(|(file, uris)| (*file, clean(uris))).collect();
+            put(options, CHANGED_FILES_KEY, &files);
+            put(options, TOLD_SEEDS_KEY, &clean(&self.told_seeds));
+        }
+    }
+}
+
 impl RequestGroup {
     /// #885: a file of a link list is fetched into this part. Restored, it is an ordinary download that begins anew, and only
     /// this list tells it what to remove at its end.
     #[cfg(feature = "metalink")]
     pub(crate) fn note_metalink_stage(&self, part: &Path) {
-        let mut stages = self.metalink_stages.recover_mut();
+        let stages = &mut self.carried.recover_mut().stages;
         if !stages.iter().any(|stage| stage == part) {
             stages.push(part.to_path_buf());
         }
@@ -38,23 +97,20 @@ impl RequestGroup {
 
     #[cfg(feature = "metalink")]
     pub(crate) fn forget_metalink_stage(&self, part: &Path) {
-        self.metalink_stages.recover_mut().retain(|stage| stage != part);
+        self.carried.recover_mut().stages.retain(|stage| stage != part);
     }
 
     #[cfg(feature = "metalink")]
     pub(crate) fn metalink_stages(&self) -> Vec<PathBuf> {
-        self.metalink_stages.recover().clone()
+        self.carried.recover().stages.clone()
     }
 
     /// #824, #864: keeps these web seeds of its torrent as they were given, without the path of a file.
     #[cfg(feature = "bittorrent")]
     pub(crate) fn note_web_seeds(&self, seeds: &[String]) {
-        let mut known = self.web_seeds.recover_mut();
+        let known = &mut self.carried.recover_mut().web_seeds;
         for seed in seeds {
-            let web = seed.split_once("://").is_some_and(|(scheme, _)| {
-                scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-            });
-            if web && !known.contains(seed) {
+            if is_web(seed) && !known.contains(seed) {
                 known.push(seed.clone());
             }
         }
@@ -64,7 +120,7 @@ impl RequestGroup {
     /// trackers are not among them.
     #[cfg(feature = "bittorrent")]
     pub fn web_seeds(&self) -> Vec<String> {
-        let mut seeds = self.web_seeds.recover().clone();
+        let mut seeds = self.carried.recover().web_seeds.clone();
         // Only an old session has no seeds but a magnet behind other addresses; that one was made for the session.
         let magnets = if seeds.is_empty() { self.uris.len() } else { 1 };
         for uri in self.uris.iter().take(magnets) {
@@ -80,35 +136,96 @@ impl RequestGroup {
         seeds
     }
 
-    /// Puts it into the options that a session keeps.
-    pub(crate) fn save_carried(&self, options: &mut HashMap<String, String>) {
-        let mut put = |key: &str, list: Vec<String>| {
-            if !list.is_empty()
-                && let Some(value) = encoded(&list)
-            {
-                options.insert(key.to_string(), value);
-            }
+    /// Those of `web_seeds` that a file still uses. A new source of a torrent with one file is one of them; in one with
+    /// several files it belongs to its file alone.
+    #[cfg(feature = "bittorrent")]
+    pub fn told_web_seeds(&self) -> Vec<String> {
+        use crate::download::{BtFileMode, ContextAttributeType, TorrentAttribute};
+        use crate::engine::bittorrent::download::command::file_web_seed_urls;
+
+        let seeds = self.web_seeds();
+        if self.carried.recover().changed_files.is_empty() {
+            return seeds;
+        }
+        let Some(context) = self.get_download_context() else {
+            return self.carried.recover().told_seeds.clone();
         };
-        let stages = self.metalink_stages.recover();
-        put(
-            STAGES_KEY,
-            stages.iter().filter_map(|part| part.to_str().map(str::to_string)).collect(),
-        );
+        let Some(torrent) = context
+            .get_attribute(ContextAttributeType::BitTorrent)
+            .and_then(|value| value.downcast_ref::<TorrentAttribute>())
+        else {
+            return seeds;
+        };
+        let single = matches!(torrent.mode, BtFileMode::Single);
+        let (mut told, mut other) = (vec![false; seeds.len()], Vec::new());
+        for file in context.get_file_entries() {
+            let path: Vec<String> = file.original_name().split('/').map(str::to_string).collect();
+            let own = file_web_seed_urls(&seeds, &torrent.name, &path, single);
+            for uri in file.uris() {
+                if let Some(at) = own.iter().position(|url| *url == uri) {
+                    told[at] = true;
+                } else if single && is_web(&uri) {
+                    other.push(uri);
+                }
+            }
+        }
+        let used = seeds.into_iter().zip(told).filter(|(_, told)| *told).map(|(seed, _)| seed);
+        used.chain(other).collect()
+    }
+
+    /// #824: keeps the addresses that a file of its torrent has now, after a change.
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn note_changed_file(&self, at: usize, file: &crate::download::file_entry::FileEntry) {
+        let mut uris = file.uris();
+        uris.retain(|uri| is_web(uri));
+        self.carried.recover_mut().changed_files.insert(at, uris);
+    }
+
+    /// Gives the changed files of a torrent the addresses they had, in place of those its web seeds give them.
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn apply_changed_files(&self, context: &crate::download::DownloadContext) {
+        let carried = self.carried.recover();
+        for (at, uris) in &carried.changed_files {
+            let Some(file) = context.get_file_entries().get(*at) else { continue };
+            let mut now = file.uris();
+            now.retain(|uri| is_web(uri));
+            if now != *uris {
+                file.change_uris_shared(&now, uris, None);
+            }
+        }
+    }
+
+    /// What the result of this download, the session and a download in its place take over.
+    pub(super) fn carried(&self) -> Carried {
+        #[cfg_attr(not(feature = "bittorrent"), allow(unused_mut))]
+        let mut carried = self.carried.recover().clone();
         #[cfg(feature = "bittorrent")]
-        put(
-            WEB_SEEDS_KEY,
-            self.web_seeds()
-                .iter()
-                .map(|seed| crate::session::session_entry::strip_uri_userinfo(seed))
-                .collect(),
-        );
+        {
+            carried.web_seeds = self.web_seeds();
+            if !carried.changed_files.is_empty() {
+                carried.told_seeds = self.told_web_seeds();
+            }
+        }
+        carried
+    }
+
+    /// Goes on in the place of the download that ended so.
+    pub fn take_over(&self, ended: &super::DownloadResult) {
+        *self.carried.recover_mut() = ended.carried().clone();
+    }
+
+    pub(crate) fn save_carried(&self, options: &mut HashMap<String, String>) {
+        self.carried().save(options);
     }
 
     /// Takes it from the options of a session.
     pub fn restore_carried(&self, options: &HashMap<String, String>) {
-        *self.metalink_stages.recover_mut() =
-            decoded(options, STAGES_KEY).into_iter().map(PathBuf::from).collect();
+        let mut carried = self.carried.recover_mut();
+        carried.stages = read(options, STAGES_KEY);
+        carried.changed_files = read(options, CHANGED_FILES_KEY);
+        carried.told_seeds = read(options, TOLD_SEEDS_KEY);
+        drop(carried);
         #[cfg(feature = "bittorrent")]
-        self.note_web_seeds(&decoded(options, WEB_SEEDS_KEY));
+        self.note_web_seeds(&read::<Vec<String>>(options, WEB_SEEDS_KEY));
     }
 }

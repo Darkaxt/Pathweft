@@ -260,11 +260,7 @@ pub struct RequestGroup {
     #[cfg(feature = "bittorrent")]
     pub(super) described_name: std::sync::RwLock<Option<String>>,
 
-    /// The web seeds of its torrent. See `web_seeds`.
-    #[cfg(feature = "bittorrent")]
-    pub(super) web_seeds: std::sync::RwLock<Vec<String>>,
-    /// The parts that files of its link list were fetched into and that may still be there.
-    pub(super) metalink_stages: std::sync::RwLock<Vec<std::path::PathBuf>>,
+    pub(super) carried: std::sync::RwLock<super::carried::Carried>,
 
     /// Whether this group uses the C++ `MemoryPreDownloadHandler` semantics.
     ///
@@ -371,9 +367,7 @@ impl RequestGroup {
             described_trackers: std::sync::RwLock::default(),
             #[cfg(feature = "bittorrent")]
             described_name: std::sync::RwLock::default(),
-            #[cfg(feature = "bittorrent")]
-            web_seeds: std::sync::RwLock::default(),
-            metalink_stages: std::sync::RwLock::default(),
+            carried: std::sync::RwLock::default(),
             in_memory_download: AtomicBool::new(false),
             in_memory_data: std::sync::RwLock::new(None),
             content_type: std::sync::RwLock::new(None),
