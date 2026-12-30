@@ -651,6 +651,9 @@ impl Links {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
         self.settle_choices().await;
+        if !files.is_empty() {
+            self.name_files().await; // a number means a file once these are known (#769)
+        }
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();

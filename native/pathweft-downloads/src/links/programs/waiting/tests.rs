@@ -13,6 +13,8 @@ struct Torrent {
     empty: bool,
     files: usize,
     list: String,
+    /// When it was added here; else that of "sub-<gid>".
+    mark: Option<String>,
 }
 
 #[derive(Default)]
@@ -25,7 +27,8 @@ struct Engine {
     unread: bool,
     /// Once all are started, it does not tell what waits.
     silent: bool,
-    /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys.
+    /// The description of a torrent comes right after the last look at its row, the one that asks for a few keys, or after the running
+    /// ones were read.
     late: bool,
 }
 
@@ -41,7 +44,7 @@ fn files(t: &Torrent) -> Value {
 
 /// All downloads are of one torrent.
 fn row(gid: &str, t: &Torrent) -> Value {
-    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": format!("sub-{gid}:0"), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
+    let mut d = json!({ "gid": gid, "status": t.status, "dir": "D:/Out", "pathweftMark": t.mark.clone().unwrap_or(format!("sub-{gid}:0")), "totalLength": if t.known && !t.empty { (t.files * 4).to_string() } else { "0".into() },
         "infoHash": "00112233445566778899aabbccddeeff00112233",
         "pathweftFiles": { "count": t.files, "selectedCount": t.files, "first": { "index": "1", "path": "D:/Out/Set/sub/1.bin", "length": "4", "completedLength": "0" } } });
     // As the engine has it: both only with the description.
@@ -64,7 +67,19 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
         let list = |e: &Engine, of: &[&str]| e.rows.iter().filter(|(_, t)| of.contains(&t.status)).map(|(g, t)| row(g, t)).collect::<Value>();
         let gid = params[1].as_str().unwrap_or("").to_string();
         match method {
-            "aria2.tellActive" => return ok(list(&e, &["active"])),
+            "aria2.tellActive" => {
+                let now = list(&e, &["active"]);
+                if e.late {
+                    e.rows.values_mut().filter(|t| t.status == "active" && t.flag && !t.known).for_each(|t| (t.status, t.known) = ("paused", true));
+                }
+                return ok(now);
+            }
+            "aria2.addUri" => {
+                let o = &params[2];
+                let mark = o["pathweft-mark"].as_str().map(String::from);
+                e.rows.insert("t".into(), Torrent { mark, known: false, ..paused(3, o["pause-metadata"] == "true") });
+                return ok(json!("t"));
+            }
             "aria2.tellWaiting" if e.silent && e.said.iter().any(|s| s == "all") => return no("Not now"),
             "aria2.tellWaiting" => return ok(if params[1] == 0 { list(&e, &["waiting", "paused"]) } else { json!([]) }),
             "aria2.tellStopped" => return ok(json!([])),
@@ -670,6 +685,48 @@ async fn a_number_means_nothing_while_the_files_could_not_be_read() {
     assert_eq!(l.program_change("sub-t", "cancel", &[]).await.unwrap()["errors"], json!([]));
     assert_eq!(e.lock().unwrap().said, ["remove t"]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #769: the row of a magnet has number 1 until its files are known; then that is its first file.
+#[tokio::test]
+async fn a_number_means_nothing_before_the_files_of_a_magnet_are_known() {
+    let mut f = Found::default();
+    (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:00112233445566778899aabbccddeeff00112233".into());
+    for (known, late, unread) in [(false, false, false), (false, true, false), (true, false, true), (true, false, false)] {
+        let (l, dir, e) = engine(&[]).await;
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), choose: true, ..Default::default() };
+        let take = vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
+        let v = l.clone().submission_add(o, take, plan, Routes { upload: true, ..Default::default() }, Go::Add(None)).await.unwrap();
+        let id = v["submission"]["id"].as_str().unwrap().to_string();
+        assert_eq!((status(&e, "t"), l.programs.book().submissions[0].parts[0].names), ("active", true), "it fetches its description");
+        {
+            let mut e = e.lock().unwrap();
+            (e.late, e.unread) = (late, unread);
+            if known {
+                let t = e.rows.get_mut("t").unwrap();
+                (t.status, t.known) = ("paused", true);
+            }
+        }
+        let v = l.program_change(&id, "cancel", &[1]).await.unwrap();
+        if known && !unread {
+            assert_eq!(v["errors"], json!([{ "number": 1, "message": CHOOSE_FIRST }]));
+            let v = l.program_downloads(&id, &[1]).await.unwrap();
+            assert_eq!((&v["downloads"][0]["whole"], &v["downloads"][0]["with"]), (&json!(false), &json!([2, 3])));
+        } else {
+            assert_eq!(v["refused"], "not_ready", "{late} {unread}");
+            e.lock().unwrap().late = false;
+            if !known && !late {
+                assert_eq!(l.program_downloads(&id, &[1]).await.unwrap()["refused"], "not_ready");
+            }
+        }
+        assert!(e.lock().unwrap().rows.contains_key("t"), "nothing was removed");
+        assert_eq!(rows(&l, 0), [(0, State::Open)]);
+        // Without a number it is the torrent.
+        assert_eq!(l.program_change(&id, "cancel", &[]).await.unwrap()["errors"], json!([]));
+        assert!(!e.lock().unwrap().rows.contains_key("t"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test]

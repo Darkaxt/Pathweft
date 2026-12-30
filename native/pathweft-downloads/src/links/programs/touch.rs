@@ -114,6 +114,10 @@ impl Programs {
 
 impl Links {
     pub async fn program_downloads(&self, id: &str, files: &[usize]) -> Result<Value, String> {
+        if !files.is_empty() {
+            let _one = self.programs.one.lock().await;
+            self.name_files().await; // a number means a file once these are known (#769)
+        }
         // As they are now: one that is gone is not given.
         self.look_at(Some(id), true).await?;
         let _lists = self.store();

@@ -105,6 +105,11 @@ impl Submission {
         i.file == 0 && !i.alone && i.state == State::Open && in_engine(&i.id) && self.waits_for_choice(i)
     }
 
+    /// The same, also before its names are read, after a failure, and as a job of TorBox: whether its number means one of the files is not known.
+    fn stands_for_files(&self, i: &Item) -> bool {
+        i.file == 0 && !i.alone && matches!(i.state, State::Open | State::Failed) && !i.id.is_empty() && self.parts.get(i.part).is_some_and(|p| p.choose)
+    }
+
     /// What this row is called in answers and requests.
     pub(super) fn number(&self, at: usize) -> usize {
         self.items.get(at).map(|i| i.number).filter(|n| *n > 0).unwrap_or(at + 1)
@@ -169,15 +174,15 @@ impl Book {
     }
 
     /// The places of the rows these numbers mean, and the numbers of files that are only shown: they are nothing by themselves until they are
-    /// chosen. All files of a torrent are its row. Else the refusal: a number that is not there, or a torrent whose files could not be read,
-    /// where its row's number may stand for one of them (#769).
+    /// chosen. All files of a torrent are its row. Else the refusal: a number that is not there, or a torrent whose files are not known or could
+    /// not be read, where its row's number may stand for one of them (#769).
     pub(super) fn meant(&self, id: &str, files: &[usize]) -> Result<(Vec<usize>, Vec<usize>), Value> {
         if files.is_empty() {
             return Ok(Default::default());
         }
         let Some(s) = self.submissions.iter().find(|s| s.id == id) else { return Err(refused("unknown_submission", "Pathweft has no such submission.")) };
         let all: HashMap<usize, (usize, bool)> = self.numbered(s).into_iter().map(|(n, at, file)| (n, (at, file.is_some()))).collect();
-        let unread = |at: usize| s.holds_place(&s.items[at]);
+        let unread = |at: usize| s.stands_for_files(&s.items[at]);
         let (mut rows, mut only_shown) = (Vec::new(), Vec::new());
         let mut inside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for n in files.iter().copied().collect::<BTreeSet<_>>() {
