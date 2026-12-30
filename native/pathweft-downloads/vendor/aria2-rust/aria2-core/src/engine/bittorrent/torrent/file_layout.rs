@@ -829,7 +829,7 @@ impl MultiFileLayout {
     /// Make file `file_index` wanted at `path`: copy any bytes already stored
     /// in the part file to `path`, sync the destination file, and only then
     /// free part-file slots that no remaining unselected or errored file needs.
-    pub async fn select_file_at(
+    pub(crate) async fn select_file_at(
         &self,
         file_index: usize,
         path: PathBuf,
@@ -853,7 +853,7 @@ impl MultiFileLayout {
     ///
     /// Never stops at the first file error: records each failing file's error,
     /// keeps its part-file slots, and returns `(any_copied, failed_file_indices)`.
-    pub async fn import_selected_files_from_part_file(
+    pub(crate) async fn import_selected_files_from_part_file(
         &self,
         budget: Option<&Arc<OpenFileBudget>>,
     ) -> (bool, Vec<usize>) {

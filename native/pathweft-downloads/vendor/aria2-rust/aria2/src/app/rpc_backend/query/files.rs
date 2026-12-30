@@ -414,6 +414,7 @@ pub(super) fn build_files_summary_from_result(
                 completed_length: file.completed_length,
                 paused: false,
                 priority: None,
+                error: None,
             });
         }
     }

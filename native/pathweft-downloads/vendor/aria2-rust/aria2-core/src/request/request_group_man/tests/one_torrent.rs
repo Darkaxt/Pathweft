@@ -16,7 +16,7 @@ mod bittorrent_one_torrent_tests {
         IncomingTorrentJoin, InfoHashKey, info_hashes_from_meta, trackers_and_web_seeds_from_meta,
     };
     use crate::session::session_entry::SessionEntry;
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::HashMap;
     use std::sync::{Arc, Barrier};
     use std::time::Instant;
 

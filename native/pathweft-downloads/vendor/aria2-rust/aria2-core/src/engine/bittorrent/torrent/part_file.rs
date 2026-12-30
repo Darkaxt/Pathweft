@@ -424,7 +424,7 @@ impl PartFile {
     /// without updating the on-disk range record or header. Call
     /// [`commit_piece`] once the piece passes its hash check, or
     /// [`discard_pending_piece`] if verification fails.
-    pub async fn stage_piece_range(
+    pub(crate) async fn stage_piece_range(
         &self,
         piece_idx: u32,
         offset_in_piece: u32,
@@ -489,7 +489,7 @@ impl PartFile {
     /// Persist all staged bytes for `piece_idx` in crash-safe order with at
     /// most 2 `sync_data` calls: sync data once, write range record and header
     /// slot entry, then sync once more.
-    pub async fn commit_piece(
+    pub(crate) async fn commit_piece(
         &self,
         piece_idx: u32,
         budget: Option<&Arc<OpenFileBudget>>,
@@ -587,7 +587,7 @@ impl PartFile {
         state.pending_slots.remove(&piece_idx);
     }
 
-    pub async fn write_piece_range(
+    pub(crate) async fn write_piece_range(
         &self,
         piece_idx: u32,
         offset_in_piece: u32,
@@ -599,7 +599,7 @@ impl PartFile {
         self.commit_piece(piece_idx, budget).await
     }
 
-    pub async fn read_piece_range(
+    pub(crate) async fn read_piece_range(
         &self,
         piece_idx: u32,
         offset_in_piece: u32,
@@ -660,7 +660,7 @@ impl PartFile {
         }
     }
 
-    pub async fn free_piece(
+    pub(crate) async fn free_piece(
         &self,
         piece_idx: u32,
         budget: Option<&Arc<OpenFileBudget>>,

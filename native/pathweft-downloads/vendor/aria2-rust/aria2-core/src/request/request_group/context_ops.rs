@@ -62,10 +62,6 @@ impl super::RequestGroup {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub(crate) fn bt_selection_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
-        Arc::clone(&self.bt_selection_generation)
-    }
-
     pub(crate) fn bt_selection_notifier(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.bt_selection_notify)
     }
@@ -80,10 +76,6 @@ impl super::RequestGroup {
     pub(crate) fn bt_trackers_generation(&self) -> u64 {
         self.bt_trackers_generation
             .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(crate) fn bt_trackers_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
-        Arc::clone(&self.bt_trackers_generation)
     }
 
     pub(crate) fn bt_trackers_notifier(&self) -> Arc<tokio::sync::Notify> {

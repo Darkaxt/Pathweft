@@ -76,7 +76,9 @@ fn a_download_without_given_options_is_saved_the_same_after_it_stopped() {
     group.note_private();
     *group.metalink_checksum.recover_mut() = Some("sha-256=00".to_string());
 
-    let running = group_to_entry(&group).expect("a waiting download is saved").options;
+    let running = group_to_entry(&group)
+        .expect("a waiting download is saved")
+        .options;
     let mut result = group.create_download_result();
     result.files = vec![ResultFile {
         index: 1,
@@ -89,7 +91,9 @@ fn a_download_without_given_options_is_saved_the_same_after_it_stopped() {
             status: "used".to_string(),
         }],
     }];
-    let stopped = download_result_to_entry(&result).expect("a stopped download is saved").options;
+    let stopped = download_result_to_entry(&result)
+        .expect("a stopped download is saved")
+        .options;
 
     assert_eq!(running, stopped);
     for (name, value) in [
@@ -102,7 +106,12 @@ fn a_download_without_given_options_is_saved_the_same_after_it_stopped() {
     ] {
         assert_eq!(stopped.get(name).map(String::as_str), Some(value), "{name}");
     }
-    for name in ["max-download-limit", "max-upload-limit", "seed-time", "seed-ratio"] {
+    for name in [
+        "max-download-limit",
+        "max-upload-limit",
+        "seed-time",
+        "seed-ratio",
+    ] {
         assert!(stopped.contains_key(name), "{name}: {stopped:?}");
     }
 }
@@ -667,7 +676,10 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
     }];
     let entry = download_result_to_entry(&result).expect("stopped entry");
     assert_eq!(
-        entry.options.get("aria2-rust-output-name").map(String::as_str),
+        entry
+            .options
+            .get("aria2-rust-output-name")
+            .map(String::as_str),
         Some("declared-name.iso"),
         "declared metalink name must survive stop with snapshot"
     );
@@ -680,7 +692,10 @@ fn stopped_snapshot_preserves_metalink_output_name_and_respects_out_override() {
     let mut overridden = group.create_download_result();
     overridden.files = result.files;
     let entry = download_result_to_entry(&overridden).expect("overridden entry");
-    assert_eq!(entry.options.get("out").map(String::as_str), Some("override.iso"));
+    assert_eq!(
+        entry.options.get("out").map(String::as_str),
+        Some("override.iso")
+    );
 }
 
 #[test]
@@ -750,11 +765,28 @@ fn stopped_snapshot_magnet_preserves_non_projected_engine_settings() {
     }];
     let stopped = download_result_to_entry(&result).expect("stopped entry");
 
-    assert_eq!(live.options.get("bt-request-timeout").map(String::as_str), Some("2"));
-    assert_eq!(stopped.options.get("bt-request-timeout").map(String::as_str), Some("2"));
-    assert_eq!(stopped.options.get("bt-stop-timeout").map(String::as_str), Some("17"));
+    assert_eq!(
+        live.options.get("bt-request-timeout").map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(
+        stopped
+            .options
+            .get("bt-request-timeout")
+            .map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(
+        stopped.options.get("bt-stop-timeout").map(String::as_str),
+        Some("17")
+    );
     // Public RPC snapshot stays unchanged.
-    assert!(!result.option_snapshot().unwrap().contains_key("bt-request-timeout"));
+    assert!(
+        !result
+            .option_snapshot()
+            .unwrap()
+            .contains_key("bt-request-timeout")
+    );
 }
 
 #[cfg(feature = "bittorrent")]
@@ -765,7 +797,7 @@ fn followed_private_torrent_keeps_hash_tiers_web_seed_and_private_mark_across_re
     let tier1 = "http://tracker1.example/announce".to_string();
     let tier2 = "http://tracker2.example/announce".to_string();
 
-    let mut group = RequestGroup::new(
+    let group = RequestGroup::new(
         GroupId::new(8641),
         vec![web_seed.clone()],
         DownloadOptions::default(),
@@ -783,20 +815,28 @@ fn followed_private_torrent_keeps_hash_tiers_web_seed_and_private_mark_across_re
         Some("true")
     );
     assert!(
-        entry1.uris.iter().any(|u| u.starts_with(&format!("magnet:?xt=urn:btih:{hash}")) && u.contains("ws=") && u.contains("x.private=1")),
+        entry1
+            .uris
+            .iter()
+            .any(|u| u.starts_with(&format!("magnet:?xt=urn:btih:{hash}"))
+                && u.contains("ws=")
+                && u.contains("x.private=1")),
         "first save must include recovery magnet with hash, web seed, and private mark: {:?}",
         entry1.uris
     );
 
     // Restore without description file, with two tracker tiers in the recovery magnet, then resave.
-    let mut restored = RequestGroup::new(
+    let restored = RequestGroup::new(
         GroupId::new(8641),
         vec![magnet_with_tiers, web_seed.clone()],
         DownloadOptions::default(),
     );
     restored.set_bt_metadata(1, 16384, hash.to_string());
     restored.note_private();
-    assert_eq!(restored.own_trackers(), vec![vec![tier1.clone()], vec![tier2.clone()]]);
+    assert_eq!(
+        restored.own_trackers(),
+        vec![vec![tier1.clone()], vec![tier2.clone()]]
+    );
     assert!(restored.is_private_torrent());
 
     let entry2 = group_to_entry(&restored).expect("second save");
@@ -806,5 +846,7 @@ fn followed_private_torrent_keeps_hash_tiers_web_seed_and_private_mark_across_re
         Some("true")
     );
     assert!(entry2.uris.iter().any(|u| u == &web_seed));
-    assert!(entry2.uris[0].contains("tracker1.example") && entry2.uris[0].contains("tracker2.example"));
+    assert!(
+        entry2.uris[0].contains("tracker1.example") && entry2.uris[0].contains("tracker2.example")
+    );
 }
