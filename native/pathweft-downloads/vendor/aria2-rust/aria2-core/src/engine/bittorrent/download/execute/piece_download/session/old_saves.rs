@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use super::super::super::hash_verification::verify_piece_hash_async;
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::piece::PieceManager;
-use crate::error::Result;
+use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFileInFlightPiece;
 use crate::filesystem::positioned_disk_writer::platform_io::read_exact_at;
 
@@ -39,7 +39,8 @@ impl BtDownloadCommand {
         touched_pieces(piece_length, total_size, num_pieces)
     }
 
-    /// Hash those of them that are saved as complete, and take back the ones that are not right.
+    /// Hash those of them that are saved as complete, and take back the ones that are not right. A file that cannot
+    /// be read says nothing about them: the download ends with that error and what is saved stays (#842).
     pub(super) async fn pieces_old_saves_damaged(
         &mut self,
         touched: Option<RangeInclusive<u32>>,
@@ -47,6 +48,7 @@ impl BtDownloadCommand {
         saved_piece_indices: &[usize],
     ) -> Result<Vec<u32>> {
         let mut damaged = Vec::new();
+        let mut lost = 0;
         for index in touched.into_iter().flatten() {
             let saved = saved_piece_indices.contains(&(index as usize))
                 || self
@@ -73,9 +75,12 @@ impl BtDownloadCommand {
                         let mut data = vec![0; length as usize];
                         let read = std::fs::File::open(path)
                             .map_err(Into::into)
-                            .and_then(|file| read_exact_at(&file, &mut data, offset));
-                        // What cannot be read fails the check and is fetched again.
-                        data.truncate(read.unwrap_or(0));
+                            .and_then(|file| read_exact_at(&file, &mut data, offset))
+                            .map_err(|error: Aria2Error| {
+                                Aria2Error::FileIo(format!("A saved piece cannot be read: {error}"))
+                            })?;
+                        // Behind the end of the file there is nothing: that fails the check.
+                        data.truncate(read);
                         Ok(data)
                     },
                     "saved piece read",
@@ -89,9 +94,10 @@ impl BtDownloadCommand {
                 "A saved piece is damaged and is fetched again"
             );
             damaged.push(index);
-            self.completed_bytes = self.completed_bytes.saturating_sub(length);
+            lost += length;
         }
         if !damaged.is_empty() {
+            self.completed_bytes = self.completed_bytes.saturating_sub(lost);
             self.restored_bytes = self.restored_bytes.min(self.completed_bytes);
             self.progress.set_completed_length(self.completed_bytes);
         }

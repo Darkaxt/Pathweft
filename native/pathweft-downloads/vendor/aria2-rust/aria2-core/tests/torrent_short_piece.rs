@@ -143,3 +143,50 @@ async fn a_file_damaged_by_an_old_version_ends_right() {
     assert_eq!([0, 1, 2, 3].map(fetched), [0, 0, 4, 4]);
     engine.stop().await;
 }
+
+/// A file that another program holds is not damaged: what is saved stays, and the piece counts after the next Resume (#842).
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_that_cannot_be_read_for_a_moment_loses_no_piece() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_WRITE_AND_DELETE: u32 = 2 | 4;
+
+    let (engine, swarm) = (Engine::start(), swarm(2, PIECE, QUICK, ALL).await);
+    let seed = &swarm.seed;
+    seed.have.send_replace(vec![0]);
+    let gid = engine.add(1, "bt://1", Some(&swarm.torrent), engine.options());
+    engine.has(gid, PIECE).await;
+    let dir = engine.stop().await;
+    let path = dir.path().join(NAME);
+    let state = ControlFile::control_path_for(&path);
+    let saved = std::fs::read(&state).unwrap();
+
+    seed.have.send_replace(vec![1]);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_WRITE_AND_DELETE)
+        .open(&path)
+        .unwrap();
+    let engine = Engine::start_in(dir, None);
+    let gid = engine.add(2, "bt://1", Some(&swarm.torrent), engine.options());
+    let result = engine.ended(gid, 20).await;
+    let failed = matches!(result.status, DownloadStatus::Error(_));
+    assert!(
+        failed && result.message.contains("cannot be read"),
+        "{}",
+        result.message
+    );
+    assert!(
+        std::fs::read(&state).unwrap() == saved,
+        "the saved state is another"
+    );
+    drop(held);
+
+    let gid = engine.add(3, "bt://1", Some(&swarm.torrent), engine.options());
+    engine.completes(gid, &swarm).await;
+    let sent = seed.sent.lock().unwrap();
+    assert_eq!(sent.iter().filter(|(piece, _)| *piece == 0).count(), 4);
+    drop(sent);
+    assert_eq!(seed.again.load(Ordering::SeqCst), 0);
+    engine.stop().await;
+}
