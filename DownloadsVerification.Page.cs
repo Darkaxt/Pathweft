@@ -401,7 +401,7 @@ internal static partial class DownloadsVerification
             stillWaiting = 1;
             string allOne = await panel.ResumeForVerification(all: true);
             string two = await ResumeRowsAsync("0000000000000006", "0000000000000007"), alone = await ResumeRowsAsync("0000000000000006");
-            check(allThree == "3 torrents are still on hold and were not started." && allOne == "1 torrent is still on hold and was not started." && two == allOne && string.IsNullOrEmpty(alone)
+            check(allThree == "3 downloads are still on hold and were not started." && allOne == "1 download is still on hold and was not started." && two == allOne && string.IsNullOrEmpty(alone)
                 && resumed.SequenceEqual(["all", "all", "0000000000000006+0000000000000007", "0000000000000006"]),
                 $"CHO-2: resuming several leaves a torrent that waits for a choice, one alone starts: {string.Join(" | ", allThree, allOne, two, alone)} ({string.Join(", ", resumed)})");
             // #766: what waits is the service's word, not the note's.

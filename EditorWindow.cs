@@ -72,7 +72,7 @@ public sealed class EditorWindow : Window
     readonly Dictionary<int, Doc> docs = new();
     internal static bool OwnsArchiveCopy(string path) => instance?.docs.Values.Any(d => d.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) == true;
     readonly List<string> queue = new(); // messages for the page, held until it is ready
-    bool ready, closing;
+    bool ready, closing, gone;
     int nextId = 1;
 
     EditorWindow()
@@ -241,6 +241,15 @@ public sealed class EditorWindow : Window
         await instance.appearanceReady.Task;await instance.documentReady.Task;
         return JsonSerializer.Deserialize<string>(await instance.web.CoreWebView2.ExecuteScriptAsync("document.getElementById('pos').textContent"));
     }
+    /// 0: save, 1: don't save, 2: cancel. Answers in place of the question.
+    internal static Func<int> LeaveForVerification;
+    /// Types at the cursor, and waits until the window knows of it.
+    internal static async Task TypeForVerification(string text)
+    {
+        await instance.appearanceReady.Task;await instance.documentReady.Task;
+        await instance.web.CoreWebView2.ExecuteScriptAsync($"monaco.editor.getEditors()[0].trigger('check','type',{{text:{JsonSerializer.Serialize(text)}}})");
+        for(int i=0;i<100&&!instance.docs.Values.Any(d=>d.Dirty);i++)await Task.Delay(50);
+    }
     internal static async Task CloseForVerification()
     {
         var editor=instance;var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -370,7 +379,9 @@ public sealed class EditorWindow : Window
         {
             env ??= CoreWebView2Environment.CreateAsync(null, DataFolder.WebView2);
             await web.EnsureCoreWebView2Async(await env);
+            if (gone) return;
         }
+        catch (Exception) when (gone) { return; } // Quit closes a window that is still starting, and that ends what it was starting
         catch (WebView2RuntimeNotFoundException)
         {
             env = null;
@@ -555,25 +566,53 @@ public sealed class EditorWindow : Window
         base.OnClosing(e);
         if (closing || !ready) return;
         e.Cancel = true;
-        _ = CloseAll();
+        if (asking is not { Task.IsCompleted: false }) _ = CloseAll(); // else its question is open
+    }
+
+    TaskCompletionSource asking;
+
+    /// #911: Quit ends the editor too, with its question. False: it stays, as that was cancelled or a file could not be saved.
+    internal static async Task<bool> EndAsync()
+    {
+        if (instance is not { } editor) return true;
+        if (editor.docs.Values.Any(d => d.Dirty)) MainWindow.Bring(editor); // minimized, the question would not be seen
+        editor.Close();
+        if (editor.asking is { } asked) await asked.Task;
+        return !ReferenceEquals(instance, editor);
     }
 
     async Task CloseAll()
+    {
+        var done = asking = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { await AskAndClose(); }
+        finally { done.TrySetResult(); }
+    }
+
+    async Task AskAndClose()
     {
         await saving;
         var dirty = docs.Where(d => d.Value.Dirty).ToList();
         if (dirty.Count > 0)
         {
             var names = string.Join("\n", dirty.Select(d => Path.GetFileName(d.Value.Path)));
-            var answer = PromptDialog.Choose(this, $"Save changes to {(dirty.Count == 1 ? "this file" : $"these {dirty.Count} files")}?",
+            int answer;
+#if DEBUG
+            if (LeaveForVerification != null) answer = LeaveForVerification();
+            else
+#endif
+            answer = PromptDialog.Choose(this, $"Save changes to {(dirty.Count == 1 ? "this file" : $"these {dirty.Count} files")}?",
                 names, dirty.Count == 1 ? "Save" : "Save all", "Don't save", "Cancel");
             if (answer is 2 or -1) return;
             if (answer == 0)
                 foreach (var t in JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("dirtyTexts()"))!.AsArray())
                     if (!await SaveTab((int)t!["id"], (string)t["text"], (string)t["encoding"], -1)) return;
         }
-        var session = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("sessionState()"));
-        SaveState(settings: null, session: restoring ? null : session); // tabs still being read are not lost
+        try
+        {
+            var session = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("sessionState()"));
+            SaveState(settings: null, session: restoring ? null : session); // tabs still being read are not lost
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or JsonException) { } // a page that crashed must not keep Pathweft from ending
         closing = true;
         Close();
     }
@@ -581,6 +620,7 @@ public sealed class EditorWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        gone = true;
         foreach (var d in docs.Values) d.Watcher?.Dispose();
         web.Dispose();
         instance = null;

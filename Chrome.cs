@@ -337,17 +337,6 @@ public partial class MainWindow
         active.FocusList();
         RequestStartupAdministrator(); // a sign-in start asks when the window is first shown
     }
-
-    public void Quit()
-    {
-        quitting = true;
-        bool closed = false; EventHandler done = (_, _) => closed = true;
-        Closed += done; Close(); Closed -= done;
-        // CORE-43: Quit ends the process. A hidden window of its own (Transfers, an editor) would otherwise keep
-        // it running with no window and no notification-area icon.
-        if (!closed) { quitting = false; return; } // AMB-52: asked about unsaved changes, and not given up
-        foreach (var other in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) other.Close();
-    }
 }
 
 /// How long the last starts took, from launching the process to the window's first frame and to the files in its

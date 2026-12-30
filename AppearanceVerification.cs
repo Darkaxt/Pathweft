@@ -306,6 +306,7 @@ public partial class MainWindow
             Closed+=(_,_)=>{didClose=true;closed.TrySetResult();};Closing+=(_,args)=>closeCancelled=args.Cancel;
             Quit();
             await closed.Task; // preview work owns the first cancelled Close; wait for the actual Closed event
+            if(EditorWindow.HasOpenWindow){result=1;checks.Add(new{failure="#911 Quit left an editor window open."});}
             foreach(var pane in new[]{Left,Right})
             {
                 var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;

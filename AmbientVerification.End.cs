@@ -231,20 +231,21 @@ public partial class MainWindow
         try
         {
             LeaveForVerification = () => { asked++; return 2; };
-            check(LeaveLightsDraft() && asked == 0 && LightsBlocker == null, "AMB-52 without a draft nothing is asked");
+            check(await LeaveLightsAsync() && asked == 0 && LightsBlocker == null, "AMB-52 without a draft nothing is asked");
             Move();
-            check(!LeaveLightsDraft() && asked == 1 && drafts.Changed && LightsBlocker == "Save or discard the changes to the lights first.", "AMB-52 a draft is asked about, and Cancel keeps the window and the draft");
+            check(!await LeaveLightsAsync() && asked == 1 && drafts.Changed && LightsBlocker == "Save or discard the changes to the lights first.", "AMB-52 a draft is asked about, and Cancel keeps the window and the draft");
             LeaveForVerification = () => 1;
-            check(LeaveLightsDraft(), "AMB-52 Discard lets the window go");
+            check(await LeaveLightsAsync(), "AMB-52 Discard lets the window go");
             fake.Take();
             LeaveForVerification = () => { asked++; return 0; };
+            Move();
             Closing += Stay; // the window of the checks has to stay
-            bool held = !LeaveLightsDraft();
+            Close();
             await AmbientUntil(() => last, 20000); // else the second one would close it for good after this
-            check(held && last && asked == 2 &&
+            check(last && asked == 2 &&
                  !drafts.Changed && fake.Take().Count(r => r.Contains("\"command\":\"save\"")) == 1, $"AMB-52 Save saves first and closes the window afterwards: {closing}{told}");
         }
-        finally { Closing -= Stay; LeaveForVerification = null; quitting = false; }
+        finally { Closing -= Stay; LeaveForVerification = null; ResumeForVerification(); }
     });
 
     /// Help leads to the pages it speaks of, and what the light program tells of itself is judged.

@@ -56,8 +56,11 @@ internal sealed class AmbientValues
         Elsewhere = [.. where];
     }
 
+    internal int Edits { get; private set; }
+
     internal void Change(Action<JsonObject> what)
     {
+        Edits++;
         what(now);
         if (Elsewhere.Length > 0) Compare(); // it may have gone back to what is there
     }

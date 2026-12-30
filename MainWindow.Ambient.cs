@@ -29,8 +29,6 @@ public partial class MainWindow
         IsVisibleChanged += (_, _) => { if (!startHidden) _ = AmbientEnd.WindowAsync(IsVisible); };
         Closed += (_, _) => { if (!lightsSignOut) AmbientEnd.WindowAsync(false).Wait(LightsPatience); }; // the process ends with it
         Application.Current.SessionEnding += (_, _) => lightsSignOut = true;
-        // Asked at the first Close only: at the later ones of the same exit everything else has ended already.
-        Closing += (_, e) => e.Cancel = e.Cancel || !previewCloseAccepted && !LeaveLightsDraft();
     }
 
     static readonly TimeSpan LightsPatience = TimeSpan.FromSeconds(12);
@@ -41,11 +39,14 @@ public partial class MainWindow
     internal static Func<int> LeaveForVerification;
 #endif
 
+    int lightsLetGo = -1; // the edits of the draft that was given up; a later one is asked about again (#910)
+    bool AsksAboutLights => AmbientDrafts.Shared.Changed && !lightsSignOut && AmbientDrafts.Shared.Edits != lightsLetGo;
+
     /// AMB-52: a draft is not lost with the window without a question. False: the window stays.
-    bool LeaveLightsDraft()
+    async Task<bool> LeaveLightsAsync()
     {
+        if (!AsksAboutLights) return true;
         var drafts = AmbientDrafts.Shared;
-        if (!drafts.Changed || lightsSignOut || tray != null && !quitting) return true; // hidden only: the draft stays
         string[] ways = drafts.Answers ? ["Save", "Discard", "Cancel"] : ["Discard", "Cancel"];
         int answer;
 #if DEBUG
@@ -53,26 +54,20 @@ public partial class MainWindow
         else
 #endif
         answer = PromptDialog.Choose(IsVisible ? this : null, "Save the changes to the lights?", null, ways) is >= 0 and var at ? at + 3 - ways.Length : 2;
-        if (answer == 0) _ = SaveLightsAndLeaveAsync(quitting);
-        return answer == 1;
-    }
-
-    async Task SaveLightsAndLeaveAsync(bool quit)
-    {
-        var drafts = AmbientDrafts.Shared;
-        await Task.Yield(); // the window has to be done with not closing
+        if (answer == 1) lightsLetGo = drafts.Edits;
+        if (answer != 0) return answer == 1;
         try
         {
             if (drafts.LightsChanged) await drafts.SaveLightsAsync();
             if (drafts.ScreenChanged) await drafts.SaveScreenAsync();
+            return true;
         }
         catch (InvalidOperationException error)
         {
             if (!IsVisible) ShowFromTray();
             PromptDialog.Choose(this, "The changes to the lights were not saved.", error.Message, "OK");
-            return;
+            return false;
         }
-        if (quit) Quit(); else Close();
     }
 
     /// What needs Pathweft to end waits for the draft.
