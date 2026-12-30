@@ -10,6 +10,7 @@ namespace FileExplorer;
 public partial class MainWindow
 {
     Task leaving; // an accepted Close on its way; the ones that come meanwhile change nothing
+    bool quitAll; // Quit: the editor and every other window end with this one
 
     void SetUpExit()
     {
@@ -24,12 +25,14 @@ public partial class MainWindow
         Closed += (_, _) =>
         {
             InputManager.Current.PreProcessInput -= DropInput;
+            // CORE-43: a window without an owner (an editor) would keep the process running with no window and no icon.
+            if (quitAll) foreach (var other in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) other.Close();
         };
     }
 
     public void Quit()
     {
-        quitting = true;
+        quitAll = quitting = true;
         Close();
         quitting = previewCloseAccepted || lightsSignOut; // LeaveAsync gives the mark back once nothing can call the exit off
     }
@@ -53,13 +56,13 @@ public partial class MainWindow
         finally { if (!ends) StayOpen(); }
     }
 
-    bool AsksBeforeLeaving => AsksAboutLights;
-    Task<bool> AskBeforeLeavingAsync() => LeaveLightsAsync();
+    bool AsksBeforeLeaving => AsksAboutLights || quitAll && EditorWindow.HasOpenWindow;
+    async Task<bool> AskBeforeLeavingAsync() => await LeaveLightsAsync() && (!quitAll || await EditorWindow.EndAsync());
 
     /// The exit was called off. Everything until then can be taken up again.
     void StayOpen()
     {
-        leaving = null; lightsLetGo = -1; closingPreviews = false;
+        leaving = null; quitAll = false; lightsLetGo = -1; closingPreviews = false;
         ResetPreviewHosts();
         if (Settings.Preview) PreviewFollow();
         UpdateCommandStates();

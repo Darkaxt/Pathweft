@@ -27,7 +27,7 @@ public partial class MainWindow : Window
 
     /// An open Settings, Help, What's new or update offer to the front. Activate alone leaves a window minimized to the taskbar
     /// where it is, so the gear did nothing then (1.0.48 report).
-    static void Bring(Window w)
+    internal static void Bring(Window w)
     {
 #if DEBUG
         if(HiddenTrialPresentation.SuppressFocus(w))return;

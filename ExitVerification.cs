@@ -62,7 +62,8 @@ public partial class MainWindow
         StayOpen();
     }
 
-    /// The ways to end (end of the "performance-timeline" scenario, around #891): what is edited while the exit waits is asked about.
+    /// The ways to end (end of the "performance-timeline" scenario, around #891): what is edited while the exit waits is asked about,
+    /// and Quit ends an editor with its question.
     async Task VerifyExits(string root, Action<bool, string> check)
     {
         async Task<bool> Until(Func<bool> done)
@@ -93,7 +94,7 @@ public partial class MainWindow
             Edit();
             work.SetResult();
             check(await Until(() => leaving == null) && asked == 1 && last == 0, $"#910 lights edited while Quit waits are asked about before the end (asked {asked}, closed {last})");
-            check(drafts.Changed && IsVisible && !quitting && !closingPreviews && !previewCloseAccepted && !updateChecksStopped && closingPanels == null && performance.DisposalsForVerification == 0,
+            check(drafts.Changed && IsVisible && !quitting && !quitAll && !closingPreviews && !previewCloseAccepted && !updateChecksStopped && closingPanels == null && performance.DisposalsForVerification == 0,
                 "#910 Cancel there keeps the window, the draft, the previews, the update checks and the panels");
 
             // #910, discarded, and edited again after that
@@ -112,16 +113,39 @@ public partial class MainWindow
             check(asked == 1, $"#910 a draft that did not change after Discard is asked about once (asked {asked})");
             drafts.DiscardScreen();
 
+            await VerifyExitWithEditor911(root, check, Until, () => last);
         }
         finally
         {
             work?.TrySetResult();
             Closing -= Stay;
             drafts.DiscardScreen();
-            LeaveForVerification = null;
+            LeaveForVerification = null; EditorWindow.LeaveForVerification = null;
             (tray, driveRefreshWork) = (trayBefore, driveBefore);
             ResumeForVerification();
         }
+        // The run ends with Quit: AppearanceVerification looks whether this editor is gone then.
+        EditorWindow.Open(Path.Combine(root, "exit-911.txt"));
+    }
+
+    async Task VerifyExitWithEditor911(string root, Action<bool, string> check, Func<Func<bool>, Task<bool>> until, Func<int> closed)
+    {
+        string file = Path.Combine(root, "exit-911.txt");
+        File.WriteAllText(file, "before");
+        int asked = 0, answer = 2, before = closed();
+        EditorWindow.LeaveForVerification = () => { asked++; return answer; };
+        EditorWindow.Open(file);
+        await EditorWindow.TypeForVerification("typed ");
+
+        Quit();
+        check(await until(() => leaving == null) && asked == 1 && EditorWindow.HasOpenWindow && closed() == before && !quitting && !quitAll && File.ReadAllText(file) == "before",
+            $"#911 Quit asks an editor with unsaved work, and Cancel there keeps the editor and Pathweft (asked {asked})");
+
+        answer = 0;
+        Quit();
+        check(await until(() => closed() > before) && asked == 2 && !EditorWindow.HasOpenWindow && File.ReadAllText(file) == "typed before",
+            $"#911 Save there saves, ends the editor and then Pathweft (asked {asked}, closed {closed() - before})");
+        ResumeForVerification();
     }
 }
 #endif
