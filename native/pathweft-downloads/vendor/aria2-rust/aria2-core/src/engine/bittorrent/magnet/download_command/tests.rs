@@ -5,15 +5,17 @@ use crate::engine::bittorrent::download::command_tests::{
     build_private_test_torrent, build_test_torrent,
 };
 
-#[derive(Default)]
+/// The hooks are shared by all tests of this program, so it hears only its own download.
 struct MetadataEventListener {
+    gid: GroupId,
     events: std::sync::Mutex<Vec<MetadataResolvedEvent>>,
     alive: std::sync::atomic::AtomicBool,
 }
 
 impl MetadataEventListener {
-    fn new() -> Self {
+    fn new(gid: GroupId) -> Self {
         Self {
+            gid,
             events: std::sync::Mutex::new(Vec::new()),
             alive: std::sync::atomic::AtomicBool::new(true),
         }
@@ -29,7 +31,9 @@ impl crate::engine::download_event_hooks::DownloadEventListener for MetadataEven
     }
 
     fn on_metadata_resolved(&self, event: &MetadataResolvedEvent) {
-        self.events.lock().unwrap().push(event.clone());
+        if event.metadata_gid == self.gid {
+            self.events.lock().unwrap().push(event.clone());
+        }
     }
 
     fn is_alive(&self) -> bool {
