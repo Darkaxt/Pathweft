@@ -48,7 +48,7 @@ fn build_three_file_torrent(tracker_url: &str) -> (Vec<u8>, [Vec<u8>; 3], Vec<Ve
 
     let make_file = |name: &str, len: usize| {
         let mut d = BTreeMap::new();
-        d.insert(b"length".to_vec(), BencodeValue::Integer(len as i64));
+        d.insert(b"length".to_vec(), BencodeValue::Int(len as i64));
         d.insert(
             b"path".to_vec(),
             BencodeValue::List(vec![BencodeValue::Bytes(name.as_bytes().to_vec())]),
@@ -68,7 +68,7 @@ fn build_three_file_torrent(tracker_url: &str) -> (Vec<u8>, [Vec<u8>; 3], Vec<Ve
     info.insert(b"name".to_vec(), BencodeValue::Bytes(b"seam3".to_vec()));
     info.insert(
         b"piece length".to_vec(),
-        BencodeValue::Integer(PIECE_LEN as i64),
+        BencodeValue::Int(PIECE_LEN as i64),
     );
     info.insert(b"pieces".to_vec(), BencodeValue::Bytes(sha1_bytes));
 
@@ -200,7 +200,7 @@ async fn spawn_tracker(peer_addr: SocketAddr) -> (String, tokio::task::JoinHandl
             compact.extend_from_slice(&v4.port().to_be_bytes());
         }
         let mut body_dict = BTreeMap::new();
-        body_dict.insert(b"interval".to_vec(), BencodeValue::Integer(60));
+        body_dict.insert(b"interval".to_vec(), BencodeValue::Int(60));
         body_dict.insert(b"peers".to_vec(), BencodeValue::Bytes(compact));
         let body = BencodeValue::Dict(body_dict).encode();
 

@@ -250,7 +250,10 @@ async fn run_tracker_actor(
         tokio::select! {
             command = command_rx.recv() => {
                 match command {
-                    Some(command @ TrackerActorCommand::Completed(_)) => {
+                    Some(
+                        command @ (TrackerActorCommand::Completed(_)
+                        | TrackerActorCommand::AddTrackers(_)),
+                    ) => {
                         startup_commands.push_back(command);
                     }
                     Some(command @ TrackerActorCommand::Stop(_)) => {

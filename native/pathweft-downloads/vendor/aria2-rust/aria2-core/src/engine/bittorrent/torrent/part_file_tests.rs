@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use aria2_protocol::bittorrent::torrent::parser::{FileEntry as ParserFileInfo, InfoDict};
+use aria2_protocol::bittorrent::torrent::parser::{
+    FileEntry as ParserFileInfo, InfoDict, V2FileEntry,
+};
 use bytes::Bytes;
 use sha1::{Digest, Sha1};
 
@@ -544,15 +546,18 @@ async fn v2_torrent_aligned_files_with_part_file() {
         private: None,
         meta_version: Some(2),
         v2_files: Some(vec![
-            ParserFileInfo {
+            V2FileEntry {
                 length: 60,
                 path: vec!["a.bin".to_string()],
+                pieces_root: Some([0; 32]),
             },
-            ParserFileInfo {
+            V2FileEntry {
                 length: 50,
                 path: vec!["b.bin".to_string()],
+                pieces_root: Some([0; 32]),
             },
         ]),
+        pieces_root: None,
     };
 
     let pf = Arc::new(PartFile::new(part_path, 100, 2));
