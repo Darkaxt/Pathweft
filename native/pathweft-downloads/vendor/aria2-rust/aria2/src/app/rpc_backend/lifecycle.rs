@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::request::request_group_man::PositionMode as CorePositionMode;
-use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{BackendError, BackendEvent, BackendResponse, BackendResult, PositionMode};
 
 use super::CoreRpcBackend;

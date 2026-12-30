@@ -636,6 +636,8 @@ async fn pause_remove_unpause_all_then_cancel_stays_removed() {
     ))
     .unwrap();
     process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    // The engine loop's next step moves an ended group to the results.
+    ctx.group_man.remove_stopped_groups(Some(&ctx.event_hooks));
 
     assert!(ctx.group_man.find_group(gid).is_none());
     assert_eq!(

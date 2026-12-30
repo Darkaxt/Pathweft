@@ -510,6 +510,8 @@ async fn pause_and_remove_cancel_active_file_allocation_and_resume_finishes() {
         .send((remove_gid, 1, TaskResult::Failed(err)))
         .unwrap();
     process_task_completions(&ctx, &mut completion_rx, &mut Vec::new(), &mut HashSet::new()).await;
+    // The engine loop's next step moves an ended group to the results.
+    ctx.group_man.remove_stopped_groups(Some(&ctx.event_hooks));
 
     assert_eq!(
         ctx.group_man
@@ -583,6 +585,8 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     tx.send((gid1, 1, TaskResult::Success)).unwrap();
     process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    // The engine loop's next step moves an ended group to the results.
+    ctx.group_man.remove_stopped_groups(Some(&ctx.event_hooks));
     assert_eq!(
         ctx.group_man
             .find_stopped_result(&gid1.to_hex_string())
@@ -598,6 +602,7 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
     ctx.group_man.find_group(gid2).unwrap().recover().inc_commands();
     tx.send((gid2, 2, TaskResult::Success)).unwrap();
     process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    ctx.group_man.remove_stopped_groups(Some(&ctx.event_hooks));
     assert_eq!(
         ctx.group_man
             .find_stopped_result(&gid2.to_hex_string())
