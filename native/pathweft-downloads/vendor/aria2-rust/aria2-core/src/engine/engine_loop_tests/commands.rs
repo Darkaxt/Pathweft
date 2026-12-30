@@ -295,4 +295,16 @@ async fn raw_remove_after_add_cancels_pending_add_without_losing_control_priorit
     assert!(ctx.group_man.find_group(gid2).is_none());
     assert_eq!(g1.recover().status(), DownloadStatus::Removed);
     assert_eq!(g2.recover().status(), DownloadStatus::Removed);
+    assert!(
+        ctx.group_man
+            .find_stopped_result(&gid1.to_hex_string())
+            .is_some_and(|r| r.status == DownloadStatus::Removed),
+        "removed raw AddDownload must appear in stopped results as removed"
+    );
+    assert!(
+        ctx.group_man
+            .find_stopped_result(&gid2.to_hex_string())
+            .is_some_and(|r| r.status == DownloadStatus::Removed),
+        "force-removed raw AddDownload must appear in stopped results as removed"
+    );
 }

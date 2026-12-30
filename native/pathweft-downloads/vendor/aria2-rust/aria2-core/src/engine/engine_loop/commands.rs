@@ -122,8 +122,16 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 let gid = group.recover().gid();
                 if pending_removals.remove(&gid) {
                     // Pathweft #843: a control Remove/ForceRemove overtook its
-                    // own queued AddDownload in the same drain pass.
-                    group.recover().mark_removed();
+                    // own queued AddDownload in the same drain pass. Record a
+                    // stopped removed result so callers observe the same outcome
+                    // as removing a waiting download.
+                    let result = {
+                        let g = group.recover();
+                        g.mark_removed();
+                        g.create_download_result()
+                    };
+                    man.record_stopped_result(result);
+                    mark_session_dirty(ctx);
                     continue;
                 }
                 // Add to the reserved queue; the current event pass promotes
