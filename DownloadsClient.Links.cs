@@ -415,14 +415,6 @@ internal sealed partial class DownloadsClient
             (int)ParseLong(told, "waiting"), told.GetProperty("ids").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal));
     }
 
-    /// CHO-2, DL-25: of several that are to start at once, the paused ones are let go by the service first; those it leaves or refuses are not started.
-    internal async Task<(DownloadItem[] Ready, ResumedMany Told)> LetGoAsync(DownloadItem[] targets)
-    {
-        var told = await ResumeManyAsync([.. targets.Where(i => i.Status == "paused").Select(i => i.Gid)]);
-        var stay = told.Left.Concat(told.Errors.Select(e => e.Id)).ToHashSet();
-        return ([.. targets.Where(i => !stay.Contains(i.Gid))], told);
-    }
-
     internal const string WaitingUnread = "Everything that could be was started; whether torrents still wait for a choice of their files could not be read.";
 
     /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
@@ -436,9 +428,13 @@ internal sealed partial class DownloadsClient
         return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. left != null ? new[] { left } : []];
     }
 
-    /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.
-    internal async Task<bool> ForceStartAsync(string gid, CancellationToken cancel = default) =>
-        (await CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel)).GetProperty("started").GetBoolean();
+    /// DL-48: by speed, one more start for this download without pausing another. Not started, with nothing changed, while the engine starts them by
+    /// number. Left, with nothing changed: its files are still to be chosen. whole: the user started this one row that he saw waiting for that (#766).
+    internal async Task<(bool Started, bool Left)> ForceStartAsync(string gid, bool whole = false, CancellationToken cancel = default)
+    {
+        var told = await CallLinksAsync("pathweft.forceStart", new { id = gid, whole }, true, cancel);
+        return (told.GetProperty("started").GetBoolean(), told.GetProperty("left").GetBoolean());
+    }
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

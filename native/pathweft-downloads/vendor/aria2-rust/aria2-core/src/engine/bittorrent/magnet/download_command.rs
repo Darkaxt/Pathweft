@@ -289,7 +289,7 @@ impl Command for MagnetDownloadCommand {
 
     async fn execute(&mut self) -> Result<()> {
         if !self.started {
-            self.group.recover_mut().start()?;
+            self.group.recover_mut().ensure_runnable_or_start()?;
             self.started = true;
         }
 

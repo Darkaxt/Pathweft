@@ -718,3 +718,188 @@ async fn select_file_on_paused_and_waiting_shows_immediately_and_unpause_all_emi
         DownloadStatus::Waiting
     );
 }
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn unpause_chosen_respects_choice_hold_and_unpause_does_not_replay_over_later_pause() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+    use aria2_core::engine::engine_command::EngineCommand;
+    use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
+    use aria2_rpc::backend::{BackendEvent, BackendRequest, BackendResponse, RpcBackend};
+
+    let mut torrent =
+        b"d8:announce0:4:infod6:lengthi4096e4:name8:hold.bin12:piece lengthi4096e6:pieces20:"
+            .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let group_man = Arc::new(aria2_core::request::request_group_man::RequestGroupMan::new());
+    let (sender, mut receiver) = aria2_core::engine::engine_command::channel();
+    let backend = CoreRpcBackend::new(
+        Arc::clone(&group_man),
+        sender,
+        Arc::new(tokio::sync::RwLock::new(
+            aria2_core::config::ConfigManager::new(),
+        )),
+        None,
+        "test",
+    );
+
+    // Description and hold arrive before unpauseChosen -> left: true, still Paused, no DownloadStart.
+    let gid_wait = GroupId::new(931);
+    let opts = DownloadOptions {
+        pause_metadata: true,
+        ..DownloadOptions::default()
+    };
+    group_man
+        .add_group_with_gid(
+            gid_wait,
+            vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000000931".to_string()],
+            opts.clone(),
+        )
+        .unwrap();
+    let g_wait = group_man.find_group(gid_wait).unwrap();
+    prepare_group_metadata(Arc::clone(&g_wait), &torrent, &opts, None, &[]).unwrap();
+    {
+        let mut g = g_wait.recover_mut();
+        g.set_bt_metadata_data(torrent.clone());
+        g.pause().unwrap();
+    }
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: true, .. }
+    ));
+    assert!(res.events.is_empty());
+    assert_eq!(g_wait.recover().status(), DownloadStatus::Paused);
+    assert!(g_wait.recover().waits_for_choice());
+
+    // Explicit aria2.unpause starts the waiting row and sends Wake (not a second Unpause).
+    let res = backend
+        .execute(BackendRequest::Unpause {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_wait.to_hex_string())]
+    );
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(g_wait.recover().status(), DownloadStatus::Waiting);
+
+    // Calling unpauseChosen on a Waiting row returns left: false with no DownloadStart event.
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_wait.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert!(res.events.is_empty());
+
+    // Pause after unpauseChosen: draining the queued Wake does not undo the pause.
+    let gid_plain = GroupId::new(932);
+    group_man
+        .add_group_with_gid(
+            gid_plain,
+            vec!["https://example.test/plain.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man.pause_group(gid_plain).unwrap();
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_plain.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert_eq!(
+        res.events,
+        vec![BackendEvent::DownloadStart(gid_plain.to_hex_string())]
+    );
+    group_man.pause_group(gid_plain).unwrap();
+    // Queue holds only Wake, never a replayed EngineCommand::Unpause.
+    assert!(matches!(receiver.try_recv(), Ok(EngineCommand::Wake)));
+    assert_eq!(
+        group_man.find_group(gid_plain).unwrap().recover().status(),
+        DownloadStatus::Paused
+    );
+
+    // Unknown GID returns the same error as unpause.
+    assert!(
+        backend
+            .execute(BackendRequest::UnpauseChosen {
+                gid: "0000000000009999".to_string(),
+            })
+            .await
+            .is_err()
+    );
+
+    // #788: single-file context keeps its sole entry requested even when select-file=2 is applied live.
+    group_man
+        .change_group_options(
+            &gid_wait.to_hex_string(),
+            std::collections::HashMap::from([("select-file".to_string(), serde_json::json!("2"))]),
+        )
+        .unwrap();
+    let files = build_file_infos(&g_wait.recover(), 0);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].selected, "true");
+
+    // #766: unpauseChosen on a metalink metadata group must not resume a related payload that waits for a choice.
+    let gid_meta = GroupId::new(933);
+    let gid_payload = GroupId::new(934);
+    group_man
+        .add_group_with_gid(
+            gid_meta,
+            vec!["https://example.test/meta.torrent".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    group_man
+        .add_group_with_gid(
+            gid_payload,
+            vec![format!("bt://{}", gid_meta.to_hex_string())],
+            opts.clone(),
+        )
+        .unwrap();
+    let g_meta = group_man.find_group(gid_meta).unwrap();
+    let g_payload = group_man.find_group(gid_payload).unwrap();
+    g_meta.recover().set_belongs_to_gid(gid_payload);
+    prepare_group_metadata(Arc::clone(&g_payload), &torrent, &opts, None, &[]).unwrap();
+    {
+        let mut p = g_payload.recover_mut();
+        p.set_bt_metadata_data(torrent);
+        p.pause().unwrap();
+    }
+    group_man.pause_group(gid_meta).unwrap();
+
+    let res = backend
+        .execute(BackendRequest::UnpauseChosen {
+            gid: gid_meta.to_hex_string(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        res.response,
+        BackendResponse::UnpauseChosen { left: false, .. }
+    ));
+    assert_eq!(g_meta.recover().status(), DownloadStatus::Waiting);
+    assert_eq!(g_payload.recover().status(), DownloadStatus::Paused);
+    assert!(g_payload.recover().waits_for_choice());
+}

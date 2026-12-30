@@ -110,7 +110,7 @@ internal static partial class DownloadsVerification
             };
             client.ResolverOverrideForVerification = (method, _) => Task.FromResult(Json(method switch
             {
-                "pathweft.forceStart" => new { started = false },
+                "pathweft.forceStart" => new { started = false, left = false },
                 "pathweft.hold" => new { held = 0 },
                 _ => (object)new { jobs = Array.Empty<object>(), notes = new { } },
             }));
@@ -129,7 +129,13 @@ internal static partial class DownloadsVerification
                 {
                     said.Add($"{method} {args[0]}");
                     if (method == "aria2.changePosition") return Task.FromResult<JsonElement?>(Json(0));
-                    if (method == "aria2.unpause") rows[(string)args[0]] = ("waiting", false);
+                    if (method == "aria2.unpauseChosen")
+                    {
+                        var row = rows[(string)args[0]];
+                        bool left = row is { Status: "paused", Held: true };
+                        if (row.Status == "paused" && !left) rows[(string)args[0]] = ("waiting", false);
+                        return Task.FromResult<JsonElement?>(Json(new { gid = (string)args[0], left }));
+                    }
                     if (method == "aria2.pause")
                     {
                         (rows[Room], rows[One]) = (then, (started, false));
@@ -142,7 +148,7 @@ internal static partial class DownloadsVerification
                 return ([.. said.Where(s => !s.StartsWith("aria2.changePosition", StringComparison.Ordinal))], errors);
             }
             string Told((string[] Said, List<(string Gid, string Error)> Errors) r) => string.Join("; ", r.Said) + " | " + string.Join("; ", r.Errors.Select(e => e.Gid + ": " + e.Error));
-            string[] pausedOnly = ["aria2.pause " + Room], takenBack = [.. pausedOnly, "aria2.unpause " + Room];
+            string[] asked = ["aria2.unpauseChosen " + One], pausedOnly = [.. asked, "aria2.pause " + Room], takenBack = [.. pausedOnly, "aria2.unpauseChosen " + Room];
 
             var refused = await StartAsync(new InvalidOperationException("It cannot be paused now"), ("paused", true), "active");
             check(refused.Said.SequenceEqual(pausedOnly) && refused.Errors.Count == 0, "#778 a torrent that waits for a choice by the time it is paused to make room is not started: " + Told(refused));
@@ -157,7 +163,7 @@ internal static partial class DownloadsVerification
             var room = await StartAsync(null, ("paused", false), "active");
             check(room.Said.SequenceEqual(takenBack) && room.Errors.Count == 0, "DL-25 one that made room goes on by itself: " + Told(room));
             var early = await StartAsync(null, ("paused", false), "active", cameBefore: true);
-            check(early.Said.Length == 0 && early.Errors is [var first] && first == (One, DownloadsClient.ChooseFirst), "#778 one whose files came since the list was read is not started with all of them: " + Told(early));
+            check(early.Said.SequenceEqual(asked) && early.Errors is [var first] && first == (One, DownloadsClient.ChooseFirst), "#778 one whose files came since the list was read is not started with all of them: " + Told(early));
         }
         finally
         {

@@ -107,6 +107,7 @@ fn base_method_names() -> Vec<String> {
         "aria2.pauseAll",
         "aria2.forcePauseAll",
         "aria2.unpause",
+        "aria2.unpauseChosen",
         "aria2.unpauseAll",
         "aria2.forceRemove",
         "aria2.changePosition",
@@ -194,6 +195,9 @@ pub enum BackendRequest {
         gid: String,
     },
     Unpause {
+        gid: String,
+    },
+    UnpauseChosen {
         gid: String,
     },
     TellStatus {
@@ -368,6 +372,7 @@ pub enum BackendResponse {
     Ok,
     Text(String),
     Gid(String),
+    UnpauseChosen { gid: String, left: bool },
     Gids(Vec<String>),
     Status(StatusInfo),
     Statuses(Vec<StatusInfo>),
@@ -391,6 +396,10 @@ impl BackendResponse {
             Self::Ok => Ok(serde_json::json!("OK")),
             Self::Text(text) => Ok(serde_json::Value::String(text)),
             Self::Gid(gid) => Ok(serde_json::json!(gid)),
+            Self::UnpauseChosen { gid, left } => Ok(serde_json::json!({
+                "gid": gid,
+                "left": left,
+            })),
             Self::Gids(gids) => serde_json::to_value(gids),
             Self::Status(status) => serde_json::to_value(status),
             Self::Statuses(statuses) => serde_json::to_value(statuses),
