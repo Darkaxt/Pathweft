@@ -509,6 +509,8 @@ another revision. Preserve upstream history; do not import unrelated product cod
 
 ## 4. Product requirements
 
+Each row specifies required behavior and its acceptance boundary. Cross-cutting criteria apply within the implementing stage and again at the packaged boundary.
+
 Current product requirements are organized by area (every requirement ID and text is preserved verbatim in its area file):
 
 | Area | File | Scope |
@@ -522,6 +524,12 @@ Current product requirements are organized by area (every requirement ID and tex
 | PowerTools, Columns, Updates and Lifecycle Requirements | [`SPEC-POWERTOOLS-LIFECYCLE.md`](SPEC-POWERTOOLS-LIFECYCLE.md) | Integrated PowerToys file tools, details columns/hashes, light updates, undo/help, quick controls/refactoring, lifecycle. |
 | Network Monitor Requirements | [`SPEC-NETWORK.md`](SPEC-NETWORK.md) | Network monitor, Protect, DNS, scanner and traffic analysis (S106). |
 | Thermals and Cooler | [`THERMALS-COOLER.md`](THERMALS-COOLER.md) | Cooler control, curves, lights, sensors and recovery |
+| Control D, Network and Services Requirements | [`SPEC-CONTROLD.md`](SPEC-CONTROLD.md) | Control D DNS, network additions, and services requirements (CTRLD-*, NET-*, SERVICES-*). |
+| Core, Shell and Tooling Revision Requirements | [`SPEC-CORE-REVISIONS.md`](SPEC-CORE-REVISIONS.md) | Additional binding requirements across core browsing, drives, menus, StartAllBack, toolbar and tooling. |
+| Maintenance Requirements | [`SPEC-MAINTENANCE.md`](SPEC-MAINTENANCE.md) | Maintenance, cleanup, packages, and system upkeep requirements (MAINT-*). |
+| Maintenance Requirements (Part 2) | [`SPEC-MAINTENANCE-2.md`](SPEC-MAINTENANCE-2.md) | Continuation of Maintenance requirements (MAINT-*). |
+| Performance Monitor and Activity Requirements | [`SPEC-MONITOR.md`](SPEC-MONITOR.md) | Performance monitoring, diagnostics, and activity requirements (MONITOR-*, ACTIVITY-*). |
+| Windows Update, MCP, Accessibility and Platform Requirements | [`SPEC-PLATFORM.md`](SPEC-PLATFORM.md) | Windows Update, MCP tools, accessibility, adoption and delivery requirements (WU-*, MCP-*, ACCESS-*, ADOPT-*, AUDIT-*, OPUS-*, DELIVERY-*). |
 
 ## 5. Acceptance, stages and completion
 
