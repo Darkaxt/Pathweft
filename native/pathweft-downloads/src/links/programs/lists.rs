@@ -38,6 +38,9 @@ pub(super) struct Part {
     /// It waits until its files are chosen.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) choose: bool,
+    /// Of a link list to choose from: the engine holds each of its downloads itself. One of an earlier version it only knows as paused.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) held: bool,
     /// It goes to the head of the queue before any of it is let go.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) first: bool,
@@ -187,8 +190,9 @@ impl Links {
         if bytes.is_none() {
             // The owner's setting for magnets is for his own; a program says what it wants.
             o.insert("pause-metadata".into(), json!(plan.choose.to_string()));
-        } else if plan.choose && !metalink {
-            // Its files are known already: it waits for the choice from the moment it is there, before its row is written down here (#766).
+        } else if plan.choose {
+            // Its files are known already: it waits for the choice from the moment it is there, before its row is written down here (#766). Of a
+            // link list each download waits (#794).
             o.insert("pathweft-choose".into(), json!("true"));
         }
         if metalink && !upload {
@@ -293,6 +297,8 @@ impl Links {
             self.let_in(&id, part, !p.here).await;
         }
         self.name_files().await;
+        // What the engine does not take now it is told in the next round, and at the latest before everything is started.
+        let _ = self.hold_lists().await;
     }
 }
 

@@ -550,13 +550,18 @@ impl Links {
 
     /// DL-24: what waits for its files to be chosen, by the engine's own word.
     pub async fn paused_metadata_notes(&self) -> BTreeMap<String, String> {
-        self.wait_for_choice().await.unwrap_or_default().into_iter().map(|gid| (gid, "Choose files".to_string())).collect()
+        self.wait_for_choice().await.unwrap_or_default().into_iter().map(|(gid, _)| (gid, "Choose files".to_string())).collect()
     }
 
-    /// The same by their ids. An error is not "none" (#781).
-    async fn wait_for_choice(&self) -> Result<Vec<String>, String> {
-        let waiting = self.rpc.tell_waiting_all_keys(&["gid", "pathweftChoose"]).await?;
-        Ok(waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| item["gid"].as_str().map(str::to_string)).collect())
+    /// The same by their ids, each with what is to be chosen from: itself, or the link list it is a file of. An error is not "none" (#781).
+    async fn wait_for_choice(&self) -> Result<Vec<(String, String)>, String> {
+        let waiting = self.rpc.tell_waiting_all_keys(&["gid", "pathweftChoose", "pathweftMark"]).await?;
+        let one = |item: &Value| {
+            let gid = item["gid"].as_str()?;
+            let list = item["pathweftMark"].as_str().and_then(|m| m.split_once('/')).map(|(list, _)| list);
+            Some((gid.to_string(), list.unwrap_or(gid).to_string()))
+        };
+        Ok(waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(one).collect())
     }
 
     /// What TorBox can take now; its host list is asked for every six hours when `account` is allowed.

@@ -331,7 +331,9 @@ impl RequestGroupMan {
         if changed {
             for related in self.metalink_graph_groups(gid) {
                 let mut related = related.recover_mut();
-                if related.gid() != gid && !related.waits_for_choice() {
+                // The helper of a torrent goes where that goes, whatever it says itself.
+                let helps = related.belongs_to_gid() == Some(gid);
+                if related.gid() != gid && (helps || !related.waits_for_choice()) {
                     let _ = related.resume();
                 }
             }
@@ -411,12 +413,18 @@ impl RequestGroupMan {
         let mut visited = HashSet::with_capacity(gids.len());
         let mut resumed = Vec::new();
         for gid in gids {
-            for group_lock in self.metalink_graph_groups(gid) {
+            let graph = self.metalink_graph_groups(gid);
+            // Of a torrent and the helper that fetches its description the torrent decides.
+            let waits = graph.iter().any(|group| {
+                let group = group.recover();
+                (graph.len() == 1 || group.belongs_to_gid().is_none()) && group.waits_for_choice()
+            });
+            for group_lock in graph {
                 let mut group = group_lock.recover_mut();
                 let related_gid = group.gid();
                 if visited.insert(related_gid)
                     && group.status().is_paused()
-                    && !group.waits_for_choice()
+                    && !waits
                     && !matches!(
                         group.get_halt_reason(),
                         HaltReason::UserRequest | HaltReason::ShutdownSignal

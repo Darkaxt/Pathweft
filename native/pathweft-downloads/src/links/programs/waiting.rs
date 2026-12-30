@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MOST: usize = 100_000;
 pub(super) const CHOOSE_FIRST: &str = "Its files are still to be chosen";
 const BEHIND: &str = "Another download of this torrent is running";
+const FAILED_UNREAD: &str = "The paused downloads were started, but the list of the failed ones could not be read, so none of those was tried again. Use Resume all once more for them";
 const UNREAD: &str = "Its files could not be read; ask again";
 
 /// A file by its number in the torrent, with its place there and its size.
@@ -52,7 +53,7 @@ impl Shown {
     }
 }
 
-fn in_engine(id: &str) -> bool {
+pub(super) fn in_engine(id: &str) -> bool {
     !id.is_empty() && !id.starts_with("job-")
 }
 
@@ -88,6 +89,16 @@ pub fn waiting_for_choice(downloads_dir: &Path) -> Result<Vec<String>, String> {
     Ok(book.awaited().into_iter().collect())
 }
 
+const UNTOLD: &str = "The engine did not answer, so nothing was started";
+
+fn not_held(e: CallError) -> String {
+    let why = match e {
+        CallError::Rejected(m) => plain_error(&m),
+        CallError::Uncertain(_) => "the engine's answer was lost".into(),
+    };
+    format!("Nothing was started: a download whose files are still to be chosen could not be held back ({why})")
+}
+
 pub(super) fn said(e: CallError) -> String {
     match e {
         CallError::Rejected(m) => plain_error(&m),
@@ -98,6 +109,15 @@ pub(super) fn said(e: CallError) -> String {
 impl Submission {
     pub(super) fn waits_for_choice(&self, i: &Item) -> bool {
         self.parts.get(i.part).is_some_and(|p| p.choose && !p.names)
+    }
+
+    /// The same by what the engine says of it: a download of a link list that was started or chosen by itself waits no more (#794).
+    pub(super) fn waits_still(&self, i: &Item, live: &Live) -> bool {
+        self.waits_for_choice(i) && !(live.free && self.parts.get(i.part).is_some_and(|p| p.held))
+    }
+
+    pub(super) fn waits_now(&self, i: &Item, live: Option<&Live>) -> bool {
+        live.is_some_and(|l| l.state == "paused" && self.waits_still(i, l))
     }
 
     /// This row stands for all files of a torrent, which are still to be chosen.
@@ -234,7 +254,7 @@ impl Book {
                 State::Cancelled => "cancelled",
                 State::Failed => "failed",
                 State::Open if unread => "waiting",
-                State::Open if paused && s.waits_for_choice(i) => "choose_files",
+                State::Open if s.waits_now(i, live) => "choose_files",
                 State::Open => live.map_or("waiting", |l| l.state),
             };
             states.push(state);
@@ -269,6 +289,19 @@ impl Book {
 
     fn holds_place_of(&self, gid: &str) -> bool {
         self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.holds_place(i)))
+    }
+
+    /// What is to be chosen from when this download waits: its link list, or itself.
+    fn chosen_from(&self, gid: &str) -> String {
+        let list = self.submissions.iter().find_map(|s| s.items.iter().find(|i| i.id == gid && !i.place.is_empty() && s.waits_for_choice(i)).map(|i| lists::mark(&s.id, i.part)));
+        list.unwrap_or_else(|| gid.into())
+    }
+
+    /// The link lists to choose from that the engine was not told of, as those of 1.1.297, with their downloads.
+    fn lists_not_held(&self) -> Vec<(String, usize, HashSet<String>)> {
+        let of = |s: &Submission, n: usize| -> HashSet<String> { s.items.iter().filter(|i| i.part == n && !i.place.is_empty() && i.state == State::Open && in_engine(&i.id)).map(|i| i.id.clone()).collect() };
+        let open = |p: &lists::Part| p.choose && !p.held && p.hand == Hand::Done;
+        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| open(p)).map(move |(n, _)| (s.id.clone(), n, of(s, n)))).filter(|(.., ids)| !ids.is_empty()).collect()
     }
 
     /// The jobs for the files of a torrent that TorBox has and whose files are still to be chosen, each with its torrent.
@@ -486,29 +519,44 @@ impl Links {
         self.resume_unless_waiting(gid).await.map_err(said)
     }
 
-    /// CHO-2: a torrent that a submission waits for and that the engine only knows as paused, as those of 1.1.296, waits there too before
-    /// everything is started. An error when that is not certain of one of them.
-    async fn keep_waiting(&self) -> Result<(), String> {
-        let waits = self.programs.book().awaited();
-        if waits.is_empty() {
+    /// #794: the downloads of a link list of an earlier version, which the engine only knows as paused, wait there for the choice. This is done
+    /// once: one that is started by hand later is not held again.
+    pub(super) async fn hold_lists(&self) -> Result<(), String> {
+        let lists = self.programs.book().lists_not_held();
+        if lists.is_empty() {
             return Ok(());
         }
-        let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await.map_err(|_| "The engine did not answer, so nothing was started")?;
-        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && described(d)) {
-            let Some(gid) = d["gid"].as_str().filter(|g| waits.contains(*g)) else { continue };
-            self.mark_waiting(gid).await.map_err(|e| {
-                let why = match e {
-                    CallError::Rejected(m) => plain_error(&m),
-                    CallError::Uncertain(_) => "the engine's answer was lost".into(),
-                };
-                format!("Nothing was started: a torrent whose files are still to be chosen could not be held back ({why})")
-            })?;
+        let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await.map_err(|_| UNTOLD)?;
+        for (id, part, ids) in lists {
+            for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true") {
+                let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g)) else { continue };
+                self.mark_waiting(gid).await.map_err(not_held)?;
+            }
+            // The engine writes first: noted here and not there, a cut would leave them paused only.
+            self.rpc.save_session().await.map_err(|_| UNTOLD)?;
+            self.programs.commit(|b| b.part(&id, part).map(|(p, _)| p.held = true).is_some())?;
         }
         Ok(())
     }
 
-    /// DL-34: Resume all: what is paused and what failed, but no torrent whose files are still to be chosen (CHO-2). Gives what could not be
-    /// started, with its name, and how many still wait for a choice; None when that could not be read after the start (#781).
+    /// CHO-2: a torrent that a submission waits for and that the engine only knows as paused, as those of 1.1.296, waits there too before
+    /// everything is started. An error when that is not certain of one of them.
+    async fn keep_waiting(&self) -> Result<(), String> {
+        self.hold_lists().await?;
+        let waits = self.programs.book().awaited();
+        if waits.is_empty() {
+            return Ok(());
+        }
+        let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await.map_err(|_| UNTOLD)?;
+        for d in rows.iter().filter(|d| d["status"] == "paused" && d["pathweftChoose"] != "true" && described(d)) {
+            let Some(gid) = d["gid"].as_str().filter(|g| waits.contains(*g)) else { continue };
+            self.mark_waiting(gid).await.map_err(not_held)?;
+        }
+        Ok(())
+    }
+
+    /// DL-34: Resume all: what is paused and what failed, but no torrent or link list whose files are still to be chosen (CHO-2). Gives what
+    /// could not be started, with its name, and how many still wait for a choice; None when that could not be read after the start (#781).
     pub async fn resume_all(&self) -> Result<(Vec<String>, Option<usize>), String> {
         {
             // No choice is carried out between the look and the start.
@@ -522,7 +570,11 @@ impl Links {
             })?;
         }
         let mut errors = Vec::new();
-        let stopped = self.rpc.tell_stopped_all_keys(&["gid", "status", "pathweftFiles"]).await?;
+        // The paused ones run by now: an error for the whole would hide that (#792).
+        let stopped = self.rpc.tell_stopped_all_keys(&["gid", "status", "pathweftFiles"]).await.unwrap_or_else(|_| {
+            errors.push(FAILED_UNREAD.into());
+            Vec::new()
+        });
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
@@ -532,8 +584,11 @@ impl Links {
             }
         }
         let _ = self.rpc.save_session().await;
-        let torbox: HashSet<String> = self.programs.torbox_waits().into_values().collect();
-        Ok((errors, self.wait_for_choice().await.ok().map(|here| here.len() + torbox.len())))
+        let mut waiting: HashSet<String> = self.programs.torbox_waits().into_values().collect();
+        Ok((errors, self.wait_for_choice().await.ok().map(|here| {
+            waiting.extend(here.into_iter().map(|(_, from)| from));
+            waiting.len()
+        })))
     }
 
     /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone (#766).
@@ -557,7 +612,7 @@ impl Links {
             for id in rows {
                 match self.resume_unless_waiting(&id).await {
                     Ok(true) => {
-                        torrents.insert(id.clone());
+                        torrents.insert(self.programs.book().chosen_from(&id));
                         left.push(id);
                     }
                     Ok(false) => self.started_by_hand(&id),
@@ -571,7 +626,7 @@ impl Links {
             self.started_by_hand(&id);
             match self.resume_row(&id, false).await {
                 Ok((_, true)) => {
-                    torrents.insert(id.clone());
+                    torrents.insert(self.programs.book().chosen_from(&id));
                     left.push(id);
                 }
                 Ok((now, _)) if now != id => {
