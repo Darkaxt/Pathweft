@@ -11,7 +11,7 @@ internal static class AmbientKindIcons
     const int FewestKeys = 17;
     static readonly Dictionary<string, ImageSource> cache = new(StringComparer.OrdinalIgnoreCase);
 
-    /// Kind key for embedded pictures: keyboard, laptop, mouse, strip, light-bars, desk-strip, or lamp.
+    /// Kind key for embedded pictures: keyboard, laptop, mouse, strip, light-bars, desk-strip or lamp. "other": nothing tells it, and it has no picture.
     internal static string Key(AmbientLight light, AmbientDevice device)
     {
         bool Called(params string[] words) => words.Any(w => light.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
@@ -34,10 +34,10 @@ internal static class AmbientKindIcons
         if (Called("strip", "neon", "rope")) return "strip";
         if (light.Leds is { Matrix: true } leds) return leds.Count < FewestKeys ? "mouse" : "keyboard";
         if (device?.Network is { Sections: > 0 } || device == null && light.Leds is { Count: > 3 }) return "strip";
-        return "lamp";
+        return "other";
     }
 
-    /// Cached 64px picture for the kind, or null when the kind uses today's sign instead.
+    /// Cached 64px picture for the kind, or null when nothing tells the kind: it keeps its sign.
     internal static ImageSource Picture(string key)
     {
         if (string.IsNullOrEmpty(key)) return null;

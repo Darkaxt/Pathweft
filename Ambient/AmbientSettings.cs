@@ -385,8 +385,10 @@ internal sealed partial class AmbientSettings : ContentControl
     {
         if (mode != "expiration") { Send("awake", c => c.AwakeAsync(mode)); return; }
         if (State?.Awake is not { } now) return;
-        if (Asking(() => AmbientWhen.Ask(Window.GetWindow(this), now)) is not { } until) { ShowState(); return; }
-        Send("awake", c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()));
+        var at = read?.At;
+        if (!Asking(() => AmbientWhen.Ask(Window.GetWindow(this), now, until => AmbientWhen.KeepAsync(AmbientClient.For(at), until)))) { ShowState(); return; }
+        problem = null; changes++;
+        _ = RefreshAsync();
     }
 
     // ---- talking to the light program

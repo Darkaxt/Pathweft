@@ -98,6 +98,9 @@ internal static class AmbientMenus
         return [.. items];
     }
 
+    /// What it does now, or its error: the line under the choices in the notification area, where nothing else says it.
+    internal static AmbientMenuEntry[] AwakeTold(AmbientState state) => state?.Awake == null ? [] : [Sep(), new(state.AwakeTold, Enabled: false)];
+
     internal static ContextMenu Wpf(AmbientMenuEntry[] entries)
     {
         var menu = new ContextMenu();

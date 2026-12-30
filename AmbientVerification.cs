@@ -68,6 +68,7 @@ public partial class MainWindow
             await Part(() => { VerifyAmbientCanvasMore(check); return Task.CompletedTask; });
             await Part(() => VerifyAmbientEndSteps(check));
             await Part(() => VerifyAmbientEndShown(check));
+            await Part(() => VerifyAmbientTrayMenus(check));
             await Part(() => VerifyAmbientLevels(check));
             await Part(() => VerifyAmbientLeave(check));
             await Part(() => VerifyAmbientOutside(check));
@@ -375,6 +376,9 @@ public partial class MainWindow
             AmbientWhen.AskForVerification = _ => null; Get<ComboBox>("awake").SelectedIndex = 1; await Settled(); fake.Take();
             Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
             check(fake.Take().Length == 0 && Get<ComboBox>("awake").SelectedIndex == 1, "AMB-06 a cancelled question leaves the mode as it was");
+            AmbientWhen.AskForVerification = null;
+            string retried = AmbientRefusedTime(fake, wanted, () => Get<ComboBox>("awake").SelectedIndex = 2); await Settled();
+            check(retried == AmbientRetried(wanted) && Get<ComboBox>("awake").SelectedIndex == 2 && page.State.Awake.Until == wanted, "AMB-55 in Settings a refused time stays in its window with the reason, and can be tried again: " + retried);
             check(page.NotesForVerification.Any(n => n.Contains("flickers")), "AMB-08 the page warns while Pathweft's own effects are on too");
             Tick("managed"); await Settled();
             check(Get<Slider>("NightT").IsVisible && !Get<Button>("preview").IsVisible && Get<TextBlock>("night_needs").IsVisible && !fake.Read(s => s["screen"]).Yes("managed"), "AMB-57 while the warm screen is off its settings can be seen and set, the preview goes, and the night levels say that they need it");

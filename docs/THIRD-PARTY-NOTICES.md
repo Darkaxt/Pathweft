@@ -92,4 +92,4 @@ WebView2 terms: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4314.3
 
 ## Light kind miniatures
 
-- **Source**: Generated device miniatures from `Darkaxt/OpenRGB-Ambient` (`61e5113`, `assets/office/devices/*.png`), resized to 192 px and stored by kind under `Ambient/kinds/`.
+- **Source**: Generated device miniatures from `Darkaxt/OpenRGB-Ambient` (`61e5113`, `assets/office/devices/*.png`), resized to 192 px and stored by kind under `Ambient/kinds/`. `lamp.png` was generated for Pathweft in the same look.

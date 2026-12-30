@@ -426,13 +426,25 @@ internal sealed class ReadoutForm : Form
 }
 
 /// The dark menu of taskbar-thermals (Back 43, Hot 65, Line 75).
-internal sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+/// Windows Forms draws disabled text in one gray of its own on every background: the lines that only tell something are drawn here.
+internal class MenuRenderer(ProfessionalColorTable colors, Color told) : ToolStripProfessionalRenderer(colors)
 {
-    internal DarkMenuRenderer() : base(new DarkColors()) => RoundedEdges = false;
+    internal static MenuRenderer Light() => new(new(), SystemInformation.HighContrast ? SystemColors.GrayText : Color.FromArgb(96, 96, 96));
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = e.Item.Enabled ? Color.White : Color.FromArgb(170, 170, 170);
+        if (e.Item.Enabled) base.OnRenderItemText(e);
+        else TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, told, e.TextFormat);
+    }
+}
+
+internal sealed class DarkMenuRenderer : MenuRenderer
+{
+    internal DarkMenuRenderer() : base(new DarkColors(), Color.FromArgb(170, 170, 170)) => RoundedEdges = false;
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        if (e.Item.Enabled) e.TextColor = Color.White;
         base.OnRenderItemText(e);
     }
 

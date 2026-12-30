@@ -7,17 +7,22 @@ namespace FileExplorer.Ambient;
 internal static class AmbientTray
 {
     const int Longest = 127; // Windows takes no longer tooltip
+    internal const string Waiting = "Waiting for the lights\u2026";
     static readonly TimeSpan Fresh = TimeSpan.FromSeconds(2);
 
     static AmbientState known;
+    static string trouble; // why the last look brought nothing
     static long looked;
-    static bool looking;
+    static Task reading;
+    static bool again; // something was changed during it, so its answer may be older
 
 #if DEBUG
-    internal static void ForgetForVerification() => (known, looked) = (null, 0);
+    internal static void ForgetForVerification() => (known, trouble, looked, reading) = (null, null, 0, null);
 #endif
 
     static bool Ended => known == null && AmbientEnd.Is;
+    static bool Reading => reading is { IsCompleted: false };
+    static bool Answered => looked != 0 && Environment.TickCount64 - looked < Fresh.TotalMilliseconds;
 
     /// The tooltip is read anew when the mouse comes to the icon, so nothing is asked while nobody looks.
     internal static void Attach(NotifyIcon tray, string name)
@@ -27,14 +32,32 @@ internal static class AmbientTray
         _ = LookAsync(Show);
     }
 
-    internal static async Task LookAsync(Action then)
+    /// Whoever asks while the light program is being asked waits for the same answer. anew: what is known is older than a change.
+    internal static async Task LookAsync(Action then, bool anew = false)
     {
-        if (looking || looked != 0 && Environment.TickCount64 - looked < Fresh.TotalMilliseconds) return;
-        looking = true;
-        try { known = await AmbientClient.Shared.StateAsync(); }
-        catch (InvalidOperationException) { } // it runs but did not answer: what was known stays
-        finally { (looking, looked) = (false, Environment.TickCount64); }
+        if (Reading) again |= anew;
+        else if (Answered && !anew) return;
+        else reading = ReadAsync();
+        await reading;
         then?.Invoke();
+    }
+
+    static async Task ReadAsync()
+    {
+        try
+        {
+            do
+            {
+                again = false;
+                try
+                {
+                    var now = await AmbientClient.Shared.StateAsync();
+                    if (!again) (known, trouble) = (now, now == null ? AmbientClient.NotRunning : null);
+                }
+                catch (InvalidOperationException) { trouble = AmbientClient.NotAnswering; } // it runs but did not answer: what was known stays
+            } while (again);
+        }
+        finally { looked = Environment.TickCount64; }
     }
 
     internal static string Tip(string name)
@@ -51,75 +74,90 @@ internal static class AmbientTray
         return text.Length <= Longest ? text : text[..Longest];
     }
 
-    /// The entries stand there while there are lights, or some that were ended.
+    /// The entries stand there while there are lights, or some that were ended. An answer that comes while the menu is open changes them in it.
     internal static void AddTo(ContextMenuStrip menu, Action openPage)
     {
-        bool ended = Ended;
-        if (known == null && !ended && !Thermals.ThermalsSettings.Read().Ambient) return;
-        if (known is { } state)
-        {
-            AddSubmenus(menu, state, openPage);
-            return;
-        }
-        if (ended)
-        {
-            menu.Items.Add("Lights", null, (_, _) => openPage());
-            menu.Items.Add(AmbientEnd.Start, null, (_, _) => _ = TurnAsync(true));
-            return;
-        }
-        // State has not been read yet: add placeholder items and fill the submenus as soon as it arrives.
-        var openItem = menu.Items.Add("Lights", null, (_, _) => openPage());
-        var endItem = menu.Items.Add(AmbientEnd.End, null, (_, _) => _ = TurnAsync(false));
+        bool waits = Reading || !Answered;
+        var before = menu.Items.Count > 0 ? menu.Items[^1] : null;
+        var (shown, at) = (Entries(openPage, waits), known?.At);
+        menu.Items.AddRange(shown);
+        if (!waits || shown.Length == 0 && !Reading) return;
         _ = LookAsync(() =>
         {
-            if (known is not { } now || menu.IsDisposed) return;
-            void Replace()
-            {
-                if (menu.IsDisposed) return;
-                int at = menu.Items.IndexOf(openItem);
-                if (at < 0) return;
-                menu.Items.Remove(openItem);
-                menu.Items.Remove(endItem);
-                AddSubmenus(menu, now, openPage, at);
-            }
-            if (menu.IsHandleCreated && menu.InvokeRequired) menu.BeginInvoke(Replace);
-            else Replace();
+            if (menu.IsHandleCreated && menu.InvokeRequired) menu.BeginInvoke(Refill);
+            else Refill();
         });
+
+        void Refill()
+        {
+            // built anew since then, or one of its submenus is being read
+            if (menu.IsDisposed || before != null && before.Owner != menu || shown.Any(i => i.Owner != menu)
+                || shown.OfType<ToolStripMenuItem>().Any(i => i.HasDropDownItems && i.DropDown.Visible)) return;
+            var now = Entries(openPage, waits: false);
+            if (known?.At == at && shown.Select(Shape).SequenceEqual(now.Select(Shape))) return;
+            int index = before == null ? 0 : menu.Items.IndexOf(before) + 1, bottom = menu.Bottom;
+            menu.SuspendLayout();
+            foreach (var old in shown) { menu.Items.Remove(old); old.Dispose(); }
+            foreach (var item in now) menu.Items.Insert(index++, item);
+            TrayLink.Dress(menu);
+            menu.ResumeLayout(true);
+            // it opened upwards from the clock, and grows upwards
+            if (menu.Visible && menu.Bottom - Math.Max(bottom, Screen.FromControl(menu).WorkingArea.Bottom) is > 0 and var over) menu.Top -= over;
+        }
     }
 
-    static void AddSubmenus(ContextMenuStrip menu, AmbientState state, Action openPage, int insertAt = -1)
+    static string Shape(ToolStripItem item) => item.Text + item.Enabled
+        + (item is ToolStripMenuItem more ? more.Checked + (more.HasDropDownItems ? "(" + string.Join("|", more.DropDownItems.Cast<ToolStripItem>().Select(Shape)) + ")" : "") : "-");
+
+    static ToolStripItem[] Entries(Action openPage, bool waits)
     {
-        var lights = new ToolStripMenuItem("Lights");
-        AmbientMenus.FillForms(lights.DropDownItems, AmbientMenus.Lights(state, change => _ = ChangeAsync(state.At, change), () => _ = TurnAsync(false), openPage));
-        var screen = new ToolStripMenuItem("Warm screen");
-        AmbientMenus.FillForms(screen.DropDownItems, AmbientMenus.Screen(state, change => _ = ChangeAsync(state.At, change)));
-        var awake = new ToolStripMenuItem("Keep awake");
-        AmbientMenus.FillForms(awake.DropDownItems, AmbientMenus.Awake(state, change => _ = ChangeAsync(state.At, change), () => AskAwake(state)));
-        ToolStripItem[] added = [lights, screen, awake];
-        if (insertAt < 0 || insertAt >= menu.Items.Count) menu.Items.AddRange(added);
-        else for (int i = 0; i < added.Length; i++) menu.Items.Insert(insertAt + i, added[i]);
+        static ToolStripItem Item(string text, Action run) => new ToolStripMenuItem(text, null, (_, _) => run());
+        static ToolStripItem Line(string text) => new ToolStripMenuItem(text) { Enabled = false };
+        if (known is { } state) return !waits && trouble != null ? [.. Submenus(state, openPage), Line(trouble)] : Submenus(state, openPage);
+        if (Ended) return [Item("Lights", openPage), Item(AmbientEnd.Start, () => _ = TurnAsync(true))];
+        if (!Thermals.ThermalsSettings.Read().Ambient) return [];
+        return [Item("Lights", openPage), Line(waits ? Waiting : trouble ?? AmbientClient.NotRunning), Item(AmbientEnd.End, () => _ = TurnAsync(false))];
+    }
+
+    static ToolStripItem[] Submenus(AmbientState state, Action openPage)
+    {
+        static ToolStripMenuItem Submenu(string text, params AmbientMenuEntry[] entries)
+        {
+            var menu = new ToolStripMenuItem(text);
+            AmbientMenus.FillForms(menu.DropDownItems, entries);
+            return menu;
+        }
+        void Run(Func<AmbientClient, Task> change) => _ = ChangeAsync(state.At, change);
+        return
+        [
+            Submenu("Lights", AmbientMenus.Lights(state, Run, () => _ = TurnAsync(false), openPage)),
+            Submenu("Warm screen", AmbientMenus.Screen(state, Run)),
+            Submenu("Keep awake", [.. AmbientMenus.Awake(state, Run, () => AskAwake(state)), .. AmbientMenus.AwakeTold(state)]),
+        ];
     }
 
     static async Task ChangeAsync(AmbientEndpoint at, Func<AmbientClient, Task> change)
     {
         try { await change(AmbientClient.For(at)); }
         catch (InvalidOperationException error) { TrayLink.Notice("Could not change the lights", error.Message, ToolTipIcon.Warning); }
-        looked = 0;
-        await LookAsync(null);
+        await LookAsync(null, anew: true);
     }
 
     static void AskAwake(AmbientState state)
     {
-        if (state?.Awake is not { } awake) return;
-        DateTime? until = System.Windows.Application.Current is { Dispatcher: { } d } ? d.Invoke(() => AmbientWhen.Ask(null, awake)) : AmbientWhen.Ask(null, awake);
-        if (until is { } chosen) _ = ChangeAsync(state.At, c => c.AwakeAsync("expiration", until: new DateTimeOffset(chosen).ToUnixTimeMilliseconds()));
+        if (state.Awake is not { } awake) return;
+        void Ask() => AmbientWhen.Ask(null, awake, async until =>
+        {
+            await AmbientWhen.KeepAsync(AmbientClient.For(state.At), until);
+            _ = LookAsync(null, anew: true);
+        });
+        if (System.Windows.Application.Current is { Dispatcher: { } d }) d.Invoke(Ask); else Ask();
     }
 
     static async Task TurnAsync(bool start)
     {
         try { await (start ? AmbientEnd.StartAsync() : AmbientEnd.EndAsync()); }
         catch (InvalidOperationException error) { TrayLink.Notice(start ? "The lights did not start" : "The lights did not end", error.Message, ToolTipIcon.Warning); }
-        looked = 0;
-        await LookAsync(null);
+        await LookAsync(null, anew: true);
     }
 }

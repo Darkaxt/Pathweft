@@ -111,7 +111,7 @@ internal sealed partial class QuickControlsController
                 Choice("display", "Keep the screen on too", awake.KeepDisplay || awake.Mode == "automatic", c => c.KeepDisplayAsync(!awake.KeepDisplay)) with { Fixed = !fits },
             ]) with
         {
-            Says = error ?? state.AwakeSay,
+            Says = state.AwakeTold,
             Time = new("Until", awake.Mode == "expiration", AmbientWhen.Start(awake), (until, _) => ChangeAmbientAsync(at, c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
         });
     }
