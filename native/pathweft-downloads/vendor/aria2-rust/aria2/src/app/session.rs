@@ -293,6 +293,13 @@ impl App {
                                     entry.bitfield.as_ref().map(|b| b.len()).unwrap_or(0)
                                 );
                             }
+                            if let Some(info_hash_hex) = entry.info_hash_hex.clone() {
+                                group.set_bt_metadata(
+                                    entry.num_pieces.unwrap_or(0),
+                                    entry.piece_length.unwrap_or(0),
+                                    info_hash_hex,
+                                );
+                            }
                             #[cfg(feature = "bittorrent")]
                             match resolved_bt_meta {
                                 Some(SavedBtMetadata::Here(meta)) => {
