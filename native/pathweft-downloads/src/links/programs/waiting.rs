@@ -555,7 +555,7 @@ impl Links {
             }
             // The engine writes first: noted here and not there, a cut would leave them paused only.
             self.rpc.save_session().await.map_err(|_| UNTOLD)?;
-            self.programs.commit(|b| b.part(&id, part).map(|(p, _)| p.held = true).is_some())?;
+            drop(self.programs.commit(|b| b.part(&id, part).map(|(p, _)| p.held = true).is_some())?);
         }
         Ok(())
     }

@@ -60,20 +60,19 @@ impl Links {
         let named = o.remove("out");
         let out = named.as_ref().and_then(Value::as_str).map(text::safe_name).filter(|n| !n.is_empty());
         let wants = self.wants(plan, f, picked, out.as_deref());
-        let there = match self.held(&hash).await {
-            Ok(there) => there,
-            Err(e) => return Err(CallError::Rejected(e)),
-        };
+        let rows = self.all_held(&hash).await.map_err(CallError::Rejected)?;
         // The engine's own layout needs no list, which would be long for a torrent of thousands of files.
         let dir = PathBuf::from(o["dir"].as_str().unwrap_or(""));
         let usual = wants.iter().all(|w: &Want| f.files.iter().any(|l| l.index == w.index && w.place.as_ref().is_some_and(|p| key_of(&p.to_string_lossy()) == key_of(&dir.join(inside(f, &l.path)).to_string_lossy()))));
-        if there.is_some() || !usual {
+        if !rows.is_empty() || !usual {
             o.insert(PLACES.into(), json!(places(wants.iter())));
         } else if let Some(name) = named.filter(|_| wants.is_empty()) {
             o.insert("out".into(), name);
         }
-        let gid = there.as_ref().and_then(|d| d["gid"].as_str()).unwrap_or("");
-        let files = there.as_ref().map(chosen).unwrap_or_default();
+        // Of several that an earlier version left (TORR-11) the engine picks one: which files that has is known with its answer.
+        let there = if let [only] = rows.as_slice() { Some(only) } else { None };
+        let gid = there.and_then(|d| d["gid"].as_str()).unwrap_or("");
+        let files = there.map(chosen).unwrap_or_default();
         // The files that a magnet names (`so=`) are his, not all of them. Their places are the engine's: no list is known yet.
         let named = if f.kind == Kind::Magnet && picked.is_empty() { files_in_link(&f.url).unwrap_or_default() } else { Vec::new() };
         let named: Vec<Want> = named.into_iter().map(|index| Want { index, place: None, own: !plan.by_program }).collect();
@@ -138,12 +137,16 @@ impl Links {
 
     /// The download in the engine's list that has this torrent and has not ended.
     pub(super) async fn held(&self, hash: &str) -> Result<Option<Value>, String> {
+        Ok(self.all_held(hash).await?.into_iter().next())
+    }
+
+    async fn all_held(&self, hash: &str) -> Result<Vec<Value>, String> {
         if hash.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let all = self.everything().await.map_err(|_| "The engine did not answer")?;
-        let live = |d: &&Value| matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"));
-        Ok(all.iter().filter(live).find(|d| d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(hash))).cloned())
+        let mut all = self.everything().await.map_err(|_| "The engine did not answer")?;
+        all.retain(|d| matches!(d["status"].as_str(), Some("active" | "waiting" | "paused")) && d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(hash)));
+        Ok(all)
     }
 
     async fn held_as(&self, gid: &str) -> Option<Value> {

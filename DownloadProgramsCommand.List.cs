@@ -70,6 +70,8 @@ internal sealed partial class DownloadProgramsCommand
         ["source"] = i.From?.Site, ["torbox"] = i.From?.TorBox, ["with_account"] = i.WithAccount, ["mirrors"] = i.From is { Mirrors.Length: > 1 } from ? Array(from.Mirrors.Select(m => m.Site)) : null,
         ["file"] = i.FirstFile, ["files"] = i.SelectedFileCount > 0 ? i.SelectedFileCount : i.Files.Length, ["error"] = string.IsNullOrEmpty(i.ErrorMessage) ? null : Public(i.ErrorMessage), ["tries_again_in"] = i is { Status: "waiting", Again: > 0 } ? i.Again : null,
         ["unpack"] = i.Unpack, ["blocked"] = i.Blocked is { } b ? new JsonObject { ["domain"] = b.Domain, ["reason"] = b.Reason, ["malware"] = b.Malware, ["allowed"] = b.Allowed } : null,
+        // `files` was a number before a torrent told its files.
+        ["torrent_files"] = DownloadFileItems.Listed(i),
     };
 
     static JsonArray Captchas(IEnumerable<CaptchaAsk> asks) => new([.. asks.Select(a => new JsonObject { ["captcha"] = a.Id, ["kind"] = a.Kind, ["site"] = a.Host, ["file"] = Public(a.File), ["download"] = a.Job })]);
@@ -159,8 +161,10 @@ internal sealed partial class DownloadProgramsCommand
         var gaps = new Gaps();
         var (items, state) = await ReadRowsAsync(gaps);
         var all = new JsonArray();
-        foreach (var i in items.Where(i => ids.Contains(i.Gid)))
+        foreach (var i in DownloadFileItems.Named(items, ids))
         {
+            // Pieces, peers, trackers, options and the like are the whole torrent's.
+            if (DownloadFileItems.IsFile(i.Gid)) { all.Add(Row(i, "").Also("torrent_id", DownloadFileItems.GidOf(i.Gid))); continue; }
             var (row, missing) = await DetailAsync(i, state);
             all.Add(row);
             gaps.Names.AddRange(missing.Select(part => i.Gid + "." + part));
@@ -245,6 +249,8 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> OnListAsync(Request ask, AllowedProgram allowed)
     {
+        if (ask.Kind == "change" && ask.Downloads.FirstOrDefault(DownloadFileItems.IsFile) is { } part)
+            throw new Refusal(Refused, "refused", "whole_torrent", $"Options, the choice of files, the place in the queue and the start at once are the whole torrent's: name {DownloadFileItems.GidOf(part)}.");
         if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
         if (agent && ask.Kind == "details" || allowed?.Rights.All == true) return await OnListNowAsync(ask);
@@ -275,7 +281,7 @@ internal sealed partial class DownloadProgramsCommand
         HashSet<string> own = allowed == null ? [] : [.. await client.ProgramOwnAsync(allowed.Id)];
         var rows = new List<string>();
         if (ask.Delete) rows.Add("Deletes what was downloaded of these; the files don't go to the Recycle Bin");
-        rows.AddRange(list.Where(i => ids.Contains(i.Gid) && !own.Contains(i.Gid)).Select(Named));
+        rows.AddRange(DownloadFileItems.Named(list, ids).Where(i => !own.Contains(DownloadFileItems.GidOf(i.Gid))).Select(Named));
         if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows, chosen: ask.Files.Length > 0 ? ids : [], alone: ask.Downloads.Length == 1);
         return rows;
     }
@@ -283,8 +289,10 @@ internal sealed partial class DownloadProgramsCommand
     static DownloadItem[] On(Request ask, List<DownloadItem> list)
     {
         if (ask.All) return [.. list];
-        var there = list.Select(i => i.Gid).ToHashSet();
-        return ask.Downloads.FirstOrDefault(id => !there.Contains(id)) is { } gone ? throw new Refusal(Refused, "refused", "unknown_download", $"{gone} is not in the list of downloads.") : [.. list.Where(i => ask.Downloads.Contains(i.Gid))];
+        foreach (string id in ask.Downloads)
+            if (DownloadFileItems.Find(list, id, out string why) == null) throw new Refusal(Refused, "refused", "unknown_download", why);
+        // A file whose torrent is named too goes with that.
+        return [.. DownloadFileItems.Named(list, ask.Downloads.Where(id => !DownloadFileItems.IsFile(id) || !ask.Downloads.Contains(DownloadFileItems.GidOf(id))).ToHashSet())];
     }
 
     // As the page's own buttons decide what they fit.
@@ -312,9 +320,17 @@ internal sealed partial class DownloadProgramsCommand
             try { await act(); return true; }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail(id, ex.Message); return false; }
         }
+        bool alone = !ask.All && items.Length == 1;
+        string kind = ask.Kind;
+        if (items.Where(i => DownloadFileItems.IsFile(i.Gid)).ToArray() is { Length: > 0 } files)
+        {
+            await OnFilesAsync(ask, files, Fail, deleted, kept);
+            items = [.. items.Except(files)];
+            if (items.Length == 0) kind = null;
+        }
         IOException Silent() => new(client.LastError ?? "The downloads service did not answer.");
 
-        switch (ask.Kind)
+        switch (kind)
         {
             case "pause" when ask.All && seen == null: if (await client.PauseAllAsync() == null) throw Silent(); break;
             case "resume" when ask.All && seen == null: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
@@ -322,7 +338,7 @@ internal sealed partial class DownloadProgramsCommand
             case "resume":
                 const string notResumed = "Only a paused or failed download can be resumed.";
                 // CHO-2: one that is named alone starts, with all of its files.
-                if (!ask.All && items.Length == 1)
+                if (alone)
                 {
                     await Each(CanResume, notResumed, async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid));
                     break;
@@ -360,7 +376,7 @@ internal sealed partial class DownloadProgramsCommand
         DownloadProgressWatcher.NotifyChanged();
         var gaps = new Gaps();
         var (after, state) = await ReadRowsAsync(gaps);
-        var o = gaps.Into(new JsonObject { ["downloads"] = new JsonArray([.. after.Where(i => ids.Contains(i.Gid)).Select(i => Row(i, state))]), ["errors"] = errors });
+        var o = gaps.Into(new JsonObject { ["downloads"] = new JsonArray([.. DownloadFileItems.Named(after, ids).Select(i => Row(i, state))]), ["errors"] = errors });
         if (ask.Delete) (o["deleted"], o["kept"]) = (deleted, kept);
         return Later(o);
 
@@ -384,25 +400,25 @@ internal sealed partial class DownloadProgramsCommand
     /// REM-6: a list of links as the one a download came from.
     async Task<JsonObject> AgainAsync(Request ask, AllowedProgram allowed)
     {
-        var item = (await WholeListAsync()).FirstOrDefault(i => i.Gid == ask.Again) ?? throw new Refusal(Refused, "refused", "unknown_download", "It is not in the list of downloads.");
-        bool own = allowed != null && (allowed.Rights.All || (await client.ProgramOwnAsync(allowed.Id)).Contains(ask.Again)), torBox = ask.TorBox == true && allowed?.Rights.TorBox != true;
+        var item = DownloadFileItems.Find(await WholeListAsync(), ask.Again, out string gone) ?? throw new Refusal(Refused, "refused", "unknown_download", gone);
+        bool own = allowed != null && (allowed.Rights.All || (await client.ProgramOwnAsync(allowed.Id)).Contains(DownloadFileItems.GidOf(ask.Again))), torBox = ask.TorBox == true && allowed?.Rights.TorBox != true;
         if (own && !torBox) return await LookedAsync();
         string why = string.Join(" ", new[] { own ? null : AllWhy, torBox ? TorBoxWhy : null }.OfType<string>());
         return await AskedAsync(ask, allowed, "again\n" + ask.Program + "\n" + ask.Again, "look up the links of a download again", why, [Public(item.Name)], [], null, LookedAsync);
 
         async Task<JsonObject> LookedAsync()
         {
-            (string Id, string Folder) list;
-            try { list = await client.AgainAsync(ask.Again, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed)); }
+            string id, folder;
+            try { var list = await client.AgainAsync(ask.Again, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed)); (id, folder) = (list.Id, list.Folder); }
             catch (InvalidOperationException ex) { throw new Refusal(Refused, "refused", "no_link", ex.Message); }
-            return (await FoundAsync(ask, list.Id)).Also("folder", list.Folder);
+            return (await FoundAsync(ask, id)).Also("folder", folder);
         }
     }
 
     async Task<JsonObject> ClearFinishedAsync(Request ask, AllowedProgram allowed)
     {
         if (allowed?.Rights.All == true) return await ClearAsync();
-        var ended = (await WholeListAsync()).Where(DownloadsClient.HasEnded).ToList();
+        var ended = DownloadFileItems.Finished(await WholeListAsync()).ToList();
         return await AskedAsync(ask, allowed, "clear\n" + ask.Program, "take finished downloads off the list", AllWhy, [$"{ended.Count} that finished or failed leave the list; their files stay", .. ended.Take(MaxShownFiles).Select(i => $"{Public(i.Name)}  ({i.Gid})")], [], null, () => ClearAsync([.. ended.Select(i => i.Gid)]));
 
         // One that finished while the owner was asked was not in the question.

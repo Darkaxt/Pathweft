@@ -108,6 +108,8 @@ impl Session {
                 "detail": f.detail,
                 "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
                 "ready": if f.cached { Some(true) } else if p.answered.is_empty() { None } else { magnet_hash(f).filter(|h| p.answered.contains(h)).map(|_| false) },
+                // Which torrent it is: the window and an agent say with it that the list has that one already.
+                "hash": magnet_hash(f),
                 "mirror": f.mirror,
                 "nofile": f.no_file,
                 "chosen": !f.unchosen,
@@ -258,8 +260,9 @@ mod tests {
             while !s.done() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            let told: Vec<Value> = s.status()["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l["ready"].clone()).collect();
-            assert_eq!(told, ready);
+            let told = |name: &str| s.status()["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l[name].clone()).collect::<Vec<Value>>();
+            assert_eq!(told("ready"), ready);
+            assert_eq!(told("hash"), [json!(one), json!(two)]);
         }
     }
 

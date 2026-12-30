@@ -114,6 +114,62 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
     s.end().await;
 }
 
+/// TORR-11: two downloads of one torrent in the saved list of an earlier version. The first is paused, so the list of the engine has the second first.
+#[tokio::test]
+async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
+    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+    let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
+    let s = start(&dir).await;
+    let paused = give(&s, &swarm, &[1], "").await.gid;
+    s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
+    states(&s, &paused, &[(1, "paused")]).await;
+    // That version kept nothing beside the engine's list.
+    s.links.keep_torrent(&paused, &hash, |t| *t = Default::default()).unwrap();
+    s.end().await;
+
+    let running = format!("{:016x}", u64::from_str_radix(&paused, 16).unwrap() + 1);
+    let session = dir.0.join("session.txt");
+    let saved = std::fs::read_to_string(&session).unwrap();
+    let folder = dir.out().join("second");
+    let second: Vec<String> = saved.lines().filter(|l| !l.to_ascii_lowercase().starts_with(" pause=")).map(|l| match l.trim().split_once('=') {
+        Some(("GID", _)) => format!(" GID={running}"),
+        Some(("select-file", _)) => " select-file=3".into(),
+        Some(("dir", _)) => format!(" dir={}", folder.to_string_lossy()),
+        Some(("STATUS", _)) => " STATUS=waiting".into(),
+        _ => l.into(),
+    }).collect();
+    let second = second.join("\n");
+    assert!(second.contains(" select-file=3") && second.contains(&running) && second.contains(" dir="), "{saved}");
+    std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
+
+    let s = start(&dir).await;
+    let choice = async |gid: &str| s.links.torrent_files(gid).await.unwrap().iter().map(|f| f.index).collect::<Vec<_>>();
+    until("the second runs", async || s.rpc.tell_active().await.ok()?.iter().any(|d| d["gid"] == running.as_str()).then_some(())).await;
+    assert_eq!((rows_of(&s).await.len(), choice(&paused).await, choice(&running).await), (2, vec![1], vec![3]));
+
+    let mut f = crate::resolver::Found::default();
+    (f.kind, f.url) = (crate::resolver::Kind::Magnet, format!("magnet:?xt=urn:btih:{hash}&so=1"));
+    let by_magnet = s.links.add(vec![(0, Some(f))], Plan { dir: Some(s.out.clone()), start: "now".into(), ..Default::default() }).await;
+    assert!(by_magnet.errors.is_empty() && by_magnet.torrents.len() == 1 && by_magnet.torrents[0].joined, "{by_magnet:?}");
+    let by_file = give(&s, &swarm, &[1, 2, 4], "").await;
+    assert_eq!((by_file.gid.as_str(), by_file.joined, by_file.added, by_file.present), (by_magnet.torrents[0].gid.as_str(), true, Some(vec![4]), Some(vec![1, 2])));
+    assert_eq!((by_file.gid.as_str(), rows_of(&s).await.len(), choice(&paused).await, choice(&running).await), (paused.as_str(), 2, vec![1, 2, 4], vec![3]));
+    // Its files lie where they were asked for: nothing is to be copied from the other one's place.
+    let view = s.links.view(Vec::new(), Vec::new()).await.unwrap();
+    assert_eq!(view["torrents"][&paused]["copies"], json!({}));
+
+    swarm.seed.allow.send_replace(ALL);
+    states(&s, &running, &[(3, "complete")]).await;
+    if s.rpc.tell_status(&paused).await.unwrap()["status"] == "paused" {
+        s.links.resume(&paused).await.unwrap();
+    }
+    states(&s, &paused, &[(1, "complete"), (2, "complete"), (4, "complete")]).await;
+    for (place, n) in [("Set/n1.bin", 1), ("Set/n2.bin", 2), ("Set/n4.bin", 4), ("second/Set/n3.bin", 3)] {
+        assert!(std::fs::read(s.out.join(place)).unwrap() == bytes_of(&swarm, n, LENGTH), "{place}");
+    }
+    s.end().await;
+}
+
 #[tokio::test]
 async fn one_of_many_stays_paused_over_a_restart_while_the_others_run() {
     const MANY: usize = 500;

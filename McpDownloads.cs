@@ -48,14 +48,14 @@ internal static partial class McpTools
     {
         string desc = name switch
         {
-            "downloads_list" => "Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder). Read-only; answers that Downloads is off when disabled.",
-            "download_status" => "Detailed status of one download by id (files, sizes, speeds, error, module note). Read-only.",
+            "downloads_list" => "Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder; of a torrent its chosen files, each with an id of its own, size, done and state). A torrent is in the list once. Read-only; answers that Downloads is off when disabled.",
+            "download_status" => "Detailed status of one download, or of one file of a torrent, by id (files, sizes, speeds, error, module note). Read-only.",
             "find_download_links" => "Lists the files that links lead to, without downloading: direct links, pages, public shares of file hosts (Google Drive, MediaFire, Pixeldrain, GoFile, Dropbox, OneDrive, GitHub releases and others), folder listings and DLC/CCF/RSDF containers, with name, size and whether each is there. Takes up to 3 minutes.",
-            "download_add" => "Adds links or magnet links, or a .torrent, .metalink or container file, to Pathweft's downloads service; pages and shares are resolved to their files as find_download_links does. Goes through the owner's review window unless Agent downloads is on and the links are HTTP(S)/FTP, lead to at most 64 files and go into the agent folder.",
-            "download_pause" => "Asks the owner to pause one download (id) or all downloads (all: true). Nothing changes until Apply.",
-            "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). With all, torrents whose files are still to be chosen stay waiting; errors says how many. Nothing changes until Apply.",
-            "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
-            "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit). Nothing changes until Apply.",
+            "download_add" => "Adds links or magnet links, or a .torrent, .metalink or container file, to Pathweft's downloads service; pages and shares are resolved to their files as find_download_links does. Goes through the owner's review window unless Agent downloads is on and the links are HTTP(S)/FTP, lead to at most 64 files and go into the agent folder. A torrent that is in the list already gets the files it does not have; joined says how many were added and how many were there.",
+            "download_pause" => "Asks the owner to pause one download or one file of a torrent (id) or all downloads (all: true). Nothing changes until Apply.",
+            "download_resume" => "Asks the owner to resume one download or one file of a torrent (id) or all downloads (all: true). With all, torrents whose files are still to be chosen stay waiting; errors says how many. Nothing changes until Apply.",
+            "download_remove" => "Asks the owner to remove a download, or one file of a torrent, by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
+            "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit); those of a torrent hold for all its files. Nothing changes until Apply.",
             "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again; from for the next 500 of a long list; fresh), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options; keep to submit a long list in parts), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
             _ => null
         };
@@ -70,7 +70,7 @@ internal static partial class McpTools
                 type = "object",
                 properties = DownloadAllowed[name].ToDictionary(x => x, x => (object)(x switch
                 {
-                    "id" => new { type = "string", maxLength = 64, description = "Download id (GID)" },
+                    "id" => new { type = "string", maxLength = 64, description = "Download id; <id>#<number> is one file of a torrent" },
                     "url" => new { type = "string", maxLength = 8192, description = "HTTP(S), FTP, SFTP or magnet URL" },
                     "urls" => new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", maxLength = 8192 }, description = "List of URLs or magnet links" },
                     "torrent" => new { type = "string", maxLength = 32767, description = "Absolute path to a .torrent, .metalink, .dlc, .ccf or .rsdf file" },
@@ -123,6 +123,7 @@ internal static partial class McpTools
             down_speed = i.DownloadSpeed,
             up_speed = i.UploadSpeed,
             folder = i.Dir,
+            files = DownloadFileItems.Listed(i),
             with_account = i.WithAccount,
             note = string.IsNullOrEmpty(i.ModuleNote) ? null : i.ModuleNote
         }).ToArray();
@@ -134,8 +135,9 @@ internal static partial class McpTools
     {
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         string id = arguments.Text("id", required: true, max: 64);
-        var item = await McpDownloadsClient.TellStatusAsync(id, cancel)
+        var item = await McpDownloadsClient.TellStatusAsync(DownloadFileItems.GidOf(id), cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? $"Download {id} was not found.");
+        if (DownloadFileItems.IsFile(id)) item = DownloadFileItems.Find([item], id, out string why) ?? throw new InvalidOperationException(why);
         return new
         {
             enabled = true,
@@ -149,6 +151,7 @@ internal static partial class McpTools
             folder = item.Dir,
             with_account = item.WithAccount,
             files = item.Files,
+            torrent_files = DownloadFileItems.Listed(item),
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
             error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
             note = string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
@@ -217,6 +220,7 @@ internal static partial class McpTools
         int gone = found.Links.Count(l => !l.Wanted);
         if (gone > 0) rows.Add($"Left out: {gone} that are gone");
         if (found.Note != null) rows.Add(found.Note);
+        rows.AddRange(await JoinRowsAsync(wanted, cancel));
         if (folder != null) rows.Add("Folder: " + folder);
 
         return await DownloadReviewWrite("Add download — Pathweft", files.Length == 1 ? "Add download?" : $"Add {files.Length} downloads?", rows.ToArray(), async ct =>
@@ -224,8 +228,8 @@ internal static partial class McpTools
             if (RequireEnabledAtApply() is { } off) return off;
             var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, wanted, folder, torBox: true, plain: false, readBack: true, ct);
             string accountTrouble = string.IsNullOrEmpty(added.AccountTrouble) ? null : PerformancePanel.AccountAttentionText(added.AccountTrouble);
-            string detail = accountTrouble == null ? added.Detail(named: true) : added.Detail(named: true) + " " + accountTrouble;
-            return new DownloadChangeWindow.Outcome(added.State, detail, new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray(), account_trouble = accountTrouble });
+            string detail = added.Detail(named: true) + JoinedText(added) + (accountTrouble == null ? "" : " " + accountTrouble);
+            return new DownloadChangeWindow.Outcome(added.State, detail, new { ids = added.Gids.ToArray(), joined = JoinedTold(added), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray(), account_trouble = accountTrouble });
         }, cancel);
     }
 
@@ -275,6 +279,7 @@ internal static partial class McpTools
         string id = arguments.Text("id", max: 64);
         bool all = arguments.Flag("all");
         if (string.IsNullOrEmpty(id) && !all) throw new ArgumentException("Give id or all: true.");
+        if (!all && DownloadFileItems.IsFile(id)) return await DownloadFileChange("pause", id, false, cancel);
         string label = all ? "Pause all downloads" : $"Pause download {id}";
         return await DownloadReviewWrite("Pause download — Pathweft", label + "?", [label], async ct =>
         {
@@ -298,6 +303,7 @@ internal static partial class McpTools
         string id = arguments.Text("id", max: 64);
         bool all = arguments.Flag("all");
         if (string.IsNullOrEmpty(id) && !all) throw new ArgumentException("Give id or all: true.");
+        if (!all && DownloadFileItems.IsFile(id)) return await DownloadFileChange("resume", id, false, cancel);
         string label = all ? "Resume all downloads" : $"Resume download {id}";
         return await DownloadReviewWrite("Resume download — Pathweft", label + "?", [label], async ct =>
         {
@@ -320,6 +326,7 @@ internal static partial class McpTools
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         string id = arguments.Text("id", required: true, max: 64);
         bool deleteFiles = arguments.Flag("delete_files");
+        if (DownloadFileItems.IsFile(id)) return await DownloadFileChange("remove", id, deleteFiles, cancel);
         string label = deleteFiles ? $"Remove download {id} and delete its files" : $"Remove download {id}";
         return await DownloadReviewWrite("Remove download — Pathweft", label + "?", [label], async ct =>
         {
@@ -349,6 +356,7 @@ internal static partial class McpTools
         int? down = arguments.Has("max_download_kbps") ? arguments.Integer("max_download_kbps", 0, 0, int.MaxValue) : null;
         int? up = arguments.Has("max_upload_kbps") ? arguments.Integer("max_upload_kbps", 0, 0, int.MaxValue) : null;
         if (down == null && up == null) throw new ArgumentException("Give max_download_kbps and/or max_upload_kbps.");
+        if (DownloadFileItems.IsFile(id)) throw new ArgumentException($"A speed limit is the whole torrent's: give {DownloadFileItems.GidOf(id)}.");
         var opts = new Dictionary<string, string>();
         var rows = new List<string>();
         if (down is int d)
