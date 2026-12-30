@@ -235,7 +235,7 @@ internal sealed partial class DownloadsClient
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
                     FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again"),
-                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True));
+                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: Str(j, "chooses")));
             }
             Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
                 ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];
@@ -400,9 +400,28 @@ internal sealed partial class DownloadsClient
     }
 
     internal const string ChooseFirst = "Its files are still to be chosen";
-    internal static bool WaitsForChoice(DownloadItem i) => i.ModuleNote == "Choose files";
+    internal static bool WaitsForChoice(DownloadItem i) => i.Chooses != null;
     /// CHO-2: what resuming several downloads left alone.
     internal static string StillWait(int torrents) => torrents == 1 ? "1 torrent still waits: choose its files first." : $"{torrents} torrents still wait: choose their files first.";
+
+    /// CHO-2: several downloads that were named, resumed together. The service leaves those alone whose files are still to be chosen: Left has their
+    /// ids, Waiting the number of their torrents. Now: the new id of a failed one that was added again.
+    internal sealed record ResumedMany((string Id, string Error)[] Errors, string[] Left, int Waiting, Dictionary<string, string> Now);
+    internal async Task<ResumedMany> ResumeManyAsync(string[] ids, CancellationToken cancel = default)
+    {
+        if (ids.Length == 0) return new([], [], 0, []);
+        var told = await CallLinksAsync("pathweft.resume", new { ids }, true, cancel);
+        return new([.. told.GetProperty("errors").EnumerateArray().Select(e => (Str(e, "id"), Str(e, "message")))], [.. told.GetProperty("left").EnumerateArray().Select(e => e.GetString())],
+            (int)ParseLong(told, "waiting"), told.GetProperty("ids").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal));
+    }
+
+    /// CHO-2, DL-25: of several that are to start at once, the paused ones are let go by the service first; those it leaves or refuses are not started.
+    internal async Task<(DownloadItem[] Ready, ResumedMany Told)> LetGoAsync(DownloadItem[] targets)
+    {
+        var told = await ResumeManyAsync([.. targets.Where(i => i.Status == "paused").Select(i => i.Gid)]);
+        var stay = told.Left.Concat(told.Errors.Select(e => e.Id)).ToHashSet();
+        return ([.. targets.Where(i => !stay.Contains(i.Gid))], told);
+    }
 
     /// Everything paused or failed. What could not be started, with its name, and how many wait for a choice of their files.
     internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)

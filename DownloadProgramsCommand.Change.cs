@@ -14,7 +14,7 @@ internal sealed partial class DownloadProgramsCommand
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
         var a = Taken(await client.ProgramStatusAsync(ask.Submission));
         Own(a, allowed);
-        if (ask.Files.Any(n => n > FilesOf(a).Length)) throw new Refusal(Refused, "refused", "unknown_submission", "The submission has no file of that number.");
+        await KnownAsync(ask);
         var beyond = await BeyondAsync(ask, a);
         bool keyed = a.Program.Length > 0;
         if (keyed && (allowed.Rights.All || beyond.Count == 0)) return await ChangeNowAsync(ask);
@@ -57,7 +57,15 @@ internal sealed partial class DownloadProgramsCommand
         return done;
     }
 
+    /// The service refuses a number that is not there or not chosen, or that means nothing while the files of a torrent could not be read (CHO-2).
+    async Task KnownAsync(Request ask)
+    {
+        if (ask.Files.Length > 0) Taken(await client.ProgramDownloadsAsync(ask.Submission, ask.Files));
+    }
+
     static JsonObject[] FilesOf(ProgramAnswer a) => [.. a.Submission["files"]!.AsArray().Select(f => f.AsObject())];
+    /// By the number of a file; it is not its place in the list.
+    static Dictionary<int, JsonObject> Numbered(ProgramAnswer a) => FilesOf(a).ToDictionary(f => (int)f["number"]);
     static string Shown(JsonObject file) => (string)file["name"] ?? ((string)file["url"])?.Split('#')[0];
     static bool Ended(JsonObject file) => (string)file["state"] is "complete" or "cancelled";
 
@@ -67,33 +75,39 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Queue != null) yield return "Place in the queue: " + ask.Queue;
         if (ask.StartNow) yield return "Starts at once";
         if (ask.Plan?.Options != null) yield return "Changes its options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' ')));
-        var files = FilesOf(a);
+        var files = Numbered(a);
         foreach (var t in ask.Take ?? [])
-            yield return $"Fetches {t.Files.Length} {(t.Files.Length == 1 ? "file" : "files")} of {Shown(files.FirstOrDefault(f => (string)f["source"] == t.Source) ?? new JsonObject { ["name"] = t.Source })}";
-        var named = Reached(ask, files).Select(n => files[n - 1]).ToArray();
+            yield return $"Fetches {t.Files.Length} {(t.Files.Length == 1 ? "file" : "files")} of {Shown(files.Values.FirstOrDefault(f => (string)f["source"] == t.Source) ?? new JsonObject { ["name"] = t.Source })}";
+        var named = Reached(ask, files).Select(n => files[n]).ToArray();
         foreach (var f in named.Take(MaxShownFiles)) yield return $"{Shown(f)}: {(string)f["state"]}";
         if (named.Length > MaxShownFiles) yield return $"and {named.Length - MaxShownFiles} more";
     }
 
     /// The numbers of the files a request is about.
-    static int[] Reached(Request ask, JsonObject[] files) =>
-        [.. Enumerable.Range(1, files.Length).Where(n => ask.OfFiles && (ask.Files.Length == 0 || ask.Files.Contains(n)) || ask.Take?.Any(t => t.Source == (string)files[n - 1]["source"]) == true)];
+    static int[] Reached(Request ask, Dictionary<int, JsonObject> files) =>
+        [.. files.Keys.Order().Where(n => ask.OfFiles && (ask.Files.Length == 0 || ask.Files.Contains(n)) || ask.Take?.Any(t => t.Source == (string)files[n]["source"]) == true)];
+
+    /// The downloads behind these files. Where the request names none, all are asked for: then the number of a torrent whose files are not read
+    /// yet means the torrent.
+    async Task<ProgramAnswer> BehindAsync(Request ask, int[] numbers) => Taken(await client.ProgramDownloadsAsync(ask.Submission, ask.Files.Length > 0 ? numbers : []));
 
     /// Contract 6, as the review shows it: empty when only the program's own downloads are touched.
     async Task<List<string>> BeyondAsync(Request ask, ProgramAnswer a)
     {
         var rows = new List<string>();
-        var files = FilesOf(a);
-        int[] numbers = [.. Reached(ask, files).Where(n => ask.Delete || !Ended(files[n - 1]))];
+        var files = Numbered(a);
+        int[] numbers = [.. Reached(ask, files).Where(n => ask.Delete || !Ended(files[n]))];
         if (ask.Delete) rows.Add("Deletes what was downloaded of these files; they don't go to the Recycle Bin");
         // Without the files, cancel only lets go of this submission's part: whoever else uses the download keeps it.
         if (numbers.Length == 0 || ask.Kind == "cancel" && !ask.Delete) return rows;
-        var reached = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers));
+        var reached = await BehindAsync(ask, numbers);
+        var touched = numbers.ToHashSet();
+        var behind = reached.Downloads.Where(d => touched.Contains(d.Number)).ToArray();
         // As the list decides it: several submissions of one program are its own.
         var own = reached.Own.ToHashSet();
-        foreach (var d in reached.Downloads.Where(d => !own.Contains(d.Id)).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number - 1]));
+        foreach (var d in behind.Where(d => !own.Contains(d.Id)).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number]));
         if (ask.Queue == null && !ask.StartNow) return rows;
-        var ids = reached.Downloads.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
+        var ids = behind.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
         await PassedAsync(ask, await WholeListAsync(), ids, own, rows);
         return rows;
     }
@@ -127,17 +141,23 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> ChangeNowAsync(Request ask)
     {
+        // Before anything is changed: the choice of files below comes first, and these numbers mean what they meant before it.
+        if (ask.Delete || ask.Kind == "change") await KnownAsync(ask);
         if (ask.Delete) return await DeleteFilesAsync(ask);
         if (ask.Kind != "change") return Told(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files)));
         var failures = new Failures();
         if (ask.Take != null) failures.AddAll(Taken(await client.ProgramTakeAsync(ask.Submission, ask.Take)).Errors);
         if (ask.OfFiles)
         {
-            var files = FilesOf(Taken(await client.ProgramStatusAsync(ask.Submission)));
-            int[] all = ask.Files.Length > 0 ? [.. ask.Files.Distinct()] : [.. Enumerable.Range(1, files.Length)];
-            var open = all.Where(n => !Ended(files[n - 1])).ToArray();
+            var files = Numbered(Taken(await client.ProgramStatusAsync(ask.Submission)));
+            int[] all = ask.Files.Length > 0 ? [.. ask.Files.Distinct()] : [.. files.Keys.Order()];
+            var open = all.Where(n => files.TryGetValue(n, out var f) && !Ended(f)).ToArray();
             // Named one by one, a finished file is a mistake worth telling; with all of them it is just left as it is.
-            if (ask.Files.Length > 0) failures.Add(all.Except(open), "It is finished or was cancelled");
+            if (ask.Files.Length > 0)
+            {
+                failures.Add(all.Where(n => !files.ContainsKey(n)), "It was not chosen");
+                failures.Add(all.Where(files.ContainsKey).Except(open), "It is finished or was cancelled");
+            }
             if (open.Length > 0) await ChangeDownloadsAsync(ask, open, failures);
         }
         return Told(Taken(await client.ProgramStatusAsync(ask.Submission)) with { Errors = failures.List });
@@ -145,7 +165,8 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task ChangeDownloadsAsync(Request ask, int[] numbers, Failures failures)
     {
-        var found = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads;
+        var meant = numbers.ToHashSet();
+        var found = (await BehindAsync(ask, numbers)).Downloads.Where(d => meant.Contains(d.Number)).ToArray();
         failures.Add(numbers.Except(found.Select(d => d.Number)), "It has no download in the list");
         // PROG-07: a download takes options and a place as a whole.
         foreach (var d in found.Where(d => d.With.Length > 0))
@@ -182,10 +203,20 @@ internal sealed partial class DownloadProgramsCommand
         }
         if (!ask.StartNow) return;
         // CHO-2: of several, those whose files are still to be chosen are left alone.
-        var waits = ask.All || ids.Count > 1 ? ready.Where(DownloadsClient.WaitsForChoice).ToArray() : [];
-        if (ask.All && waits.Length > 0) fail(null, DownloadsClient.StillWait(waits.Length));
-        else foreach (var i in waits) fail(i.Gid, DownloadsClient.ChooseFirst);
-        foreach (var (id, error) in await client.StartNowAsync(ready.Except(waits), list)) fail(id, error);
+        if (ask.All || ids.Count > 1)
+        {
+            (ready, var told) = await client.LetGoAsync(ready);
+            foreach (var (id, error) in told.Errors) fail(id, error);
+            Left(ask, told, fail);
+        }
+        foreach (var (id, error) in await client.StartNowAsync(ready, list)) fail(id, error);
+    }
+
+    /// CHO-2: with all of them how many torrents still wait, else each that was named.
+    static void Left(Request ask, DownloadsClient.ResumedMany told, Action<string, string> fail)
+    {
+        if (ask.All && told.Waiting > 0) fail(null, DownloadsClient.StillWait(told.Waiting));
+        else foreach (string id in told.Left) fail(id, DownloadsClient.ChooseFirst);
     }
 
     /// One change leaves the others as they are, also among the headers (Contract 8).
@@ -215,13 +246,14 @@ internal sealed partial class DownloadProgramsCommand
     /// "Remove and delete files" of the page: only what is proven to be the download's own goes; what another uses too stays.
     async Task<JsonObject> DeleteFilesAsync(Request ask)
     {
-        var files = FilesOf(Taken(await client.ProgramStatusAsync(ask.Submission)));
-        int[] numbers = [.. Reached(ask, files).Where(n => (string)files[n - 1]["state"] != "cancelled")];
+        var files = Numbered(Taken(await client.ProgramStatusAsync(ask.Submission)));
+        int[] numbers = [.. Reached(ask, files).Where(n => (string)files[n]["state"] != "cancelled")];
+        var meant = numbers.ToHashSet();
         var failures = new Failures();
         JsonArray deleted = [], kept = [];
         void Keep(string path, string reason) { if (path != null) kept.Add(new JsonObject { ["path"] = path, ["reason"] = reason }); }
-        string At(int n) => (string)files[n - 1]["path"];
-        var downloads = numbers.Length == 0 ? [] : Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads;
+        string At(int n) => (string)files[n]["path"];
+        ProgramDownload[] downloads = numbers.Length == 0 ? [] : [.. (await BehindAsync(ask, numbers)).Downloads.Where(d => meant.Contains(d.Number))];
         // These only leave the submission.
         var only = numbers.Except(downloads.Select(d => d.Number)).ToList();
         foreach (var d in downloads.GroupBy(d => d.Id))
@@ -240,7 +272,7 @@ internal sealed partial class DownloadProgramsCommand
                 foreach (var (path, reason) in gone.Kept ?? []) Keep(path, reason);
                 foreach (var (path, error) in gone.Failed) Keep(path, error);
                 if (gone.Removed || gone.Stopped) await client.ProgramDeletedAsync(ask.Submission, of, kept: gone.Deleted.Length == 0);
-                else if (of.All(n => (string)files[n - 1]["state"] == "complete")) foreach (int n in of) Keep(At(n), "it is no longer in the list, so it is not proven to be this download's own");
+                else if (of.All(n => (string)files[n]["state"] == "complete")) foreach (int n in of) Keep(At(n), "it is no longer in the list, so it is not proven to be this download's own");
                 else failures.Add(of, gone.Error ?? "It could not be removed");
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { failures.Add(of, ex.Message); }
