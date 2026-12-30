@@ -83,10 +83,10 @@ impl DownloadCommand {
         let notified = notifier.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        self.check_cancelled()?;
+        self.check_before_sleep()?;
         tokio::select! {
-            _ = tokio::time::sleep(wait) => self.check_cancelled(),
-            _ = &mut notified => self.check_cancelled(),
+            _ = tokio::time::sleep(wait) => self.check_before_sleep(),
+            _ = &mut notified => self.check_before_sleep(),
         }
     }
 }

@@ -322,29 +322,9 @@ impl ConcurrentDownloader {
         self
     }
 
-    /// Non-blocking cancellation check.
-    ///
-    /// Returns Err when the underlying RequestGroup has been marked
-    /// removed or paused. Uses try_read on the outer group lock so it is
-    /// safe to call from the download loop; a contended lock is treated as
-    /// `not cancelled'' and the caller will re-check on the next iteration.
-    pub(crate) fn check_cancelled(&self) -> Result<()> {
-        use crate::error::Aria2Error;
-        match self.group.try_read() {
-            Ok(g) if g.is_removed() => Err(Aria2Error::DownloadFailed(
-                "Download cancelled by user".into(),
-            )),
-            Ok(g) if g.is_paused_flag() => {
-                Err(Aria2Error::DownloadFailed("Download paused".into()))
-            }
-            Ok(g) if g.is_force_halt_requested() => {
-                Err(Aria2Error::DownloadFailed("Download halted".into()))
-            }
-            Ok(g) if g.is_halt_requested() => {
-                Err(Aria2Error::DownloadFailed("Download halted".into()))
-            }
-            _ => Ok(()),
-        }
+    /// For the check beside a sleep on the lifecycle notifier (#825).
+    pub(crate) fn check_before_sleep(&self) -> Result<()> {
+        crate::request::request_group::check_before_sleep(&self.group)
     }
 
     /// Wait for adaptive HTTP retry cooldown without delaying RequestGroup
@@ -354,10 +334,10 @@ impl ConcurrentDownloader {
         let notified = notifier.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        self.check_cancelled()?;
+        self.check_before_sleep()?;
         tokio::select! {
-            _ = tokio::time::sleep(wait) => self.check_cancelled(),
-            _ = notified.as_mut() => self.check_cancelled(),
+            _ = tokio::time::sleep(wait) => self.check_before_sleep(),
+            _ = notified.as_mut() => self.check_before_sleep(),
         }
     }
 

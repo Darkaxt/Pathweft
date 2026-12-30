@@ -228,14 +228,14 @@ impl SequentialDownloader {
                 // waiter. Recheck after registering so a pause/remove that
                 // happened just before `enable()` cannot strand the command
                 // in `stream.next()` until the peer sends another chunk.
-                if let Err(error) = self.check_cancelled() {
+                if let Err(error) = self.check_before_sleep() {
                     finalize_cancelled_download(&mut writer, &mut ctrl_file, completed_bytes).await;
                     return Err(error);
                 }
                 tokio::select! {
                     chunk = stream.next() => chunk,
                     _ = &mut lifecycle_changed => {
-                        if let Err(error) = self.check_cancelled() {
+                        if let Err(error) = self.check_before_sleep() {
                             finalize_cancelled_download(
                                 &mut writer,
                                 &mut ctrl_file,
