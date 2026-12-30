@@ -52,8 +52,18 @@ impl DownloadCommand {
                     self.group.recover().set_checksum_verified(true);
                 }
                 crate::util::pathweft_crypt::verify(&self.group, self.output_path.clone()).await?;
-                cleanup_owned_metalink_stages(&self.output_path, self.group.recover().gid().value())
-                    .await;
+                {
+                    let group = self.group.recover();
+                    let from_metalink = group.output_name().is_some()
+                        || group.following_gid().is_some()
+                        || group.options().pathweft_mark.is_some();
+                    if from_metalink {
+                        let gid = group.gid().value();
+                        let source_count = group.uris().len().max(1);
+                        drop(group);
+                        cleanup_owned_metalink_stages(&self.output_path, gid, source_count).await;
+                    }
+                }
 
                 self.completed = true;
                 let group = self.group.recover();
@@ -79,30 +89,19 @@ impl DownloadCommand {
 }
 
 /// Remove Metalink staging parts (`.<name>.metalink-<gid>-<idx>.part` and its
-/// `.aria2` control file) owned by this task after it completes cleanly (#885).
-async fn cleanup_owned_metalink_stages(output_path: &std::path::Path, gid: u64) {
-    let (Some(parent), Some(file_name)) = (
-        output_path.parent(),
-        output_path.file_name().and_then(|n| n.to_str()),
-    ) else {
+/// `.aria2` control file) owned by this task after it completes cleanly, by exact
+/// path without listing the destination directory (#885).
+async fn cleanup_owned_metalink_stages(
+    output_path: &std::path::Path,
+    gid: u64,
+    source_count: usize,
+) {
+    let Some(file_name) = output_path.file_name().and_then(|n| n.to_str()) else {
         return;
     };
-    let prefix = format!(".{file_name}.metalink-{gid}-");
-    let Ok(mut entries) = tokio::fs::read_dir(parent).await else {
-        return;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let Some(rest) = name.strip_prefix(&prefix).and_then(|s| s.strip_suffix(".part")) else {
-            continue;
-        };
-        if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let stage_path = entry.path();
+    for source_index in 0..source_count {
+        let stage_path =
+            output_path.with_file_name(format!(".{file_name}.metalink-{gid}-{source_index}.part"));
         for candidate in [
             stage_path.clone(),
             crate::filesystem::control_file::ControlFile::control_path_for(&stage_path),
