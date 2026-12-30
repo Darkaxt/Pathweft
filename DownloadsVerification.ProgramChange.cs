@@ -210,10 +210,32 @@ internal static partial class DownloadsVerification
             check(Of(outside.Say, "state") == "needs_owner" && Of(dry.Say, "review") == "false" && inside.Exit == 0 && placed && inside.Say["submission"]!.AsObject()["folder"] == null,
                 $"PROG-16 without a folder that of the settings holds, and it needs no review only inside the program's own: {outside.Say.ToJsonString()} {dry.Say.ToJsonString()} {inside.Say.ToJsonString()}");
 
-            // --- PROG-14, PROG-17, #856: TorBox ---
+            // --- PROG-14, PROG-17, #856, #860: TorBox (cold site list first) ---
             RemoteCredentials.Write(web.Credential, "TorBox", TestKey);
             client.UpdateSettings(s => (s.TorBox.Enabled, s.TorBox.Use, s.MaxConcurrent) = (true, "both", 5));
             await Task.Delay(2500);
+            // #860: cold service, unlisted full submit of a host link names TorBox in review; declined adds nothing, approved completes.
+            Close();
+            var coldDeclineReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "ColdUnlisted" }, ["key"] = "cold-decline", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/cold-decline.bin") };
+            var (_, coldDeclineRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(coldDeclineReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var coldDeclineSay = JsonNode.Parse(coldDeclineRaw)!.AsObject();
+            string coldDeclineRows = Rows();
+            Apply();
+            var coldApproveReq = new JsonObject { ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "ColdUnlisted" }, ["key"] = "cold-approve", ["folder"] = outDir, ["links"] = new JsonArray("https://rapid-fixture.example/cold-approve.bin") };
+            var (coldApproveExit, coldApproveRaw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(coldApproveReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+            var coldApproveSay = JsonNode.Parse(coldApproveRaw)!.AsObject();
+            string coldApproveId = Id(coldApproveSay);
+            (int Exit, JsonObject Say) coldEnd = default;
+            bool coldCame = coldApproveExit == 0 && await WaitUntilAsync(async () =>
+            {
+                var stReq = new JsonObject { ["protocol"] = 1, ["request"] = "status", ["full"] = true, ["submission"] = coldApproveId };
+                var (ex, raw) = await command.AnswerAsync(Encoding.UTF8.GetBytes(stReq.ToJsonString())).WaitAsync(TimeSpan.FromSeconds(90));
+                coldEnd = (ex, JsonNode.Parse(raw)!.AsObject());
+                return State(coldEnd.Say) == "complete";
+            }, TimeSpan.FromSeconds(60));
+            check(Of(coldDeclineSay, "state") == "declined" && coldDeclineRows.Contains("Through TorBox, with your account", StringComparison.Ordinal)
+                && coldApproveExit == 0 && coldCame && File.Exists((string)coldEnd.Say["submission"]!["files"]![0]!["path"]),
+                $"#860 cold unlisted full submit discovers TorBox host, declined adds nothing, approved completes: {coldDeclineRaw} | {coldDeclineRows} | {coldApproveRaw}");
             string magnet = "magnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film";
             var quiet = await Ask("find", new() { ["links"] = new JsonArray(magnet) });
             var untold = await Ask("find", new() { ["links"] = new JsonArray(magnet), ["torbox"] = true, ["review"] = "never" });

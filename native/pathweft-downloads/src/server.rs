@@ -63,8 +63,8 @@ impl Api {
         Arc::new(Self { token: format!("token:{secret}"), links, state, sessions: Sessions::default(), from_pages: FromPages::default(), problem: Mutex::default(), listening: Default::default(), event })
     }
 
-    /// `account`: TorBox may be asked what it has of these links.
-    fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
+    /// `sites`: TorBox's host list may be fetched; `lookup`: the account may be asked about submitted hashes.
+    fn resolve(&self, mut request: Request, sites: bool, lookup: bool) -> Result<String, String> {
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let keep = if request.fresh { 0 } else { self.links.settings().mega.folder_minutes };
@@ -73,7 +73,7 @@ impl Api {
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
         let keep = self.from_pages.kept_ids();
-        self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { None } })
+        self.sessions.start(web, public, request, &keep, async move { scoped.scope(sites).await }, move |hashes| async move { if lookup { links.cached(hashes).await } else { None } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
@@ -291,7 +291,9 @@ impl Api {
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
                 }
-                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)? }))
+                let sites = p["torbox"] != false;
+                let lookup = p["lookup"].as_bool().unwrap_or(sites);
+                Ok(json!({ "id": self.resolve(request, sites, lookup)? }))
             }
             "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
             "pathweft.resolveCancel" => {
@@ -426,7 +428,9 @@ impl Api {
                     None => Vec::new(),
                 };
                 let request = Request { text: a.text, files, password: a.password, ..Default::default() };
-                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)?, "folder": a.dir }))
+                let sites = p["torbox"] != false;
+                let lookup = p["lookup"].as_bool().unwrap_or(sites);
+                Ok(json!({ "id": self.resolve(request, sites, lookup)?, "folder": a.dir }))
             }
             "pathweft.pending" => Ok(self.from_pages.list()),
             "pathweft.drop" => {
@@ -543,7 +547,7 @@ async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) 
     let source = field("source").and_then(|s| url::Url::parse(s).ok()).and_then(|u| u.host_str().map(str::to_string));
     let package = field("package").map(str::to_string);
     let request = Request { text, package: package.clone(), from_page: true, ..Default::default() };
-    match api.resolve(request, true) {
+    match api.resolve(request, true, true) {
         Ok(id) => {
             api.from_pages.add(id, package.or(source));
             crate::win::signal_event(&api.event);
@@ -637,7 +641,7 @@ mod tests {
         let settings = Arc::new(RwLock::new(Settings::default()));
         let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()).unwrap();
         let api = Api::new("s", links, Arc::new(RwLock::new(ServiceState::default())), String::new());
-        let id = api.resolve(Request::default(), false).unwrap();
+        let id = api.resolve(Request::default(), false, false).unwrap();
         while !api.sessions.get(&id).unwrap().done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

@@ -564,7 +564,7 @@ impl Links {
         self.scope_with(account, self.torbox()).await
     }
 
-    async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
+    pub(crate) async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
         let s = self.settings().torbox;
         let Some(torbox) = torbox else { return TorBoxScope::default() };
         let mut scope = TorBoxScope { torrents: s.torrents(), ..Default::default() };

@@ -99,3 +99,34 @@ async fn plain_torbox_split_into_two_files() {
     assert_eq!(files[1]["name"], "b.bin");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn cold_site_list_is_fetched_with_sites_true_and_no_content_lookup() {
+    use crate::resolver::web::{Req, Resp, Web};
+    struct StubWeb(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl Web for StubWeb {
+        async fn send(&self, req: Req) -> Result<Resp, String> {
+            self.0.lock().unwrap().push(req.url.clone());
+            if req.url.contains("/webdl/hosters") {
+                return Ok(Resp { status: 200, body: br#"{"success":true,"data":[{"name":"Rapid","domains":["rapid.example"],"status":true,"type":"hoster"}]}"#.to_vec(), ..Default::default() });
+            }
+            Err(format!("unexpected call: {}", req.url))
+        }
+        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+        fn cookie_header(&self, _url: &str) -> Option<String> { None }
+        fn user_agent(&self, _url: &str) -> String { String::new() }
+    }
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    l.settings.write().unwrap().torbox.enabled = true;
+    let web = Arc::new(StubWeb(Default::default()));
+    let account = crate::torbox::TorBox::new(Arc::clone(&web) as Arc<dyn Web>, "k".into());
+    let scope = l.scope_with(true, Some(account)).await;
+    assert!(scope.has(&url::Url::parse("https://rapid.example/file.bin").unwrap()));
+    let seen = web.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].contains("/webdl/hosters"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

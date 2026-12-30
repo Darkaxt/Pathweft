@@ -52,7 +52,7 @@ internal sealed partial class DownloadProgramsCommand
             using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
             await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
         }
-        string id = ask.Session ?? await LookAsync(ask, UseTorBox(ask.TorBox, allowed));
+        string id = ask.Session ?? await LookAsync(ask, ask.TorBox != false, UseTorBox(ask.TorBox, allowed));
         return await FoundAsync(ask, id);
     }
 
@@ -62,7 +62,7 @@ internal sealed partial class DownloadProgramsCommand
         return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found, ask.From));
     }
 
-    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account, fresh: ask.Fresh);
+    Task<string> LookAsync(Request ask, bool sites, bool lookup) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: sites, fresh: ask.Fresh, lookup: lookup);
 
     /// What was given, without the keys in it.
     static IEnumerable<string> GivenRows(Request ask)
@@ -120,7 +120,7 @@ internal sealed partial class DownloadProgramsCommand
         string id = ask.Session;
         try
         {
-            id ??= await LookAsync(ask, UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
+            id ??= await LookAsync(ask, ask.TorBox != false, UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
             string site = ask.SignIn == null ? null : SiteOf(found, take);

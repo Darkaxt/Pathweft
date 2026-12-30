@@ -214,11 +214,11 @@ pub struct TorBoxScope {
 }
 
 impl TorBoxScope {
-    fn has(&self, url: &Url) -> bool {
+    pub fn has(&self, url: &Url) -> bool {
         Self::among(&self.domains, url)
     }
 
-    fn has_stream(&self, url: &Url) -> bool {
+    pub fn has_stream(&self, url: &Url) -> bool {
         Self::among(&self.streams, url)
     }
 
