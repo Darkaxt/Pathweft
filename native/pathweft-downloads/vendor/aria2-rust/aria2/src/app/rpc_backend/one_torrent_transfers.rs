@@ -153,6 +153,14 @@ impl Host {
 
     /// As the program ends: the list is saved when nothing runs any more.
     async fn end(self) -> tempfile::TempDir {
+        // One that is stopped while its pause is still ending is not saved as paused.
+        within("the end of the pauses", || {
+            self.app.request_man.all_groups().iter().all(|(_, group)| {
+                let group = group.recover();
+                group.status() != DownloadStatus::Paused || group.num_commands() == 0
+            })
+        })
+        .await;
         let reason = HaltReason::ShutdownSignal;
         self.commands.send(EngineCommand::ForceHaltAll { reason }).unwrap();
         tokio::time::timeout(Duration::from_secs(10), self.task).await.unwrap().unwrap();
