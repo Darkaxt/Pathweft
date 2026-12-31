@@ -34,7 +34,8 @@ async fn all_there(s: &Service, swarm: &Swarm, gid: &str, files: &[(usize, &str)
         let whole = async || std::fs::read(&place).is_ok_and(|b| b == bytes_of(swarm, *n, LENGTH)).then_some(());
         if tokio::time::timeout(Duration::from_secs(20), until("it is whole", whole)).await.is_err() {
             let there = |folder: &str| std::fs::read_dir(s.out.join(folder)).into_iter().flatten().flatten().map(|f| (f.file_name(), f.metadata().map(|m| m.len()).unwrap_or(0))).collect::<Vec<_>>();
-            panic!("{} is not whole: {:?}, {:?}, {:?}, {:?}", place.display(), there("Set"), there("second/Set"), s.links.store().torrents, rows_of(s).await);
+            let (rows, kept) = (rows_of(s).await, s.links.store().torrents.clone());
+            panic!("{} is not whole: {:?}, {:?}, {kept:?}, {rows:?}", place.display(), there("Set"), there("second/Set"));
         }
     }
     let copies: Vec<(usize, bool)> = s.links.store().torrent(gid).unwrap().copies.iter().map(|c| (c.index, c.own)).collect();
