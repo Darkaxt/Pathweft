@@ -46,6 +46,8 @@ struct Engine {
     foreign: BTreeSet<usize>,
     /// It does not answer whose the files are.
     silent: bool,
+    /// It does not answer what has ended.
+    listless: bool,
     /// It takes no change of the choice.
     refuses: bool,
     /// The files that got another name because of one that was there: their paths, and the places that were asked for.
@@ -156,6 +158,7 @@ impl Engine {
             }
             "aria2.tellActive" => ok(if running { json!([self.row(false)]) } else { json!([]) }),
             "aria2.tellWaiting" if params[1] == 0 && self.there && self.status == "paused" => ok(json!([self.row(false)])),
+            "aria2.tellStopped" if self.listless => json!({}),
             "aria2.tellStopped" if params[1] == 0 => ok((self.there && self.status == "complete").then(|| self.row(false)).into_iter().chain(self.ended.iter().cloned()).collect()),
             "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
             "aria2.tellStatus" if self.silent && params[2].to_string().contains("pathweftClaimed") => json!({}),

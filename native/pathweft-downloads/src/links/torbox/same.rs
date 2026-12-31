@@ -68,7 +68,7 @@ impl Kept {
 }
 
 /// The info hash by which TorBox knows this torrent.
-pub(super) fn hash_of(work: &Work) -> String {
+pub(in crate::links) fn hash_of(work: &Work) -> String {
     match work {
         Work::Magnet { link } => aria2_protocol::bittorrent::magnet::MagnetLink::parse(link).map(|m| m.info_hash_hex().to_ascii_lowercase()).unwrap_or_default(),
         Work::Torrent { path } => std::fs::read(path).ok().and_then(|b| aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&b).ok()).map(|m| hex::encode(m.network_info_hash())).unwrap_or_default(),

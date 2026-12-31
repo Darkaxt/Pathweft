@@ -5,7 +5,7 @@ use super::programs::Stands;
 use super::*;
 
 mod same;
-pub(super) use same::Kept;
+pub(super) use same::{Kept, hash_of};
 
 /// The number of a file that is a download of its own, where the copies of files are kept (torrent_copies.rs).
 pub(super) const ALONE: usize = 1;
@@ -59,7 +59,7 @@ impl Links {
     /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
     async fn send_one(&self, t: &TorBox, job: &Job) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
         let section = if matches!(job.work, Work::Magnet { .. } | Work::Torrent { .. }) { Section::Torrents } else { Section::Webdl };
-        let hash = same::hash_of(&job.work);
+        let hash = hash_of(&job.work);
         let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
         let there = t.list(section).await?.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
         if let Some(e) = there {

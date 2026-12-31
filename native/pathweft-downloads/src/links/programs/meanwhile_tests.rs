@@ -223,6 +223,52 @@ async fn a_submission_keeps_the_file_that_stayed_and_lets_the_deleted_one_go() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #1008: a job that waits, an add whose answer is not there yet and a list that cannot be read keep what the engine goes on with, in
+/// whatever folder they are. With none of them it goes.
+#[tokio::test]
+async fn what_the_engine_goes_on_with_stays_for_a_job_an_add_and_a_list_that_is_not_read() {
+    use aria2_core::filesystem::control_file::ControlFile;
+    for case in ["nobody", "magnet", "file", "added", "unread"] {
+        let (l, dir, e, _) = links().await;
+        owner_adds(&l, &dir, &[1, 2]).await;
+        write(&dir, &[1]);
+        let place = dir.join("Set.aria2");
+        let mut control = ControlFile::open_or_create_with_piece_length(&place, FILES as u64 * SIZE, 16384).await.unwrap();
+        control.mark_torrent_checkpoint();
+        control.set_torrent_info_hash(hex::decode(hash()).unwrap().try_into().unwrap());
+        control.save().await.unwrap();
+        let before = std::fs::read(&place).unwrap();
+        match case {
+            "magnet" | "file" => {
+                l.enable_test_torbox("both", &[]);
+                let mut f = torrent();
+                f.torbox = true;
+                if case == "magnet" {
+                    (f.kind, f.url) = (Kind::Magnet, format!("magnet:?xt=urn:btih:{}", hash()));
+                }
+                let plan = Plan { dir: Some(dir.join("elsewhere")), torbox: true, start: "paused".into(), ..Default::default() };
+                let added = l.add(vec![(0, Some(f))], plan).await;
+                let waits = l.store().jobs.iter().map(|j| j.hash.clone()).collect::<Vec<_>>();
+                assert!(added.errors.is_empty() && waits == [""], "{added:?} {waits:?}");
+            }
+            // As an add leaves it that was asked for once the other one was away, while the engine has not answered.
+            "added" => drop(l.keep_torrent("", &hash(), |t| t.whole = true).unwrap()),
+            "unread" => e.lock().unwrap().listless = true,
+            _ => {}
+        }
+        let told = l.file_change(&["t".into()], "remove", true, "").await.unwrap();
+        assert_eq!((&told["changed"], &told["errors"]), (&json!(["t"]), &json!({})), "{case}: {told}");
+        let kept = told["kept"].as_array().unwrap().iter().find(|k| k["path"].as_str().is_some_and(|p| Path::new(p) == place));
+        if case == "nobody" {
+            assert!(!place.exists() && kept.is_none(), "{told}");
+        } else {
+            assert!(std::fs::read(&place).unwrap() == before, "{case}: {told}");
+            assert!(kept.is_some_and(|k| k["reason"].as_str().unwrap().contains("another download")), "{case}: {told}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// #996: the engine settles at another name after the row was read, and an unrelated file stays at the old place.
 #[tokio::test]
 async fn a_file_that_gets_its_name_after_the_list_was_read_is_deleted_there() {

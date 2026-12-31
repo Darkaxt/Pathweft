@@ -3,6 +3,7 @@
 use super::evidence::{Evidence, Stamp, UNPROVEN, delete_only};
 use super::*;
 use crate::links::Work;
+use crate::links::torbox::hash_of;
 use crate::links::torrent_add::same_place;
 use aria2_core::filesystem::control_file::ControlFile;
 use std::sync::atomic::Ordering::SeqCst;
@@ -324,21 +325,21 @@ impl Links {
     }
 }
 
-/// Where the engine keeps from what it goes on with this row: beside the torrent's folder, or beside its only file. None when the row does
-/// not say it yet.
-fn controls_of(d: &Value) -> Option<BTreeSet<PathBuf>> {
-    let (dir, name) = d["dir"].as_str().zip(d["bittorrent"]["info"]["name"].as_str())?;
+/// Where the engine keeps from what it goes on with this row: beside the torrent's folder, or beside its only file. Nothing while the row
+/// does not say it yet.
+fn controls_of(d: &Value) -> BTreeSet<PathBuf> {
+    let Some((dir, name)) = d["dir"].as_str().zip(d["bittorrent"]["info"]["name"].as_str()) else { return BTreeSet::new() };
     let top = Path::new(&dir.replace('/', "\\")).join(name);
     let files = chosen(d);
     let alone = if let [f] = files.as_slice() { Some(f.place.clone()) } else { None };
-    Some([Some(top), alone].into_iter().flatten().map(|p| ControlFile::control_path_for(&p)).collect())
+    [Some(top), alone].into_iter().flatten().map(|p| ControlFile::control_path_for(&p)).collect()
 }
 
 impl Links {
-    /// What the engine kept beside the files to go on with, when it names this torrent and no other row of it can use it (#1008). The caller
+    /// What the engine kept beside the files to go on with, when it names this torrent and no other row or job of it is left (#1008). The caller
     /// has the turn. `certain`: whether nothing writes to it any more.
     async fn delete_control(&self, d: &Value, certain: Result<(), &'static str>, gone: &mut Gone) {
-        let mut places = controls_of(d).unwrap_or_default();
+        let mut places = controls_of(d);
         if chosen(d).len() == 1 {
             // Its only file can have got another name since that row was read.
             places.extend(gone.deleted.iter().chain(gone.kept.iter().map(|(p, _)| p)).map(|p| ControlFile::control_path_for(p)));
@@ -352,7 +353,7 @@ impl Links {
                 continue;
             }
             let free = match certain {
-                Ok(()) => self.nobody_goes_on_from(d, &place).await,
+                Ok(()) => self.nobody_goes_on_from(d).await,
                 Err(why) => Err(why),
             };
             let done = match free {
@@ -366,18 +367,22 @@ impl Links {
         }
     }
 
-    /// An earlier version left several rows of one torrent, and each can lie in the same folder (TORR-11). Otherwise why it is not free.
-    async fn nobody_goes_on_from(&self, d: &Value, control: &Path) -> Result<(), &'static str> {
+    /// An earlier version left several rows of one torrent (TORR-11). Whether two folders are one is not asked: any other row or job of the
+    /// torrent keeps it. Otherwise why it is not free.
+    async fn nobody_goes_on_from(&self, d: &Value) -> Result<(), &'static str> {
         let all = self.everything().await.map_err(|_| "the engine did not say whether another download goes on from it")?;
         let same = |h: &str| h.eq_ignore_ascii_case(hash(d));
         // The row that just went can still be told for a moment, as removed.
-        let row = |o: &Value| same(hash(o)) && !(o["status"] == "removed" && o["gid"] == d["gid"]) && controls_of(o).is_none_or(|c| c.iter().any(|p| same_place(p, control)));
+        let row = |o: &Value| same(hash(o)) && !(o["status"] == "removed" && o["gid"] == d["gid"]);
         let s = self.store();
         // One that is being added is in no list until the engine has it.
         let added = s.torrents.iter().any(|t| same(&t.hash) && (t.gid.is_empty() || s.moving.iter().any(|(old, m)| *old == t.gid || m.to == t.gid)));
         let unknown = s.moving.iter().any(|(old, m)| !all.iter().any(|o| o["gid"] == old.as_str() || o["gid"] == m.to.as_str()));
-        let folder = Path::new(d["dir"].as_str().unwrap_or(""));
-        let job = s.jobs.iter().any(|j| matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && same(&j.hash) && same_place(&j.dir, folder));
+        // A job gets its hash only when it is its turn.
+        let job = s.jobs.iter().any(|j| match &j.work {
+            work @ (Work::Magnet { .. } | Work::Torrent { .. }) if j.hash.is_empty() => { let h = hash_of(work); h.is_empty() || same(&h) }
+            _ => same(&j.hash),
+        });
         if added || unknown || job || all.iter().any(row) { Err(GOES_ON) } else { Ok(()) }
     }
 }

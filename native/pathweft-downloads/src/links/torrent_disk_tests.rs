@@ -458,6 +458,16 @@ async fn a_whole_torrent_takes_only_its_own_files_off_the_disk() {
 /// #1008: two rows of one torrent in one folder, which an earlier version left. The other one goes on from what the engine kept there.
 #[tokio::test]
 async fn what_another_row_of_the_torrent_goes_on_from_stays() {
+    other_row_goes(false).await;
+}
+
+/// The same when the row that goes names that folder through a junction.
+#[tokio::test]
+async fn what_another_row_goes_on_from_stays_also_under_another_name_of_the_folder() {
+    other_row_goes(true).await;
+}
+
+async fn other_row_goes(junction: bool) {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 1).await);
     let s = start(&dir).await;
     let paused = give(&s, &swarm, &[1], "").await.gid;
@@ -466,7 +476,12 @@ async fn what_another_row_of_the_torrent_goes_on_from_stays() {
     states(&s, &paused, &[(1, "paused")]).await;
     s.end().await;
     let other = format!("{:016x}", u64::from_str_radix(&paused, 16).unwrap() + 1);
-    second_saved(&dir, &other, "3", &dir.out(), false);
+    let folder = if junction { dir.0.join("alias") } else { dir.out() };
+    if junction {
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&folder).arg(dir.out()).output().unwrap();
+        assert!(made.status.success() && folder.join("Set.aria2").exists(), "{made:?}");
+    }
+    second_saved(&dir, &other, "3", &folder, false);
 
     let s = start(&dir).await;
     until("both are there", async || (rows_of(&s).await.len() == 2).then_some(())).await;
@@ -476,13 +491,18 @@ async fn what_another_row_of_the_torrent_goes_on_from_stays() {
     assert_eq!((&told["changed"], &told["errors"]), (&json!([other]), &json!({})), "{told}");
     assert!(std::fs::read(&control).unwrap() == before, "{told}");
     let kept = &told["kept"][0];
-    assert!(kept["path"].as_str().is_some_and(|p| Path::new(p) == control) && kept["reason"].as_str().unwrap().contains("another download of the same torrent"), "{told}");
+    assert!(kept["path"].as_str().is_some_and(|p| Path::new(p) == folder.join("Set.aria2")) && kept["reason"].as_str().unwrap().contains("another download of the same torrent"), "{told}");
     swarm.seed.allow.send_replace(ALL);
     s.links.resume(&paused).await.unwrap();
     states(&s, &paused, &[(1, "complete")]).await;
     assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
     assert_eq!(swarm.seed.again.load(SeqCst), 0, "it did not go on from what was there");
     s.end().await;
+    if junction {
+        // Only the junction, not what it leads to.
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(dir.out().join("Set/n1.bin").exists());
+    }
 }
 
 /// An unfinished one leaves no file: not its file, and not what the engine kept to go on with.
