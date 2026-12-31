@@ -14,7 +14,8 @@ use super::GroupId;
 use super::{MetadataInfo, RequestGroup};
 #[cfg(feature = "bittorrent")]
 use crate::engine::bittorrent::download::command::{
-    apply_file_mappings, apply_select_file_filter, build_download_context_from_meta,
+    apply_file_mappings, apply_file_places, apply_select_file_filter,
+    build_download_context_from_meta,
 };
 #[cfg(feature = "bittorrent")]
 use crate::util::rwlock_ext::RwLockRecover;
@@ -118,6 +119,8 @@ pub struct BtDependency {
     /// Metadata source group for Metalink's memory pre-download path.
     metadata_source: Option<Arc<RwLock<RequestGroup>>>,
     file_mappings: Vec<BtFileMapping>,
+    /// Pathweft #733: the payload's `select-file` and places are in the numbers of the torrent. Before that the link list's names decide.
+    chosen_in_torrent: std::sync::atomic::AtomicBool,
     torrent_data: Arc<RwLock<Option<Vec<u8>>>>,
     metadata_path: Option<PathBuf>,
     output_path: PathBuf,
@@ -248,6 +251,7 @@ impl BtDependency {
             payload: Arc::downgrade(&payload),
             metadata_source: None,
             file_mappings: Vec::new(),
+            chosen_in_torrent: std::sync::atomic::AtomicBool::new(false),
             torrent_data: Arc::new(RwLock::new(torrent_data)),
             metadata_path,
             output_path,
@@ -285,6 +289,18 @@ impl BtDependency {
     pub fn with_file_mappings(mut self, file_mappings: Vec<BtFileMapping>) -> Self {
         self.file_mappings = file_mappings;
         self
+    }
+
+    /// Pathweft #733: a restored payload brings its choice in the numbers of the torrent, where none means all files.
+    pub fn with_choice_in_torrent(self, chosen: bool) -> Self {
+        self.chosen_in_torrent
+            .store(chosen, std::sync::atomic::Ordering::Release);
+        self
+    }
+
+    pub fn is_chosen_in_torrent(&self) -> bool {
+        self.chosen_in_torrent
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Return direct mirrors retained for Metalink fallback.
@@ -425,9 +441,33 @@ impl BtDependency {
         .map_err(|error| error.to_string())?;
         let mut ctx = ctx;
         apply_file_mappings(&mut ctx, &self.file_mappings).map_err(|error| error.to_string())?;
-        let select_file = payload.recover().options().select_file.clone();
-        apply_select_file_filter(&mut ctx, select_file.as_deref())
-            .map_err(|error| error.to_string())?;
+        if !self.file_mappings.is_empty() && !self.is_chosen_in_torrent() {
+            // The list's own numbers mean other files here.
+            if let Some(chosen) = choice_of_names(&mut ctx) {
+                payload.recover_mut().apply_runtime_options(chosen)?;
+                self.chosen_in_torrent
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+        } else {
+            let (select_file, places) = {
+                let payload = payload.recover();
+                let options = payload.options();
+                (
+                    options.select_file.clone(),
+                    options.pathweft_file_places.clone(),
+                )
+            };
+            // Without mappings the constructor sets the places.
+            let select_file = if self.file_mappings.is_empty() {
+                select_file
+            } else {
+                apply_file_places(&mut ctx, places.as_deref())
+                    .map_err(|error| error.to_string())?;
+                Some(select_file.unwrap_or_default())
+            };
+            apply_select_file_filter(&mut ctx, select_file.as_deref())
+                .map_err(|error| error.to_string())?;
+        }
         let payload = payload.recover();
         payload.set_parsed_bt_metadata(data, &meta);
         payload.set_bt_metadata(
@@ -441,6 +481,36 @@ impl BtDependency {
             .store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     }
+}
+
+/// The files that a link list names, as `select-file` and `pathweft-file-places` of their torrent. `None` when two of them share a place:
+/// the names alone decide then.
+#[cfg(feature = "bittorrent")]
+fn choice_of_names(
+    context: &mut crate::download::DownloadContext,
+) -> Option<std::collections::HashMap<String, serde_json::Value>> {
+    let mut numbers = std::collections::BTreeSet::new();
+    let mut places = Vec::new();
+    for (index, entry) in context.get_file_entries_mut().iter_mut().enumerate() {
+        if !entry.is_requested() {
+            continue;
+        }
+        if !std::path::Path::new(entry.path()).is_absolute() {
+            let place = std::path::absolute(entry.path()).ok()?;
+            entry.set_path(place.to_string_lossy().into_owned());
+        }
+        numbers.insert(index + 1);
+        places.push(format!("{}={}", index + 1, entry.path()));
+    }
+    let places = places.join("\n");
+    crate::config::parse_file_places(&places).ok()?;
+    Some(std::collections::HashMap::from([
+        (
+            "select-file".to_string(),
+            super::file_selection::format_index_list(&numbers).into(),
+        ),
+        ("pathweft-file-places".to_string(), places.into()),
+    ]))
 }
 
 #[cfg(feature = "bittorrent")]

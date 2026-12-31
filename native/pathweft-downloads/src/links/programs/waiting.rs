@@ -276,7 +276,9 @@ impl Book {
                 "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
             if let Some(p) = s.parts.get(i.part) {
                 told["source"] = json!(p.source);
-                told["file"] = json!((i.file > 0).then_some(i.file));
+                // Of a link list the files are chosen by their numbers in the list.
+                told["file"] = json!(if s.waits_for_choice(i) { Some(i.file).filter(|n| *n > 0) } else { i.number_inside() });
+                told["list_file"] = json!((!i.place.is_empty()).then_some(i.file));
                 told["torbox"] = json!(live.and_then(|l| l.torbox).or(i.torbox));
                 told["download"] = json!(text(gid_of(&i.id)));
                 told["torrent_path"] = json!(i.path_inside());

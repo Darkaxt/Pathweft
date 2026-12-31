@@ -5,7 +5,7 @@ use super::lists::{Hand, Part};
 use super::routes::named;
 use super::waiting::described;
 use super::*;
-use crate::links::torrent_files::list;
+use crate::links::torrent_files::{TorrentFile, chosen, list};
 use crate::resolver::text::safe_name;
 use aria2_protocol::bittorrent::magnet::{MagnetLink, files_in_link};
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
@@ -144,16 +144,22 @@ impl Book {
         }
     }
 
-    /// The files of a link list whose torrent joined another download.
-    fn lead(&mut self, old: &str, new: &str, files: &[(usize, String, u64)]) {
+    /// The files of a link list whose torrent joined another download. `had`: the files the list chose of it, each at its place.
+    fn lead(&mut self, old: &str, new: &str, had: &[TorrentFile], files: &[(usize, String, u64)]) {
+        let of_it = |i: &Item| gid_of(&i.id) == new && i.state != State::Cancelled;
+        let has: Vec<String> = self.submissions.iter().filter(|s| s.items.iter().any(|i| of_it(i) && !i.shared)).map(|s| s.id.clone()).collect();
         for s in &mut self.submissions {
+            // What no submission has is the owner's.
+            let owners = has.iter().all(|id| *id == s.id);
             for i in s.items.iter_mut().filter(|i| gid_of(&i.id) == old && i.state == State::Open) {
                 let own = i.place.replace('/', "\\").to_lowercase();
                 let is = |name: &str| own.ends_with(&format!("\\{}", name.replace('/', "\\").to_lowercase()));
+                let at_place = had.iter().find(|f| files::same_place(&f.place.to_string_lossy(), &i.place)).map(|f| f.index);
                 // The longest name: a file of the same name can lie in a folder of the torrent.
-                match files.iter().filter(|(_, name, size)| is(name) && (i.size == 0 || *size == i.size)).max_by_key(|(_, name, _)| name.len()) {
-                    Some((n, ..)) => {
-                        (i.id, i.at) = (file_id(new, *n), i.place.clone());
+                let by_name = || files.iter().filter(|(_, name, size)| is(name) && (i.size == 0 || *size == i.size)).max_by_key(|(_, name, _)| name.len()).map(|(n, ..)| *n);
+                match index_of(&i.id).or(at_place).or_else(by_name) {
+                    Some(n) => {
+                        (i.id, i.at, i.shared) = (file_id(new, n), i.place.clone(), owners);
                         if let Some(p) = s.parts.get_mut(i.part) {
                             (p.joined, p.place_due) = (true, true);
                         }
@@ -305,7 +311,7 @@ impl Links {
         };
         let mut led = HashSet::new();
         for old in ended {
-            let Ok(d) = self.rpc.call("aria2.tellStatus", vec![json!(old), json!(["gid", "followedBy"])]).await else {
+            let Ok(d) = self.rpc.call("aria2.tellStatus", vec![json!(old), json!(["gid", "status", "bittorrent", "pathweftFiles", "followedBy"])]).await else {
                 led.insert(old); // it is asked again
                 continue;
             };
@@ -314,13 +320,31 @@ impl Links {
             let Ok(row) = self.rpc.call("aria2.tellStatus", vec![json!(new), json!(ROW)]).await else { continue };
             let files = named(&row);
             let done = !files.is_empty() && self.programs.commit(|b| {
-                b.lead(&old, new, &files);
+                b.lead(&old, new, &chosen(&d), &files);
                 true
             }).is_ok();
             if done {
+                // One torrent has one row. Until its files were written down here this one was what they are found by.
+                let _ = self.rpc.remove_download_result(&old).await;
                 self.finish_joined().await;
             }
         }
         led
+    }
+
+    /// The same for a link list of the owner, which no submission has: its files are his in the download that goes on. `d`: the ended row.
+    /// False: it is to be tried again.
+    pub(in crate::links) async fn led_his(&self, d: &Value) -> bool {
+        let (Some(old), Some(new)) = (d["gid"].as_str(), d["followedBy"][0].as_str()) else { return true };
+        if d["status"] != "complete" || d["infoHash"].as_str().is_none_or(str::is_empty) || d["pathweftMark"].is_string() || d["belongsTo"].is_string() || old == new {
+            return true;
+        }
+        let wants: Vec<Want> = chosen(d).into_iter().map(|f| Want { index: f.index, place: Some(f.place), own: true }).collect();
+        if wants.is_empty() || self.want_files(new, &wants).await.is_err() {
+            return wants.is_empty();
+        }
+        self.programs.share(new);
+        self.store().note_moved(old, new);
+        self.rpc.remove_download_result(old).await.is_ok()
     }
 }

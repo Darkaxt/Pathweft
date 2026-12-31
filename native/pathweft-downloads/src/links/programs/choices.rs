@@ -160,7 +160,7 @@ impl Book {
             // The row that stood for all files becomes the first that was chosen; the places of the others stay. Cancelled meanwhile, it stays so.
             let mut place = s.items.iter().position(|i| gid_of(&i.id) == c.gid && s.row_for_all(i));
             let gone = one.file == 0 && place.is_none();
-            let has: HashSet<usize> = s.items.iter().filter(|i| gid_of(&i.id) == c.gid).map(|i| i.file).collect();
+            let has: HashSet<usize> = s.items.iter().filter(|i| gid_of(&i.id) == c.gid).filter_map(Item::number_inside).collect();
             let part = s.parts.get(one.part).cloned().unwrap_or_default();
             // One that failed has its message, also when it is tried again; and who takes a file out does not choose.
             let first = |i: &Item| gid_of(&i.id) == c.gid && i.file > 0 && i.state == State::Open && i.error.is_empty() && s.parts.get(i.part).is_some_and(|p| p.choose);
@@ -182,7 +182,7 @@ impl Book {
             let mut given = s.given();
             for (file, name, size) in says.new.into_iter().filter(|(file, ..)| !gone && !has.contains(file)) {
                 let at = part.place(c.root.as_deref(), &name);
-                let new = Item { id: c.gid.clone(), name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, at, paused: c.apart && part.paused, paused_at: None, torbox: Some(false), ..one.clone() };
+                let new = Item { id: c.gid.clone(), name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, at, place: String::new(), paused: c.apart && part.paused, paused_at: None, torbox: Some(false), ..one.clone() };
                 s.put(place.take(), new, &mut given);
             }
             for i in s.items.iter().filter(|i| gid_of(&i.id) == c.gid) {

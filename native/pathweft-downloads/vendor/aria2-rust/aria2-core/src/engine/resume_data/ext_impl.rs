@@ -171,6 +171,12 @@ impl ResumeDataExt for ResumeData {
                     base64::engine::general_purpose::STANDARD.encode(json),
                 );
             }
+            if group.bt_choice_in_torrent() {
+                options_map.insert(
+                    crate::session::bt_metadata_store::BT_CHOICE_KEY.to_string(),
+                    "true".to_string(),
+                );
+            }
         }
 
         #[cfg(feature = "bittorrent")]

@@ -178,6 +178,11 @@ impl MetalinkToRequestGroup {
         if source_files.is_empty() {
             return Ok(Vec::new());
         }
+        // Pathweft #733: the torrent numbers its files in its own way; what it is to give goes by the names in the mappings.
+        let options = &DownloadOptions {
+            select_file: None,
+            ..options.clone()
+        };
         let (numbers, source_files): (Vec<usize>, Vec<MetalinkFile>) =
             source_files.into_iter().unzip();
         let groups = group_torrent_files_by_metaurl(&source_files);

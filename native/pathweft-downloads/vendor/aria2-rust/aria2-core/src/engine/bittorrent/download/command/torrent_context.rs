@@ -352,7 +352,7 @@ pub(super) fn apply_index_out_paths(
     Ok(())
 }
 
-pub(super) fn apply_file_places(
+pub(crate) fn apply_file_places(
     context: &mut crate::download::DownloadContext,
     file_places: Option<&str>,
 ) -> Result<()> {

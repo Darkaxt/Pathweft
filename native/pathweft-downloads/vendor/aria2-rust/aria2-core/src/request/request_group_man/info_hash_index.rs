@@ -358,13 +358,20 @@ impl RequestGroupMan {
                 let mut changes = HashMap::new();
                 // Without one all files are chosen, also when the child was made from an older choice.
                 let is_torrent = cg.knows_torrent();
+                // The parent's numbers are those of its link list, which a torrent in that does not share.
+                #[cfg(feature = "bittorrent")]
+                let own_numbers = cg.bt_dependency_descriptor().is_some();
+                #[cfg(not(feature = "bittorrent"))]
+                let own_numbers = false;
+                let parent_select = parent_select.as_ref().filter(|_| !own_numbers);
+                let parent_places = parent_places.as_ref().filter(|_| !own_numbers);
                 if parent_select.is_some() || is_torrent {
                     changes.insert(
                         "select-file".to_string(),
-                        serde_json::Value::String(parent_select.clone().unwrap_or_default()),
+                        serde_json::Value::String(parent_select.cloned().unwrap_or_default()),
                     );
                 }
-                if let Some(ref places) = parent_places {
+                if let Some(places) = parent_places {
                     changes.insert(
                         "pathweft-file-places".to_string(),
                         serde_json::Value::String(places.clone()),
@@ -385,9 +392,9 @@ impl RequestGroupMan {
                 if !changes.is_empty() {
                     let _ = cg.apply_runtime_options(changes);
                     if parent_select.is_some() || is_torrent {
-                        let _ = cg.apply_select_file_to_context(parent_select.as_deref());
+                        let _ = cg.apply_select_file_to_context(parent_select.map(String::as_str));
                     }
-                    let _ = cg.apply_file_places_to_context(parent_places.as_deref());
+                    let _ = cg.apply_file_places_to_context(parent_places.map(String::as_str));
                 }
                 if !parent_extra_trackers.is_empty() {
                     cg.append_bt_trackers(&parent_extra_trackers);

@@ -111,7 +111,7 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Queue == null && !ask.StartNow) return rows;
         var ids = behind.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
         // A choice in this same request ends the wait of what it chooses in, and of nothing else.
-        var chosen = behind.Where(d => ask.Take?.Any(t => t.Source == (string)files[d.Number]["source"] && (int?)files[d.Number]["file"] is { } inside && t.Files.Contains(inside)) == true).Select(d => d.Id).ToHashSet();
+        var chosen = behind.Where(d => ask.Take?.Any(t => t.Source == (string)files[d.Number]["source"] && (int?)(files[d.Number]["list_file"] ?? files[d.Number]["file"]) is { } inside && t.Files.Contains(inside)) == true).Select(d => d.Id).ToHashSet();
         await PassedAsync(ask, await WholeListAsync(), ids, own, rows, chosen, alone: ask.Take == null && ids.Count == 1);
         return rows;
     }

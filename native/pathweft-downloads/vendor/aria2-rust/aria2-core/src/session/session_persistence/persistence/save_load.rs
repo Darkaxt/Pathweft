@@ -502,6 +502,9 @@ fn restore_metalink_graphs(
         let file_mappings = persisted_options
             .and_then(|options| decode_json_file_mappings(options.get("aria2-rust-file-mappings")))
             .unwrap_or_default();
+        let chosen_in_torrent = persisted_options.is_some_and(|options| {
+            options.contains_key(crate::session::bt_metadata_store::BT_CHOICE_KEY)
+        });
         let metadata_data = payload.recover().bt_metadata_data();
         let memory_source = persisted_options
             .and_then(|options| options.get("aria2-rust-metadata-memory"))
@@ -578,7 +581,8 @@ fn restore_metalink_graphs(
                 fallback_uris,
             )
         }
-        .with_file_mappings(file_mappings);
+        .with_file_mappings(file_mappings)
+        .with_choice_in_torrent(chosen_in_torrent);
         payload.recover().set_dependency(Box::new(dependency));
         let _ = metadata_group;
     }

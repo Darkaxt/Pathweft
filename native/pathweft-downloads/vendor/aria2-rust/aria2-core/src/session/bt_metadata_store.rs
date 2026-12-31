@@ -19,6 +19,9 @@ pub const BT_METADATA_DATA_KEY: &str = "aria2-rust-bt-metadata-data";
 /// Pathweft (#854): `true` for a torrent that is known to be private. Its description may not be readable at the next start.
 pub const BT_PRIVATE_KEY: &str = "aria2-rust-private";
 
+/// #733: `select-file` of a link list's torrent is in the numbers of the torrent. Earlier versions saved those of the list, without this.
+pub const BT_CHOICE_KEY: &str = "aria2-rust-choice-in-torrent";
+
 /// Interned, immutable BitTorrent metadata bytes paired with their SHA-256 hex digest.
 #[derive(Clone, Debug)]
 pub struct BtMetadata {

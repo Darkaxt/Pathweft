@@ -446,6 +446,8 @@ impl CoreRpcBackend {
 
             #[cfg(all(feature = "metalink", feature = "bittorrent"))]
             {
+                // Pathweft #733: these are the numbers of the list, not of its torrents.
+                snapshot.remove("select-file");
                 for graph in expansion.torrent_graphs {
                     let metadata_gid = graph.metadata.recover().gid();
                     let payload_gid = graph.payload.recover().gid();

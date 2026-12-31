@@ -44,8 +44,8 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
     if d["status"] != "complete" && !(torrent && d["seeder"] == "true") {
         return None;
     }
-    // A magnet's metadata or a .torrent file that became a download of its own.
-    if d["followedBy"].as_array().is_some_and(|f| !f.is_empty()) {
+    // A magnet's metadata or a .torrent file that became a download of its own, or that of a torrent in a link list.
+    if d["followedBy"].as_array().is_some_and(|f| !f.is_empty()) || d["belongsTo"].is_string() {
         return None;
     }
     let (folder, file) = folder_and_name(d)?;
@@ -178,13 +178,18 @@ impl Links {
         let counts = ["numActive", "numWaiting", "numStopped", "numStoppedTotal"].map(count).join(":");
         const FINISHED_KEYS: &[&str] = &[
             "gid", "status", "totalLength", "completedLength", "dir", "infoHash",
-            "seeder", "bittorrent", "followedBy", "pathweftFiles", "writtenFile",
+            "seeder", "bittorrent", "followedBy", "pathweftFiles", "writtenFile", "pathweftMark", "belongsTo",
         ];
         let mut rows = Vec::new();
         if self.finished.state().counts != counts {
             let Ok(stopped) = self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await else { return };
             rows = stopped;
             self.finished.state().counts = counts;
+            for d in rows.iter().filter(|d| d["followedBy"].is_array()) {
+                if !self.led_his(d).await {
+                    self.finished.state().counts.clear();
+                }
+            }
             self.drop_parts().await;
         }
         // A torrent changes no count when it goes from downloading to seeding.

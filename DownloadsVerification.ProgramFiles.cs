@@ -174,12 +174,13 @@ internal static partial class DownloadsVerification
             // It is the torrent t-1 still runs, whose tracker never answers: it joins that download, and goes on when t-1 is cancelled.
             JsonNode runs = null, holds = null;
             async Task<int> Packs() => (await client.ListAllAsync())?.Count(i => i.Gid == gid || i.Dir?.TrimEnd('\\').StartsWith(staging, StringComparison.OrdinalIgnoreCase) == true && i.Name.Contains("pack", StringComparison.Ordinal)) ?? -1;
+            async Task<string> Rows() => $"{await Packs()} rows of it, the running one {gid}, chosen there {string.Join(",", (await client.GetFilesAsync(gid)).Where(f => f.Selected).Select(f => f.Index))}";
             check(await WaitUntilAsync(async () => (string)(runs = Files((await Status(mayId)).Say).FirstOrDefault())?["state"] == "downloading" && (string)runs["download"] == gid
                 && (string)(holds = (await Status(Id(first.Say))).Say["submission"])?["state"] == "downloading", TimeSpan.FromSeconds(20)) && await Packs() == 1,
-                $"TORR-01, TORR-08 a file of a torrent in a link list joins the running download of that torrent: {runs?.ToJsonString()} beside {holds?.ToJsonString()}");
+                $"TORR-01, TORR-08 a file of a torrent in a link list joins the running download of that torrent: {await Rows()}; {runs?.ToJsonString()} beside {holds?.ToJsonString()}");
             var free = await Ask(new { protocol = 1, request = "cancel", full = true, program = Who(), submission = Id(first.Say) });
             check(free.Exit == 0 && await Packs() == 1 && (await client.GetFilesAsync(gid)).Any(f => f.Index == 2 && f.Selected) && (string)(runs = Files((await Status(mayId)).Say).FirstOrDefault())?["state"] == "downloading",
-                $"TORR-08 the file of the link list goes on when the other submission of that torrent is cancelled: {runs?.ToJsonString()} after {free.Say.ToJsonString()}");
+                $"TORR-08 the file of the link list goes on when the other submission of that torrent is cancelled: {await Rows()}; {runs?.ToJsonString()} after {free.Say.ToJsonString()}");
             var ended = await Ask(new { protocol = 1, request = "cancel", full = true, program = Who(), submission = mayId });
             check(ended.Exit == 0 && await WaitUntilAsync(async () => (await Status(mayId)).Say["submission"]?["state"]?.ToString() == "cancelled", TimeSpan.FromSeconds(20)), "PROG-07 cancel ends a torrent of a link list: " + ended.Say.ToJsonString());
         }

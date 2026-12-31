@@ -198,6 +198,16 @@ impl RequestGroup {
         ))
     }
 
+    /// Pathweft #733: the choice of a link list's torrent is in the numbers of the torrent.
+    #[cfg(feature = "bittorrent")]
+    pub fn bt_choice_in_torrent(&self) -> bool {
+        let dependency = self.dependency.recover();
+        dependency
+            .as_ref()
+            .and_then(|d| d.as_any().downcast_ref::<super::BtDependency>())
+            .is_some_and(super::BtDependency::is_chosen_in_torrent)
+    }
+
     /// Attach metadata provenance to this group.
     pub fn set_metadata_info(&self, info: MetadataInfo) {
         *self.metadata_info.recover_mut() = Some(info);

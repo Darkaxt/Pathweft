@@ -9,8 +9,8 @@ use crate::request::request_group::{
     DownloadOptions, DownloadResult, DownloadResultCode, DownloadStatus, RequestGroup,
 };
 use crate::session::bt_metadata_store::{
-    BT_METADATA_REF_KEY, BT_PRIVATE_KEY, BtMetadata, SavedBtMetadata, load_metadata_from_ref,
-    torrents_dir_for_session, write_metadata_file,
+    BT_CHOICE_KEY, BT_METADATA_REF_KEY, BT_PRIVATE_KEY, BtMetadata, SavedBtMetadata,
+    load_metadata_from_ref, torrents_dir_for_session, write_metadata_file,
 };
 use crate::util::rwlock_ext::RwLockRecover;
 
@@ -209,6 +209,9 @@ fn group_to_entry_parts(group: &RequestGroup) -> Option<SessionPart> {
                 }
                 if let Ok(encoded) = encode_descriptor(&file_mappings) {
                     options.insert("aria2-rust-file-mappings".to_string(), encoded);
+                }
+                if group.bt_choice_in_torrent() {
+                    options.insert(BT_CHOICE_KEY.to_string(), "true".to_string());
                 }
             }
 

@@ -12,7 +12,7 @@ use aria2_core::request::request_group::{BtDependency, BtFileMapping, MetadataIn
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
 use aria2_core::session::bt_metadata_store::{
-    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BT_PRIVATE_KEY,
+    BT_CHOICE_KEY, BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BT_PRIVATE_KEY,
 };
 #[cfg(feature = "bittorrent")]
 use aria2_core::session::bt_metadata_store::{
@@ -344,8 +344,8 @@ impl App {
         session_path: &Path,
         entry: &SessionEntry,
         payload_gid: GroupId,
-        payload_options: DownloadOptions,
-        option_snapshot: std::collections::HashMap<String, serde_json::Value>,
+        mut payload_options: DownloadOptions,
+        mut option_snapshot: std::collections::HashMap<String, serde_json::Value>,
     ) -> std::result::Result<usize, String> {
         let metadata_gid = GroupId::new(entry.gid);
         if metadata_gid == payload_gid {
@@ -387,6 +387,12 @@ impl App {
             decode_session_uris(entry.options.get("aria2-rust-fallback-uris")).unwrap_or_default();
         let file_mappings = decode_session_mappings(entry.options.get("aria2-rust-file-mappings"))
             .unwrap_or_default();
+        let chosen_in_torrent = entry.options.contains_key(BT_CHOICE_KEY);
+        if !file_mappings.is_empty() && !chosen_in_torrent {
+            // These are the numbers of the list.
+            payload_options.select_file = None;
+            option_snapshot.remove("select-file");
+        }
         let saved_metadata =
             resolve_bt_session_metadata(session_path, &entry.options, entry.gid);
         let memory_source = entry
@@ -475,7 +481,8 @@ impl App {
                 fallback_uris,
             )
         }
-        .with_file_mappings(file_mappings);
+        .with_file_mappings(file_mappings)
+        .with_choice_in_torrent(chosen_in_torrent);
         payload.recover().set_dependency(Box::new(dependency));
         payload.recover().set_total_length(entry.total_length);
         payload

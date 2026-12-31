@@ -562,7 +562,8 @@ internal sealed partial class DownloadsClient
 
         void AddArray(JsonElement arr)
         {
-            foreach (var el in arr.EnumerateArray()) list.Add(ParseItem(el, modules));
+            // What only fetches the description of a torrent in a link list is that torrent's; it has its own row.
+            foreach (var el in arr.EnumerateArray()) if (!el.TryGetProperty("belongsTo", out _)) list.Add(ParseItem(el, modules));
         }
 
         AddArray(first);

@@ -327,6 +327,11 @@ impl Links {
 }
 
 impl Item {
+    /// Its number in its torrent. A file of a link list has another one there than in the list, and none before the torrent is known.
+    pub(super) fn number_inside(&self) -> Option<usize> {
+        index_of(&self.id).or((self.file > 0 && self.place.is_empty()).then_some(self.file))
+    }
+
     /// Its path inside its torrent as `find` gives it, whatever its name on the disk is (TORR-13).
     pub(super) fn path_inside(&self) -> Option<&str> {
         let named = self.file > 0 && self.place.is_empty() && !self.alone;

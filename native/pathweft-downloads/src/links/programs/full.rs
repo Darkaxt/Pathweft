@@ -108,8 +108,8 @@ impl Item {
             return has.files.iter().find(|f| f.index == n);
         }
         match has.holds {
-            0 => has.files.iter().find(|f| f.index == self.file),
-            1 => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or(has.files.first()),
+            0 if self.place.is_empty() => has.files.iter().find(|f| f.index == self.file),
+            1 => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or(has.files.first().filter(|_| has.files.len() == 1)),
             _ => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)),
         }
     }
