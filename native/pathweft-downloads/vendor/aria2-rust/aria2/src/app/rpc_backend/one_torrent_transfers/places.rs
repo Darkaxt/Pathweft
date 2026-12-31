@@ -239,16 +239,17 @@ async fn a_single_file_is_written_where_it_is_told() {
             host = Host::start_in(host.stop().await).await;
         }
         swarm.seed.allow.send_replace(ALL);
-        for _ in 0..4000 {
-            let told = host.told(&gid, 1).await;
+        let mut told = Value::Null;
+        for _ in 0..1000 {
+            told = host.told(&gid, 1).await;
             if told["delivered"] == json!(true) && Path::new(told["path"].as_str().unwrap()) == real_place {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(host.place_of(&gid, 1).await, real_place, "{case}");
+        assert_eq!(Path::new(told["path"].as_str().unwrap()), real_place, "{case}: {told}");
+        assert_eq!(told["delivered"], json!(true), "{case}: {told}, {:?}, {:?}", host.status(&gid), host.left(""));
         assert!(read(&real_place) == swarm.seed.data, "{case}");
-        assert_eq!(host.told(&gid, 1).await["delivered"], json!(true), "{case}");
         if taken {
             assert_eq!(read(&place), [7; ALONE + 9], "{case}");
         }
