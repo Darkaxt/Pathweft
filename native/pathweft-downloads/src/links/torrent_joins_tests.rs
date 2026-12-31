@@ -31,7 +31,11 @@ async fn go_on(s: &Service, gid: &str) {
 async fn all_there(s: &Service, swarm: &Swarm, gid: &str, files: &[(usize, &str)]) {
     for (n, folder) in files {
         let place = s.out.join(folder).join(format!("Set/n{n}.bin"));
-        until(&format!("{} is whole", place.display()), async || std::fs::read(&place).is_ok_and(|b| b == bytes_of(swarm, *n, LENGTH)).then_some(())).await;
+        let whole = async || std::fs::read(&place).is_ok_and(|b| b == bytes_of(swarm, *n, LENGTH)).then_some(());
+        if tokio::time::timeout(Duration::from_secs(20), until("it is whole", whole)).await.is_err() {
+            let there = |folder: &str| std::fs::read_dir(s.out.join(folder)).into_iter().flatten().flatten().map(|f| (f.file_name(), f.metadata().map(|m| m.len()).unwrap_or(0))).collect::<Vec<_>>();
+            panic!("{} is not whole: {:?}, {:?}, {:?}, {:?}", place.display(), there("Set"), there("second/Set"), s.links.store().torrents, rows_of(s).await);
+        }
     }
     let copies: Vec<(usize, bool)> = s.links.store().torrent(gid).unwrap().copies.iter().map(|c| (c.index, c.own)).collect();
     assert_eq!(copies.len(), 1, "{copies:?}");
