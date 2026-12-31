@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use super::moved_files::{checked_ranges, has_piece};
+use super::moved_files::has_piece;
 use super::new_places::{NewPlace, halted};
 use super::start_check::{piece_is_right, single_piece_is_right};
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
@@ -48,8 +48,8 @@ impl BtDownloadCommand {
         }
     }
 
-    /// Whether the file at this place is still the one of this download, by how it looked or by its content. True also when nothing
-    /// lies there.
+    /// Whether the file at this place is still the one of this download. Its content counts only for one of an earlier version, which
+    /// kept no evidence of the file; there it is true also when nothing lies there.
     pub(super) async fn is_still_own(
         &self,
         file: &NewPlace,
@@ -117,43 +117,6 @@ impl BtDownloadCommand {
         Ok(())
     }
 
-    /// A file that is moved can have come to its new place just before the program ended, without a word of it in the saved list. It is
-    /// this one when it holds the noted pieces and nothing else, or when the state beside a single file speaks for what is in it.
-    pub(super) async fn has_just_come(
-        &self,
-        file: &NewPlace,
-        hashes: Option<&PieceManager>,
-        bits: &[u8],
-    ) -> Result<bool> {
-        let moves = self.group.recover().unplaced_files().get(&file.index).is_some_and(|file| file.from.is_some());
-        if !moves || std::fs::metadata(&file.asked).map_or(true, |there| there.len() > file.length) {
-            return Ok(false);
-        }
-        let layout = self.multi_file_layout.as_ref();
-        if layout.is_none()
-            && let Some(beside) = self.bits_beside(&file.asked, false).await
-            && self.noted_is_right(file, hashes, &beside).await? == Some(true)
-        {
-            return Ok(true);
-        }
-        if self.noted_is_right(file, hashes, bits).await? != Some(true) {
-            return Ok(false);
-        }
-        let ranges = match (layout, hashes) {
-            (Some(layout), _) => layout
-                .get_file_info(file.index)
-                .map(|info| checked_ranges(info, layout.piece_length(), bits))
-                .unwrap_or_default(),
-            (None, Some(hashes)) => {
-                let length = u64::from(hashes.piece_length());
-                let noted = (0..hashes.num_pieces()).filter(|&piece| has_piece(bits, piece));
-                noted.map(|piece| (u64::from(piece) * length, (u64::from(piece) + 1) * length)).collect()
-            }
-            _ => return Ok(false),
-        };
-        Ok(holds_nothing(file.asked.clone(), ranges).await)
-    }
-
     /// Whether all pieces that are noted for this file are in it. A piece that it shares counts only when it has none of its own.
     /// None: nothing is noted for it.
     pub(super) async fn noted_is_right(
@@ -213,12 +176,12 @@ impl BtDownloadCommand {
     pub(super) fn rest_places(&self) {
         let group = self.group.recover();
         let Some(layout) = &self.multi_file_layout else {
-            group.rest_place(0, &self.output_path, false);
+            group.rest_place(0, &self.output_path);
             return;
         };
         for index in 0..layout.num_files() {
             if let Some(path) = layout.file_absolute_path(index) {
-                group.rest_place(index, &path, false);
+                group.rest_place(index, &path);
             }
         }
     }
@@ -230,33 +193,20 @@ impl BtDownloadCommand {
         else {
             return Ok(());
         };
-        let (mut hashes, bits) = (None, self.group.recover().get_bt_bitfield().unwrap_or_default());
         for (index, entry) in context.get_file_entries().iter().enumerate() {
             let Some(asked) = layout.file_absolute_path(index).filter(|_| !entry.is_requested()) else { continue };
-            let ownership = {
+            let own = {
                 let group = self.group.recover();
-                if group.was_found(index) { Ownership::Foreign } else { group.ownership(index, &asked) }
-            };
-            let file = NewPlace { index, asked, length: entry.length() };
-            let own = match ownership {
-                Ownership::Own => true,
-                Ownership::Foreign => false,
-                Ownership::Unproven => {
-                    if hashes.is_none() {
-                        hashes = Some(self.start_hashes()?);
-                    }
-                    let fits = std::fs::metadata(&file.asked).is_ok_and(|there| there.len() <= file.length);
-                    fits && self.noted_is_right(&file, hashes.as_ref(), &bits).await? == Some(true)
-                }
+                !group.was_found(index) && group.is_own_place(index, &asked)
             };
             if !own {
                 continue;
             }
-            match std::fs::remove_file(&file.asked) {
-                Ok(()) => tracing::info!(path = %file.asked.display(), "Removed unselected BitTorrent file"),
+            match std::fs::remove_file(&asked) {
+                Ok(()) => tracing::info!(path = %asked.display(), "Removed unselected BitTorrent file"),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    tracing::warn!(path = %file.asked.display(), %error, "Could not remove unselected BitTorrent file");
+                    tracing::warn!(path = %asked.display(), %error, "Could not remove unselected BitTorrent file");
                 }
             }
         }

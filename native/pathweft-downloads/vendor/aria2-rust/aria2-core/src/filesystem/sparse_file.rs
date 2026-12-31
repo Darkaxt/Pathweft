@@ -83,6 +83,11 @@ pub(crate) struct FileState {
 }
 
 impl FileState {
+    /// Volume and number of the file.
+    pub(crate) fn id(&self) -> (u32, u32, u32) {
+        self.id
+    }
+
     pub(crate) fn of(file: &File) -> io::Result<Self> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: the file is open and `info` outlives the call.

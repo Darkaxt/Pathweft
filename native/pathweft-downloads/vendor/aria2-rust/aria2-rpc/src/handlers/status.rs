@@ -148,6 +148,7 @@ fn serialize_status(
     add_optional!("pathweftWebSeeds", &status.pathweft_web_seeds);
     add_optional!("pathweftFiles", &status.pathweft_files);
     add_optional!("pathweftStages", &status.pathweft_stages);
+    add_optional!("pathweftClaimed", &status.pathweft_claimed);
 
     Ok(serde_json::Value::Object(fields))
 }

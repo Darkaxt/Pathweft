@@ -15,7 +15,7 @@ pub(super) fn has_piece(bits: &[u8], piece: u32) -> bool {
 }
 
 /// Where the checked pieces of `bits` are in the file.
-pub(super) fn checked_ranges(file: &FileInfo, piece_length: u32, bits: &[u8]) -> Vec<(u64, u64)> {
+fn checked_ranges(file: &FileInfo, piece_length: u32, bits: &[u8]) -> Vec<(u64, u64)> {
     let nominal = u64::from(piece_length);
     let start = u64::from(file.start_piece) * nominal + u64::from(file.start_offset_in_piece);
     let mut ranges: Vec<(u64, u64)> = Vec::new();

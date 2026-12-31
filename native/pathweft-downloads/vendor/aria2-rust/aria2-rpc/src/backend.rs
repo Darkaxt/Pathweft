@@ -312,6 +312,8 @@ pub struct StatusFileMode {
     pub include_summary: bool,
     /// `pathweftStages`.
     pub include_stages: bool,
+    /// `pathweftClaimed`: it looks at every file on the disk.
+    pub include_claimed: bool,
 }
 
 impl StatusFileMode {
@@ -322,6 +324,7 @@ impl StatusFileMode {
             include_files: keys.is_empty() || has("files"),
             include_summary: has("pathweftFiles"),
             include_stages: has("pathweftStages"),
+            include_claimed: has("pathweftClaimed"),
         }
     }
 
@@ -330,6 +333,7 @@ impl StatusFileMode {
             include_files: true,
             include_summary: false,
             include_stages: false,
+            include_claimed: false,
         }
     }
 
@@ -339,6 +343,7 @@ impl StatusFileMode {
             include_files: self.include_files || other.include_files,
             include_summary: self.include_summary || other.include_summary,
             include_stages: self.include_stages || other.include_stages,
+            include_claimed: self.include_claimed || other.include_claimed,
         }
     }
 }

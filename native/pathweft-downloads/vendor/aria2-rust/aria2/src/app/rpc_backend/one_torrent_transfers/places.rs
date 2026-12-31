@@ -236,7 +236,7 @@ async fn a_single_file_is_written_where_it_is_told() {
         let now = host.place_of(&gid, 1).await;
         assert!(now == old || now == real_place, "{case}: {}", now.display());
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         swarm.seed.allow.send_replace(ALL);
         let mut told = Value::Null;

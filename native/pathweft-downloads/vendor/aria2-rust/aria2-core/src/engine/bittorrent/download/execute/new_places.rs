@@ -116,6 +116,9 @@ impl BtDownloadCommand {
             let group = self.group.recover();
             let own = group.ownership(file.index, &file.asked) == Ownership::Own;
             if own {
+                if group.was_cut_off(file.index, &file.asked) {
+                    group.check_files_at_start();
+                }
                 group.hold_place(file.index);
             }
             !own
@@ -132,7 +135,7 @@ impl BtDownloadCommand {
             if was_own {
                 self.forget_what_went_with(&file, &bits).await?;
             }
-            match self.settle(&file, hashes.as_ref(), &bits).await? {
+            match self.settle(&file, hashes.as_ref()).await? {
                 Ok(settled) => {
                     let real = settled.path;
                     if settled.right {
@@ -176,13 +179,11 @@ impl BtDownloadCommand {
         Ok(take_piece_manager(&mut meta, pieces, length, total))
     }
 
-    /// The inner error: another file is there and stays, and no other name is allowed. `bits`: the pieces that are
-    /// noted as complete.
+    /// The inner error: another file is there and stays, and no other name is allowed.
     pub(super) async fn settle(
         &self,
         file: &NewPlace,
         hashes: Option<&PieceManager>,
-        bits: &[u8],
     ) -> Result<std::result::Result<Settled, String>> {
         let own = |path: PathBuf| Settled { path, right: false, own: true };
         let Some(places) = &self.output_path_reservation else {
@@ -206,9 +207,6 @@ impl BtDownloadCommand {
                 }
                 There::SameLength if self.is_right(file, hashes).await? => {
                     return Ok(Ok(Settled { path: asked.clone(), right: true, own: true }));
-                }
-                _ if self.has_just_come(file, hashes, bits).await? => {
-                    return Ok(Ok(own(asked.clone())));
                 }
                 // Whoever asks for a check of what is there and allows to overwrite it wants it repaired.
                 There::SameLength if overwrite && (self.check_integrity || self.bt_seed_unverified) => {
@@ -236,13 +234,9 @@ impl BtDownloadCommand {
                     tracing::warn!(asked = %asked.display(), real = %path.display(), "Another file is there");
                     return Ok(Ok(own(path)));
                 }
-                // It can have got this name just before the program ended, without a word of it in the saved list.
-                if self.multi_file_layout.is_none() && self.bits_beside(&path, false).await.is_some() {
-                    return Ok(Ok(own(path)));
-                }
                 let numbered = NewPlace { index: *index, asked: path, length: *length };
                 // It had this name before it was let go or was to go elsewhere.
-                if self.is_still_own(&numbered, hashes, bits).await? {
+                if self.group.recover().is_own_place(*index, &numbered.asked) {
                     return Ok(Ok(own(numbered.asked)));
                 }
                 if matches!(there, There::SameLength) && self.is_right(&numbered, hashes).await? {

@@ -151,7 +151,7 @@ impl PieceDownloadSession<'_> {
             self.selection_seam.make_file_wanted(index, target).await?;
             return Ok(true);
         };
-        let settled = match self.command.settle(&new, Some(&self.piece_manager), &bits).await? {
+        let settled = match self.command.settle(&new, Some(&self.piece_manager)).await? {
             Ok(settled) => settled,
             Err(error) => {
                 // The layout keeps the old place, so nothing goes to the new one.
@@ -269,10 +269,6 @@ impl PieceDownloadSession<'_> {
         let gid_hex = self.command.group.recover().gid().to_hex_string();
         for (idx, &now_chosen) in state.chosen_files.iter().enumerate() {
             let was_chosen = self.last_chosen_files.get(idx).copied().unwrap_or(true);
-            if now_chosen && was_chosen {
-                // It was not let go, or chosen again before this look: it never left the hands of this loop.
-                self.command.group.recover().hold_place(idx);
-            }
             let effective_path = context
                 .get_file_entries()
                 .get(idx)
@@ -325,10 +321,11 @@ impl PieceDownloadSession<'_> {
                 self.selection_seam.make_file_unwanted(idx).await?;
                 let group = self.command.group.recover();
                 group.forget_told(idx);
-                if let Some(path) =
-                    self.command.multi_file_layout.as_ref().and_then(|layout| layout.file_absolute_path(idx))
+                // Without a part file a shared piece is still written to it.
+                if let Some(layout) = self.command.multi_file_layout.as_ref().filter(|layout| layout.part_file().is_some())
+                    && let Some(path) = layout.file_absolute_path(idx)
                 {
-                    group.rest_place(idx, &path, true);
+                    group.rest_place(idx, &path);
                 }
             }
         }
