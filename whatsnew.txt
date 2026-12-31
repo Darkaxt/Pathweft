@@ -11,6 +11,8 @@
 - **Torrents with few peers** could stand still for up to a minute near the end. The missing pieces are now asked for again at once.
 - **Only some files of a torrent:** the space reserved for the files you did not choose is given back.
 - **Web and FTP downloads** that get no data try again as often as your settings allow, before they end with an error.
+- **The editor:** Undo all the way back to the opened text could end Pathweft, and what you typed or undid while a file was being saved could be lost on closing. Both are fixed.
+- **Files of a torrent in a link list:** another file of the torrent than the one in the list could be fetched. The right one comes now.
 - **Link lists you still have to choose from** keep waiting at Resume all until you have chosen.
 - **Performance, Network, Services, Maintenance and Windows apps** answer faster, and updates that run as administrator show how far they are.
 - **Settings:** long captions on buttons are no longer cut off, and all password boxes look and work the same.
