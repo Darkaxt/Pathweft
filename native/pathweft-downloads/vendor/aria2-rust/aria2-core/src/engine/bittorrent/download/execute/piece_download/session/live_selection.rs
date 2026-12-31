@@ -164,6 +164,11 @@ impl PieceDownloadSession<'_> {
             }
         };
         self.command.group.recover_mut().file_is_at(index, &new.asked, &settled.path, settled.own, settled.right);
+        // Blocks of pieces that are not whole do not go along: with them the pieces would be wrong.
+        if let Some(file) = self.command.multi_file_layout.as_ref().and_then(|layout| layout.get_file_info(index)) {
+            let pieces = file.start_piece..=file.end_piece;
+            self.in_flight_pieces.retain(|piece, _| !pieces.contains(piece) || being_fetched.contains(&(*piece as usize)));
+        }
         if settled.right && let Some(layout) = self.command.multi_file_layout.clone() {
             layout.adopt_file(index, settled.path);
             self.take_pieces_of(&layout, index, being_fetched, web_seeds).await;

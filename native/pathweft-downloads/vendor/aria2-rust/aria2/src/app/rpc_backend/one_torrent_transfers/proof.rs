@@ -156,6 +156,13 @@ async fn a_file_with_blocks_only_keeps_its_name() {
         swarm.seed.have.send_replace((0..6).collect());
         let gid = host.add_torrent(&swarm.torrent, host.options("2")).await.gid;
         swarm.seed.allow.send_replace(ALL);
+        for _ in 0..2000 {
+            if host.live().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(host.live().is_empty(), "foreign: {foreign}, {} sent, {}", sent(&swarm.seed), host.files_of(&gid).await);
         host.all_done().await;
         let real_place = if foreign { host.file("two.1.bin") } else { place.clone() };
         assert_eq!(host.place_of(&gid, 2).await, real_place);
@@ -303,7 +310,7 @@ async fn a_forced_stop_keeps_what_a_paused_torrent_has() {
 }
 
 /// The files of this download that were told until now.
-async fn told_files(events: &mut aria2_core::engine::download_event_hooks::DownloadEventStream, gid: &str) -> Vec<usize> {
+async fn told_files(events: &mut tokio::sync::mpsc::UnboundedReceiver<DownloadNotification>, gid: &str) -> Vec<usize> {
     let mut told = Vec::new();
     while let Ok(event) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
         match event.expect("events were lost") {
@@ -319,7 +326,7 @@ async fn told_files(events: &mut aria2_core::engine::download_event_hooks::Downl
 #[tokio::test]
 async fn a_file_that_is_whole_at_the_start_is_told_once() {
     let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 0).await);
-    let mut events = DownloadEventHooks::shared().subscribe();
+    let mut events = events_from_now();
     std::fs::create_dir_all(host.file("")).unwrap();
     std::fs::write(host.file("two.bin"), real(&swarm.seed, &EVEN, 2)).unwrap();
     let gid = host.add_torrent(&swarm.torrent, host.options("1,2")).await.gid;
@@ -339,7 +346,7 @@ async fn a_file_that_is_whole_at_the_start_is_told_once() {
 #[tokio::test]
 async fn files_are_told_also_when_the_check_ends_the_torrent() {
     let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 0).await);
-    let mut events = DownloadEventHooks::shared().subscribe();
+    let mut events = events_from_now();
     std::fs::create_dir_all(host.file("")).unwrap();
     for (number, (name, _)) in EVEN.iter().enumerate() {
         std::fs::write(host.file(name), real(&swarm.seed, &EVEN, number + 1)).unwrap();

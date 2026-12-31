@@ -95,6 +95,28 @@ impl BtDownloadCommand {
         ranges
     }
 
+    /// Another file lies at the place of this one. The pieces that are noted for it are looked at again, and its blocks are not waited
+    /// upon: with them their pieces would be wrong. Those of other files stay.
+    pub(super) async fn forget_what_went_with(&self, file: &NewPlace, bits: &[u8]) -> Result<()> {
+        let layout = self.multi_file_layout.as_ref();
+        let info = layout.and_then(|layout| layout.get_file_info(file.index));
+        let pieces = info.map_or(0..=u32::MAX, |info| info.start_piece..=info.end_piece);
+        if (0..bits.len() as u32 * 8).any(|piece| pieces.contains(&piece) && has_piece(bits, piece)) {
+            self.group.recover().check_files_at_start();
+        }
+        if layout.is_some()
+            && let Some(mut state) = self.state_beside(&self.output_path, true).await
+        {
+            let all = state.in_flight_pieces().to_vec();
+            let left: Vec<_> = all.iter().filter(|piece| !pieces.contains(&piece.index)).cloned().collect();
+            if left.len() < all.len() {
+                state.set_in_flight_pieces(left);
+                state.save().await?;
+            }
+        }
+        Ok(())
+    }
+
     /// A file that is moved can have come to its new place just before the program ended, without a word of it in the saved list. It is
     /// this one when it holds the noted pieces and nothing else, or when the state beside a single file speaks for what is in it.
     pub(super) async fn has_just_come(

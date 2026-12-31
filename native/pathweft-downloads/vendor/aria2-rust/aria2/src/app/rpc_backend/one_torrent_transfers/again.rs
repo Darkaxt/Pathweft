@@ -79,7 +79,7 @@ async fn a_repeat_under_a_chosen_id_tells_the_old_one() {
     let (host, swarm) = (Host::start().await, torrent_of(&FOUR, ALL).await);
     let first = host.add_torrent(&swarm.torrent, host.options("1")).await;
     host.all_done().await;
-    let mut events = DownloadEventHooks::shared().subscribe();
+    let mut events = events_from_now();
     let new = GroupId::new(host.app.request_man.next_available_gid().value() + (1 << 24));
     let mut options = host.options("3");
     options["gid"] = json!(new.to_hex_string());

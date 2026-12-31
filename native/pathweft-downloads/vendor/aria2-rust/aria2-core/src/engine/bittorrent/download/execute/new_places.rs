@@ -129,9 +129,8 @@ impl BtDownloadCommand {
                 self.group.recover().hold_place(file.index);
                 continue;
             }
-            if was_own && bits.iter().any(|byte| *byte != 0) {
-                // Its pieces are noted, but went with the file.
-                self.group.recover().check_files_at_start();
+            if was_own {
+                self.forget_what_went_with(&file, &bits).await?;
             }
             match self.settle(&file, hashes.as_ref(), &bits).await? {
                 Ok(settled) => {
