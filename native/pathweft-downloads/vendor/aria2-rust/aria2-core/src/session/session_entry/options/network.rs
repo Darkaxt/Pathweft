@@ -98,6 +98,9 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if let Some(ref v) = opts.pathweft_mark {
         map.insert("pathweft-mark".to_string(), v.clone());
     }
+    if let Some(ref v) = opts.pathweft_listed {
+        map.insert("pathweft-listed".to_string(), v.clone());
+    }
     if opts.pathweft_no_torrents {
         map.insert("pathweft-no-torrents".to_string(), "true".to_string());
     }

@@ -479,6 +479,10 @@ impl DownloadResult {
         if let Some(mark) = &group.options().pathweft_mark {
             self.attrs.insert("pathweftMark".into(), mark.clone());
         }
+        // Pathweft (#966).
+        if let Some(listed) = &group.options().pathweft_listed {
+            self.attrs.insert("pathweftListed".into(), listed.clone());
+        }
         // Pathweft DL-38.
         if let Some(size) = group.options().pathweft_size {
             self.attrs.insert("pathweftSize".into(), size.to_string());

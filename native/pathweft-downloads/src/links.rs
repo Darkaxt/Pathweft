@@ -346,6 +346,9 @@ struct Store {
     /// What the engine does not know of the files of torrents (torrent_files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     torrents: Vec<torrent_files::Kept>,
+    /// The torrents that an earlier version left have their owner written down (#966).
+    #[serde(default)]
+    owners_known: bool,
     /// Torrents that were asked of TorBox more than once, and which of its files belong together (torbox/same.rs).
     #[serde(default, skip_serializing_if = "torbox::Kept::is_empty")]
     through: torbox::Kept,
@@ -437,7 +440,7 @@ impl Links {
                 tracing::warn!("links.json was damaged and is set aside");
                 Store::default()
             }),
-            None => Store::default(),
+            None => Store { owners_known: !downloads_dir.join("session.txt").exists(), ..Default::default() },
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
         let mut migrated = store.migrate_failure_episodes();
@@ -824,11 +827,16 @@ impl Links {
             "gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed",
             "uploadSpeed", "dir", "errorCode", "errorMessage", "infoHash", "seeder", "bittorrent",
             "stopping", "writtenFile", "belongsTo", "pathweftSize", "pathweftMark", "pathweftChoose",
-            "pathweftFiles",
+            "pathweftFiles", "pathweftListed",
         ];
         let mut all = self.rpc.tell_active_keys(ALL_KEYS).await?;
         all.extend(self.rpc.tell_waiting_all_keys(ALL_KEYS).await?);
         all.extend(self.rpc.tell_stopped_all_keys(ALL_KEYS).await?);
+        for d in &all {
+            // Not written down it is before anything is done with that torrent.
+            let _ = self.keep_listed(d);
+        }
+        self.know_owners(&all).await?;
         Ok(all)
     }
 }

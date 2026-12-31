@@ -425,6 +425,10 @@ impl DownloadOptions {
                 .get("pathweft-mark")
                 .filter(|v| !v.is_empty())
                 .cloned(),
+            pathweft_listed: options
+                .get("pathweft-listed")
+                .filter(|v| !v.is_empty())
+                .cloned(),
             pathweft_no_torrents: options
                 .get("pathweft-no-torrents")
                 .is_some_and(|v| v == "true"),

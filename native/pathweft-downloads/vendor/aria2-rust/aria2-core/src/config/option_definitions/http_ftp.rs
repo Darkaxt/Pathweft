@@ -455,6 +455,14 @@ impl crate::config::OptionRegistry {
             ..Default::default()
         });
         self.register(OptionDef {
+            name: "pathweft-listed".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "The files of a torrent that a link list chose; the engine sets it".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
             name: "pathweft-mark".into(),
             opt_type: OptionType::String,
             default_value: OptionValue::None,

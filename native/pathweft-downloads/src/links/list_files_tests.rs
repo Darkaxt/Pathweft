@@ -4,6 +4,9 @@ use super::*;
 use crate::links::{Go, Order, Routes, Take};
 use crate::resolver::Found;
 
+#[path = "owner_list_tests.rs"]
+mod owners;
+
 /// `plain.bin`, then two of the three files of the torrent: 2 and 3 of the list are 1 and 2 of the torrent.
 async fn list_of(torrent: Option<Vec<u8>>) -> Vec<u8> {
     let (web, torrent) = (local_swarm::site(Some(vec![1; 5])).await, local_swarm::site(torrent).await);

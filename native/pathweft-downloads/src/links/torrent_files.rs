@@ -18,7 +18,7 @@ pub(super) const SELECT: &str = "select-file";
 pub(super) const PLACES: &str = "pathweft-file-places";
 pub(super) const PAUSED: &str = "pathweft-file-pause";
 pub(super) const PRIORITY: &str = "pathweft-file-priority";
-const KEYS: &[&str] = &["gid", "status", "infoHash", "seeder", "dir", "bittorrent", "errorMessage", "pathweftChoose", "pathweftFiles", "stopping"];
+const KEYS: &[&str] = &["gid", "status", "infoHash", "seeder", "dir", "bittorrent", "errorMessage", "pathweftChoose", "pathweftFiles", "pathweftListed", "stopping"];
 const GONE: &str = "It is no longer in the list as it was; look at the list again";
 pub(super) const LOST: &str = "The engine's answer was lost; look at the list";
 /// A write that takes longer is not waited for: a drive that sleeps is back by then, one that was unplugged never is.
@@ -90,6 +90,9 @@ pub(super) struct Kept {
     /// The owner took all of its files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// What a link list of his chose is among his files, or was once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<Copy>,
     /// Finished files that were taken off the list.
@@ -105,7 +108,7 @@ pub(super) struct Kept {
 
 impl Kept {
     fn is_empty(&self) -> bool {
-        !self.whole && self.own.is_empty() && self.copies.is_empty() && self.cleared.is_empty() && self.gone.is_empty() && self.requests.is_empty()
+        !self.whole && !self.listed && self.own.is_empty() && self.copies.is_empty() && self.cleared.is_empty() && self.gone.is_empty() && self.requests.is_empty()
     }
 
     fn owns(&self, index: usize) -> bool {
@@ -151,6 +154,7 @@ impl Kept {
 
     fn take_in(&mut self, other: Self) {
         self.whole |= other.whole;
+        self.listed |= other.listed;
         self.cleared.retain(|n| !other.own.contains(n));
         self.gone.retain(|n| !other.own.contains(n));
         // What one side has and shows, the other one does not hide.
@@ -347,10 +351,72 @@ struct Set {
 
 impl Links {
     async fn torrent_row(&self, gid: &str) -> Result<Value, String> {
-        self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(KEYS)]).await.map_err(|e| match e {
-            CallError::Rejected(_) => GONE.into(),
+        let d = self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(KEYS)]).await.map_err(|e| match e {
+            CallError::Rejected(_) => GONE.to_string(),
             CallError::Uncertain(_) => "The engine did not answer".into(),
-        })
+        })?;
+        self.keep_listed(&d)?;
+        Ok(d)
+    }
+
+    /// The files that a link list of the owner chose are his, from the first look at its torrent on (#966). Once: he can let go of them.
+    pub(super) fn keep_listed(&self, d: &Value) -> Result<(), String> {
+        let (Some(files), Some(gid)) = (d["pathweftListed"].as_str(), d["gid"].as_str()) else { return Ok(()) };
+        if self.store().torrent(gid).is_some_and(|t| t.listed) {
+            return Ok(());
+        }
+        self.keep_torrent(gid, hash(d), |t| {
+            t.listed = true;
+            if !t.whole {
+                t.own.extend(listed(files));
+            }
+        }).map(|_| ())
+    }
+
+    /// An earlier version kept nothing of whose files these are. What no submission has is the owner's; that is written down once, before
+    /// anybody can join one of them: every add reads the list first.
+    pub(super) async fn know_owners(&self, all: &[Value]) -> Result<(), String> {
+        if self.store().owners_known {
+            return Ok(());
+        }
+        let mut his: Vec<(String, String, Option<BTreeSet<usize>>)> = Vec::new();
+        for d in all.iter().filter(|d| d["pathweftChoose"] != "true" && !d["pathweftMark"].is_string() && !d["belongsTo"].is_string()) {
+            let (Some(gid), Some(hash)) = (d["gid"].as_str(), d["infoHash"].as_str().filter(|h| !h.is_empty())) else { continue };
+            if self.programs.has_download(gid) {
+                continue;
+            }
+            let files = if d["bittorrent"]["info"].is_object() {
+                Some(chosen(d).iter().map(|f| f.index).collect())
+            } else {
+                // Its files have no names yet; without a choice he takes all.
+                let options = self.rpc.get_option(gid).await.map_err(|_| "The engine did not answer")?;
+                Some(listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""))).filter(|files| !files.is_empty())
+            };
+            his.push((gid.into(), hash.into(), files));
+        }
+        let mut s = self.store();
+        if s.owners_known {
+            return Ok(());
+        }
+        let before = s.torrents.clone();
+        for (gid, hash, files) in his {
+            let t = s.torrent_mut(&gid, &hash);
+            if t.whole || t.listed || !t.own.is_empty() {
+                continue;
+            }
+            match files {
+                Some(files) => t.own = files,
+                None => t.whole = true,
+            }
+        }
+        s.torrents.retain(|t| !t.is_empty());
+        s.owners_known = true;
+        if let Err(e) = self.write(&mut s) {
+            tracing::warn!("{e}");
+            (s.torrents, s.owners_known) = (before, false);
+            return Err(UNSAVED.into());
+        }
+        Ok(())
     }
 
     async fn set_for(&self, gid: &str) -> Result<Set, String> {
@@ -654,7 +720,7 @@ impl Links {
             self.take_away(gid).await?;
             self.keep_torrent(gid, hash(&d), |t| {
                 t.let_go(files);
-                (t.whole, t.own, t.cleared, t.gone) = Default::default();
+                (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default();
             })?;
         } else if live(&d) {
             let before = self.keep_torrent(gid, hash(&d), |t| take_out(t, files, &there))?;
@@ -802,7 +868,7 @@ impl Links {
         self.keep_torrent(gid, hash(&d), |t| t.cleared.extend(there.iter().map(|f| f.index).filter(|n| files.contains(n))))?;
         if !live(&d) && self.store().torrent(gid).is_some_and(|t| there.iter().all(|f| t.hides(f.index))) {
             self.take_away(gid).await?;
-            self.keep_torrent(gid, hash(&d), |t| (t.whole, t.own, t.cleared, t.gone) = Default::default())?;
+            self.keep_torrent(gid, hash(&d), |t| (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default())?;
             let _ = self.rpc.save_session().await;
         }
         Ok(())
@@ -831,7 +897,7 @@ impl Links {
     /// The owner chose the files of a download anew.
     pub fn chosen_by_owner(&self, gid: &str, files: &[usize]) -> Result<(), String> {
         self.keep_torrent(gid, "", |t| {
-            (t.whole, t.own) = (false, files.iter().copied().collect());
+            (t.whole, t.listed, t.own) = (false, true, files.iter().copied().collect());
             t.cleared.retain(|n| !files.contains(n));
         }).map(|_| ())
     }
