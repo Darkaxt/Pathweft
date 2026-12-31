@@ -241,6 +241,48 @@ public partial class MainWindow
         check(File.ReadAllText(one) == text, $"#921 an edit typed while a tab that is being closed is saved does not disappear (the page had \"{text}\", the disk \"{File.ReadAllText(one)}\")");
         EditorWindow.WriteForVerification = null;
 
+        // A is on the disk, B is being written, Undo leads back to A. Every case runs before the first is judged.
+        List<string> wrong = [];
+        foreach (string way in new[] { "Quit", "x" })
+            foreach (int choice in new[] { 0, 1, 2 })
+            {
+                string file = Path.Combine(root, $"exit-921-undo-{way}-{choice}.txt");
+                await Shown(two); // the window outlives the other tab
+                await Fresh(file);
+                write = Hold(file);
+                await EditorWindow.SaveForVerification();
+                await until(write.Reached);
+                text = await EditorWindow.PressForVerification("undo");
+                (answer, before) = (choice, closed());
+                if (way == "Quit") Quit(); else await EditorWindow.PressForVerification("x");
+                await Task.Delay(300);
+                int early = asked;
+                write.Go.SetResult(true);
+                await until(() => File.ReadAllText(file) != "start" || asked > 0);
+                await until(() => way == "Quit" ? closed() > before || leaving == null : asked > 0 || !EditorWindow.OwnsArchiveCopy(file));
+                await Task.Delay(500);
+                bool open = EditorWindow.OwnsArchiveCopy(file);
+                string disk = File.ReadAllText(file), left = open ? await EditorWindow.TypeForVerification("+") : "";
+                if (text != "start" || early != 0 || asked != 1 || open != (choice == 2) || disk != (choice == 0 ? "start" : "first start") || open && left != "+start"
+                    || way == "Quit" && closed() > before == (choice == 2) || way == "x" && !EditorWindow.HasOpenWindow)
+                    wrong.Add($"{way} and {new[] { "Save", "Don't save", "Cancel" }[choice]}: asked {asked} (before the write ended {early}), tab open {open} with \"{left}\", disk \"{disk}\"");
+                if (way == "Quit") ResumeForVerification();
+                EditorWindow.WriteForVerification = null;
+                if (open) { answer = 1; await EditorWindow.PressForVerification("x"); await until(() => !EditorWindow.OwnsArchiveCopy(file)); }
+            }
+        check(wrong.Count == 0, "#921 Undo during a save, then Quit or the x of the tab: the older text is asked about once the write has ended | " + string.Join(" | ", wrong));
+
+        answer = 0;
+        await Shown(two);
+        await Fresh(one);
+        await await EditorWindow.SaveForVerification();
+        File.WriteAllText(one, "elsewhere");
+        await EditorWindow.PressForVerification("reload");
+        await Task.Delay(500);
+        await EditorWindow.PressForVerification("x");
+        await until(() => !EditorWindow.OwnsArchiveCopy(one));
+        check(asked == 0 && !EditorWindow.OwnsArchiveCopy(one) && File.ReadAllText(one) == "elsewhere", $"#921 a tab that was read again after a save, and one without changes, close without a question (asked {asked})");
+
         await Fresh(one);
         EditorWindow.SignOutForVerification = true;
         EditorWindow.CloseWindowForVerification();

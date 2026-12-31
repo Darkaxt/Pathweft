@@ -63,7 +63,7 @@ public sealed class EditorWindow : Window
         public string Path;
         public string Encoding;          // utf8, utf8bom, utf16le, utf16be, legacy — see Decode
         public bool Dirty;               // as the page last told
-        public (int Version, string Encoding) Saved; // what the last write held, of the page's text
+        public (int Version, string Encoding)? Saved; // what the last write held, of the page's text; null: nothing written since it was read
         public DateTime KnownWrite;      // the file's stamp when we last read or wrote it
         public FileSystemWatcher Watcher;
         public bool Saving; public int Saves; // our own write: its change events are not another program's
@@ -264,11 +264,20 @@ public sealed class EditorWindow : Window
     internal static async Task<Task<bool>> SaveForVerification()
     {
         var (editor,id)=(instance,Shown);
-        var t=JsonNode.Parse(await editor.web.CoreWebView2.ExecuteScriptAsync("dirtyTexts()"))!.AsArray().Single(x=>(int)x!["id"]==id);
+        var t=JsonNode.Parse(await editor.web.CoreWebView2.ExecuteScriptAsync("unsaved({})"))!.AsArray().Single(x=>(int)x!["id"]==id);
         return editor.SaveTab(id,(string)t["text"],(string)t["encoding"],(int)t["version"]);
     }
     /// As the x of the shown tab.
     internal static Task CloseTabForVerification()=>instance.CloseDirtyTab(Shown);
+    /// In the page: "undo", "x" (of the shown tab), "reload" (as offered when the file changed). Tells the text of the shown tab.
+    internal static async Task<string> PressForVerification(string what)
+    {
+        var editor=instance;string e="monaco.editor.getEditors()[0]";
+        string press=what switch{"undo"=>e+".trigger('check','undo')","x"=>"document.querySelector('.tab.on .x').click()",_=>"document.getElementById('disk-reload').click()"};
+        string got=JsonSerializer.Deserialize<string>(await editor.web.CoreWebView2.ExecuteScriptAsync($"(()=>{{{press};return {e}.getModel()?.getValue()??'';}})()"));
+        await Task.Delay(100);
+        return got;
+    }
     internal static void CloseWindowForVerification()=>instance.Close();
     internal static async Task CloseForVerification()
     {
@@ -566,6 +575,7 @@ public sealed class EditorWindow : Window
         var (text, encoding) = now;
         d.Encoding = encoding;
         d.KnownWrite = stamp;
+        d.Saved = null;
         Post(new JsonObject { ["type"] = "reloaded", ["id"] = id, ["text"] = text, ["encoding"] = encoding });
     }
 
@@ -577,15 +587,18 @@ public sealed class EditorWindow : Window
     async Task<List<Unsaved>> HoldAsync()
     {
         holds++;
-        List<Unsaved> held;
         try
         {
-            held = [.. JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("hold()"))!.AsArray()
-                .Select(t => new Unsaved((int)t!["id"], (string)t["text"], (string)t["encoding"], (int)t["version"]))];
+            await web.CoreWebView2.ExecuteScriptAsync("hold()");
+            // Judged only when no write is under way: Undo during one makes a tab look clean that differs from what is on the disk then.
+            while (!saving.IsCompleted) await saving;
+            var written = new JsonObject();
+            foreach (var (id, d) in docs)
+                if (d.Saved is { } on) written[id.ToString()] = new JsonObject { ["version"] = on.Version, ["encoding"] = on.Encoding };
+            return [.. JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync($"unsaved({written.ToJsonString()})"))!.AsArray()
+                .Select(t => new Unsaved((int)t!["id"], (string)t["text"], (string)t["encoding"], (int)t["version"])).Where(t => docs.ContainsKey(t.Id))];
         }
         catch (Exception ex) when (PageGone(ex)) { return null; }
-        await saving; // one that was under way, which may have written just this
-        return [.. held.Where(t => docs.TryGetValue(t.Id, out var d) && d.Saved != (t.Version, t.Encoding))];
     }
 
     async Task ReleaseAsync()
