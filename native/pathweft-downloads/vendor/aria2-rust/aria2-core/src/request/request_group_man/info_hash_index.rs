@@ -7,8 +7,12 @@ use std::sync::atomic::Ordering;
 use tracing::{debug, info};
 
 use super::RequestGroupMan;
+#[cfg(feature = "bittorrent")]
+use super::ended_torrent::Again;
 use crate::error::Result;
-use crate::request::request_group::file_selection::{MergedSelection, merge_select_file};
+use crate::request::request_group::file_selection::{
+    MergedSelection, merge_select_file, parse_index_list,
+};
 use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 
@@ -76,13 +80,22 @@ pub struct IncomingTorrentJoin {
     pub undecided: bool,
     pub paused: bool,
     pub torrent_data: Option<Vec<u8>>,
+    /// It names the ended download that it replaces.
+    pub replaces: bool,
+    /// Its caller chose its id.
+    pub keeps_id: bool,
 }
 
 /// Result of an atomic add-or-join operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TorrentJoinOutcome {
     pub gid: GroupId,
+    /// The torrent was in the list, running or ended.
     pub joined: bool,
+    /// The group of the request is in the list and has to start.
+    pub started: bool,
+    /// The id of the ended download it goes on for, when that is another one.
+    pub replaced: Option<GroupId>,
     pub added: Option<Vec<usize>>,
     pub present: Option<Vec<usize>>,
 }
@@ -270,6 +283,28 @@ impl RequestGroupMan {
         if let Some(existing_gid) = self.find_live_by_hash_unlocked(&incoming.info_hashes, None) {
             return self.join_into_group_unlocked(existing_gid, incoming);
         }
+        #[cfg(feature = "bittorrent")]
+        let again = match self.continue_ended_unlocked(&group, &incoming)? {
+            Some(Again::Present { gid, present }) => {
+                return Ok(TorrentJoinOutcome {
+                    gid,
+                    joined: true,
+                    started: false,
+                    replaced: None,
+                    added: Some(Vec::new()),
+                    present: Some(present),
+                });
+            }
+            Some(Again::Continues { was, added, present }) => {
+                if !incoming.keeps_id {
+                    group.recover_mut().take_id(was);
+                }
+                Some((was, added, present))
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "bittorrent"))]
+        let again: Option<(GroupId, Option<Vec<usize>>, Option<Vec<usize>>)> = None;
         let gid = group.recover().gid();
         group
             .recover()
@@ -287,11 +322,15 @@ impl RequestGroupMan {
             "Adding download task (RPC) #{} (reserved)",
             gid.to_hex_string()
         );
+        let joined = again.is_some();
+        let (was, added, present) = again.unwrap_or((gid, None, None));
         Ok(TorrentJoinOutcome {
             gid,
-            joined: false,
-            added: None,
-            present: None,
+            joined,
+            started: true,
+            replaced: (was != gid).then_some(was),
+            added,
+            present,
         })
     }
 
@@ -337,7 +376,14 @@ impl RequestGroupMan {
         fallback_result: crate::request::request_group::DownloadResult,
     ) -> Vec<GroupId> {
         let _lifecycle = self.lifecycle_guard();
-        let (parent_select, parent_places, parent_pause, parent_prio, parent_extra_trackers) = {
+        let (
+            parent_select,
+            parent_places,
+            parent_pause,
+            parent_prio,
+            parent_extra_trackers,
+            parent_checks,
+        ) = {
             let g = parent_group.recover();
             (
                 g.options().select_file.clone(),
@@ -345,8 +391,11 @@ impl RequestGroupMan {
                 g.options().pathweft_file_pause.clone(),
                 g.options().pathweft_file_priority.clone(),
                 g.bt_extra_trackers(),
+                g.must_check_files(),
             )
         };
+        #[cfg(feature = "bittorrent")]
+        let parent_web_seeds = parent_group.recover().web_seeds();
 
         let mut followed_gids = Vec::with_capacity(children.len());
         let mut to_insert = Vec::with_capacity(children.len());
@@ -392,6 +441,13 @@ impl RequestGroupMan {
                 if !parent_extra_trackers.is_empty() {
                     cg.append_bt_trackers(&parent_extra_trackers);
                 }
+                #[cfg(feature = "bittorrent")]
+                if is_torrent {
+                    cg.join_web_seeds(&parent_web_seeds);
+                }
+                if is_torrent && parent_checks {
+                    cg.check_files_at_start();
+                }
             }
 
             let incoming = incoming_from_group(&child.recover());
@@ -408,6 +464,19 @@ impl RequestGroupMan {
                 );
                 followed_gids.push(outcome.gid);
                 continue;
+            }
+            #[cfg(feature = "bittorrent")]
+            {
+                let incoming = incoming_from_group(&child.recover());
+                match self.continue_ended_unlocked(&child, &incoming) {
+                    Ok(Some(Again::Present { gid, .. })) => {
+                        followed_gids.push(gid);
+                        continue;
+                    }
+                    Ok(Some(Again::Continues { was, .. })) => child.recover_mut().take_id(was),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, "An ended torrent could not be continued"),
+                }
             }
             followed_gids.push(child.recover().gid());
             to_insert.push(child);
@@ -472,23 +541,42 @@ impl RequestGroupMan {
         if incoming.info_hashes.is_empty() {
             return None;
         }
-        let existing_gid =
-            self.find_live_by_hash_unlocked(&incoming.info_hashes, Some(payload_gid))?;
-        let outcome = self.join_into_group_unlocked(existing_gid, incoming).ok()?;
+        let live = self.find_live_by_hash_unlocked(&incoming.info_hashes, Some(payload_gid));
+        let mut continues = false;
+        let existing_gid = match live {
+            Some(gid) => self.join_into_group_unlocked(gid, incoming).ok()?.gid,
+            None => match self.continue_ended_unlocked(&payload, &incoming).ok()?? {
+                Again::Present { gid, .. } => gid,
+                Again::Continues { was, .. } => {
+                    continues = true;
+                    was
+                }
+            },
+        };
         let _ = self.reserved.remove_by_gid(payload_gid);
-        {
-            let mut pg = payload.recover_mut();
-            pg.add_followed_by_gid(outcome.gid);
-            let _ = pg.complete();
-            self.record_stopped_result(pg.create_download_result());
-        }
+        let result = {
+            let pg = payload.recover();
+            let mut result = pg.create_download_result();
+            result.status = crate::request::request_group::DownloadStatus::Complete;
+            result.code = crate::request::request_group::DownloadResultCode::Finished;
+            result.followed_by = vec![existing_gid];
+            result
+        };
+        self.record_stopped_result(result);
         self.unregister_group(payload_gid);
+        if continues {
+            // The id that was told for the payload leads to the row that goes on.
+            payload.recover_mut().take_id(existing_gid);
+            if self.register_group(Arc::clone(&payload)) {
+                self.reserved.insert_front_batch(vec![payload]);
+            }
+        }
         info!(
             payload_gid = payload_gid.to_hex_string(),
-            existing_gid = outcome.gid.to_hex_string(),
+            existing_gid = existing_gid.to_hex_string(),
             "Joined resolved Metalink torrent into existing download"
         );
-        Some(outcome.gid)
+        Some(existing_gid)
     }
 
     fn find_live_by_hash_unlocked(
@@ -551,21 +639,14 @@ impl RequestGroupMan {
             group.notify_bt_metadata_arrived();
         }
 
-        // Mix trackers (to the announcer + persisted metadata) and web seeds (to uris)
+        // Mix trackers (to the announcer + persisted metadata) and web seeds (to the files)
         // when neither torrent is private.
         if allow_source_mix {
             if !incoming.trackers.is_empty() {
                 group.append_bt_trackers(&incoming.trackers);
             }
-            let mut extra_web_seeds = Vec::new();
-            for ws in &incoming.web_seeds {
-                if !ws.is_empty() && !extra_web_seeds.contains(ws) {
-                    extra_web_seeds.push(ws.clone());
-                }
-            }
-            if !extra_web_seeds.is_empty() {
-                group.append_uris_dedup(&extra_web_seeds);
-            }
+            #[cfg(feature = "bittorrent")]
+            group.join_web_seeds(&incoming.web_seeds);
         }
 
         // Merge select-file choice; propagate any option/context error before claiming success.
@@ -606,12 +687,17 @@ impl RequestGroupMan {
                 serde_json::Value::String(merged.merged_spec.clone().unwrap_or_default()),
             );
         }
+        // While the files are not known, one that is wanted already keeps its place, as it does later on.
+        let asked = match (file_count, existing_select.as_deref()) {
+            (None, chosen) if !was_undecided => without_chosen(incoming.file_places.as_deref(), chosen),
+            _ => incoming.file_places.clone(),
+        };
         let places = if incoming.undecided {
             None
         } else {
             places_of_added(
                 group.options().pathweft_file_places.as_deref(),
-                incoming.file_places.as_deref(),
+                asked.as_deref(),
                 merged.added.as_deref(),
             )
         };
@@ -646,15 +732,28 @@ impl RequestGroupMan {
         Ok(TorrentJoinOutcome {
             gid: existing_gid,
             joined: true,
+            started: false,
+            replaced: None,
             added: merged.added,
             present: merged.present,
         })
     }
 }
 
+/// The places of files that are not in `chosen`; `None` stands for all.
+fn without_chosen(places: Option<&str>, chosen: Option<&str>) -> Option<String> {
+    let chosen = parse_index_list(chosen?).ok()?;
+    let is_new = |line: &&str| {
+        line.split_once('=')
+            .and_then(|(index, _)| index.trim().parse().ok())
+            .is_some_and(|index: usize| !chosen.contains(&index))
+    };
+    Some(places?.lines().filter(is_new).collect::<Vec<_>>().join("\n"))
+}
+
 /// The places of `known` and those that a request brings for the files it added. `None` when nothing is new. While the
 /// number of files is not known, a file keeps the place it has.
-fn places_of_added(
+pub(super) fn places_of_added(
     known: Option<&str>,
     asked: Option<&str>,
     added: Option<&[usize]>,

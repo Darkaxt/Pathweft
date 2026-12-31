@@ -136,8 +136,7 @@ async fn names_after_two_failures(ftp_out: Option<&str>) -> Vec<String> {
     let mut written = Vec::new();
     for _ in 0..300 {
         let size = |name: &str| std::fs::read(folder.join(name)).map_or(0, |bytes| if bytes == body { body.len() } else { bytes.len().min(body.len() - 1) });
-        let files = names().into_iter().filter(|name| !name.contains(".metalink-"));
-        written = files.map(|name| if size(&name) == body.len() { name } else { format!("{name}: {} bytes", size(&name)) }).collect();
+        written = names().into_iter().map(|name| if size(&name) == body.len() { name } else { format!("{name}: {} bytes", size(&name)) }).collect();
         if written.len() == 2 && written.iter().all(|name| !name.ends_with(" bytes")) {
             break;
         }
@@ -155,4 +154,65 @@ async fn a_list_file_that_failed_twice_is_written_under_the_name_of_the_list() {
 #[tokio::test]
 async fn a_name_given_for_the_next_try_goes_before_that_of_the_list() {
     assert_eq!(names_after_two_failures(Some("mine.bin")).await, ["mine.bin", "web.bin"]);
+}
+
+/// #885: the service tries an interrupted file of a list again by itself, and is started again while that waits.
+#[tokio::test]
+async fn the_parts_of_a_list_file_go_when_the_service_has_tried_it_again_by_itself() {
+    let body = content(90 * KIB);
+    let (address, gives) = server(body.clone()).await;
+    let (dir, site, (port, _)) = (Scratch::new(), Site::start().await, observer().await);
+    let mut engine = engine_options(&dir, port);
+    engine.extend([("max-tries", "1"), ("connect-timeout", "2")].map(|(name, value)| (name.to_string(), value.to_string())));
+    let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+    let list = format!(
+        "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"web.bin\"><size>{}</size><url>{address}/by-address.bin</url></file></metalink>",
+        body.len()
+    );
+    let folder = s.out.join("list");
+    let options = json!({ "dir": folder.to_string_lossy() });
+    s.rpc.add_file(true, STANDARD.encode(&list), options.as_object().unwrap()).await.unwrap();
+    let names = || {
+        let files = std::fs::read_dir(&folder).into_iter().flatten();
+        let mut names: Vec<String> = files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let part = until("it is fetched into a part", async || names().into_iter().find(|name| name.ends_with(".part"))).await;
+    s.end().await;
+    let other = part.replace(".metalink-", ".metalink-0");
+    std::fs::write(folder.join(&other), b"someone else's").unwrap();
+
+    gives.send_replace(Gives::Failure);
+    // The second time it is the row of a job that fails.
+    let mut before = String::new();
+    for time in 1..=2 {
+        let s = Service::start_with(&dir, &site, 4, engine.clone()).await;
+        if time == 2 {
+            s.links.edit(&before, |job| job.after = 0);
+            s.links.wake_all();
+        }
+        before = until("the service waits with a job of its own", async || {
+            let jobs = s.links.store().jobs.iter().filter(|job| job.after > now() && job.id != before).map(|job| job.id.clone()).collect::<Vec<_>>();
+            let dropped = s.links.store().replaced.is_empty();
+            jobs.into_iter().next().filter(|_| dropped)
+        })
+        .await;
+        s.end().await;
+        assert!(names().contains(&part), "time {time}: {:?}", names());
+    }
+
+    gives.send_replace(Gives::All);
+    let s = Service::start_with(&dir, &site, 4, engine).await;
+    s.links.edit(&before, |job| job.after = 0);
+    s.links.wake_all();
+    until("only the file and that of someone else are left", async || {
+        let mut left = vec![other.clone(), "web.bin".to_string()];
+        left.sort();
+        (names() == left).then_some(())
+    })
+    .await;
+    assert!(std::fs::read(folder.join("web.bin")).unwrap() == body);
+    assert_eq!(std::fs::read(folder.join(&other)).unwrap(), b"someone else's");
+    s.end().await;
 }

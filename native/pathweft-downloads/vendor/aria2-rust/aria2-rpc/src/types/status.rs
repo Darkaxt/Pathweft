@@ -316,6 +316,9 @@ pub struct StatusInfo {
     /// Pathweft #732: compact file summary for list views, populated only when asked for in `keys`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_files: Option<PathweftFilesSummary>,
+    /// The parts that the service keeps for a download that waits outside the engine (#885); only when asked for by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_stages: Option<Vec<String>>,
 }
 
 /// Compact summary of a download's files for list queries (`pathweftFiles`).
@@ -329,6 +332,13 @@ pub struct PathweftFilesSummary {
     /// All selected files of the download; omitted while waiting for file choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<Vec<PathweftSelectedFile>>,
+    /// False while a change of files, places or pauses has not reached the disk (#947).
+    #[serde(default = "settled")]
+    pub settled: bool,
+}
+
+fn settled() -> bool {
+    true
 }
 
 /// Selected file entry inside [`PathweftFilesSummary::selected`].
@@ -361,6 +371,9 @@ pub struct PathweftSelectedFile {
     pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// All of it is checked and at `path` (#935).
+    #[serde(default)]
+    pub delivered: bool,
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].
@@ -428,6 +441,7 @@ impl Default for StatusInfo {
             pathweft_trackers: None,
             pathweft_web_seeds: None,
             pathweft_files: None,
+            pathweft_stages: None,
         }
     }
 }

@@ -24,6 +24,10 @@ use crate::app::App;
 #[path = "../../../../aria2-core/tests/fixtures/local_swarm.rs"]
 mod local_swarm;
 
+#[path = "one_torrent_transfers/again.rs"]
+mod again;
+#[path = "one_torrent_transfers/disk.rs"]
+mod disk;
 #[path = "one_torrent_transfers/files.rs"]
 mod files;
 #[path = "one_torrent_transfers/kinds.rs"]
@@ -211,6 +215,16 @@ impl Host {
             numbers.map(|n| n.parse::<usize>().unwrap()).sum()
         };
         (sum("completedLength"), sum("length"))
+    }
+
+    /// `pathweftFiles` of a row.
+    async fn files_of(&self, gid: &str) -> Value {
+        let request = BackendRequest::TellStatus {
+            gid: gid.to_string(),
+            keys: vec!["pathweftFiles".to_string()],
+        };
+        let row = self.call(request).await.into_json_value().unwrap();
+        row["pathweftFiles"].clone()
     }
 
     /// The live downloads. One that ended without a result yet counts too.

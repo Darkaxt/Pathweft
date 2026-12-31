@@ -310,6 +310,8 @@ pub struct StatusFileMode {
     pub include_files: bool,
     /// `pathweftFiles`: the short form.
     pub include_summary: bool,
+    /// `pathweftStages`.
+    pub include_stages: bool,
 }
 
 impl StatusFileMode {
@@ -319,6 +321,7 @@ impl StatusFileMode {
         Self {
             include_files: keys.is_empty() || has("files"),
             include_summary: has("pathweftFiles"),
+            include_stages: has("pathweftStages"),
         }
     }
 
@@ -326,6 +329,7 @@ impl StatusFileMode {
         Self {
             include_files: true,
             include_summary: false,
+            include_stages: false,
         }
     }
 
@@ -334,6 +338,7 @@ impl StatusFileMode {
         Self {
             include_files: self.include_files || other.include_files,
             include_summary: self.include_summary || other.include_summary,
+            include_stages: self.include_stages || other.include_stages,
         }
     }
 }
@@ -385,6 +390,9 @@ pub struct PathweftAddResult {
     pub added: Option<Vec<usize>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub present: Option<Vec<usize>>,
+    /// The id of the ended download it goes on for, when that has another one now (#941).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<String>,
 }
 
 /// Typed result variants that the RPC wire layer knows how to serialize.

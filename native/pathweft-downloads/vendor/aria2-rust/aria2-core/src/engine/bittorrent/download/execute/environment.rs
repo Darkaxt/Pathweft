@@ -72,7 +72,11 @@ impl BtDownloadCommand {
                 layout
                     .file_list()
                     .iter()
-                    .filter(|entry| !only_selected || layout.is_file_selected(entry.index))
+                    .filter(|entry| {
+                        !only_selected
+                            || layout.is_file_selected(entry.index)
+                                && layout.is_file_healthy(entry.index)
+                    })
                     .filter_map(|entry| {
                         layout.file_absolute_path(entry.index).map(|path| {
                             crate::checksum::check_integrity::IntegrityFile::new(
@@ -104,6 +108,7 @@ impl BtDownloadCommand {
                         .as_ref()
                         .and_then(|ctx| ctx.get_file_entries().get(entry.index))
                         .is_none_or(|file_entry| file_entry.is_requested())
+                        && (layout.part_file().is_none() || layout.is_file_healthy(entry.index))
                 })
                 .filter_map(|entry| {
                     layout.file_absolute_path(entry.index).map(|path| {
@@ -159,7 +164,8 @@ impl BtDownloadCommand {
         move |bitfield: &[u8]| match layout.as_ref() {
             Some(layout) => (0..layout.num_files()).all(|index| {
                 layout.file_completed_bytes(index, bitfield) == 0
-                    || (layout.part_file().is_some() && !layout.is_file_selected(index))
+                    || (layout.part_file().is_some()
+                        && (!layout.is_file_selected(index) || !layout.is_file_healthy(index)))
                     || layout
                         .file_absolute_path(index)
                         .is_some_and(|path| path.is_file())

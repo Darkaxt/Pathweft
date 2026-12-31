@@ -65,6 +65,9 @@ impl CoreRpcBackend {
                 bt.and_then(|bt| bt.bitfield.as_deref()),
             ));
         }
+        if file_mode.include_stages {
+            info.pathweft_stages = Some(group.told_stages());
+        }
         if file_mode.include_summary {
             info.pathweft_files = Some(build_files_summary_with_bitfield(
                 group,
@@ -202,6 +205,9 @@ impl CoreRpcBackend {
         }
         if file_mode.include_summary {
             info.pathweft_files = Some(build_files_summary_from_result(result));
+        }
+        if file_mode.include_stages {
+            info.pathweft_stages = Some(result.told_stages());
         }
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
@@ -465,6 +471,9 @@ pub(super) fn snapshot_statuses<'a>(
             }
             if !files.include_summary {
                 status.pathweft_files = None;
+            }
+            if !files.include_stages {
+                status.pathweft_stages = None;
             }
             status
         })

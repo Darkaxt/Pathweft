@@ -50,7 +50,7 @@ impl super::RequestGroup {
         Arc::clone(&self.uri_notify)
     }
 
-    fn notify_uri_changed(&self) {
+    pub(super) fn notify_uri_changed(&self) {
         self.uri_generation
             .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.uri_notify.notify_waiters();
@@ -186,20 +186,6 @@ impl super::RequestGroup {
         self.notify_activity_changed();
     }
 
-    /// Append non-duplicate URIs (trackers / web seeds) to this group and notify schedulers.
-    pub fn append_uris_dedup(&mut self, extra: &[String]) {
-        let mut changed = false;
-        for uri in extra {
-            if !uri.is_empty() && !self.uris.iter().any(|existing| existing.as_ref() == uri) {
-                self.uris.push(uri.clone().into_boxed_str());
-                changed = true;
-            }
-        }
-        if changed {
-            self.notify_uri_changed();
-        }
-    }
-
     /// Apply `pathweft-file-places` directly to the live `DownloadContext`
     /// without cloning it, and clear any previous per-file write errors.
     pub fn apply_file_places_to_context(&self, places: Option<&str>) -> Result<(), String> {
@@ -215,6 +201,7 @@ impl super::RequestGroup {
                         // The answers name the first file by this path, taken at the start.
                         self.set_resolved_output_path(abs_path.clone());
                     }
+                    self.note_new_place(one_based - 1, entry.effective_path(), &abs_path);
                     entry.set_path_live(abs_path);
                 }
             }
@@ -381,7 +368,13 @@ impl super::RequestGroup {
                     .collect::<Result<Vec<_>, String>>()?
             }
         };
+        let was: Vec<bool> =
+            context.get_file_entries().iter().map(|file| file.is_requested()).collect();
         context.apply_file_filter_ranges(&ranges);
+        let now = context.get_file_entries().iter().zip(was).enumerate();
+        self.note_chosen(
+            now.filter(|(_, (file, was))| file.is_requested() && !was).map(|(index, _)| index),
+        );
         Ok(())
     }
 
