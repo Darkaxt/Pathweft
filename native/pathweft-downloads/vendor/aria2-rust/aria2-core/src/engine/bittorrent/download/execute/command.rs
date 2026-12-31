@@ -45,6 +45,7 @@ impl Command for BtDownloadCommand {
         // down: tracker `stopped` announces keep the old registration and
         // output reservation alive briefly. Wait for them instead of failing
         // with a duplicate-download error.
+        self.recall_own_places().await;
         let mut waited = 0;
         loop {
             match self.register_bt_download() {
@@ -73,6 +74,7 @@ impl Command for BtDownloadCommand {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
 
+        self.settle_new_places().await?;
         let (mut meta, piece_length, total_size, num_pieces) = self.prepare_environment().await?;
         let network_info_hash = meta.network_info_hash();
         self.group
@@ -145,6 +147,7 @@ impl Command for BtDownloadCommand {
                 "Integrity check completed; bt-hash-check-seed disabled, stopping without seeding"
             );
             self.restored_bytes = self.completed_bytes;
+            self.ends_now()?;
             let started_at = self.started_at.unwrap_or_else(Instant::now);
             self.finalize_download(started_at, &meta).await?;
             self.shutdown_unclaimed_peer_swarm().await;
@@ -361,7 +364,7 @@ impl Command for BtDownloadCommand {
                 if let Some(actor) = self.tracker_actor.as_ref() {
                     actor.stop().await;
                 }
-                if !self.group.recover_mut().close_bt_choice() {
+                if !self.ends_now()? {
                     info!("A file was chosen while the torrent ended; it starts again");
                     return Err(self
                         .start_again_for_more(&meta, num_pieces, &verified_piece_indices)

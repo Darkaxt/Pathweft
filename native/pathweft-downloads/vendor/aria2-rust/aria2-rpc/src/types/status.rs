@@ -377,6 +377,13 @@ pub struct PathweftSelectedFile {
     /// All of it is checked and at `path` (#935).
     #[serde(default)]
     pub delivered: bool,
+    /// What is at `path` is of this download, so it may be deleted with it (#971).
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub claimed: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].

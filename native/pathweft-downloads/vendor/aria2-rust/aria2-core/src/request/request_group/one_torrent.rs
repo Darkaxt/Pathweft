@@ -56,7 +56,11 @@ impl RequestGroup {
             || self.layout_state.applied.load(Ordering::Acquire) == self.bt_selection_generation()
     }
 
-    fn has_pieces(&self) -> bool {
+    pub(super) fn is_being_written(&self) -> bool {
+        self.layout_state.writers.load(Ordering::Acquire) > 0
+    }
+
+    pub(crate) fn has_pieces(&self) -> bool {
         self.get_bt_bitfield().is_some_and(|bits| bits.iter().any(|byte| *byte != 0))
     }
 
@@ -89,7 +93,7 @@ impl RequestGroup {
                 .get_file_entries()
                 .get(index)
                 .is_some_and(|file| file.is_requested() && Path::new(&file.effective_path()) == path)
-        });
+        }) && !self.pending_options().contains_key("pathweft-file-places");
         if still {
             self.carried.recover_mut().unplaced.remove(&index);
         }
@@ -110,8 +114,10 @@ impl RequestGroup {
 
     /// Forgets why files could not be written, so that it is tried again. They are not at their places until then.
     pub fn clear_bt_file_errors(&self) {
-        let failed: HashMap<usize, String> = std::mem::take(&mut *self.bt_file_errors.recover_mut());
+        let mut errors = self.bt_file_errors.recover_mut();
         let mut carried = self.carried.recover_mut();
+        let failed: HashMap<usize, String> =
+            errors.extract_if(|index, _| !carried.refused.contains(index)).collect();
         for index in failed.into_keys() {
             carried.unplaced.entry(index).or_default();
         }

@@ -212,6 +212,9 @@ pub struct BtDownloadCommand {
     pub(crate) output_path_reservation:
         Option<Arc<crate::engine::active_output_registry::OutputPathReservation>>,
 
+    /// Pathweft #971: files that were whole at their new places. The start writes nothing into them.
+    pub(crate) adopted_files: std::collections::BTreeSet<usize>,
+
     // BEP 0027 (Private Torrent): when true, DHT/PEX/LPD and public tracker
     // announcement are disabled to enforce the privacy guarantees of the
     // torrent private flag.

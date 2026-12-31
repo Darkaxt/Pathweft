@@ -211,7 +211,7 @@ impl Links {
         let all = self.store().through.copies.clone();
         for c in all {
             if let Ok(Some((from, name, length))) = self.finished.file(&c.of) {
-                let file = TorrentFile { index: ALONE, name, place: from.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false };
+                let file = TorrentFile { index: ALONE, name, place: from.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false, claimed: true };
                 if self.keep_torrent(&c.of, "", |t| t.want(&[Want { index: ALONE, place: Some(c.place.clone()), own: c.own }], &[file])).is_err() {
                     continue; // the next round does it
                 }

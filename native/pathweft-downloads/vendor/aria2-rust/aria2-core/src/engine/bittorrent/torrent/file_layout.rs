@@ -855,40 +855,6 @@ impl MultiFileLayout {
         self.set_file_selected_live(file_index, false)
     }
 
-    /// Copy any bytes of currently selected files that reside in the part file
-    /// into their destination paths, sync each written file, and free slots
-    /// that no unselected or errored file needs.
-    ///
-    /// Never stops at the first file error: records each failing file's error,
-    /// keeps its part-file slots, and returns `(any_copied, failed_file_indices)`.
-    pub(crate) async fn import_selected_files_from_part_file(
-        &self,
-        budget: Option<&Arc<OpenFileBudget>>,
-    ) -> (bool, Vec<usize>) {
-        if self.part_file.is_none() {
-            return (false, Vec::new());
-        }
-        let mut any_copied = false;
-        let mut failed_files = Vec::new();
-        for idx in 0..self.files.len() {
-            if !self.is_file_selected(idx) {
-                continue;
-            }
-            match self.copy_file_from_part_file(idx, budget).await {
-                Ok(copied) => {
-                    if copied {
-                        any_copied = true;
-                    }
-                }
-                Err(error) => {
-                    self.set_file_error(idx, error);
-                    failed_files.push(idx);
-                }
-            }
-        }
-        (any_copied, failed_files)
-    }
-
     async fn copy_file_from_part_file(
         &self,
         file_index: usize,
@@ -993,6 +959,8 @@ impl MultiFileLayout {
         Ok(false)
     }
 }
+
+mod places;
 
 #[cfg(test)]
 #[path = "file_layout/tests.rs"]

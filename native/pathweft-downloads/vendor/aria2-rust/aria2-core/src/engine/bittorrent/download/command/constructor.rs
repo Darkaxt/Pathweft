@@ -135,6 +135,10 @@ impl BtDownloadCommand {
             apply_index_out_paths(&mut context, options.index_out.as_deref(), &dir)?;
             apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
             apply_file_mappings(&mut context, file_mappings)?;
+            if meta.is_single_file() {
+                // The place it has got since goes before the name in its list (#974).
+                apply_file_places(&mut context, options.pathweft_file_places.as_deref())?;
+            }
             apply_select_file_filter(&mut context, options.select_file.as_deref())?;
             Some(std::sync::Arc::new(context))
         };
@@ -488,6 +492,7 @@ impl BtDownloadCommand {
             // Download path lock (J6)
             download_path_lock,
             output_path_reservation: None,
+            adopted_files: Default::default(),
 
             // Seeding mode
 

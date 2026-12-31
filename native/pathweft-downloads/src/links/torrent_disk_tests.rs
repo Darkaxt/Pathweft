@@ -243,3 +243,78 @@ async fn a_failed_one_joins_the_other_download_and_keeps_its_place() {
     assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
     s.end().await;
 }
+
+/// #971: a program wants a file of a running torrent in a folder where another file has the name.
+#[tokio::test]
+async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
+    use crate::links::programs::{Go, Order, Routes, Take};
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1], "").await.gid;
+    let place = s.out.join("b/Set/n2.bin");
+    let others = vec![7u8; LENGTH + 5000];
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(&place, &others).unwrap();
+    let mut found = crate::resolver::Found::default();
+    (found.kind, found.url, found.files) = (crate::resolver::Kind::Torrent(swarm.torrent.clone()), "https://a.example/set.torrent".into(), crate::resolver::opened::files_inside(&swarm.torrent));
+    let folder = s.out.join("b");
+    let order = Order { program: "p".into(), name: "p".into(), key: "k".into(), fingerprint: "f".into(), folder: folder.clone() };
+    let plan = Plan { dir: Some(folder), start: "now".into(), ..Default::default() };
+    let take = Take { source: "s".into(), found, files: vec![2] };
+    let v = Arc::clone(&s.links).submission_add(order, vec![take], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();
+    let id = v["submission"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    // The torrent stays in the list over the restart.
+    s.links.pause_files(&gid, &[1], true).await.unwrap();
+    swarm.seed.allow.send_replace(ALL);
+    states(&s, &gid, &[(1, "paused"), (2, "complete")]).await;
+    let mut s = s;
+    let real = place.with_file_name("n2.1.bin");
+    for restart in [false, true] {
+        if restart {
+            s.end().await;
+            s = start(&dir).await;
+        }
+        let told = until("the program's file is complete", async || {
+            s.links.follow_programs().await;
+            let v = s.links.program_status(&id).await.ok()?;
+            let file = v["submission"]["files"][0].clone();
+            (file["state"] == "complete").then_some(file)
+        })
+        .await;
+        assert_eq!(told["path"].as_str().map(|p| p.replace('/', "\\")), Some(real.to_string_lossy().replace('/', "\\")), "{told}");
+        assert!(std::fs::read(&real).unwrap() == bytes_of(&swarm, 2, LENGTH));
+        assert!(std::fs::read(&place).unwrap() == others);
+    }
+    let v = s.links.program_change(&id, "delete", &[]).await.unwrap();
+    assert_eq!(v["errors"], json!([]), "{v}");
+    assert!(!real.exists() && std::fs::read(&place).unwrap() == others);
+    s.links.pause_files(&gid, &[1], false).await.unwrap();
+    states(&s, &gid, &[(1, "complete")]).await;
+    assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    s.end().await;
+}
+
+/// The torrent is paused, so the joined file has not come to its place yet.
+#[tokio::test]
+async fn a_file_that_was_never_there_takes_no_other_one_along() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1], "").await.gid;
+    s.rpc.call_checked("aria2.pause", vec![json!(gid)]).await.unwrap();
+    states(&s, &gid, &[(1, "paused")]).await;
+    let place = s.out.join("b/Set/n2.bin");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(&place, b"another").unwrap();
+    s.links.want_files(&gid, &[Want { index: 2, place: Some(place.clone()), own: true }]).await.unwrap();
+    s.links.let_go_files(&gid, &[2], true).await.unwrap();
+    assert_eq!(std::fs::read(&place).unwrap(), b"another");
+    s.end().await;
+}
+
+#[test]
+fn a_numbered_name_stands_for_the_asked_one() {
+    use crate::links::torrent_files::stands_for;
+    let is = |real: &str, asked: &str| stands_for(Path::new(real), Path::new(asked));
+    assert!(is("D:/A/n.BIN", "d:\\a\\n.bin") && is("D:/A/n.1.bin", "D:/A/n.bin") && is("D:/A/n.12", "D:/A/n") && is("D:/A.b/n.3", "D:/A.b/n"));
+    assert!(!is("D:/B/n.1.bin", "D:/A/n.bin") && !is("D:/A/n.x.bin", "D:/A/n.bin") && !is("D:/A/n..bin", "D:/A/n.bin") && !is("D:/A/nn.1.bin", "D:/A/n.bin"));
+}

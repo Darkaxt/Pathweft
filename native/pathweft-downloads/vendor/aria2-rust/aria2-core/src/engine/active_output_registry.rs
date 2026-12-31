@@ -69,13 +69,51 @@ pub struct ActiveOutputRegistry {
 #[must_use = "dropping the reservation releases its output paths"]
 pub(crate) struct OutputPathReservation {
     inner: Arc<Mutex<HashSet<PathBuf>>>,
-    paths: Vec<PathBuf>,
+    /// Each with the number of its file.
+    paths: Mutex<Vec<(usize, PathBuf)>>,
+}
+
+#[cfg(feature = "bittorrent")]
+impl OutputPathReservation {
+    fn own_paths(&self) -> MutexGuard<'_, Vec<(usize, PathBuf)>> {
+        self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Pathweft #971: one more place for this file. False when another download has it, or another file of this one.
+    pub(crate) fn take(&self, file: usize, path: &Path) -> bool {
+        let mut own = self.own_paths();
+        if own.iter().any(|(of, taken)| *of == file && taken == path) {
+            return true;
+        }
+        let mut registry = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let free = registry.insert(path.to_path_buf());
+        if free {
+            own.push((file, path.to_path_buf()));
+        }
+        free
+    }
+
+    pub(crate) fn release(&self, file: usize, path: &Path) {
+        let mut own = self.own_paths();
+        if let Some(at) = own.iter().position(|(of, taken)| *of == file && taken == path) {
+            let (_, path) = own.remove(at);
+            release_paths(&self.inner, [&path]);
+        }
+    }
+}
+
+/// The names beside this one that it can get, in their order.
+#[cfg(feature = "bittorrent")]
+pub(crate) fn numbered_places(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let (stem, ext) = split_filename_for_aria2(path);
+    let parent = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    (1..10_000u32).map(move |counter| parent.join(numbered_filename(&stem, &ext, counter)))
 }
 
 #[cfg(feature = "bittorrent")]
 impl Drop for OutputPathReservation {
     fn drop(&mut self) {
-        release_paths(&self.inner, &self.paths);
+        release_paths(&self.inner, self.own_paths().iter().map(|(_, path)| path));
     }
 }
 
@@ -108,20 +146,29 @@ impl ActiveOutputRegistry {
         &self,
         paths: impl IntoIterator<Item = PathBuf>,
     ) -> std::result::Result<OutputPathReservation, PathBuf> {
+        self.reserve_files(paths.into_iter().enumerate())
+    }
+
+    /// The same for some files of a torrent, each with its number.
+    #[cfg(feature = "bittorrent")]
+    pub(crate) fn reserve_files(
+        &self,
+        paths: impl IntoIterator<Item = (usize, PathBuf)>,
+    ) -> std::result::Result<OutputPathReservation, PathBuf> {
         let paths = paths
             .into_iter()
-            .filter(|path| !path.as_os_str().is_empty())
+            .filter(|(_, path)| !path.as_os_str().is_empty())
             .collect::<Vec<_>>();
 
         let mut registry = self.lock_paths();
-        if let Some(conflict) = paths.iter().find(|path| registry.contains(*path)) {
+        if let Some((_, conflict)) = paths.iter().find(|(_, path)| registry.contains(path)) {
             return Err(conflict.clone());
         }
-        registry.extend(paths.iter().cloned());
+        registry.extend(paths.iter().map(|(_, path)| path.clone()));
 
         Ok(OutputPathReservation {
             inner: Arc::clone(&self.inner),
-            paths,
+            paths: Mutex::new(paths),
         })
     }
 
@@ -268,7 +315,10 @@ impl ActiveOutputRegistry {
 }
 
 #[cfg(feature = "bittorrent")]
-fn release_paths(inner: &Mutex<HashSet<PathBuf>>, paths: &[PathBuf]) {
+fn release_paths<'a>(
+    inner: &Mutex<HashSet<PathBuf>>,
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+) {
     let mut registry = inner
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -155,7 +155,9 @@ impl Book {
             for i in s.items.iter_mut().filter(|i| gid_of(&i.id) == old && i.state == State::Open) {
                 let own = i.place.replace('/', "\\").to_lowercase();
                 let is = |name: &str| own.ends_with(&format!("\\{}", name.replace('/', "\\").to_lowercase()));
-                let at_place = had.iter().find(|f| files::same_place(&f.place.to_string_lossy(), &i.place)).map(|f| f.index);
+                let asked = Path::new(&i.place);
+                let exact = had.iter().find(|f| files::same_place(&f.place.to_string_lossy(), &i.place));
+                let at_place = exact.or_else(|| had.iter().find(|f| stands_for(&f.place, asked))).map(|f| f.index);
                 // The longest name: a file of the same name can lie in a folder of the torrent.
                 let by_name = || files.iter().filter(|(_, name, size)| is(name) && (i.size == 0 || *size == i.size)).max_by_key(|(_, name, _)| name.len()).map(|(n, ..)| *n);
                 match index_of(&i.id).or(at_place).or_else(by_name) {

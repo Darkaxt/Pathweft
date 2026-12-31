@@ -123,9 +123,9 @@ async fn a_file_that_cannot_be_written_is_not_told_as_finished() {
     host.stop().await;
 }
 
-/// #937: at the new place is another file of the same length.
+/// #937, #971: at the new place is another file of the same length. What is there of the moved one goes along to a name beside it.
 #[tokio::test]
-async fn a_file_that_moves_onto_another_one_ends_with_its_own_bytes() {
+async fn a_file_that_moves_onto_another_one_gets_a_name_beside_it() {
     for paused in [false, true] {
         let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 5).await);
         let first = host.add_torrent(&swarm.torrent, host.options("1,3")).await;
@@ -147,7 +147,10 @@ async fn a_file_that_moves_onto_another_one_ends_with_its_own_bytes() {
         }
         swarm.seed.allow.send_replace(ALL);
         host.all_done().await;
-        assert!(read(&place) == real(&swarm.seed, &FOUR, 1), "paused: {paused}");
+        assert!(read(&place) == vec![7; FOUR[0].1], "paused: {paused}");
+        let beside = place.with_file_name("other.1.bin");
+        assert!(read(&beside) == real(&swarm.seed, &FOUR, 1), "paused: {paused}");
+        assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0, "paused: {paused}");
         assert!(read(&host.file("three")) == real(&swarm.seed, &FOUR, 3), "paused: {paused}");
         assert_eq!(host.files_of(gid).await["selected"][0]["delivered"], json!(true));
         host.stop().await;

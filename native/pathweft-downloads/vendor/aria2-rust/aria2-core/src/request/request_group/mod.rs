@@ -24,6 +24,7 @@ mod lifecycle_ops;
 mod metadata_info;
 mod metadata_ops;
 mod one_torrent;
+mod own_places;
 mod options_ops;
 mod progress_ops;
 mod result_ops;

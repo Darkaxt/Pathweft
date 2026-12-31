@@ -34,6 +34,8 @@ mod files;
 mod folders;
 #[path = "one_torrent_transfers/kinds.rs"]
 mod kinds;
+#[path = "one_torrent_transfers/places.rs"]
+mod places;
 #[path = "one_torrent_transfers/requests.rs"]
 mod requests;
 

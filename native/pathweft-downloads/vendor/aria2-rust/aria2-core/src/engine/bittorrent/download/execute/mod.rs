@@ -15,6 +15,7 @@ mod registry;
 #[cfg(windows)]
 mod reserved_space;
 mod moved_files;
+mod new_places;
 mod start_check;
 mod state;
 
