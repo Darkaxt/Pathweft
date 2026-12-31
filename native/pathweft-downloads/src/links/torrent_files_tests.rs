@@ -592,7 +592,7 @@ fn running(place: &Path, more: Value, settled: bool) -> Value {
     let file = |n: usize, path: PathBuf| json!({ "index": n, "name": format!("n{n}.bin"), "path": path, "length": 8, "completedLength": 0, "paused": false });
     let mut first = file(1, place.into());
     more.as_object().unwrap().iter().for_each(|(k, v)| first[k] = v.clone());
-    json!({ "gid": "00ab", "status": "active", "infoHash": "ab".repeat(20), "bittorrent": { "info": { "name": "Set" } }, "pathweftFiles": { "count": 2, "settled": settled, "selected": [first, file(2, place.with_file_name("n2.bin"))] } })
+    json!({ "gid": "00ab", "status": "active", "infoHash": "ab".repeat(20), "pathweftClaimed": [1, 2], "bittorrent": { "info": { "name": "Set" } }, "pathweftFiles": { "count": 2, "settled": settled, "selected": [first, file(2, place.with_file_name("n2.bin"))] } })
 }
 
 fn answer(result: Value) -> Value {
