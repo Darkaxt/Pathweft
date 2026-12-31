@@ -2,11 +2,11 @@ use std::sync::{Arc, RwLock};
 
 #[cfg(feature = "bittorrent")]
 use aria2_core::download::download_context::{BtFileMode, ContextAttributeType, TorrentAttribute};
-use aria2_core::request::request_group::{DownloadStatus, RequestGroup};
+use aria2_core::request::request_group::{ClaimedFile, DownloadStatus, RequestGroup};
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{
     BackendError, BackendReadSnapshot, BackendResponse, BackendResult, BittorrentInfo,
-    BittorrentMetaInfo, GlobalStat, StatusFileMode, StatusInfo,
+    BittorrentMetaInfo, GlobalStat, PathweftClaimedFile, StatusFileMode, StatusInfo,
 };
 
 use super::CoreRpcBackend;
@@ -28,6 +28,17 @@ fn encode_bitfield_hex(bytes: &[u8]) -> String {
         encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
+}
+
+fn claimed(files: Vec<ClaimedFile>) -> Vec<PathweftClaimedFile> {
+    let told = |file: ClaimedFile| PathweftClaimedFile {
+        index: file.index,
+        path: file.path,
+        id: file.id,
+        written: file.written,
+        changed: file.changed,
+    };
+    files.into_iter().map(told).collect()
 }
 
 impl CoreRpcBackend {
@@ -69,7 +80,7 @@ impl CoreRpcBackend {
             info.pathweft_stages = Some(group.told_stages());
         }
         if file_mode.include_claimed {
-            info.pathweft_claimed = Some(group.claimed_files());
+            info.pathweft_claimed = Some(claimed(group.claimed_files()));
         }
         if file_mode.include_summary {
             info.pathweft_files = Some(build_files_summary_with_bitfield(
@@ -216,7 +227,7 @@ impl CoreRpcBackend {
             info.pathweft_stages = Some(result.told_stages());
         }
         if file_mode.include_claimed {
-            info.pathweft_claimed = Some(result.claimed_files());
+            info.pathweft_claimed = Some(claimed(result.claimed_files()));
         }
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();

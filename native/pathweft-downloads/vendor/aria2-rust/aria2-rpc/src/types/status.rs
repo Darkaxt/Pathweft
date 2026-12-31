@@ -322,10 +322,22 @@ pub struct StatusInfo {
     /// The parts that the service keeps for a download that waits outside the engine (#885); only when asked for by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_stages: Option<Vec<String>>,
-    /// Pathweft #996: the numbers, from 1, of the files that the download wrote and that nobody has replaced or changed since, looked up on
-    /// the disk; only when asked for by name.
+    /// Pathweft #996: the files that the download wrote and that nobody has replaced or changed since, looked up on the disk; only when asked for by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pathweft_claimed: Option<Vec<usize>>,
+    pub pathweft_claimed: Option<Vec<PathweftClaimedFile>>,
+}
+
+/// Where the file is, and what its writer left of it: the path, the number and the times belong together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathweftClaimedFile {
+    /// From 1.
+    pub index: usize,
+    pub path: String,
+    /// "volume-high-low".
+    pub id: String,
+    /// Windows times, as text: they do not fit into a number of JSON.
+    pub written: String,
+    pub changed: String,
 }
 
 /// Compact summary of a download's files for list queries (`pathweftFiles`).

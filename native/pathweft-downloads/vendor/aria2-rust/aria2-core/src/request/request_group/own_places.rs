@@ -17,6 +17,19 @@ fn no(value: &bool) -> bool {
     !value
 }
 
+/// A file that the download wrote and that is still as its writer left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimedFile {
+    /// From 1.
+    pub index: usize,
+    pub path: String,
+    /// Volume and number of the file.
+    pub id: String,
+    /// Windows time.
+    pub written: String,
+    pub changed: String,
+}
+
 /// The place that a file of a torrent has taken. Alone it is a reservation: what the download wrote is told by `OwnFiles`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct OwnPlace {
@@ -46,7 +59,23 @@ impl OwnPlace {
 
     /// The download wrote what lies there.
     fn is_written(&self, own: &OwnFiles, path: &Path) -> bool {
-        self.is_at(path) && !self.found && own.is_own(path)
+        self.written(own, path).is_some()
+    }
+
+    fn written(&self, own: &OwnFiles, path: &Path) -> Option<Mark> {
+        if self.is_at(path) && !self.found { own.own_mark(path) } else { None }
+    }
+
+    /// `index` from 0. The mark is that of the file at this very path, so a new place in between gives no mixed answer.
+    fn claimed(&self, index: usize, own: &OwnFiles, path: String) -> Option<ClaimedFile> {
+        let [volume, high, low, written, changed] = self.written(own, Path::new(&path))?.numbers();
+        Some(ClaimedFile {
+            index: index + 1,
+            path,
+            id: format!("{volume}-{high}-{low}"),
+            written: (written as i64).to_string(),
+            changed: (changed as i64).to_string(),
+        })
     }
 
     fn is_adopted(&self, path: &Path) -> bool {
@@ -140,17 +169,13 @@ impl RequestGroup {
         files.for_each(|index| self.forget_told(index));
     }
 
-    /// The files, from 1, that this download wrote and that nobody has replaced or changed since. It looks at the disk. What was
+    /// The files that this download wrote and that nobody has replaced or changed since. It looks at the disk. What was
     /// only reserved or was there whole is never among them.
-    pub fn claimed_files(&self) -> Vec<usize> {
+    pub fn claimed_files(&self) -> Vec<ClaimedFile> {
         let Some(context) = self.get_download_context().filter(|_| self.is_torrent()) else { return Vec::new() };
         let files = context.get_file_entries().iter().enumerate();
         let own = self.own_files();
-        let ours = files.filter(|(index, file)| {
-            let path = file.effective_path();
-            self.of_place(*index, |place| place.is_written(&own, Path::new(&path))).unwrap_or(false)
-        });
-        ours.map(|(index, _)| index + 1).collect()
+        files.filter_map(|(index, file)| self.of_place(index, |place| place.claimed(index, &own, file.effective_path()))?).collect()
     }
 
     /// See `asked_path` of a result.
@@ -346,13 +371,13 @@ impl DownloadResult {
     }
 
     /// See `RequestGroup::claimed_files`.
-    pub fn claimed_files(&self) -> Vec<usize> {
+    pub fn claimed_files(&self) -> Vec<ClaimedFile> {
         let Some(places) = &self.carried().own_places else { return Vec::new() };
-        let ours = self.files.iter().filter(|file| {
-            let place = file.index.checked_sub(1).and_then(|index| places.get(&index));
-            place.is_some_and(|place| place.is_written(&self.carried().own_files, Path::new(&file.path)))
+        let ours = self.files.iter().filter_map(|file| {
+            let index = file.index.checked_sub(1)?;
+            places.get(&index)?.claimed(index, &self.carried().own_files, file.path.clone())
         });
-        ours.map(|file| file.index).collect()
+        ours.collect()
     }
 
     /// #971: the place that was asked for, while the file has another name because of a file that was there. `index` from 1.

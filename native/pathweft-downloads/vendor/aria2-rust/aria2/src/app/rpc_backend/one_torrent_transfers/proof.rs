@@ -187,32 +187,63 @@ async fn the_clean_up_leaves_a_file_with_right_pieces() {
     }
 }
 
+/// What the engine says of the second file.
+async fn claimed(host: &Host, gid: &str) -> Option<Value> {
+    let request = BackendRequest::TellStatus { gid: gid.to_string(), keys: vec!["pathweftClaimed".to_string()] };
+    let told = host.call(request).await.into_json_value().unwrap()["pathweftClaimed"].clone();
+    told.as_array().unwrap().iter().find(|file| file["index"] == json!(2)).cloned()
+}
+
+/// #996: the row was read with one place, and the next batch gives the file another one.
+#[tokio::test]
+async fn a_claim_names_the_place_whose_file_it_proves() {
+    use std::os::windows::fs::MetadataExt;
+    let (host, swarm, gid) = part_of_the_second(&[]).await;
+    let (first, second) = (host.place_of(&gid, 2).await, host.file("two.1.bin"));
+    assert_eq!(claimed(&host, &gid).await.unwrap()["path"], json!(first.to_string_lossy()));
+    let there = same_start(&first);
+    assert_eq!(claimed(&host, &gid).await, None, "it is another file");
+    swarm.seed.allow.send_replace(ALL);
+    let is_ours = |file: &Value| {
+        assert_eq!(file["path"], json!(second.to_string_lossy()), "{file}");
+        let id: Vec<u64> = file["id"].as_str().unwrap().split('-').map(|part| part.parse().unwrap()).collect();
+        assert_eq!(id.len(), 3);
+        assert!(file["changed"].as_str().unwrap().parse::<i64>().unwrap() > 0);
+    };
+    while !host.live().is_empty() {
+        claimed(&host, &gid).await.iter().for_each(is_ours);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let file = claimed(&host, &gid).await.unwrap();
+    is_ours(&file);
+    let written = std::fs::metadata(&second).unwrap().last_write_time();
+    assert_eq!(file["written"], json!(written.to_string()));
+    assert!(read(&first) == there);
+    host.stop().await;
+}
+
 /// #996: asked by name, the engine looks at the disk whose files these are.
 #[tokio::test]
 async fn only_files_that_nobody_touched_are_claimed() {
-    async fn claimed(host: &Host, gid: &str) -> Value {
-        let request = BackendRequest::TellStatus { gid: gid.to_string(), keys: vec!["pathweftClaimed".to_string()] };
-        host.call(request).await.into_json_value().unwrap()["pathweftClaimed"].clone()
-    }
     for replace in [false, true] {
         for ended in [false, true] {
             let case = format!("replace: {replace}, ended: {ended}");
             let (host, swarm, gid) = part_of_the_second(&[]).await;
-            assert!(claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: it runs");
+            assert!(claimed(&host, &gid).await.is_some(), "{case}: it runs");
             if ended {
                 swarm.seed.allow.send_replace(ALL);
                 host.all_done().await;
             } else {
                 host.pause(&gid).await;
             }
-            assert!(claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: unchanged");
+            assert!(claimed(&host, &gid).await.is_some(), "{case}: unchanged");
             let place = host.file("two.bin");
             if replace {
                 same_start(&place);
             } else {
                 edited(&place);
             }
-            assert!(!claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: touched");
+            assert!(!claimed(&host, &gid).await.is_some(), "{case}: touched");
             host.stop().await;
         }
     }

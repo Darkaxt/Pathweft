@@ -55,7 +55,7 @@ impl Mark {
     }
 
     #[cfg(windows)]
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -72,7 +72,7 @@ impl Mark {
     }
 
     #[cfg(not(windows))]
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         let written = file.metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH);
         let written = written.map_or(0, |since| since.as_nanos() as i64);
         Ok(Self { id: (0, 0, 0), written, changed: 0 })
@@ -195,7 +195,12 @@ impl OwnFiles {
 
     /// Whether the file at this place is the one that was written, and nobody has touched it since.
     pub(crate) fn is_own(&self, path: &Path) -> bool {
-        self.known(path).is_some_and(|mark| Mark::at(path) == Some(mark))
+        self.own_mark(path).is_some()
+    }
+
+    /// The same, with the evidence that was compared.
+    pub(crate) fn own_mark(&self, path: &Path) -> Option<Mark> {
+        self.known(path).filter(|mark| Mark::at(path) == Some(*mark))
     }
 
     /// `marks`: from the state beside the torrent, which can be newer than the session, or be left without one. True when the file is
