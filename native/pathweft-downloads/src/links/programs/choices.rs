@@ -221,7 +221,12 @@ impl Book {
 impl Links {
     /// DL-24, PROG-19: which files of a download are fetched, by its id, as Details and a change of the list choose them. Every submission that
     /// has the download says the same afterwards. `start`: it only waited for this.
-    pub async fn choose_files(&self, gid: &str, files: &[usize], start: bool) -> Result<(), String> {
+    #[cfg(test)]
+    async fn choose_files(&self, gid: &str, files: &[usize], start: bool) -> Result<(), String> {
+        self.choose_files_if(gid, files, start, None).await
+    }
+
+    pub async fn choose_files_if(&self, gid: &str, files: &[usize], start: bool, expected_held: Option<bool>) -> Result<(), String> {
         if files.is_empty() {
             return Err("Choose at least one file".into());
         }
@@ -232,12 +237,20 @@ impl Links {
         self.settle_choices().await;
         self.name_files().await;
         let d = self.rpc.tell_status(gid).await?;
+        // A Details draft belongs to the hold state it was edited in. Check under
+        // the same lock as program_take, after settling any earlier choice.
+        if expected_held.is_some_and(|held| held != (d["pathweftChoose"] == "true")) {
+            return Err("The file choice changed. Review the refreshed file list before applying.".into());
+        }
         let there = |n: &usize| d["files"].as_array().into_iter().flatten().any(|f| f["index"].as_str() == Some(n.to_string().as_str()));
         if !files.iter().all(there) {
             return Err("It has no file of that number".into());
         }
         let (choice, waits) = {
             let mut b = self.programs.book();
+            if expected_held.is_some() && b.choices.iter().any(|c| c.gid == gid) {
+                return Err(BUSY.into());
+            }
             if b.coming(&d) {
                 return Err("It is being added this moment; try again".into());
             }
@@ -511,6 +524,7 @@ mod tests {
     struct Torrent {
         list: String,
         held: bool,
+        choosing: bool,
         no_session: bool,
         /// The change is not taken and its answer is lost.
         deaf: bool,
@@ -530,7 +544,7 @@ mod tests {
             t.said.push(method.to_string());
             let row = |t: &Torrent| {
                 let files = [1, 2, 3].map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/{n}.bin"), "length": "4", "selected": t.list.contains(&n.to_string()).to_string() }));
-                json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12", "files": files })
+                json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftChoose": t.choosing.then_some("true"), "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12", "files": files })
             };
             match method {
                 "aria2.tellStatus" if t.blind > 0 && t.said.iter().any(|m| m == "aria2.unpause") => {
@@ -553,6 +567,7 @@ mod tests {
                 "aria2.unpause" if t.stuck => json!({}),
                 "aria2.unpause" | "aria2.unpauseChosen" => {
                     t.held = false;
+                    t.choosing = false;
                     ok(json!("t"))
                 }
                 "aria2.saveSession" if t.no_session => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "The disk is full" } }),
@@ -600,6 +615,25 @@ mod tests {
 
     fn again(l: &Links) {
         *l.programs.book() = serde_json::from_slice(&std::fs::read(&l.programs.file).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn stale_held_details_cannot_replace_the_programs_choice() {
+        let t = Arc::new(Mutex::new(Torrent { held: true, choosing: true, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        l.program_take("sub-x", &[("s".into(), vec![2])]).await.unwrap();
+        {
+            let mut t = t.lock().unwrap();
+            assert_eq!((t.list.as_str(), t.held, t.choosing), ("2", false, false));
+            t.said.clear();
+        }
+        assert!(l.choose_files_if("t", &[1, 2, 3], true, Some(true)).await.unwrap_err().contains("choice changed"));
+        {
+            let t = t.lock().unwrap();
+            assert_eq!(t.list, "2");
+            assert!(!t.said.iter().any(|m| matches!(m.as_str(), "aria2.changeOption" | "aria2.unpause" | "aria2.unpauseChosen")));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

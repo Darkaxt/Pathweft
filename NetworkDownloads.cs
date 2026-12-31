@@ -202,6 +202,10 @@ internal sealed partial class PerformancePanel
             foreach (MenuItem level in priority.Items) level.IsChecked = string.Equals((string)level.Header, now, StringComparison.OrdinalIgnoreCase);
             clear.Visibility = inside.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
             NameWhole(ofWhole, part);
+            resume.Header = one && whole.Length == 1 && files.Length == 0 && DownloadsClient.WaitsForChoice(whole[0])
+                ? "Resume whole download" : "Resume";
+            if (one && all.Length == 1 && DownloadsClient.WaitsForChoice(all[0]))
+                forceStart.Header = "Force start whole download";
         };
         return menu;
     }

@@ -399,7 +399,8 @@ internal sealed partial class DownloadProgramsCommand
         var files = await client.GetFilesAsync(i.Gid);
         if (files.Length == 0) throw new IOException(client.LastError ?? "Its files could not be read.");
         if (numbers.Except(files.Select(f => f.Index)).Any()) throw new InvalidOperationException("It has no file of that number.");
-        await client.ChooseFilesAsync(i.Gid, numbers, DownloadsClient.WaitsForChoice(i));
+        bool held = DownloadsClient.WaitsForChoice(i);
+        await client.ChooseFilesAsync(i.Gid, numbers, held, expectedHeld: held);
     }
 
     // --- the rest of the page ---

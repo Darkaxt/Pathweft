@@ -90,7 +90,21 @@ internal sealed partial class DownloadsClient
     {
         if (IsJob(gid)) return [];
         var r = await CallReadAsync("aria2.getFiles", [gid], cancel);
-        if (r is not { ValueKind: JsonValueKind.Array } arr) return [];
+        return r is { ValueKind: JsonValueKind.Array } arr ? ReadFiles(arr) : [];
+    }
+
+    // Read the hold and file flags from the same engine snapshot, not the queue's cached row.
+    internal async Task<(bool Held, DownloadFileEntry[] Files)?> GetFilesChoiceAsync(string gid)
+    {
+        if (IsJob(gid)) return (false, []);
+        var result = await CallReadAsync("aria2.tellStatus", [gid, new[] { "files", "pathweftChoose" }]);
+        if (result is not { ValueKind: JsonValueKind.Object } status) return null;
+        return (Str(status, "pathweftChoose") == "true",
+            status.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array ? ReadFiles(files) : []);
+    }
+
+    static DownloadFileEntry[] ReadFiles(JsonElement arr)
+    {
         var list = new List<DownloadFileEntry>();
         foreach (var f in arr.EnumerateArray())
         {
@@ -222,9 +236,9 @@ internal sealed partial class DownloadsClient
 
     /// DL-24, PROG-19: which files of a download are fetched, by the engine's numbers. The service keeps the submissions that have the download in
     /// step with it. start: it only waited for the choice.
-    internal async Task ChooseFilesAsync(string gid, IEnumerable<int> files, bool start, CancellationToken cancel = default)
+    internal async Task ChooseFilesAsync(string gid, IEnumerable<int> files, bool start, CancellationToken cancel = default, bool? expectedHeld = null)
     {
-        await CallLinksAsync("pathweft.chooseFiles", new { id = gid, files = files.Distinct().Order().ToArray(), start }, true, cancel);
+        await CallLinksAsync("pathweft.chooseFiles", new { id = gid, files = files.Distinct().Order().ToArray(), start, expectedHeld }, true, cancel);
         DownloadProgressWatcher.NotifyChanged();
     }
 

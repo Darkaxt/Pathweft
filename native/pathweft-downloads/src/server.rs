@@ -363,7 +363,12 @@ impl Api {
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.chooseFiles" => {
                 let (id, files) = (text("id").ok_or("Missing id")?, numbers(&p["files"]));
-                self.links.choose_files(&id, &files, flag("start")).await?;
+                let expected_held = match &p["expectedHeld"] {
+                    Value::Null => None,
+                    Value::Bool(held) => Some(*held),
+                    _ => return Err("expectedHeld must be a boolean".into()),
+                };
+                self.links.choose_files_if(&id, &files, flag("start"), expected_held).await?;
                 Ok(json!({}))
             }
             "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),

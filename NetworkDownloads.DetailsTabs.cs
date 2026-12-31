@@ -15,6 +15,7 @@ namespace FileExplorer;
 internal sealed class DownloadFileRow : INotifyPropertyChanged
 {
     public int Index { get; init; }
+    public long Length { get; set; }
     public string Name { get; init; }
     bool selected;
     string sizeText, progressText;
@@ -33,7 +34,7 @@ internal sealed partial class PerformancePanel
     readonly TextBlock detailsFilesMessage = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     readonly Button detailsFilesApply = new() { Content = "Apply", Visibility = Visibility.Collapsed };
     string detailsFilesGid;
-    bool detailsFilesDirty, detailsFilesLoading, detailsFilesChooseMode;
+    bool detailsFilesDirty, detailsFilesLoading, detailsFilesChooseMode, detailsFilesRead, detailsFilesSending;
 
     // Options tab controls
     readonly Dictionary<string, TextBox> optBoxes = new(StringComparer.Ordinal);
@@ -79,18 +80,26 @@ internal sealed partial class PerformancePanel
 
     async Task RefreshDetailsFilesTabAsync(string gid, string key, long seq)
     {
-        var files = await DownloadsClientInstance.GetFilesAsync(gid);
+        var snapshot = await DownloadsClientInstance.GetFilesChoiceAsync(gid);
         if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal)) return;
 
+        detailsFilesRead = snapshot.HasValue;
+        if (snapshot is not { } current)
+        {
+            // Do not turn unread state into permission to apply or erase a draft.
+            detailsFilesApply.IsEnabled = false;
+            return;
+        }
+        var (held, files) = current;
         bool switched = !string.Equals(detailsFilesGid, gid, StringComparison.Ordinal);
-        if (switched)
+        if (switched || detailsFilesChooseMode != held)
         {
             detailsFilesGid = gid;
             detailsFilesDirty = false;
             detailsFileRows.Clear();
         }
         var row = downloadsList.SelectedItem as DownloadRow;
-        detailsFilesChooseMode = row != null && DownloadsClient.WaitsForChoice(row.Engine);
+        detailsFilesChooseMode = held;
 
         // The engine's bytes of a file can all be there and not at its place.
         var chosen = (row?.Engine.TorrentFiles ?? []).ToDictionary(f => f.Index);
@@ -100,8 +109,10 @@ internal sealed partial class PerformancePanel
         detailsFilesLoading = true;
         try
         {
-            if (detailsFileRows.Count != files.Length)
+            bool Selected(DownloadFileEntry f) => !held && f.Selected;
+            if (!detailsFileRows.Select(f => f.Index).SequenceEqual(files.Select(f => f.Index)))
             {
+                var draft = detailsFilesDirty ? detailsFileRows.ToDictionary(f => f.Index, f => f.Selected) : null;
                 detailsFileRows.Clear();
                 string baseDir = row?.Engine.Dir ?? "";
                 foreach (var f in files)
@@ -111,7 +122,8 @@ internal sealed partial class PerformancePanel
                     {
                         Index = f.Index,
                         Name = display,
-                        Selected = f.Selected,
+                        Selected = draft != null && draft.TryGetValue(f.Index, out bool ticked) ? ticked : Selected(f),
+                        Length = f.Length,
                         SizeText = f.Length > 0 ? MainWindow.Fmt(f.Length) : "—",
                         ProgressText = Progress(f)
                     };
@@ -132,7 +144,8 @@ internal sealed partial class PerformancePanel
                 {
                     detailsFileRows[i].SizeText = files[i].Length > 0 ? MainWindow.Fmt(files[i].Length) : "—";
                     detailsFileRows[i].ProgressText = Progress(files[i]);
-                    if (!detailsFilesDirty) detailsFileRows[i].Selected = files[i].Selected;
+                    detailsFileRows[i].Length = files[i].Length;
+                    if (!detailsFilesDirty) detailsFileRows[i].Selected = Selected(files[i]);
                 }
             }
         }
@@ -145,24 +158,42 @@ internal sealed partial class PerformancePanel
         int chosen = detailsFileRows.Count(r => r.Selected);
         bool showBtn = detailsFilesDirty || detailsFilesChooseMode;
         detailsFilesApply.Visibility = showBtn ? Visibility.Visible : Visibility.Collapsed;
-        detailsFilesApply.Content = detailsFilesChooseMode ? "Start" : "Apply";
-        detailsFilesApply.IsEnabled = chosen > 0;
-        detailsFilesMessage.Text = chosen == 0 && detailsFileRows.Count > 0 ? "Choose at least one file." : "";
+        detailsFilesApply.Content = !detailsFilesChooseMode ? "Apply"
+            : chosen > 0 && chosen == detailsFileRows.Count ? "Start whole torrent" : "Start";
+        detailsFilesApply.IsEnabled = detailsFilesRead && !detailsFilesSending && detailsFilesDirty && chosen > 0;
+        string count = $"{chosen} selected · {MainWindow.Fmt(detailsFileRows.Where(r => r.Selected).Sum(r => r.Length))}";
+        detailsFilesMessage.Text = detailsFilesChooseMode && chosen == 0 ? $"Awaiting file selection · {count}"
+            : detailsFileRows.Count == 0 ? "" : count;
     }
 
     // DL-24: which files are fetched from now on; a magnet that waited for the choice starts.
     internal async Task ApplyDetailsFilesAsync()
     {
-        if (string.IsNullOrEmpty(detailsFilesGid)) return;
+        if (!detailsFilesApply.IsEnabled || !detailsFilesDirty || string.IsNullOrEmpty(detailsFilesGid)
+            || (downloadsList.SelectedItem as DownloadRow)?.Engine.Gid != detailsFilesGid) return;
         int[] indices = [.. detailsFileRows.Where(r => r.Selected).Select(r => r.Index)];
-        if (indices.Length == 0) { detailsFilesMessage.Text = "Choose at least one file."; return; }
+        if (indices.Length == 0) return;
         string gid = detailsFilesGid;
-        try { await DownloadsClientInstance.ChooseFilesAsync(gid, indices, detailsFilesChooseMode); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { ShowDownloadsMessage(ex.Message); return; }
-        detailsFilesDirty = false;
-        detailsFilesChooseMode = false;
+        bool held = detailsFilesChooseMode;
+        detailsFilesSending = true;
+        detailsFilesList.IsEnabled = false;
         UpdateFilesApplyState();
-        await RefreshDownloadsAsync();
+        try
+        {
+            await DownloadsClientInstance.ChooseFilesAsync(gid, indices, held, expectedHeld: held);
+            if (detailsFilesGid == gid) detailsFilesDirty = false;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { ShowDownloadsMessage(ex.Message); }
+        finally
+        {
+            try { await RefreshDownloadsAsync(); }
+            finally
+            {
+                detailsFilesSending = false;
+                detailsFilesList.IsEnabled = true;
+                UpdateFilesApplyState();
+            }
+        }
     }
 
     void BuildDetailsOptionsTab()
@@ -360,6 +391,8 @@ internal sealed partial class PerformancePanel
 
 #if DEBUG
     internal ObservableCollection<DownloadFileRow> DetailsFilesForVerification => detailsFileRows;
+    internal Button DetailsFilesApplyForVerification => detailsFilesApply;
+    internal string DetailsFilesMessageForVerification => detailsFilesMessage.Text;
     internal Dictionary<string, TextBox> DetailsOptionsBoxesForVerification => optBoxes;
     internal ComboBox DetailsPieceOrderForVerification => optPieceOrder;
 #endif

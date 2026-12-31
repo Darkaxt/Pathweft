@@ -418,6 +418,68 @@ internal static partial class DownloadsVerification
             string behind = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == "0000000000000008")?.StatusText;
             check(behind == "Waiting (Another download of this torrent is running)", "CHO-6, TORR-11: of two downloads of one torrent that an earlier version left, the one that waits says what for: " + behind);
 
+            // #1019: the engine reports both requested before either side has chosen.
+            const string HeldGid = "0000000000000006";
+            bool heldForFiles = true;
+            int[] byEngine = [1, 2];
+            List<int[]> sentChoices = [];
+            var previousRead = client.RpcReadOverrideForVerification;
+            var previousResolve = client.ResolverOverrideForVerification;
+            client.RpcReadOverrideForVerification = (method, args) => method == "aria2.tellStatus"
+                ? Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                {
+                    gid = HeldGid, status = heldForFiles ? "paused" : "active", dir = @"D:\Out",
+                    pathweftChoose = heldForFiles ? "true" : "false",
+                    files = new[] { 1, 2 }.Select(n => new { index = n.ToString(), path = $@"D:\Out\{n}.bin", length = "1024", selected = byEngine.Contains(n) }),
+                })) : previousRead(method, args);
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                if (method != "pathweft.chooseFiles") return previousResolve(method, args);
+                var sent = JsonSerializer.SerializeToElement(args);
+                if (!sent.GetProperty("start").GetBoolean() || !sent.GetProperty("expectedHeld").GetBoolean())
+                    throw new InvalidOperationException("The held Details command lost its hold precondition.");
+                byEngine = [.. sent.GetProperty("files").EnumerateArray().Select(n => n.GetInt32())];
+                sentChoices.Add(byEngine);
+                heldForFiles = false;
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { }));
+            };
+            await SelectRowsAsync([HeldGid]);
+            panel.OpenDetailsForVerification();
+            panel.SelectDetailsTabForVerification(1);
+            await panel.RefreshDownloadDetailsAsync();
+            bool InitiallyEmpty() => panel.DetailsFilesForVerification is { Count: 2 } rows && rows.All(f => !f.Selected)
+                && !panel.DetailsFilesApplyForVerification.IsEnabled && panel.DetailsFilesMessageForVerification.Contains("Awaiting file selection");
+            bool openedEmpty = InitiallyEmpty();
+            await panel.RefreshDownloadDetailsAsync();
+            await panel.ApplyDetailsFilesAsync();
+            check(openedEmpty && InitiallyEmpty() && sentChoices.Count == 0, "#1019: opening and refreshing held all-requested files leaves Start disabled and sends nothing");
+            if (panel.DetailsFilesForVerification is { Count: 2 } heldRows)
+            {
+                heldRows[0].Selected = true;
+                heldRows[1].Selected = true;
+                bool wholeLabel = Equals(panel.DetailsFilesApplyForVerification.Content, "Start whole torrent");
+                heldRows[0].Selected = false;
+                await panel.RefreshDownloadDetailsAsync();
+                bool showsOne = panel.DetailsFilesApplyForVerification.IsEnabled && panel.DetailsFilesMessageForVerification.Contains("1 selected");
+                await panel.ApplyDetailsFilesAsync();
+                check(wholeLabel && showsOne && sentChoices.Count == 1 && sentChoices[0].SequenceEqual([2]), "#1019: explicitly taking one member sends only that number; choosing every member labels the whole action");
+
+                heldForFiles = true;
+                byEngine = [1, 2];
+                await panel.RefreshDownloadDetailsAsync();
+                panel.DetailsFilesForVerification[0].Selected = true;
+                // The program wins while a contrary draft is open; the queue row still says held.
+                heldForFiles = false;
+                byEngine = [2];
+                await panel.RefreshDownloadDetailsAsync();
+                await panel.ApplyDetailsFilesAsync();
+                check(sentChoices.Count == 1 && panel.DetailsFilesForVerification.Where(f => f.Selected).Select(f => f.Index).SequenceEqual([2])
+                    && !panel.DetailsFilesApplyForVerification.IsEnabled, "#1019: a program take replaces the obsolete held draft without an owner write");
+            }
+            else check(false, "#1019: held file rows unavailable for the selection and program-take checks");
+            panel.CloseDetailsForVerification();
+            client.ResolverOverrideForVerification = previousResolve;
+
             // 5. #747: the card on a page of its own. A missing totals answer says "Stopped" only without the process.
             bool totalsSilent = true;
             int waitingCount = 0; // with one waiting the list is asked for, and it does not come

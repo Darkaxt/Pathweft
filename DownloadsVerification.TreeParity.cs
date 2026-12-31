@@ -40,6 +40,7 @@ internal static partial class DownloadsVerification
         object Torrent() => new
         {
             gid, status = gid == old ? "error" : "active", dir = "D:/Out", bittorrent = new { info = new { name = "Set" } }, totalLength = "3000", completedLength = "2000", errorMessage = gid == old ? "Disk full" : "",
+            files = new[] { 1, 2, 3 }.Select(n => new { index = n.ToString(), path = $"D:/Out/Set/{(char)('a' + n - 1)}.bin", length = "1000", completedLength = n < 3 ? "1000" : "0", selected = "true", uris = Array.Empty<object>() }),
             pathweftFiles = new { count = 3, selectedCount = 3, selected = new[] { File(1, "a.bin", 1000, true, null), File(2, "b.bin", 1000, false, gid == old ? "Disk full" : null), File(3, "c.bin", 0, false, null) }.Where((_, n) => !gone || n != 1).ToArray() },
         };
         object Boxed(string id) => new { gid = id, status = "active", dir = "D:/Out", totalLength = "10", completedLength = "0", downloadSpeed = "5", pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = $"D:/Out/{id}.bin", length = "10", completedLength = "0", uris = Array.Empty<object>() } } };
