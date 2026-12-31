@@ -6,6 +6,9 @@ use crate::links::torrent_copies::{Copy, PARTS};
 use crate::links::torrent_files::{FileId, Want};
 use crate::settings::FolderRule;
 
+#[path = "torrent_disk_tests.rs"]
+mod disk;
+
 /// `Set` with files of so many bytes, each named `N.bin`.
 async fn set_of(count: usize, length: usize, allow: usize) -> Swarm {
     let files: String = (1..=count).map(|n| format!("n{n}.bin")).map(|name| format!("d6:lengthi{length}e4:pathl{}:{name}ee", name.len())).collect();
@@ -116,13 +119,12 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
     s.end().await;
 }
 
-/// TORR-11: two downloads of one torrent in the saved list of an earlier version. The first is paused, so the list of the engine has the second first.
-#[tokio::test]
-async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
-    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+/// TORR-11: two downloads of one torrent in the saved list of an earlier version, file 1 paused and file 3 running in the folder `second`.
+/// The first is paused, so the list of the engine has the second first.
+async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
     let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
-    let s = start(&dir).await;
-    let paused = give(&s, &swarm, &[1], "").await.gid;
+    let s = start(dir).await;
+    let paused = give(&s, swarm, &[1], "").await.gid;
     s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
     states(&s, &paused, &[(1, "paused")]).await;
     // That version kept nothing beside the engine's list.
@@ -144,9 +146,17 @@ async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
     assert!(second.contains(" select-file=3") && second.contains(&running) && second.contains(" dir="), "{saved}");
     std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
 
-    let s = start(&dir).await;
-    let choice = async |gid: &str| s.links.torrent_files(gid).await.unwrap().iter().map(|f| f.index).collect::<Vec<_>>();
+    let s = start(dir).await;
     until("the second runs", async || s.rpc.tell_active().await.ok()?.iter().any(|d| d["gid"] == running.as_str()).then_some(())).await;
+    (s, paused, running)
+}
+
+#[tokio::test]
+async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
+    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+    let hash = &swarm.hash;
+    let (s, paused, running) = two_saved(&dir, &swarm).await;
+    let choice = async |gid: &str| s.links.torrent_files(gid).await.unwrap().iter().map(|f| f.index).collect::<Vec<_>>();
     assert_eq!((rows_of(&s).await.len(), choice(&paused).await, choice(&running).await), (2, vec![1], vec![3]));
 
     let mut f = crate::resolver::Found::default();
@@ -172,7 +182,7 @@ async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
     // Each has its own state, also after a restart.
     s.links.clear_files(&paused, &[1]).await.unwrap();
     let kept = |s: &Service, gid: &str| s.links.store().torrent(gid).map(|t| t.cleared.clone()).unwrap_or_default();
-    s.links.keep_torrent(&running, &hash, |t| t.cleared.extend([3])).unwrap();
+    s.links.keep_torrent(&running, hash, |t| t.cleared.extend([3])).unwrap();
     assert_eq!((kept(&s, &paused), kept(&s, &running)), ([1].into(), [3].into()));
     s.end().await;
     let s = start(&dir).await;
@@ -588,7 +598,11 @@ async fn a_file_is_deleted_only_after_the_last_write_of_it() {
                     std::fs::write(&file, b"late").unwrap();
                 }
             }
-            answer(running(&file, json!({}), settled))
+            let mut d = running(&file, json!({}), settled);
+            if changed.load(SeqCst) {
+                d["pathweftFiles"]["selected"].as_array_mut().unwrap().remove(0);
+            }
+            answer(d)
         }
         "aria2.changeOption" => {
             changed.store(true, SeqCst);
