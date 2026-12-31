@@ -1,5 +1,6 @@
 //! Files that leave a torrent, and with them the disk when nothing writes to them any more and nobody else has them.
 
+use super::evidence::{Evidence, Stamp};
 use super::*;
 use std::sync::atomic::Ordering::SeqCst;
 use tokio::sync::MutexGuard;
@@ -34,8 +35,9 @@ impl Links {
         // Out of his sight, but a program still waits for it.
         let waited = |n: usize| there.iter().any(|f| f.index == n && f.state != "complete") && self.programs.waits_for(gid, n);
         let last = left.iter().all(|n| hidden(*n) && !waited(*n));
+        let mut proof = if delete_from_disk { self.evidence(gid, &theirs).await } else { Evidence::default() };
         if last {
-            self.take_away(gid).await?;
+            self.take_away(gid, delete_from_disk.then_some((theirs.as_slice(), &mut proof))).await?;
             self.keep_torrent(gid, hash(&d), |t| {
                 t.let_go(files);
                 (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default();
@@ -55,7 +57,7 @@ impl Links {
         let _ = self.rpc.save_session().await;
         if delete_from_disk {
             let unknown: Vec<&TorrentFile> = theirs.iter().copied().filter(|f| !f.claimed).collect();
-            let again = self.delete_when_certain(gid, theirs, last, turn).await?;
+            let again = self.delete_when_certain(gid, theirs, &proof, last, turn).await?;
             went.retain(|n| !again.contains(n));
             // A write that did not end may still make such a file.
             if let (Err(why), false) = (placed, unknown.is_empty()) {
@@ -79,12 +81,12 @@ impl Links {
     }
 
     /// Deletes files that a torrent has let go, once nothing writes to them any more. Gives those that were chosen again meanwhile and stay.
-    pub(in crate::links) async fn delete_when_written(&self, gid: &str, files: Vec<&TorrentFile>, turn: MutexGuard<'_, ()>) -> Result<Vec<usize>, String> {
-        self.delete_when_certain(gid, files, false, turn).await
+    pub(in crate::links) async fn delete_when_written(&self, gid: &str, files: Vec<&TorrentFile>, proof: &Evidence, turn: MutexGuard<'_, ()>) -> Result<Vec<usize>, String> {
+        self.delete_when_certain(gid, files, proof, false, turn).await
     }
 
     /// Nothing is deleted on an answer that is lost or says neither. `taken`: the download was taken away with its last file.
-    async fn delete_when_certain(&self, gid: &str, mut files: Vec<&TorrentFile>, taken: bool, turn: MutexGuard<'_, ()>) -> Result<Vec<usize>, String> {
+    async fn delete_when_certain(&self, gid: &str, mut files: Vec<&TorrentFile>, proof: &Evidence, taken: bool, turn: MutexGuard<'_, ()>) -> Result<Vec<usize>, String> {
         // What lies at the place of the others is not of this download (#971).
         files.retain(|f| f.claimed);
         if files.is_empty() {
@@ -108,10 +110,25 @@ impl Links {
         }
         let Ok(places) = self.places_of_others(gid).await else { return Err(stay(&files, UNREAD)) };
         let (kept, free): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.iter().copied().partition(|f| places.contains(&key_of(&f.place.to_string_lossy())));
-        for f in free {
-            delete_file(&f.place, &f.name).await?;
+        let now = self.store().id_now(gid);
+        let claimed = match self.claimed_now(&now).await {
+            Ok(claimed) => claimed,
+            Err(why) => return Err(stay(&files, why)),
+        };
+        // One that stays keeps no other one on the disk.
+        let mut errors = Vec::new();
+        if !kept.is_empty() {
+            errors.push(stay(&kept, "another download has it"));
         }
-        if kept.is_empty() { Ok(again) } else { Err(stay(&kept, "another download has it")) }
+        for f in free {
+            let gone = match proof.allows(f, claimed.as_ref()) {
+                Ok(Some(ours)) => delete_file(&f.place, &f.name, Some(ours)).await,
+                Ok(None) => delete_file(&f.place, &f.name, None).await,
+                Err(why) => Err(stay(&[f], why)),
+            };
+            errors.extend(gone.err());
+        }
+        if errors.is_empty() { Ok(again) } else { Err(errors.join(" ")) }
     }
 
     /// What the download has chosen now, under the id it has now; nothing when it is gone or waits for a choice.
@@ -201,10 +218,16 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
     t.let_go(files);
 }
 
-/// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment.
-async fn delete_file(place: &Path, name: &str) -> Result<(), String> {
+/// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment. `ours`: only this
+/// file goes; None when nothing lay there.
+async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<(), String> {
     let mut tries = 0;
     loop {
+        match Stamp::of(place) {
+            Ok(None) => break,
+            Ok(there) if there != ours => return Err(format!("It is off the list, but {} was not deleted, because another file lies there now", place.display())),
+            _ => {}
+        }
         match std::fs::remove_file(place) {
             Ok(()) => break,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,

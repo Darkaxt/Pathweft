@@ -473,6 +473,8 @@ impl Links {
         }
         let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
         let live = matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"));
+        let these: Vec<&TorrentFile> = files.iter().collect();
+        let proof = if delete { self.evidence(gid, &these).await } else { Default::default() };
         if live {
             if d["status"] != "paused" {
                 self.engine_does("aria2.pause", gid).await?;
@@ -489,7 +491,7 @@ impl Links {
         })?;
         let _ = self.rpc.save_session().await;
         if delete {
-            let again = self.delete_when_written(gid, files.iter().collect(), turn).await?;
+            let again = self.delete_when_written(gid, these, &proof, turn).await?;
             went.retain(|n| !again.contains(n));
         }
         Ok(Some(went))

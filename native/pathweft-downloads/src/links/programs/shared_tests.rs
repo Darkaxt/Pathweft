@@ -41,6 +41,10 @@ struct Engine {
     stuck: bool,
     /// What lies at the places is of somebody else so far.
     unclaimed: bool,
+    /// What lies there was put there by somebody else since: only the engine's own look at the disk tells.
+    foreign: BTreeSet<usize>,
+    /// It does not answer whose the files are.
+    silent: bool,
     /// The files that got another name because of one that was there: their paths, and the places that were asked for.
     renamed: BTreeMap<usize, (String, String)>,
     /// Further rows that have ended.
@@ -75,6 +79,7 @@ impl Engine {
 
     fn row(&self, full: bool) -> Value {
         let mut d = json!({ "gid": "t", "status": self.status, "dir": self.dir, "infoHash": hash(), "totalLength": if self.known { "160" } else { "0" }, "completedLength": "0" });
+        d["pathweftClaimed"] = json!((1..=FILES).filter(|n| !self.unclaimed && !self.foreign.contains(n)).collect::<Vec<_>>());
         if !self.mark.is_empty() {
             d["pathweftMark"] = json!(self.mark);
         }
@@ -146,6 +151,7 @@ impl Engine {
             "aria2.tellWaiting" if params[1] == 0 && self.there && self.status == "paused" => ok(json!([self.row(false)])),
             "aria2.tellStopped" if params[1] == 0 => ok((self.there && self.status == "complete").then(|| self.row(false)).into_iter().chain(self.ended.iter().cloned()).collect()),
             "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
+            "aria2.tellStatus" if self.silent && params[2].to_string().contains("pathweftClaimed") => json!({}),
             "aria2.tellStatus" if self.there && params[1] == "t" => ok(self.row(true)),
             "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID is not found" } }),
             "aria2.getFiles" => ok(self.row(true)["files"].clone()),

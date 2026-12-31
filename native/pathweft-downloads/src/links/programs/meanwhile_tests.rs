@@ -117,6 +117,40 @@ async fn a_link_list_of_the_owner_that_joins_during_the_wait_stops_the_cancel() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #996: another file came to the place of the first one since the engine wrote it.
+#[tokio::test]
+async fn only_what_the_engine_proves_to_be_its_own_is_deleted() {
+    for (by_program, last) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (l, dir, e, _) = links().await;
+        if !last {
+            owner_adds(&l, &dir, &[3]).await;
+        }
+        let a = if by_program { id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await) } else { owner_adds(&l, &dir, &[1, 2]).await; String::new() };
+        write(&dir, &[1, 2]);
+        e.lock().unwrap().foreign.insert(1);
+        let told = if by_program {
+            l.program_change(&a, "delete", &[]).await.unwrap().to_string()
+        } else {
+            l.file_change(&["t#1".into(), "t#2".into()], "remove", true, "").await.unwrap().to_string()
+        };
+        assert!(told.contains("another file lies there now") && told.contains("1.bin"), "{by_program} {last}: {told}");
+        assert!(there(&dir, 1) && !there(&dir, 2), "{by_program} {last}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn without_an_answer_whose_they_are_nothing_is_deleted() {
+    let (l, dir, e, _) = links().await;
+    owner_adds(&l, &dir, &[1, 2, 3]).await;
+    write(&dir, &[1, 2]);
+    e.lock().unwrap().silent = true;
+    let told = l.file_change(&["t#1".into(), "t#2".into()], "remove", true, "").await.unwrap().to_string();
+    assert!(told.contains("the engine did not say"), "{told}");
+    assert!(there(&dir, 1) && there(&dir, 2) && select(&e) == [3]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn at(v: &Value) -> PathBuf {
     v["submission"]["files"][0]["path"].as_str().unwrap().into()
 }
