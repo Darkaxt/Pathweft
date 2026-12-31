@@ -1,6 +1,9 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.303 | 2027-01-01 | Choose files before starting a held torrent
+- A torrent waiting for a file choice no longer starts with all its files checked. Pick the files you want before pressing Start.
+
 ## 1.1.302 | 2026-12-31 | Choose files when TorBox only has an archive
 - When TorBox offers a whole torrent as one ZIP, Pathweft can download the chosen files directly if allowed, instead of offering the ZIP as the only choice.
 
