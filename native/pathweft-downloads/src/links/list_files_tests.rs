@@ -171,3 +171,35 @@ async fn a_programs_file_follows_its_torrent_that_goes_on_under_another_id() {
     assert!(is_second(&swarm, &s.out.join("p2/Set/n2.bin")) && std::fs::read(s.out.join("p1/Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
     s.end().await;
 }
+
+/// #975: two requests of one torrent, and the folder of one of them cannot be made any more when it goes on.
+#[tokio::test]
+async fn a_program_gets_its_file_when_the_folder_of_another_is_gone() {
+    for bad in [1, 0] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let s = start(&dir).await;
+        let ids = [submit(&s, "p1", "set.torrent", swarm.torrent.clone(), 1).await, submit(&s, "p2", "set.torrent", swarm.torrent.clone(), 3).await];
+        let gid = file(&s, &ids[1], |f| f["state"] == "downloading").await["download"].as_str().unwrap().to_string();
+        assert_eq!(only_row(&s).await, (gid.clone(), vec![1, 3]));
+        s.rpc.call("aria2.forcePause", vec![json!(gid)]).await.unwrap();
+        until("the pause", async || (rows_of(&s).await[0]["status"] == "paused").then_some(())).await;
+        let folder = s.out.join(["p1", "p2"][bad]);
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+        std::fs::write(&folder, "in the way").unwrap();
+        swarm.seed.allow.send_replace(ALL);
+        s.links.resume(&gid).await.unwrap();
+        file(&s, &ids[1 - bad], |f| f["state"] == "complete").await;
+        let failed = file(&s, &ids[bad], |f| f["state"] != "downloading" && f["state"] != "waiting").await;
+        assert_eq!(failed["state"], "failed", "{failed}");
+
+        std::fs::remove_file(&folder).unwrap();
+        s.links.program_change(&ids[bad], "resume", &[]).await.unwrap();
+        for (id, (program, n)) in ids.iter().zip([("p1", 1), ("p2", 3)]) {
+            file(&s, id, |f| f["state"] == "complete").await;
+            assert!(std::fs::read(s.out.join(format!("{program}/Set/n{n}.bin"))).unwrap() == bytes_of(&swarm, n, LENGTH));
+        }
+        s.end().await;
+    }
+}

@@ -30,6 +30,8 @@ mod again;
 mod disk;
 #[path = "one_torrent_transfers/files.rs"]
 mod files;
+#[path = "one_torrent_transfers/folders.rs"]
+mod folders;
 #[path = "one_torrent_transfers/kinds.rs"]
 mod kinds;
 #[path = "one_torrent_transfers/requests.rs"]
