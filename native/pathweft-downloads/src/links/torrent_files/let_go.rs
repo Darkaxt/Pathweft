@@ -52,7 +52,7 @@ impl Links {
 
     /// The same for the submission `by`: what the owner or another one asked for up to this moment stays (#983). Gives the files that went.
     pub(in crate::links) async fn let_go_for(&self, by: Option<&str>, gid: &str, files: &[usize], delete_from_disk: bool) -> Result<Vec<usize>, String> {
-        let (mut went, gone) = self.let_go(by, gid, Some(files), delete_from_disk).await?;
+        let (mut went, gone) = self.let_them_go(by, gid, Some(files), delete_from_disk).await?;
         let again = gone.said()?;
         went.retain(|n| !again.contains(n));
         Ok(went)
@@ -60,10 +60,11 @@ impl Links {
 
     /// The whole download, with all files that are in the list (#1003). What was taken off the list before stays on the disk.
     pub(in crate::links) async fn let_go_whole(&self, gid: &str, delete_from_disk: bool) -> Result<Gone, String> {
-        let (_, mut gone) = self.let_go(None, gid, None, delete_from_disk).await?;
+        let (_, mut gone) = self.let_them_go(None, gid, None, delete_from_disk).await?;
         let again = std::mem::take(&mut gone.again);
         if !again.is_empty() {
-            for f in self.torrent_files(&self.store().id_now(gid)).await.unwrap_or_default().iter().filter(|f| again.contains(&f.index)) {
+            let now = self.store().id_now(gid);
+            for f in self.torrent_files(&now).await.unwrap_or_default().iter().filter(|f| again.contains(&f.index)) {
                 gone.stay(&[f], "it was chosen again meanwhile");
             }
         }
@@ -71,7 +72,7 @@ impl Links {
     }
 
     /// `files`: None for the whole download.
-    async fn let_go(&self, by: Option<&str>, gid: &str, files: Option<&[usize]>, delete_from_disk: bool) -> Result<(Vec<usize>, Gone), String> {
+    async fn let_them_go(&self, by: Option<&str>, gid: &str, files: Option<&[usize]>, delete_from_disk: bool) -> Result<(Vec<usize>, Gone), String> {
         let turn = self.torrents.turn.lock().await;
         let (d, placed, turn) = self.row_with_places(gid, turn).await?;
         let there = chosen(&d);

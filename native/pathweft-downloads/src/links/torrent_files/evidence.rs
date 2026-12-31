@@ -143,7 +143,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let place = dir.join("1.bin");
         let f = TorrentFile { index: 1, place: place.clone(), ..Default::default() };
-        let ours = BTreeSet::from([1]);
+        let (ours, none) = (BTreeSet::from([1]), BTreeSet::new());
         let allows = |proof: &Evidence, now| proof.allows(&f, Stamp::of(&place), now);
         let seen = |claimed| Evidence(HashMap::from([(1, (claimed, Stamp::of(&place).unwrap()))]));
         std::fs::write(&place, "ours").unwrap();
@@ -153,7 +153,7 @@ mod tests {
         // The last write came after the look.
         std::fs::write(&place, "ours, whole").unwrap();
         assert!(allows(&proof, Some(&ours)).unwrap().is_some());
-        assert!(allows(&proof, None).is_err() && allows(&proof, Some(&BTreeSet::new())).is_err());
+        assert!(allows(&proof, None).is_err() && allows(&proof, Some(&none)).is_err());
         // Somebody writes the same number of bytes and puts the write time back.
         let proof = seen(true);
         let before = std::fs::metadata(&place).unwrap().modified().unwrap();
