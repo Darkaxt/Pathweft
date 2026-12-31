@@ -26,9 +26,17 @@ impl Host {
 
     /// What the answer says of this file of the torrent.
     async fn told(&self, gid: &str, number: usize) -> Value {
-        let files = self.files_of(gid).await;
         let of_it = |file: &&Value| file["index"] == json!(number.to_string());
-        files["selected"].as_array().unwrap().iter().find(of_it).unwrap_or_else(|| panic!("{files}")).clone()
+        let mut files = Value::Null;
+        // One from the saved list has no files before it starts.
+        for _ in 0..1000 {
+            files = self.files_of(gid).await;
+            if let Some(file) = files["selected"].as_array().and_then(|all| all.iter().find(of_it)) {
+                return file.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("no file {number}: {files}, {:?}", self.status(gid));
     }
 
     async fn place_of(&self, gid: &str, number: usize) -> PathBuf {

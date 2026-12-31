@@ -171,8 +171,6 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let s = start(&dir).await;
     let gid = give(&s, &swarm, &[1], "").await.gid;
-    // The torrent stays in the list over the restart.
-    s.links.pause_files(&gid, &[1], true).await.unwrap();
     let place = s.out.join("b/Set/n2.bin");
     let others = vec![7u8; LENGTH + 5000];
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();
@@ -185,6 +183,8 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     let take = Take { source: "s".into(), found, files: vec![2] };
     let v = Arc::clone(&s.links).submission_add(order, vec![take], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();
     let id = v["submission"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    // The torrent stays in the list over the restart.
+    s.links.pause_files(&gid, &[1], true).await.unwrap();
     swarm.seed.allow.send_replace(ALL);
     states(&s, &gid, &[(1, "paused"), (2, "complete")]).await;
     let mut s = s;
