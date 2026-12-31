@@ -60,7 +60,7 @@ async fn the_web_seed_of_a_later_request_gives_the_files() {
         let (mut host, swarm) = (Host::start().await, torrent_of(&FOUR, 0).await);
         let (open, opened) = tokio::sync::watch::channel(false);
         let site = web_seed(Arc::clone(&swarm.seed), opened).await;
-        let mut torrent = b"d4:info".to_vec();
+        let mut torrent = b"d8:announce0:4:info".to_vec();
         torrent.extend(&swarm.seed.info);
         torrent.push(b'e');
         let first = host.add_torrent(&torrent, host.options("2")).await;
@@ -99,7 +99,8 @@ async fn a_file_that_cannot_be_written_is_not_told_as_finished() {
         assert!(matches!(result.status, DownloadStatus::Error(_)), "restart: {restart}");
         let files = host.files_of(gid).await;
         let (bad, good) = (&files["selected"][0], &files["selected"][1]);
-        assert_eq!((&bad["delivered"], &good["delivered"]), (&json!(false), &json!(true)));
+        let delivered = (&bad["delivered"], &good["delivered"]);
+        assert_eq!(delivered, (&json!(false), &json!(true)), "restart: {restart}, {files}");
         assert!(bad["error"].is_string() && good["error"].is_null(), "{files}");
         assert_eq!(files["settled"], json!(true));
         assert!(read(&host.file("good")) == real(&swarm.seed, &SMALL, 3));

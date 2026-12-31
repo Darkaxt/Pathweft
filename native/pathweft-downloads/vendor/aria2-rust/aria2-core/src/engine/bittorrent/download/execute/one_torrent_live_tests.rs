@@ -577,6 +577,7 @@ async fn nothing_writes_a_file_that_left_once_the_change_is_settled() {
     let options = DownloadOptions {
         dir: Some(dir.path().to_string_lossy().into_owned()),
         select_file: Some("1,2".into()),
+        pathweft_part_dir: Some(dir.path().join("parts").to_string_lossy().into_owned()),
         enable_dht: false,
         enable_dht6: false,
         enable_peer_exchange: false,

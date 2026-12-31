@@ -202,7 +202,15 @@ impl BtDownloadCommand {
                 // normal piece download. The original public contract emits
                 // the BT completion hook at this seam and only continues
                 // into peer/seed setup when bt-hash-check-seed is enabled.
-                if verified_piece_indices.len() == num_pieces as usize && !self.hash_check_only {
+                let file_failed = self
+                    .multi_file_layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.first_selected_file_error().is_some());
+                // The bytes of a file that cannot be written are right in the part file, but it is not there (#935).
+                if verified_piece_indices.len() == num_pieces as usize
+                    && !self.hash_check_only
+                    && !file_failed
+                {
                     self.completed_bytes = total_size;
                     self.progress.set_completed_length(total_size);
                     self.hash_check_completed = true;

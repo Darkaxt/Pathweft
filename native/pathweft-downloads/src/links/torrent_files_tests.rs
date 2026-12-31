@@ -415,16 +415,14 @@ async fn the_part_file_of_a_failed_download_goes_with_its_row() {
 }
 
 #[tokio::test]
-async fn a_failed_one_that_starts_again_joins_the_download_that_is_there() {
+async fn another_file_of_a_failed_one_goes_on_in_its_row() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, ALL).await);
     let s = start(&dir).await;
     let old = failing(&s, &swarm, &[1, 2]).await;
     swarm.seed.have.send_replace(Vec::new());
     let there = give(&s, &swarm, &[3], "").await;
-    assert!(!there.joined && there.gid != old);
-    s.links.resume(&old).await.unwrap();
-    until("one row is left", async || (rows_of(&s).await.len() == 1 && s.links.store().moving.is_empty()).then_some(())).await;
-    assert_eq!(s.links.store().moved.get(&old).map(|m| m.0.clone()), Some(there.gid.clone()));
+    assert!(there.joined && there.gid == old);
+    assert_eq!(rows_of(&s).await.len(), 1);
     let files: Vec<usize> = s.links.torrent_files(&there.gid).await.unwrap().iter().map(|f| f.index).collect();
     assert_eq!(files, [1, 2, 3]);
     s.end().await;
