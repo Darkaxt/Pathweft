@@ -159,11 +159,9 @@ async fn places_named_before_the_description_is_there_are_used() {
 #[tokio::test]
 async fn a_magnet_that_failed_without_a_description_goes_on_in_its_row() {
     let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 0).await);
-    let first = host.add_uri(&swarm.magnet, host.options("1")).await;
-    within("the peer", || swarm.seed.met.load(Ordering::SeqCst) > 0).await;
-    let group = host.app.request_man.group_by_hex(&first.gid).unwrap();
-    group.recover().mark_error("nobody has it".to_string());
-    drop(group);
+    let mut options = host.options("1");
+    options["bt-stop-timeout"] = json!("1");
+    let first = host.add_uri(&swarm.magnet, options).await;
     within("the failure", || host.live().is_empty()).await;
     let result = host.app.request_man.find_stopped_result(&first.gid).unwrap();
     assert!(matches!(result.status, DownloadStatus::Error(_)), "{:?}", result.status);
