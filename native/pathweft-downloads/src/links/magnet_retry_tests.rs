@@ -15,7 +15,14 @@ async fn waits(s: &Service, failed: &str) {
 async fn both_places(s: &Service, swarm: &Swarm, there: &str, program: Option<&str>) {
     swarm.seed.allow.send_replace(ALL);
     go_on(s, there).await;
-    states(s, there, &[(1, "complete"), (2, "complete")]).await;
+    // A program's file that is chosen after the torrent has ended brings it back under another id.
+    let there = until("both files are complete", async || {
+        let now = s.links.store().moved.get(there).map_or_else(|| there.to_string(), |(to, _)| to.clone());
+        let files = s.links.torrent_files(&now).await.ok()?;
+        [1, 2].iter().all(|n| files.iter().any(|f| f.index == *n && f.state == "complete")).then_some(now)
+    })
+    .await;
+    let there = there.as_str();
     all_there(s, swarm, there, &[(1, ""), (1, "second"), (2, "second")]).await;
     let Some(id) = program else { return };
     let files = until("the program has its files", async || {
