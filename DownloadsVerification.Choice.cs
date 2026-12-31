@@ -132,13 +132,18 @@ internal static partial class DownloadsVerification
                         return Task.FromResult(Json(new { submission = Submission(), errors = Array.Empty<string>() }));
                     case "pathweft.programDownloads":
                         return Task.FromResult(Json(new { downloads = There().Select(n => new { number = n, id = "0000000000000001", whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { "0000000000000001" } }));
-                    case "pathweft.captchas":
-                        return Task.FromResult(Json(new { captchas = Array.Empty<object>() }));
-                    default: return Task.FromResult(Json(new { jobs = Array.Empty<object>(), notes = new { } }));
+                    case "pathweft.captchas": return Task.FromResult(Json(Array.Empty<object>()));
+                    case "pathweft.jobs": return Task.FromResult(Json(new { jobs = Array.Empty<object>() }));
+                    case "pathweft.state": return Task.FromResult(Json(new { notes = new { } }));
+                    default: throw new InvalidOperationException("Unexpected resolver RPC in the held torrent fixture.");
                 }
             };
-            client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<string>()));
-            client.RpcWriteOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json("OK"));
+            client.RpcReadOverrideForVerification = (method, _) => method switch
+            {
+                "aria2.tellActive" or "aria2.tellWaiting" or "aria2.tellStopped" => Task.FromResult<JsonElement?>(Json(Array.Empty<object>())),
+                _ => throw new InvalidOperationException("Unexpected engine read in the held torrent fixture."),
+            };
+            client.RpcWriteOverrideForVerification = (_, _) => throw new InvalidOperationException("Unexpected engine write in the held torrent fixture.");
             async Task<(int Exit, JsonObject Answer)> AskAsync(JsonObject o)
             {
                 var (exit, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(o)).WaitAsync(TimeSpan.FromSeconds(60));
@@ -166,7 +171,10 @@ internal static partial class DownloadsVerification
                     && (int?)f["size"] == Small && (string)f["state"] == "choose_files" && (string)f["source"] == "s" && (bool?)f["torbox"] == false;
                 if (!allListed) mismatch = n;
             }
-            check(allListed, $"#1016 full status of 15,000 held files keeps every file's choose_files state, number, name, torrent_path and size ({Outcome(statusExit, status)}, complete={status["complete"]}, missing count={missing?.Count}, count={listed?.Count}, first mismatch={mismatch})");
+            var knownGaps = new[] { "submission_downloads", "downloads", "notes", "captchas" };
+            string missingNames = missing == null ? "not reported" : string.Join(", ", missing.Select(n =>
+                n is JsonValue v && v.TryGetValue<string>(out string label) && knownGaps.Contains(label) ? label : "unknown"));
+            check(allListed, $"#1016 full status of 15,000 held files keeps every file's choose_files state, number, name, torrent_path and size ({Outcome(statusExit, status)}, complete={status["complete"]}, missing=[{missingNames}], count={listed?.Count}, first mismatch={mismatch})");
 
             var (takeExit, taken) = await AskAsync(new JsonObject
             {
