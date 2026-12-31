@@ -1,6 +1,9 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.302 | 2026-12-31 | Choose files when TorBox only has an archive
+- When TorBox offers a whole torrent as one ZIP, Pathweft can download the chosen files directly if allowed, instead of offering the ZIP as the only choice.
+
 ## 1.1.301 | 2026-12-31 | One row for each torrent, and faster lists
 - **A torrent is in the downloads list once.** Choose more of its files later and they join the same row; nothing is fetched twice.
 - **Open it like a folder:** the chosen files stand under their torrent, each with its own progress. Pause, resume, remove or open just one of them. The search finds files under a closed torrent too.
