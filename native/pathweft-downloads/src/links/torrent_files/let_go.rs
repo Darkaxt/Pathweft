@@ -22,11 +22,18 @@ pub(in crate::links) struct Gone {
     pub deleted: Vec<PathBuf>,
     /// Still on the disk, with the reason.
     pub kept: Vec<(PathBuf, String)>,
+    /// Of each file of the torrent by its number: where it was, and whether it is off the disk (#1011).
+    pub files: BTreeMap<usize, (PathBuf, bool)>,
 }
 
 impl Gone {
     fn stay(&mut self, files: &[&TorrentFile], why: &str) {
-        self.kept.extend(files.iter().map(|f| (f.place.clone(), why.to_string())));
+        files.iter().for_each(|f| self.stays(f.index, &f.place, why));
+    }
+
+    fn stays(&mut self, index: usize, place: &Path, why: &str) {
+        self.files.insert(index, (place.into(), false));
+        self.kept.push((place.into(), why.to_string()));
     }
 
     /// In one text, when a file stays.
@@ -120,14 +127,19 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         let mut gone = Gone::default();
+        let all = if whole { theirs.clone() } else { Vec::new() };
         if delete_from_disk {
             let unknown: Vec<&TorrentFile> = theirs.iter().copied().filter(|f| !f.claimed).collect();
             gone = self.delete_when_certain(gid, theirs, &proof, last, whole.then_some(&d), turn).await;
             // A write that did not end may still make such a file.
             if let Err(why) = placed {
-                let unnamed: Vec<&TorrentFile> = unknown.into_iter().filter(|f| gone.kept.iter().all(|(p, _)| *p != f.place)).collect();
+                let unnamed: Vec<&TorrentFile> = unknown.into_iter().filter(|f| !gone.files.contains_key(&f.index)).collect();
                 gone.stay(&unnamed, why);
             }
+        }
+        for f in all.into_iter().filter(|f| !gone.again.contains(&f.index)) {
+            // None of these was named: nothing lay there, or nothing was to be deleted.
+            gone.files.entry(f.index).or_insert_with(|| (f.place.clone(), delete_from_disk));
         }
         Ok((went, gone))
     }
@@ -208,7 +220,10 @@ impl Links {
         for f in files.iter().copied() {
             let Some(ours) = found(f) else {
                 match Stamp::of(&f.place) {
-                    Ok(None) => clear_folders(&f.place, &f.name),
+                    Ok(None) => {
+                        clear_folders(&f.place, &f.name);
+                        gone.files.insert(f.index, (f.place.clone(), true));
+                    }
                     _ => gone.stay(&[f], UNPROVEN),
                 }
                 continue;
@@ -224,9 +239,10 @@ impl Links {
             match done {
                 Ok(there) => {
                     clear_folders(&ours.place, &f.name);
+                    gone.files.insert(f.index, (ours.place.clone(), true));
                     gone.deleted.extend(there.then(|| ours.place.clone()));
                 }
-                Err(why) => gone.kept.push((ours.place.clone(), why)),
+                Err(why) => gone.stays(f.index, &ours.place, &why),
             }
         }
     }
@@ -354,7 +370,8 @@ impl Links {
     async fn nobody_goes_on_from(&self, d: &Value, control: &Path) -> Result<(), &'static str> {
         let all = self.everything().await.map_err(|_| "the engine did not say whether another download goes on from it")?;
         let same = |h: &str| h.eq_ignore_ascii_case(hash(d));
-        let row = |o: &Value| same(hash(o)) && controls_of(o).is_none_or(|c| c.iter().any(|p| same_place(p, control)));
+        // The row that just went can still be told for a moment, as removed.
+        let row = |o: &Value| same(hash(o)) && !(o["status"] == "removed" && o["gid"] == d["gid"]) && controls_of(o).is_none_or(|c| c.iter().any(|p| same_place(p, control)));
         let s = self.store();
         // One that is being added is in no list until the engine has it.
         let added = s.torrents.iter().any(|t| same(&t.hash) && (t.gid.is_empty() || s.moving.iter().any(|(old, m)| *old == t.gid || m.to == t.gid)));

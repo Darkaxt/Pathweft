@@ -94,7 +94,10 @@ internal sealed partial class DownloadsClient
         if (r.GetProperty("errors").EnumerateObject().Select(e => e.Value.GetString()).FirstOrDefault() is { } error) return new(false, [], [], error);
         string[] deleted = r.TryGetProperty("deleted", out var gone) ? [.. gone.EnumerateArray().Select(p => p.GetString())] : [];
         (string Path, string Reason)[] kept = r.TryGetProperty("kept", out var stay) ? [.. stay.EnumerateArray().Select(k => (Str(k, "path"), Str(k, "reason")))] : [];
-        return new(true, deleted, [], kept.Length == 0 ? null : KeptText(kept), kept, Stopped: item.Status is "active" or "waiting" or "paused");
+        return new(true, deleted, [], kept.Length == 0 ? null : KeptText(kept), kept, Stopped: item.Status is "active" or "waiting" or "paused")
+        {
+            Files = r.TryGetProperty("files", out var files) ? [.. files.EnumerateArray().Select(f => ((int)ParseLong(f, "number"), f.GetProperty("deleted").GetBoolean()))] : [],
+        };
     }
 
     static bool HasFiles(JsonElement el, out JsonElement files, out JsonElement selected)

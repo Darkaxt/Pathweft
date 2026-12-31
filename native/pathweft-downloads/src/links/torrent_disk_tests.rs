@@ -448,6 +448,8 @@ async fn a_whole_torrent_takes_only_its_own_files_off_the_disk() {
         kept.sort();
         assert_eq!(kept, if count == 3 { vec![place(1), place(2)] } else { vec![place(1)] }, "{told}");
         assert!(place(1).exists() && place(2).exists() == (count == 3) && !place(3).exists(), "{told}");
+        let each: Vec<(usize, bool)> = told["files"].as_array().unwrap().iter().map(|f| (f["number"].as_u64().unwrap() as usize, f["deleted"] == true)).collect();
+        assert_eq!(each, if count == 3 { vec![(1, false), (2, false), (3, true)] } else { vec![(1, false)] }, "{told}");
         assert!(rows_of(&s).await.is_empty());
         s.end().await;
     }
@@ -492,6 +494,8 @@ async fn an_unfinished_torrent_leaves_no_file_behind() {
     until("something was written", async || std::fs::read_dir(s.out.join("Set")).is_ok_and(|mut d| d.next().is_some()).then_some(())).await;
     let told = s.links.file_change(&[gid], "remove", true, "").await.unwrap();
     assert_eq!((&told["errors"], &told["kept"]), (&json!({}), &json!([])), "{told}");
+    // The file beside them is told as deleted, and is no file of the torrent.
+    assert!(told["files"].as_array().unwrap().iter().map(|f| (&f["number"], &f["deleted"])).eq([(&json!(1), &json!(true)), (&json!(2), &json!(true)), (&json!(3), &json!(true))]), "{told}");
     let left: Vec<_> = [s.out.clone(), s.out.join("Set")].iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
     assert!(left.is_empty(), "{left:?} {told}");
     s.end().await;

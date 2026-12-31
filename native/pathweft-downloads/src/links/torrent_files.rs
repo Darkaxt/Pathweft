@@ -799,7 +799,7 @@ impl Links {
     }
 
     /// `pathweft.fileChange`: one change for several files, of any torrents. `remove` takes the id of a torrent too, for all of it (#1003); the
-    /// answer then names what was `deleted`, and what was `kept` with the reason.
+    /// answer then names what was `deleted`, what was `kept` with the reason, and in `files` what came of each file by its number.
     pub async fn file_change(&self, ids: &[String], action: &str, delete: bool, priority: &str) -> Result<Value, String> {
         if !matches!(action, "pause" | "resume" | "remove" | "clear" | "priority") {
             return Err("Unknown action".into());
@@ -840,12 +840,19 @@ impl Links {
                 Err(e) => errors.extend(ids.map(|id| (id, json!(e)))),
             }
         }
-        let (mut deleted, mut kept) = (Vec::new(), Vec::new());
+        let (mut deleted, mut kept, mut each) = (Vec::new(), Vec::new(), Vec::new());
         for gid in &whole {
             let now = self.store().moved.get(*gid).map_or_else(|| gid.to_string(), |(to, _)| to.clone());
             match self.let_go_whole(&now, delete).await {
                 Ok(gone) => {
                     changed.push(gid.to_string());
+                    each.extend(gone.files.iter().map(|(number, (path, off))| {
+                        let mut file = json!({ "number": number, "deleted": off, "path": path });
+                        if let Some((_, why)) = gone.kept.iter().find(|(p, _)| !off && p == path) {
+                            file["reason"] = json!(why);
+                        }
+                        file
+                    }));
                     deleted.extend(gone.deleted);
                     kept.extend(gone.kept.into_iter().map(|(path, reason)| json!({ "path": path, "reason": reason })));
                 }
@@ -854,7 +861,7 @@ impl Links {
         }
         let mut told = json!({ "changed": changed, "errors": errors, "moved": moved });
         if !whole.is_empty() {
-            (told["deleted"], told["kept"]) = (json!(deleted), json!(kept));
+            (told["deleted"], told["kept"], told["files"]) = (json!(deleted), json!(kept), json!(each));
         }
         Ok(told)
     }

@@ -311,7 +311,10 @@ internal sealed partial class DownloadProgramsCommand
                 foreach (string path in gone.Deleted) deleted.Add(path);
                 foreach (var (path, reason) in gone.Kept ?? []) Keep(path, reason);
                 foreach (var (path, error) in gone.Failed) Keep(path, error);
-                if (gone.Removed || gone.Stopped) await client.ProgramDeletedAsync(ask.Submission, of, kept: gone.Deleted.Length == 0);
+                // Of a torrent one file can stay while another goes (#1011).
+                if (gone.Removed || gone.Stopped)
+                    foreach (var part in d.GroupBy(x => gone.Took(x.File)).OrderByDescending(p => p.Key))
+                        await client.ProgramDeletedAsync(ask.Submission, [.. part.Select(x => x.Number)], kept: !part.Key);
                 else if (of.All(n => (string)files[n]["state"] == "complete")) foreach (int n in of) Keep(At(n), "it is no longer in the list, so it is not proven to be this download's own");
                 else failures.Add(of, gone.Error ?? "It could not be removed");
             }

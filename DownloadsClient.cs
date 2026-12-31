@@ -45,7 +45,15 @@ internal sealed record DownloadListResult(List<DownloadItem> Items, bool Complet
 // this download's output, or shared). Uncertain: a step was sent but its result is unknown (stop not confirmed,
 // lost reply). Stopped: a running download was stopped by this call (a change even when the row stays).
 internal sealed record DownloadDeleteResult(bool Removed, string[] Deleted, (string Path, string Error)[] Failed, string Error,
-    (string Path, string Reason)[] Kept = null, bool Uncertain = false, bool Stopped = false);
+    (string Path, string Reason)[] Kept = null, bool Uncertain = false, bool Stopped = false)
+{
+    /// Of a torrent: each of its files by its number, and whether it is off the disk (#1011). Null for other downloads.
+    internal (int Number, bool Deleted)[] Files { get; init; }
+
+    /// Whether what this download had at `file` is gone; 0 for a download that is not told by files.
+    internal bool Took(int file) => Files == null ? Deleted.Length > 0
+        : file > 0 ? Files.Any(f => f.Number == file && f.Deleted) : Files.Length > 0 && Files.All(f => f.Deleted);
+}
 
 // An error the engine answered that does not prove the request was refused before it acted (#236).
 internal sealed class DownloadEngineErrorException(string message) : JsonException(message);
