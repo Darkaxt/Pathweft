@@ -8,7 +8,7 @@ use crate::folders::resolve_dir;
 use crate::resolver::{Found, Kind, LinkFile, magnet_hash, text};
 use crate::rpc_client::CallError;
 use crate::settings::Settings;
-use aria2_protocol::bittorrent::magnet::files_in_link;
+use aria2_protocol::bittorrent::magnet::{MagnetLink, files_in_link};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -95,6 +95,15 @@ impl New {
 
 fn id(d: &Value) -> String {
     d["gid"].as_str().unwrap_or("").to_string()
+}
+
+/// A magnet that failed before its description came has its hash in its address only.
+fn of_torrent(d: &Value, hash: &str) -> bool {
+    if let Some(has) = d["infoHash"].as_str().filter(|h| !h.is_empty()) {
+        return has.eq_ignore_ascii_case(hash);
+    }
+    let uris = d["pathweftFiles"]["first"]["uris"].as_array().into_iter().flatten();
+    uris.filter_map(|u| MagnetLink::parse(u["uri"].as_str()?).ok()).any(|m| m.info_hash_hex().eq_ignore_ascii_case(hash))
 }
 
 fn same_place(a: &Path, b: &Path) -> bool {
@@ -330,7 +339,7 @@ impl Links {
             return Ok(Default::default());
         }
         let mut all = self.everything().await.map_err(|_| "The engine did not answer")?;
-        all.retain(|d| d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(hash)));
+        all.retain(|d| of_torrent(d, hash));
         let (rows, ended): (Vec<Value>, Vec<Value>) = all.into_iter().partition(live);
         let s = self.store();
         // One that goes on under another id already is on its way out of the list.
