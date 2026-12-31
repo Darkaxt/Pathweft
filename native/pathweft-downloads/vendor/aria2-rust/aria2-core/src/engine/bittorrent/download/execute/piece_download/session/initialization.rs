@@ -454,26 +454,6 @@ impl<'a> PieceDownloadSession<'a> {
                 command.open_file_budget.clone(),
             ),
         );
-        let emitted_complete_files = {
-            let mut initially_complete = std::collections::HashSet::new();
-            if let Some(ref layout) = command.multi_file_layout {
-                let bf = completed_bitfield
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for idx in 0..layout.num_files() {
-                    if let Some(info) = layout.get_file_info(idx)
-                        && layout.is_file_selected(idx)
-                        && layout.is_file_healthy(idx)
-                        && (info.length == 0
-                            || layout.file_completed_bytes(idx, &bf) == info.length)
-                    {
-                        initially_complete.insert(idx);
-                    }
-                }
-            }
-            initially_complete
-        };
-
         // The files that the layout writes to; a later choice is taken over by the loop.
         let last_chosen_files = match command.multi_file_layout.as_ref() {
             Some(layout) => (0..layout.num_files())
@@ -513,7 +493,6 @@ impl<'a> PieceDownloadSession<'a> {
             in_flight_pieces,
             selection_seam,
             last_chosen_files,
-            emitted_complete_files,
         };
         if session
             .command
@@ -523,6 +502,7 @@ impl<'a> PieceDownloadSession<'a> {
         {
             session.refresh_healthy_allowed_pieces()?;
         }
+        session.command.tell_whole_files();
         Ok(session)
     }
 }

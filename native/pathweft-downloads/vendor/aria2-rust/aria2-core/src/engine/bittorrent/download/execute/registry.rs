@@ -25,7 +25,7 @@ impl BtDownloadCommand {
                         // A new place is taken when it is settled what is there (#971).
                         .filter(|(index, path)| {
                             !group.knows_own_places()
-                                || group.is_own_place(*index, path)
+                                || group.has_place(*index, path)
                                 || self.multi_file_layout.as_ref().is_some_and(|layout| {
                                     layout.part_file().is_some() && !layout.is_file_selected(*index)
                                 })

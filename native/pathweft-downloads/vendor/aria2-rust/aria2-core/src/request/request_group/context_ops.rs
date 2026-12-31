@@ -201,7 +201,11 @@ impl super::RequestGroup {
                         // The answers name the first file by this path, taken at the start.
                         self.set_resolved_output_path(abs_path.clone());
                     }
-                    self.note_new_place(one_based - 1, entry.effective_path(), &abs_path);
+                    let old = entry.effective_path();
+                    if std::path::Path::new(&old) != std::path::Path::new(&abs_path) {
+                        self.forget_asked_path(one_based - 1);
+                    }
+                    self.note_new_place(one_based - 1, old, &abs_path);
                     entry.set_path_live(abs_path);
                 }
             }
@@ -371,10 +375,14 @@ impl super::RequestGroup {
         let was: Vec<bool> =
             context.get_file_entries().iter().map(|file| file.is_requested()).collect();
         context.apply_file_filter_ranges(&ranges);
-        let now = context.get_file_entries().iter().zip(was).enumerate();
-        self.note_chosen(
-            now.filter(|(_, (file, was))| file.is_requested() && !was).map(|(index, _)| index),
-        );
+        let changed = || {
+            let now = context.get_file_entries().iter().zip(&was).enumerate();
+            now.filter(|(_, (file, was))| file.is_requested() != **was)
+        };
+        let new = changed().filter(|(_, (file, _))| file.is_requested());
+        self.note_chosen(new.map(|(index, _)| index));
+        let left = changed().filter(|(_, (file, _))| !file.is_requested());
+        self.leave_files(left.map(|(index, (file, _))| (index, file.effective_path())));
         Ok(())
     }
 

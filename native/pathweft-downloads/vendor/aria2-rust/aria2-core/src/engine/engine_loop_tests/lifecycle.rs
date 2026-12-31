@@ -30,7 +30,7 @@ async fn force_halt_exits_in_keep_alive_mode() {
 }
 
 #[tokio::test]
-async fn force_halt_removes_reserved_groups_before_exit() {
+async fn force_halt_keeps_reserved_groups() {
     let ctx = test_ctx(true);
     let gid = ctx
         .group_man
@@ -50,14 +50,10 @@ async fn force_halt_removes_reserved_groups_before_exit() {
 
     run_until_exit(ctx, rx, sd_rx, Duration::from_secs(5)).await;
 
-    assert_eq!(group_man.count(), 0, "force halt must remove queued groups");
-    assert!(group_man.find_group(gid).is_none());
-    assert_eq!(group_man.stopped_results_len(), 1);
-    let result = group_man
-        .find_stopped_result(&gid.to_hex_string())
-        .expect("queued force-halted group should have a stopped result");
-    assert_eq!(result.status, DownloadStatus::Removed);
-    assert_eq!(result.code, DownloadResultCode::Removed);
+    // #986: the last save, after the end, still has to find it.
+    let group = group_man.find_group(gid).expect("it is still in the queue");
+    assert_eq!(group.recover().status(), DownloadStatus::Waiting);
+    assert_eq!(group_man.stopped_results_len(), 0);
 }
 
 #[tokio::test]

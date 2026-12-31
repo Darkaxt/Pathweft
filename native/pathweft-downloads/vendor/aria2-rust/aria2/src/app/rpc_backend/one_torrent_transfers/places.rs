@@ -2,14 +2,14 @@
 use super::*;
 
 /// Each file has pieces of its own.
-const EVEN: [(&str, usize); 3] = [("one.bin", 2 * PIECE), ("two.bin", 2 * PIECE), ("three.bin", 2 * PIECE)];
-const SECOND: usize = 2 * PIECE;
+pub(super) const EVEN: [(&str, usize); 3] = [("one.bin", 2 * PIECE), ("two.bin", 2 * PIECE), ("three.bin", 2 * PIECE)];
+pub(super) const SECOND: usize = 2 * PIECE;
 
-fn at(options: &Value, places: &str) -> Value {
+pub(super) fn at(options: &Value, places: &str) -> Value {
     with(options, "pathweft-file-places", places)
 }
 
-fn with(options: &Value, key: &str, value: &str) -> Value {
+pub(super) fn with(options: &Value, key: &str, value: &str) -> Value {
     let mut options = options.clone();
     options[key] = json!(value);
     options
@@ -17,7 +17,7 @@ fn with(options: &Value, key: &str, value: &str) -> Value {
 
 impl Host {
     /// Another file, in a folder of its own.
-    fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let place = self.dir.path().join("other").join(name);
         std::fs::create_dir_all(place.parent().unwrap()).unwrap();
         std::fs::write(&place, bytes).unwrap();
@@ -25,7 +25,7 @@ impl Host {
     }
 
     /// What the answer says of this file of the torrent.
-    async fn told(&self, gid: &str, number: usize) -> Value {
+    pub(super) async fn told(&self, gid: &str, number: usize) -> Value {
         let of_it = |file: &&Value| file["index"] == json!(number.to_string());
         let mut files = Value::Null;
         // One from the saved list has no files before it starts.
@@ -39,11 +39,11 @@ impl Host {
         panic!("no file {number}: {files}, {:?}", self.status(gid));
     }
 
-    async fn place_of(&self, gid: &str, number: usize) -> PathBuf {
+    pub(super) async fn place_of(&self, gid: &str, number: usize) -> PathBuf {
         PathBuf::from(self.told(gid, number).await["path"].as_str().unwrap())
     }
 
-    async fn checked(&self, gid: &str, bytes: usize) {
+    pub(super) async fn checked(&self, gid: &str, bytes: usize) {
         for _ in 0..4000 {
             if self.progress(gid).await.0 >= bytes {
                 return;
@@ -54,7 +54,7 @@ impl Host {
     }
 }
 
-async fn runs(host: &Host, gid: &str) {
+pub(super) async fn runs(host: &Host, gid: &str) {
     within("the start", || host.status(gid) == Some(DownloadStatus::Active)).await;
 }
 

@@ -239,9 +239,6 @@ impl RpcBackend for CoreRpcBackend {
             } => self.move_together(&gids, position, mode),
             BackendRequest::Shutdown { force } => {
                 let count = self.group_man.count();
-                if force {
-                    self.group_man.force_remove_reserved();
-                }
                 aria2_core::engine::halt_watchers::spawn_timed_halt(
                     self.engine_cmd_tx.clone(),
                     if force {

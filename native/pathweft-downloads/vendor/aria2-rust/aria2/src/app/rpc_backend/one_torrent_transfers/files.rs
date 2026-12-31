@@ -14,7 +14,7 @@ const LARGE: [(&str, usize); 3] = [
 async fn each_file_is_at_its_own_place_and_reported_once() {
     let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 5).await);
     let seed = &swarm.seed;
-    let mut events = DownloadEventHooks::shared().subscribe();
+    let mut events = events_from_now();
     let mine = host.dir.path().join("mine");
     let mut options = host.options("1");
     options["pathweft-file-places"] = json!(format!("1={}", mine.join("a.bin").display()));
@@ -66,7 +66,7 @@ async fn each_file_is_at_its_own_place_and_reported_once() {
     reported.sort_unstable();
     assert_eq!(reported, [0, 2]);
     host.all_done().await;
-    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(100), events.recv()).await
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(100), events.recv()).await
     {
         let again =
             matches!(&event, DownloadNotification::FileComplete { gid, .. } if *gid == first.gid);

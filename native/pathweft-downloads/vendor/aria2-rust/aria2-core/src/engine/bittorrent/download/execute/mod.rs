@@ -16,6 +16,7 @@ mod registry;
 mod reserved_space;
 mod moved_files;
 mod new_places;
+mod proof;
 mod start_check;
 mod state;
 

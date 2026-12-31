@@ -103,9 +103,11 @@ impl BtDownloadCommand {
             let is_v2 = meta.info.meta_version == Some(2);
             let piece_hashes_hex: Vec<String> = meta.info.pieces.iter().map(hex::encode).collect();
             let integrity_files = self.integrity_files(total_size);
-            IntegrityTrailingGarbageAction::new(integrity_files.clone())
-                .apply()
-                .await?;
+            if !self.hash_check_only {
+                IntegrityTrailingGarbageAction::new(integrity_files.clone())
+                    .apply()
+                    .await?;
+            }
             // Any piece may be partly in the part file, so not every file has to be there.
             let has_part_file = self
                 .multi_file_layout

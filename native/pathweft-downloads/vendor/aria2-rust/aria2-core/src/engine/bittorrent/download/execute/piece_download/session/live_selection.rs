@@ -129,35 +129,55 @@ impl PieceDownloadSession<'_> {
         being_fetched: &[usize],
         web_seeds: &HashMap<u32, WorkLease<u32>>,
     ) -> Result<bool> {
-        let new = self.command.multi_file_layout.as_ref().and_then(|layout| {
+        let place = self.command.multi_file_layout.as_ref().and_then(|layout| {
             let asked = target.map(Path::to_path_buf).or_else(|| layout.file_absolute_path(index))?;
-            let length = layout.get_file_info(index)?.length;
-            let is_own = self.command.group.recover().is_own_place(index, &asked);
-            (!is_own).then_some(NewPlace { index, asked, length })
+            Some(NewPlace { index, asked, length: layout.get_file_info(index)?.length })
         });
+        let bits = self.completed_bitfield.recover().clone();
+        let mut new = None;
+        if let Some(file) = place
+            // It may have been replaced while nobody had chosen it.
+            && !self.command.is_still_own(&file, Some(&self.piece_manager), &bits).await?
+        {
+            new = Some(file);
+        }
         let Some(new) = new else {
-            self.command.group.recover().allow_file(index);
+            {
+                let group = self.command.group.recover();
+                group.allow_file(index);
+                group.hold_place(index);
+            }
             self.bring_file(index, target).await;
             self.selection_seam.make_file_wanted(index, target).await?;
             return Ok(true);
         };
-        let settled = match self.command.settle(&new, Some(&self.piece_manager), false).await? {
+        let settled = match self.command.settle(&new, Some(&self.piece_manager), &bits).await? {
             Ok(settled) => settled,
             Err(error) => {
                 // The layout keeps the old place, so nothing goes to the new one.
                 if let Some(layout) = &self.command.multi_file_layout {
                     let _ = layout.set_file_selected_live(index, true);
                 }
+                self.command.group.recover().lose_place(index, &new.asked);
                 self.command.group.recover().refuse_file(index, error);
                 return Ok(false);
             }
         };
-        self.command.group.recover_mut().file_is_at(index, &new.asked, &settled.path, settled.own);
+        self.command.group.recover_mut().file_is_at(index, &new.asked, &settled.path, settled.own, settled.right);
+        // Blocks of pieces that are not whole do not go along: with them the pieces would be wrong.
+        if let Some(file) = self.command.multi_file_layout.as_ref().and_then(|layout| layout.get_file_info(index)) {
+            let pieces = file.start_piece..=file.end_piece;
+            self.in_flight_pieces.retain(|piece, _| !pieces.contains(piece) || being_fetched.contains(&(*piece as usize)));
+        }
         if settled.right && let Some(layout) = self.command.multi_file_layout.clone() {
             layout.adopt_file(index, settled.path);
             self.take_pieces_of(&layout, index, being_fetched, web_seeds).await;
         } else {
-            self.bring_file(index, Some(&settled.path)).await;
+            // What lies at the place that was asked for is not of this file.
+            let layout = self.command.multi_file_layout.as_ref();
+            if layout.and_then(|layout| layout.file_absolute_path(index)).is_some_and(|from| from != new.asked) {
+                self.bring_file(index, Some(&settled.path)).await;
+            }
             self.selection_seam.make_file_wanted(index, Some(&settled.path)).await?;
         }
         Ok(true)
@@ -249,6 +269,10 @@ impl PieceDownloadSession<'_> {
         let gid_hex = self.command.group.recover().gid().to_hex_string();
         for (idx, &now_chosen) in state.chosen_files.iter().enumerate() {
             let was_chosen = self.last_chosen_files.get(idx).copied().unwrap_or(true);
+            if now_chosen && was_chosen {
+                // It was not let go, or chosen again before this look: it never left the hands of this loop.
+                self.command.group.recover().hold_place(idx);
+            }
             let effective_path = context
                 .get_file_entries()
                 .get(idx)
@@ -283,17 +307,15 @@ impl PieceDownloadSession<'_> {
                             self.command.group.recover().file_is_placed(idx, &path);
                         }
                     }
-                    if layout.is_file_healthy(idx)
-                        && !self.emitted_complete_files.contains(&idx)
-                    {
+                    if layout.is_file_healthy(idx) {
                         let bf = self
                             .completed_bitfield
                             .read()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
-                        if info.length == 0 || layout.file_completed_bytes(idx, &bf) == info.length
+                        if (info.length == 0 || layout.file_completed_bytes(idx, &bf) == info.length)
+                            && self.command.group.recover().note_told(idx)
                         {
-                            self.emitted_complete_files.insert(idx);
                             crate::engine::download_event_hooks::DownloadEventHooks::shared()
                                 .fire_file_complete(gid_hex.clone(), idx);
                         }
@@ -301,7 +323,13 @@ impl PieceDownloadSession<'_> {
                 }
             } else if !now_chosen && was_chosen {
                 self.selection_seam.make_file_unwanted(idx).await?;
-                self.emitted_complete_files.remove(&idx);
+                let group = self.command.group.recover();
+                group.forget_told(idx);
+                if let Some(path) =
+                    self.command.multi_file_layout.as_ref().and_then(|layout| layout.file_absolute_path(idx))
+                {
+                    group.rest_place(idx, &path, true);
+                }
             }
         }
         self.last_chosen_files = state.chosen_files;

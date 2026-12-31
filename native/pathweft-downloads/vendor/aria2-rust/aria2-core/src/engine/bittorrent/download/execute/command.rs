@@ -46,6 +46,7 @@ impl Command for BtDownloadCommand {
         // output reservation alive briefly. Wait for them instead of failing
         // with a duplicate-download error.
         self.recall_own_places().await;
+        self.recall_told_files();
         let mut waited = 0;
         loop {
             match self.register_bt_download() {
@@ -100,6 +101,7 @@ impl Command for BtDownloadCommand {
                 )
                 .await?;
             checkpoint.remove().await?;
+            self.tell_whole_files();
             self.group.recover_mut().complete()?;
             info!("BT zero-length download completed without peer discovery");
             self.shutdown_unclaimed_peer_swarm().await;
@@ -129,10 +131,18 @@ impl Command for BtDownloadCommand {
                 if let Some(checkpoint) = self.checkpoint.take() {
                     checkpoint.remove().await?;
                 }
+                self.tell_whole_files();
                 self.group.recover_mut().complete()?;
                 info!("hash-check-only completed successfully");
                 self.shutdown_unclaimed_peer_swarm().await;
                 return Ok(());
+            }
+            // Beside a file of somebody else the state would tell a later start that it is this download's.
+            if !self.group.recover().is_own_place(0, &self.output_path)
+                && self.multi_file_layout.is_none()
+                && let Some(checkpoint) = self.checkpoint.take()
+            {
+                checkpoint.remove().await?;
             }
             return Err(Aria2Error::Fatal(FatalError::Config(
                 "hash-check-only: existing data failed torrent piece hash validation".into(),
@@ -147,6 +157,8 @@ impl Command for BtDownloadCommand {
                 "Integrity check completed; bt-hash-check-seed disabled, stopping without seeding"
             );
             self.restored_bytes = self.completed_bytes;
+            self.tell_whole_files();
+            self.rest_places();
             self.ends_now()?;
             let started_at = self.started_at.unwrap_or_else(Instant::now);
             self.finalize_download(started_at, &meta).await?;
@@ -291,6 +303,7 @@ impl Command for BtDownloadCommand {
                     &verified_piece_indices,
                 )
                 .await;
+            self.rest_places();
             self.layout_in_use = None;
             self.group.recover().clear_bt_peer_snapshots();
             verified_piece_indices = self.complete_pieces(num_pieces);

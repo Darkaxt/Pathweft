@@ -316,10 +316,7 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 let man = &ctx.group_man;
                 man.force_halt_all(reason);
                 mark_session_dirty(ctx);
-                let removed = man.force_remove_reserved();
-                if removed > 0 {
-                    mark_session_dirty(ctx);
-                }
+                // Those that wait or are paused stay in the queue: the last save keeps them, and their part files (#986).
                 *force_halt_requested = true;
 
                 // Allocation waiters are not driven by the protocol

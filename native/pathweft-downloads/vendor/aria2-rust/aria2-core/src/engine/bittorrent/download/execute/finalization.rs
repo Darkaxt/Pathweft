@@ -41,10 +41,11 @@ impl BtDownloadCommand {
         self.group.recover_mut().complete()?;
 
         let context = self.group.recover().get_download_context();
-        if let Some(context) = context.as_deref()
-            && should_remove_unselected_files(self.group.recover().options(), context)
-        {
-            remove_unselected_files(context);
+        let removes = context.as_deref().is_some_and(|context| {
+            should_remove_unselected_files(self.group.recover().options(), context)
+        });
+        if removes && let Err(error) = self.remove_unselected_files().await {
+            warn!(%error, "Could not remove unselected BitTorrent files");
         }
 
         info!(
@@ -157,27 +158,6 @@ fn should_remove_unselected_files(options: &DownloadOptions, context: &DownloadC
             .any(|entry| !entry.is_requested())
 }
 
-fn remove_unselected_files(context: &DownloadContext) {
-    for entry in context
-        .get_file_entries()
-        .iter()
-        .filter(|entry| !entry.is_requested())
-    {
-        let path = entry.effective_path();
-        let path = std::path::Path::new(&path);
-        if path.as_os_str().is_empty() {
-            continue;
-        }
-
-        match std::fs::remove_file(path) {
-            Ok(()) => info!(path = %path.display(), "Removed unselected BitTorrent file"),
-            Err(error) => {
-                warn!(path = %path.display(), %error, "Could not remove unselected BitTorrent file")
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,41 +185,6 @@ mod tests {
             }),
         );
         context
-    }
-
-    #[test]
-    fn removes_only_unselected_files_after_success() {
-        let temp_dir = tempfile::tempdir().expect("temporary directory");
-        let selected_path = temp_dir.path().join("selected.bin");
-        let unselected_path = temp_dir.path().join("unselected.bin");
-        std::fs::write(&selected_path, b"selected").expect("selected file");
-        std::fs::write(&unselected_path, b"unselected").expect("unselected file");
-
-        let mut selected = FileEntry::new(
-            selected_path.to_string_lossy().into_owned(),
-            8,
-            0,
-            Vec::new(),
-        );
-        selected.set_requested(true);
-        let mut unselected = FileEntry::new(
-            unselected_path.to_string_lossy().into_owned(),
-            10,
-            8,
-            Vec::new(),
-        );
-        unselected.set_requested(false);
-        let context = bt_context(vec![selected, unselected]);
-
-        let options = DownloadOptions {
-            bt_remove_unselected_file: true,
-            ..DownloadOptions::default()
-        };
-        assert!(should_remove_unselected_files(&options, &context));
-        remove_unselected_files(&context);
-
-        assert!(selected_path.exists());
-        assert!(!unselected_path.exists());
     }
 
     #[test]

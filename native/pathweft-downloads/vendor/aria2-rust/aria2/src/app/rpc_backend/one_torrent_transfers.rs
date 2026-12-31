@@ -36,6 +36,8 @@ mod folders;
 mod kinds;
 #[path = "one_torrent_transfers/places.rs"]
 mod places;
+#[path = "one_torrent_transfers/proof.rs"]
+mod proof;
 #[path = "one_torrent_transfers/requests.rs"]
 mod requests;
 
@@ -291,6 +293,20 @@ async fn within(what: &str, mut done: impl FnMut() -> bool) {
     };
     let limit = tokio::time::timeout(Duration::from_secs(20), waiting);
     assert!(limit.await.is_ok(), "waited in vain for {what}");
+}
+
+/// The events from now on. All tests of the program share one channel that keeps only the newest, so they are taken off it at once.
+fn events_from_now() -> tokio::sync::mpsc::UnboundedReceiver<DownloadNotification> {
+    let mut events = DownloadEventHooks::shared().subscribe();
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok(event) = events.recv().await {
+            if sender.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
 }
 
 fn sent(seed: &Seed) -> usize {

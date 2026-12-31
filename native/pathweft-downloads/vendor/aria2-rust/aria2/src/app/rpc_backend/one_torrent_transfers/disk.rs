@@ -85,7 +85,7 @@ const SMALL: [(&str, usize); 3] = [("before", PIECE + 1000), ("bad", 200), ("goo
 #[tokio::test]
 async fn a_file_that_cannot_be_written_is_not_told_as_finished() {
     let (host, swarm) = (Host::start().await, torrent_of(&SMALL, ALL).await);
-    let mut events = DownloadEventHooks::shared().subscribe();
+    let mut events = events_from_now();
     std::fs::create_dir_all(host.file("bad")).unwrap();
     let first = host.add_torrent(&swarm.torrent, host.options("2,3")).await;
     let gid = &first.gid;
