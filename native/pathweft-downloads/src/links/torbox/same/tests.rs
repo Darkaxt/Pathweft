@@ -136,7 +136,8 @@ async fn what_waits_for_a_choice_is_not_fetched_a_second_time() {
     *account.ready.lock().unwrap() = true;
     l.ask_torbox().await;
     // The one that wants it now gets it into its folder; the choice of the other is still open.
-    assert_eq!((l.store().jobs.len(), l.store().jobs.iter().filter(|j| !j.paused).count()), (3, 1));
+    let run: Vec<bool> = l.store().jobs.iter().map(|j| !j.paused).collect();
+    assert_eq!((run.len(), run.iter().filter(|r| **r).count()), (3, 1));
     assert_eq!(fetched(&l, &job_of(&l, 1), "g1", b"abcd"), two.join("Set").join("1.bin"));
     l.follow_programs().await;
     assert_eq!(files(&l, &b).await, [row(2, "complete")]);

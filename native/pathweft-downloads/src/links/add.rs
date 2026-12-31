@@ -201,6 +201,8 @@ impl Links {
                     let added = match &f.kind {
                         Kind::Torrent(_) | Kind::Magnet => self.add_torrent(&f, o, &selected_files, &plan).await.map(|a| {
                             joined = a.joined;
+                            // STAND-IN for s288-add (#941), to be dropped at the merge: add_torrent does this itself there.
+                            self.store().adopt(&a.gid, &crate::resolver::magnet_hash(&f).unwrap_or_default());
                             self.note_joined(a, &numbers, &plan, &mut out)
                         }),
                         Kind::Metalink(b) => self.rpc.add_file(true, base64::engine::general_purpose::STANDARD.encode(b), &o).await,

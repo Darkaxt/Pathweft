@@ -400,7 +400,8 @@ async fn what_the_last_one_lets_go_does_not_come_back_with_a_later_choice() {
     assert_eq!(l.program_status(&a).await.unwrap()["submission"]["state"], "choose_files");
     // A Resume starts nothing that nobody wants.
     let _ = l.program_change(&a, "resume", &[]).await;
-    assert_eq!((e.lock().unwrap().there, e.lock().unwrap().status.clone()), (true, "paused".to_string()));
+    let stands = { let e = e.lock().unwrap(); (e.there, e.status.clone()) };
+    assert_eq!(stands, (true, "paused".to_string()));
     let v = l.program_take(&a, &[("s".into(), vec![6])]).await.unwrap();
     assert_eq!((&v["errors"], told(&v), select(&e)), (&json!([]), all(&[(6, "downloading")]), vec![6]));
     let _ = std::fs::remove_dir_all(&dir);
