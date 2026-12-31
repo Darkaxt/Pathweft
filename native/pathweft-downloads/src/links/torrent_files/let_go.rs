@@ -1,0 +1,201 @@
+//! Files that leave a torrent, and with them the disk when nothing writes to them any more and nobody else has them.
+
+use super::*;
+use std::sync::atomic::Ordering::SeqCst;
+use tokio::sync::MutexGuard;
+
+/// A write that takes longer is not waited for: a drive that sleeps is back by then, one that was unplugged never is.
+const LAST_WRITE: Duration = Duration::from_secs(30);
+const UNREAD: &str = "the engine did not say whether it was chosen again";
+
+impl Links {
+    /// Takes files out of the choice, the last one with the download.
+    pub(in crate::links) async fn let_go_files(&self, gid: &str, files: &[usize], delete_from_disk: bool) -> Result<(), String> {
+        let turn = self.torrents.turn.lock().await;
+        let d = self.row_with_places(gid).await?;
+        let there = chosen(&d);
+        let theirs: Vec<&TorrentFile> = there.iter().filter(|f| files.contains(&f.index)).collect();
+        if theirs.is_empty() {
+            return Ok(());
+        }
+        let hidden = |n: usize| self.store().torrent(gid).is_some_and(|t| t.hides(n));
+        let left: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !files.contains(n)).collect();
+        // Out of his sight, but a program still waits for it.
+        let waited = |n: usize| there.iter().any(|f| f.index == n && f.state != "complete") && self.programs.waits_for(gid, n);
+        let last = left.iter().all(|n| hidden(*n) && !waited(*n));
+        if last {
+            self.take_away(gid).await?;
+            self.keep_torrent(gid, hash(&d), |t| {
+                t.let_go(files);
+                (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default();
+            })?;
+        } else if live(&d) {
+            let before = self.keep_torrent(gid, hash(&d), |t| take_out(t, files, &there))?;
+            if let Err(e) = self.narrow(gid, files, &left).await {
+                self.keep_as_before(before);
+                return Err(e);
+            }
+        } else {
+            self.keep_torrent(gid, hash(&d), |t| {
+                take_out(t, files, &there);
+                t.gone.extend(files);
+            })?;
+        }
+        let _ = self.rpc.save_session().await;
+        if delete_from_disk {
+            return self.delete_when_certain(gid, theirs, last, turn).await;
+        }
+        Ok(())
+    }
+
+    /// The row of a torrent, once a file that has just got a place is there or has another name (#971).
+    async fn row_with_places(&self, gid: &str) -> Result<Value, String> {
+        let d = self.torrent_row(gid).await?;
+        if d["status"] != "active" || chosen(&d).iter().all(|f| f.claimed) || self.settled(gid, false).await.is_err() {
+            return Ok(d);
+        }
+        self.torrent_row(gid).await
+    }
+
+    /// Deletes files that a torrent has let go, once nothing writes to them any more.
+    pub(in crate::links) async fn delete_when_written(&self, gid: &str, files: Vec<&TorrentFile>, turn: MutexGuard<'_, ()>) -> Result<(), String> {
+        self.delete_when_certain(gid, files, false, turn).await
+    }
+
+    /// Nothing is deleted on an answer that is lost or says neither. `taken`: the download was taken away with its last file.
+    async fn delete_when_certain(&self, gid: &str, mut files: Vec<&TorrentFile>, taken: bool, turn: MutexGuard<'_, ()>) -> Result<(), String> {
+        // What lies at the place of the others is not of this download (#971).
+        files.retain(|f| f.claimed);
+        // Other torrents need not wait for this one's disk.
+        drop(turn);
+        let written = self.settled(gid, taken).await;
+        let _turn = self.torrents.turn.lock().await;
+        match self.still_chosen(gid).await {
+            // Chosen again meanwhile, it stays.
+            Ok(again) => files.retain(|f| !again.contains(&f.index)),
+            Err(why) => return stay(&files, written.err().unwrap_or(why)),
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
+        if let Err(why) = written {
+            return stay(&files, why);
+        }
+        let Ok(places) = self.places_of_others(gid).await else { return stay(&files, UNREAD) };
+        let (kept, free): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.iter().copied().partition(|f| places.contains(&key_of(&f.place.to_string_lossy())));
+        for f in free {
+            delete_file(&f.place, &f.name).await?;
+        }
+        if kept.is_empty() { Ok(()) } else { stay(&kept, "another download has it") }
+    }
+
+    /// What the download has chosen now, under the id it has now; nothing when it is gone or waits for a choice.
+    async fn still_chosen(&self, gid: &str) -> Result<BTreeSet<usize>, &'static str> {
+        let (now, moving) = {
+            let s = self.store();
+            let now = s.id_now(gid);
+            let moving = s.moving.contains_key(gid) || s.moving.contains_key(&now);
+            (now, moving)
+        };
+        if moving {
+            return Err("its download is being added again this moment");
+        }
+        match self.rpc.call_checked("aria2.tellStatus", vec![json!(now), json!(KEYS)]).await {
+            Ok(d) if d["pathweftChoose"] == "true" || d["status"] == "removed" => Ok(BTreeSet::new()),
+            Ok(d) if d["pathweftFiles"]["selected"].is_array() => {
+                let s = self.store();
+                let gone = s.torrent(&now).map(|t| &t.gone);
+                Ok(chosen(&d).iter().map(|f| f.index).filter(|n| !gone.is_some_and(|g| g.contains(n))).collect())
+            }
+            Err(CallError::Rejected(e)) if not_there(&e) => Ok(BTreeSet::new()),
+            _ => Err(UNREAD),
+        }
+    }
+
+    /// Where the files lie that the other downloads have chosen: the torrent may have been added anew meanwhile.
+    async fn places_of_others(&self, gid: &str) -> Result<BTreeSet<String>, String> {
+        let all = self.everything().await?;
+        let s = self.store();
+        let now = s.id_now(gid);
+        let mut places = BTreeSet::new();
+        for d in all.iter().filter(|d| d["gid"] != now.as_str() && d["gid"] != gid && d["status"] != "removed" && d["pathweftChoose"] != "true") {
+            let gone = s.torrent(d["gid"].as_str().unwrap_or("")).map(|t| &t.gone);
+            places.extend(chosen(d).iter().filter(|f| !gone.is_some_and(|g| g.contains(&f.index))).map(|f| key_of(&f.place.to_string_lossy())));
+        }
+        Ok(places)
+    }
+
+    /// A write that began before a file was let go would make it again. The engine says when there is none left, or that the download is
+    /// gone. Otherwise the reason why that is not known.
+    async fn settled(&self, gid: &str, taken: bool) -> Result<(), &'static str> {
+        let (mut lost, since) = (0, tokio::time::Instant::now());
+        loop {
+            if self.torrents.stop.load(SeqCst) {
+                return Err("the downloads service stopped before the engine said that nothing is written to it any more");
+            }
+            let slow = match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {
+                Ok(d) if taken && live(&d) => "the engine has not ended its download yet",
+                Ok(d) if d["pathweftFiles"]["settled"] == true => return Ok(()),
+                Ok(d) if d["pathweftFiles"]["settled"] == false => "a write to it did not end",
+                Err(CallError::Rejected(e)) if not_there(&e) => return Ok(()),
+                Err(CallError::Uncertain(_)) if lost < 2 => {
+                    lost += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+                _ => return Err("the engine did not say whether it is still being written"),
+            };
+            if since.elapsed() >= LAST_WRITE {
+                return Err(slow);
+            }
+            lost = 0;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn narrow(&self, gid: &str, files: &[usize], left: &[usize]) -> Result<(), String> {
+        let mut set = self.set_for(gid).await?;
+        set.paused.retain(|n| !files.contains(n));
+        set.priority.retain(|n, _| !files.contains(n));
+        set.places.retain(|n, _| !files.contains(n));
+        let change = json!({ SELECT: list(left.iter().copied()), PAUSED: list(set.paused), PRIORITY: as_lines(&set.priority), PLACES: as_lines(&set.places) });
+        self.change_files(gid, change).await.map_err(said)
+    }
+}
+
+fn stay(files: &[&TorrentFile], why: &str) -> Result<(), String> {
+    let places: Vec<String> = files.iter().map(|f| f.place.display().to_string()).collect();
+    Err(format!("It is off the list, but was not deleted and is still on the disk, because {why}: {}", places.join(", ")))
+}
+
+/// All files but these are the owner's now, when all of them were.
+fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
+    if std::mem::take(&mut t.whole) {
+        t.own.extend(there.iter().map(|f| f.index));
+    }
+    t.let_go(files);
+}
+
+/// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment.
+async fn delete_file(place: &Path, name: &str) -> Result<(), String> {
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_file(place) {
+            Ok(()) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) if tries >= 50 => return Err(format!("It is off the list, but {} could not be deleted: {e}", place.display())),
+            Err(_) => tries += 1,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let inside = key_of(name);
+    if inside.contains('\\') && key_of(&place.to_string_lossy()).ends_with(&format!("\\{inside}")) {
+        let folders = place.ancestors().skip(1).take(inside.matches('\\').count());
+        for folder in folders {
+            if std::fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
