@@ -90,6 +90,93 @@ internal static partial class DownloadsVerification
         {
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
+        await VerifyLargeHeldChoiceAsync(check);
+    }
+
+    // #1016 PACK-4: full status of a 15,000-file held torrent keeps every file's choose_files state and metadata, and change take selects one by number.
+    static async Task VerifyLargeHeldChoiceAsync(Action<bool, string> check)
+    {
+        const int Many = 15_000, Chosen = 8_000, Small = 100;
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-pack-" + Guid.NewGuid().ToString("N")), outDir = Path.Combine(scratch, "out");
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            var client = new DownloadsClient(scratch);
+            client.Enabled = true;
+            var (me, key) = new AllowedPrograms(client).Allow(null, "Chooser", @"C:\Made up\made-up.exe", outDir);
+            var command = new DownloadProgramsCommand(client, ("made-up.exe", @"C:\Made up\made-up.exe"));
+
+            int[] chosen = null;
+            var said = new List<string>();
+            IEnumerable<int> There() => chosen ?? Enumerable.Range(1, Many);
+            JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+            object Submission() => new
+            {
+                id = "sub-pack", key = "k-pack", program = me.Id, name = "Chooser", folder = outDir, created = 1, state = chosen == null ? "choose_files" : "downloading",
+                files = There().Select(n => new
+                {
+                    number = n, url = "magnet:?xt=urn:btih:00", name = $"n{n}.bin", torrent_path = $"n{n}.bin",
+                    state = chosen == null ? "choose_files" : "downloading", size = Small, done = 0, source = "s", file = n, torbox = false,
+                    path = Path.Combine(outDir, "Set", $"n{n}.bin"),
+                }).ToArray(),
+            };
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                var a = Json(args ?? new { });
+                switch (method)
+                {
+                    case "pathweft.programStatus": return Task.FromResult(Json(new { submission = Submission() }));
+                    case "pathweft.programTake":
+                        chosen = [.. a.GetProperty("take")[0].GetProperty("files").EnumerateArray().Select(n => n.GetInt32())];
+                        said.Add("take " + string.Join(",", chosen));
+                        return Task.FromResult(Json(new { submission = Submission(), errors = Array.Empty<string>() }));
+                    case "pathweft.programDownloads":
+                        return Task.FromResult(Json(new { downloads = There().Select(n => new { number = n, id = "0000000000000001", whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { "0000000000000001" } }));
+                    default: return Task.FromResult(Json(new { }));
+                }
+            };
+            client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<string>()));
+            client.RpcWriteOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json("OK"));
+            async Task<JsonObject> AskAsync(JsonObject o)
+            {
+                var (_, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(o)).WaitAsync(TimeSpan.FromSeconds(60));
+                return JsonNode.Parse(text)!.AsObject();
+            }
+
+            var status = await AskAsync(new JsonObject
+            {
+                ["protocol"] = 1, ["request"] = "status", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key }, ["review"] = "never",
+                ["submission"] = "sub-pack",
+            });
+            var listed = status["submission"]?["files"] as JsonArray;
+            bool allListed = (string)status["state"] == "ok" && (string)status["submission"]?["state"] == "choose_files" && listed is { Count: Many };
+            for (int i = 0; allListed && i < Many; i++)
+            {
+                int n = i + 1;
+                var f = listed![i]!.AsObject();
+                string expected = $"n{n}.bin";
+                allListed = (int)f["number"] == n && (int)f["file"] == n && (string)f["name"] == expected && (string)f["torrent_path"] == expected
+                    && (int)f["size"] == Small && (string)f["state"] == "choose_files" && (string)f["source"] == "s" && (bool)f["torbox"] == false;
+            }
+            check(allListed, $"#1016 full status of 15,000 held files keeps every file's choose_files state, number, name, torrent_path and size (count={listed?.Count})");
+
+            var taken = await AskAsync(new JsonObject
+            {
+                ["protocol"] = 1, ["request"] = "change", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key }, ["review"] = "never",
+                ["submission"] = "sub-pack", ["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(Chosen) }),
+            });
+            var after = taken["submission"]?["files"] as JsonArray;
+            var only = after is { Count: 1 } ? after[0]!.AsObject() : null;
+            bool tookOne = (string)taken["state"] == "ok" && taken["errors"]!.AsArray().Count == 0 && said.SequenceEqual([$"take {Chosen}"])
+                && (string)taken["submission"]?["state"] == "downloading" && only != null
+                && (int)only["number"] == Chosen && (int)only["file"] == Chosen && (string)only["name"] == $"n{Chosen}.bin" && (string)only["torrent_path"] == $"n{Chosen}.bin"
+                && (int)only["size"] == Small && (string)only["state"] == "downloading" && (string)only["source"] == "s" && (bool)only["torbox"] == false;
+            check(tookOne, $"#1016 change take on 15,000 held files selects only file {Chosen}: {string.Join("; ", said)} {taken.ToJsonString()}");
+        }
+        finally
+        {
+            try { Directory.Delete(scratch, true); } catch (IOException) { }
+        }
     }
 
     /// DL-25, #778: Force start by number pauses a running torrent to make room, while that gets its description and waits for a choice of its files.

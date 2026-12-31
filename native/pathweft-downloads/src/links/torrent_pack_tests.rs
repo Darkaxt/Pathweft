@@ -27,7 +27,8 @@ async fn one_of_15000_files_is_chosen_by_its_number_and_comes_alone() {
     })
     .await;
     for (n, f) in (1..).zip(&files) {
-        assert_eq!((&f["file"], &f["name"], &f["size"]), (&json!(n), &json!(format!("n{n}.bin")), &json!(SMALL)), "{f}");
+        let name = format!("n{n}.bin");
+        assert_eq!((&f["file"], &f["name"], &f["torrent_path"], &f["size"], &f["state"]), (&json!(n), &json!(name), &json!(name), &json!(SMALL), &json!("choose_files")), "{f}");
         assert!(f["number"].as_u64().is_some() && f["torbox"] != true, "{f}");
     }
     assert!(!s.out.join("Set").exists() && swarm.seed.asked.load(SeqCst) == 0, "it waits");
