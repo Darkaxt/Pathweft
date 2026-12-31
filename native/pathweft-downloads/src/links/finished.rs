@@ -203,6 +203,7 @@ impl Links {
         for d in rows.iter().filter(|d| !d["followedBy"].is_array()) {
             // Not written down it is at the next look at that torrent.
             let _ = self.keep_listed(d);
+            self.ready_copies(d);
         }
         let at = now();
         let mut new = false;

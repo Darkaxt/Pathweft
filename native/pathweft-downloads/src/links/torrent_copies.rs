@@ -185,6 +185,13 @@ impl Links {
         }
     }
 
+    /// The engine tells nothing of a file that is whole as its torrent starts, for example out of the part file (#971, #972).
+    pub(super) fn ready_copies(&self, d: &Value) {
+        if self.store().torrent(d["gid"].as_str().unwrap_or("")).is_some_and(|t| t.copies.iter().any(|c| !c.ready)) {
+            self.files_complete(d, None);
+        }
+    }
+
     /// The states of all files, once: what became complete while nobody listened.
     pub(super) async fn read_all_files(&self) {
         let rows = loop {
