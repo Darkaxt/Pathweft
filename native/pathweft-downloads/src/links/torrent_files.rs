@@ -510,7 +510,7 @@ impl Links {
                         None if had.len() == 1 => self.finished.file(gid).ok()?,
                         of => of,
                     };
-                    files.extend(of.map(|(place, name, length)| TorrentFile { index: w.index, name, place: place.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false }));
+                    files.extend(of.map(|(place, name, length)| TorrentFile { index: w.index, name, place: place.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false, claimed: true }));
                 }
                 Some(files)
             }
