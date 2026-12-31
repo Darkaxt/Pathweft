@@ -1,0 +1,231 @@
+//! Pathweft #971: a place that a file of a torrent did not have before is settled before anything is opened for writing there, by the
+//! rule for the output of any other download (DL-38): what lies there is kept, unless it is this very file or may be overwritten.
+
+use std::path::{Path, PathBuf};
+
+use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
+
+use super::start_check::{piece_is_right, single_file_is_right, take_piece_manager};
+use crate::engine::active_output_registry::numbered_places;
+use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::bittorrent::piece::PieceManager;
+use crate::error::{Aria2Error, Result};
+use crate::filesystem::control_file::ControlFile;
+use crate::util::rwlock_ext::RwLockRecover;
+
+/// A file and the place it is to have.
+pub(super) struct NewPlace {
+    pub(super) index: usize,
+    pub(super) asked: PathBuf,
+    pub(super) length: u64,
+}
+
+pub(super) struct Settled {
+    pub(super) path: PathBuf,
+    /// The whole file is there already.
+    pub(super) right: bool,
+    /// False for a folder or a drive that does not answer: opening it tells what is wrong.
+    pub(super) own: bool,
+}
+
+enum There {
+    Nothing,
+    Unreadable,
+    SameLength,
+    Another,
+}
+
+fn what_is_at(path: &Path, length: u64) -> There {
+    match std::fs::metadata(path) {
+        Ok(file) if file.is_file() && file.len() == length => There::SameLength,
+        Ok(file) if file.is_file() => There::Another,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => There::Nothing,
+        _ => There::Unreadable,
+    }
+}
+
+pub(super) fn halted() -> Aria2Error {
+    Aria2Error::DownloadFailed("BitTorrent download halted".into())
+}
+
+impl BtDownloadCommand {
+    /// The files this command can write to. Without a part file also those that nobody chose, for the sake of a shared piece.
+    fn written_files(&self) -> Vec<NewPlace> {
+        let Some(layout) = &self.multi_file_layout else {
+            let context = self.group.recover().get_download_context();
+            let length = context.and_then(|c| c.get_file_entries().first().map(|f| f.length()));
+            let asked = self.output_path.clone();
+            return vec![NewPlace { index: 0, asked, length: length.unwrap_or(0) }];
+        };
+        let all = layout.part_file().is_none();
+        (0..layout.num_files())
+            .filter(|&index| all || layout.is_file_selected(index))
+            .filter_map(|index| {
+                let length = layout.get_file_info(index)?.length;
+                Some(NewPlace { index, asked: layout.file_absolute_path(index)?, length })
+            })
+            .collect()
+    }
+
+    /// A download of an earlier version kept no list of its places, and one that was taken off the list left its control file: what is
+    /// at the places of such a one is its own, but for files that were just given a place.
+    pub(super) async fn recall_own_places(&self) {
+        let (known, has_pieces, hash, unplaced) = {
+            let group = self.group.recover();
+            let hash = group.get_bt_info_hash_hex().unwrap_or_default().to_ascii_lowercase();
+            (group.knows_own_places(), group.has_pieces(), hash, group.unplaced_files())
+        };
+        if known {
+            return;
+        }
+        let begun = has_pieces || {
+            let control = ControlFile::load(&ControlFile::control_path_for(&self.output_path)).await;
+            let of_it = |control: ControlFile| match control.torrent_info_hash() {
+                Some(own) => hash.starts_with(&hex::encode(own)),
+                None => control.is_torrent_checkpoint(),
+            };
+            control.ok().flatten().is_some_and(of_it)
+        };
+        let files = if begun { self.written_files() } else { Vec::new() };
+        let there = files.into_iter().filter(|file| {
+            !unplaced.contains_key(&file.index) && file.asked.is_file()
+        });
+        self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)));
+    }
+
+    /// Before the start touches the disk.
+    pub(super) async fn settle_new_places(&mut self) -> Result<()> {
+        self.adopted_files.clear();
+        if self.output_path_reservation.is_none() {
+            return Ok(());
+        }
+        let mut new = self.written_files();
+        {
+            let group = self.group.recover();
+            group.forget_refused();
+            new.retain(|file| !group.is_own_place(file.index, &file.asked));
+        }
+        // Whoever asks for a check of what is there means these files. They must have the length, as for any other download.
+        let given = self.check_integrity || self.hash_check_only || self.bt_seed_unverified;
+        let same = |file: &NewPlace| matches!(what_is_at(&file.asked, file.length), There::SameLength);
+        let hashes = if !given && new.iter().any(same) { Some(self.start_hashes()?) } else { None };
+        for file in new {
+            match self.settle(&file, hashes.as_ref(), given).await? {
+                Ok(settled) => {
+                    let real = settled.path;
+                    if settled.right {
+                        self.adopted_files.insert(file.index);
+                        self.group.recover().check_files_at_start();
+                    }
+                    match &self.multi_file_layout {
+                        Some(layout) => layout
+                            .set_file_absolute_path_live(file.index, real.clone())
+                            .map_err(Aria2Error::FileIo)?,
+                        None => self.output_path.clone_from(&real),
+                    }
+                    let mut group = self.group.recover_mut();
+                    group.file_is_at(file.index, &file.asked, &real, settled.own);
+                }
+                Err(error) => {
+                    self.group.recover().refuse_file(file.index, error.clone());
+                    let apart = self.multi_file_layout.as_ref().is_some_and(|l| l.part_file().is_some());
+                    if !apart {
+                        return Err(Aria2Error::FileIo(error));
+                    }
+                }
+            }
+        }
+        if let Some(layout) = &self.multi_file_layout
+            && !layout.any_selected_file_healthy()
+            && let Some(error) = layout.first_selected_file_error()
+        {
+            return Err(Aria2Error::FileIo(error));
+        }
+        self.group.recover().notify_activity_changed();
+        Ok(())
+    }
+
+    fn start_hashes(&self) -> Result<PieceManager> {
+        let mut meta = TorrentMeta::parse(&self.torrent_data)
+            .map_err(|error| Aria2Error::BittorrentParse(format!("Torrent parse error: {error}")))?;
+        let (pieces, length, total) =
+            (meta.num_pieces() as u32, meta.info.piece_length, meta.total_size());
+        Ok(take_piece_manager(&mut meta, pieces, length, total))
+    }
+
+    /// The inner error: another file is there and stays, and no other name is allowed. `given`: a file of the same length is taken as
+    /// it is and repaired.
+    pub(super) async fn settle(
+        &self,
+        file: &NewPlace,
+        hashes: Option<&PieceManager>,
+        given: bool,
+    ) -> Result<std::result::Result<Settled, String>> {
+        let own = |path: PathBuf| Settled { path, right: false, own: true };
+        let Some(places) = &self.output_path_reservation else {
+            return Ok(Ok(own(file.asked.clone())));
+        };
+        let (overwrite, rename) = {
+            let group = self.group.recover();
+            (group.options().allow_overwrite, group.options().auto_file_renaming)
+        };
+        let NewPlace { index, asked, length } = file;
+        // First taken, then looked at: two downloads never find the same place free.
+        if places.take(*index, asked) {
+            match what_is_at(asked, *length) {
+                There::Nothing => return Ok(Ok(own(asked.clone()))),
+                There::Unreadable => {
+                    return Ok(Ok(Settled { path: asked.clone(), right: false, own: false }));
+                }
+                There::SameLength if given => return Ok(Ok(own(asked.clone()))),
+                There::SameLength if self.is_right(file, hashes).await? => {
+                    return Ok(Ok(Settled { path: asked.clone(), right: true, own: true }));
+                }
+                _ if overwrite => {
+                    return Ok(match std::fs::remove_file(asked) {
+                        Ok(()) => Ok(own(asked.clone())),
+                        Err(error) => {
+                            places.release(*index, asked);
+                            Err(format!("{} could not be replaced: {error}", asked.display()))
+                        }
+                    });
+                }
+                _ => places.release(*index, asked),
+            }
+        }
+        if rename {
+            for path in numbered_places(asked) {
+                if places.take(*index, &path) {
+                    if matches!(what_is_at(&path, 0), There::Nothing) {
+                        tracing::warn!(asked = %asked.display(), real = %path.display(), "Another file is there");
+                        return Ok(Ok(own(path)));
+                    }
+                    places.release(*index, &path);
+                }
+            }
+        }
+        Ok(Err(format!("Another file is at {} already", asked.display())))
+    }
+
+    /// Whether all pieces of the file at the place are right. One shared with a file whose bytes are not there cannot be proven.
+    async fn is_right(&self, file: &NewPlace, hashes: Option<&PieceManager>) -> Result<bool> {
+        let Some(hashes) = hashes else { return Ok(false) };
+        let Some(layout) = &self.multi_file_layout else {
+            return single_file_is_right(hashes, &file.asked).await;
+        };
+        let layout = layout.with_file_at(file.index, file.asked.clone());
+        let Some(info) = layout.get_file_info(file.index).filter(|info| info.length > 0) else {
+            return Ok(file.length == 0);
+        };
+        for piece in info.start_piece..=info.end_piece {
+            // A running download looks at that between its pieces.
+            if self.checkpoint.is_none() && self.group.recover().must_stop() {
+                return Err(halted());
+            }
+            if !piece_is_right(hashes, &layout, piece).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}

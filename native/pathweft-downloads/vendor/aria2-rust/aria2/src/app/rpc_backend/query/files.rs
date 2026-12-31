@@ -356,6 +356,7 @@ pub(super) fn build_files_summary_with_bitfield(
                         error: group.bt_file_error(index),
                         delivered: completed_length >= file.length()
                             && group.is_file_delivered(index),
+                        claimed: group.is_file_claimed(index),
                     });
                 }
             }
@@ -423,6 +424,7 @@ pub(super) fn build_files_summary_from_result(
                 priority: None,
                 error: result.file_error(file.index).map(str::to_string),
                 delivered: result.is_file_delivered(file),
+                claimed: result.is_file_claimed(file),
             });
         }
     }

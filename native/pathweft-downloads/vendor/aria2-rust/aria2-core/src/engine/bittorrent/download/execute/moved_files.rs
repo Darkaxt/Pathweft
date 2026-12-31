@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::torrent::file_layout::{FileInfo, MultiFileLayout};
 use crate::error::{Aria2Error, Result};
+use crate::filesystem::control_file::ControlFile;
 use crate::util::rwlock_ext::RwLockRecover;
 
 fn has_piece(bits: &[u8], piece: u32) -> bool {
@@ -31,13 +32,8 @@ fn checked_ranges(file: &FileInfo, piece_length: u32, bits: &[u8]) -> Vec<(u64, 
     ranges
 }
 
-fn copy_ranges(from: &Path, to: &Path, length: u64, ranges: &[(u64, u64)]) -> std::io::Result<()> {
-    // Another file that was there may be longer.
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(to)
-        && file.metadata()?.len() > length
-    {
-        file.set_len(length)?;
-    }
+/// `to` is a place of this download (#971).
+fn copy_ranges(from: &Path, to: &Path, ranges: &[(u64, u64)]) -> std::io::Result<()> {
     if ranges.is_empty() || !from.is_file() {
         return Ok(());
     }
@@ -73,13 +69,16 @@ pub(super) async fn bring_along(
     to: PathBuf,
     bits: &[u8],
 ) {
-    let Some(file) = layout.get_file_info(index).filter(|_| from != to) else {
+    if let Some(file) = layout.get_file_info(index) {
+        bring_ranges(index, from, to, checked_ranges(file, layout.piece_length(), bits)).await;
+    }
+}
+
+async fn bring_ranges(index: usize, from: PathBuf, to: PathBuf, ranges: Vec<(u64, u64)>) {
+    if from == to {
         return;
-    };
-    let ranges = checked_ranges(file, layout.piece_length(), bits);
-    let length = file.length;
-    let copied =
-        tokio::task::spawn_blocking(move || copy_ranges(&from, &to, length, &ranges)).await;
+    }
+    let copied = tokio::task::spawn_blocking(move || copy_ranges(&from, &to, &ranges)).await;
     if let Ok(Err(error)) = copied {
         tracing::warn!(file = index + 1, %error, "What was there of a moved file is fetched again");
     }
@@ -93,14 +92,59 @@ impl BtDownloadCommand {
             (group.unplaced_files(), group.get_bt_bitfield().unwrap_or_default())
         };
         if let Some(layout) = &self.multi_file_layout {
+            let refused = self.group.recover().refused_files();
             for (index, file) in unplaced {
+                if refused.contains(&index) || self.adopted_files.contains(&index) {
+                    continue;
+                }
                 if let (Some(from), Some(to)) = (file.from, layout.file_absolute_path(index)) {
                     self.group.recover().check_files_at_start();
                     bring_along(layout, index, from, to, &bits).await;
                 }
             }
+        } else if let Some(from) = unplaced.get(&0).and_then(|file| file.from.clone())
+            && from != self.output_path
+        {
+            self.bring_single_file(from, &bits).await;
         }
         self.check_integrity |= self.group.recover().must_check_files();
+    }
+
+    /// #974: the file of a torrent with one file.
+    async fn bring_single_file(&self, from: PathBuf, bits: &[u8]) {
+        let (piece_length, length) = {
+            let group = self.group.recover();
+            group.check_files_at_start();
+            (group.get_bt_piece_length(), group.get_total_length_atomic())
+        };
+        if piece_length == 0 || length == 0 {
+            return;
+        }
+        let file = FileInfo {
+            path: Vec::new(),
+            length,
+            start_piece: 0,
+            end_piece: (length.div_ceil(u64::from(piece_length)) - 1) as u32,
+            start_offset_in_piece: 0,
+            end_offset_in_piece: 0,
+            absolute_path: from.clone(),
+            selected: true,
+        };
+        let control = ControlFile::control_path_for(&from);
+        if !self.adopted_files.contains(&0) {
+            let ranges = checked_ranges(&file, piece_length, bits);
+            bring_ranges(0, from, self.output_path.clone(), ranges).await;
+        }
+        // The state goes on beside the new place. The old one would tell a later download that this file is its own.
+        let hash = self.group.recover().get_bt_info_hash_hex().unwrap_or_default();
+        let is_ours = ControlFile::load(&control).await.ok().flatten().is_some_and(|state| {
+            state.torrent_info_hash().is_some_and(|own| {
+                hash.to_ascii_lowercase().starts_with(&hex::encode(own))
+            })
+        });
+        if is_ours && let Err(error) = tokio::fs::remove_file(&control).await {
+            tracing::warn!(%error, "The state at the old place stays");
+        }
     }
 
     /// #935: a file that cannot be opened at its place fails alone, before space is taken for all of them.
@@ -109,7 +153,13 @@ impl BtDownloadCommand {
         else {
             return Ok(());
         };
-        for index in (0..layout.num_files()).filter(|&index| layout.is_file_selected(index)) {
+        // Nothing is written to one that was whole already, and one whose place is another file's has its error.
+        let looks = |index: &usize| {
+            layout.is_file_selected(*index)
+                && layout.is_file_healthy(*index)
+                && !self.adopted_files.contains(index)
+        };
+        for index in (0..layout.num_files()).filter(looks) {
             if let Some(path) = layout.file_absolute_path(index)
                 && let Err(error) = std::fs::OpenOptions::new().write(true).open(path)
                 && error.kind() != std::io::ErrorKind::NotFound
@@ -148,12 +198,15 @@ mod tests {
     use super::copy_ranges;
 
     #[test]
-    fn only_checked_ranges_go_along_and_the_rest_of_a_longer_file_goes() {
+    fn only_checked_ranges_go_along_and_nothing_else_changes() {
         let dir = tempfile::tempdir().unwrap();
         let (from, to) = (dir.path().join("from"), dir.path().join("to"));
         std::fs::write(&from, b"abcdefgh").unwrap();
         std::fs::write(&to, b"0123456789").unwrap();
-        copy_ranges(&from, &to, 8, &[(2, 4), (6, 8)]).unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"01cd45gh");
+        copy_ranges(&from, &to, &[]).unwrap();
+        copy_ranges(&dir.path().join("none"), &to, &[(2, 4)]).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"0123456789");
+        copy_ranges(&from, &to, &[(2, 4), (6, 8)]).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"01cd45gh89");
     }
 }

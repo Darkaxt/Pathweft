@@ -516,7 +516,7 @@ async fn crash_between_copy_and_freeing_is_idempotent() {
         .unwrap()
         .with_part_file(Arc::clone(&pf2));
     layout2.set_selected_files(&[true, true]);
-    let (copied, failed) = layout2.import_selected_files_from_part_file(None).await;
+    let (copied, failed) = layout2.import_selected_files_from_part_file(&Default::default(), None).await;
     assert!(copied);
     assert!(failed.is_empty());
     assert!(!pf2.has_piece(0).await);

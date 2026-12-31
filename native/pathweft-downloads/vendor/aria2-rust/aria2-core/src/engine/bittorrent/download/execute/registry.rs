@@ -21,15 +21,23 @@ impl BtDownloadCommand {
                         .get_file_entries()
                         .iter()
                         .map(|entry| std::path::PathBuf::from(entry.effective_path()))
+                        .enumerate()
+                        // A new place is taken when it is settled what is there (#971).
+                        .filter(|(index, path)| {
+                            !group.knows_own_places()
+                                || group.is_own_place(*index, path)
+                                || self.multi_file_layout.as_ref().is_some_and(|layout| {
+                                    layout.part_file().is_some() && !layout.is_file_selected(*index)
+                                })
+                        })
                         .collect::<Vec<_>>()
                 })
-                .filter(|paths| !paths.is_empty())
-                .unwrap_or_else(|| vec![self.output_path.clone()])
+                .unwrap_or_else(|| vec![(0, self.output_path.clone())])
         };
 
         #[cfg(windows)]
         let _nothing_is_released = super::reserved_space::nothing_is_released();
-        match crate::engine::active_output_registry::global_registry().reserve_exact_paths(paths) {
+        match crate::engine::active_output_registry::global_registry().reserve_files(paths) {
             Ok(reservation) => {
                 self.output_path_reservation = Some(Arc::new(reservation));
                 Ok(())

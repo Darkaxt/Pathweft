@@ -534,10 +534,11 @@ impl RequestGroupMan {
             .ok_or_else(|| format!("GID {} not found", gid_hex))?;
         let mut group = group.recover_mut();
         let running = group.status().is_running();
-        let restart = changes.remove("pathweft-restart").is_some() && running;
+        let moves = group.moves_written_file(&changes);
+        let restart = (changes.remove("pathweft-restart").is_some() || moves.is_some()) && running;
         let mut classified = group.classify_runtime_options(changes, running && !restart)?;
         // Others wait already: a newer value must not come before them, or the older one would win at the next start.
-        let stopping = group.status().is_paused() && !group.pending_options().is_empty();
+        let stopping = group.status().is_paused() && (moves.is_some() || !group.pending_options().is_empty());
         if restart || stopping {
             classified.pending.extend(classified.immediate.drain());
         }
@@ -548,6 +549,12 @@ impl RequestGroupMan {
             || classified.immediate.contains_key("pathweft-file-places");
         if selection_touched && !group.takes_more_files() {
             return Err(format!("GID {gid_hex} is just finished"));
+        }
+        if let Some(old) = moves {
+            if !group.takes_more_files() {
+                return Err(format!("GID {gid_hex} is just finished"));
+            }
+            group.single_file_moves(old);
         }
         group.apply_runtime_options(classified.immediate)?;
         if selection_touched {

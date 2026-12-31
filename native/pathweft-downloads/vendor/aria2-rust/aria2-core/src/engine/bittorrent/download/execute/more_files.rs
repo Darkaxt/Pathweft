@@ -19,6 +19,15 @@ impl BtDownloadCommand {
             .collect()
     }
 
+    /// See `close_bt_choice`. An error when the torrent has just been told to start again, for its file at another place (#974).
+    pub(super) fn ends_now(&self) -> Result<bool> {
+        let mut group = self.group.recover_mut();
+        if group.is_restart_requested() && group.is_pause_requested() {
+            return Err(super::new_places::halted());
+        }
+        Ok(group.close_bt_choice())
+    }
+
     /// The peers that have everything are gone by now, and the tracker names them only to who starts. The checkpoint went when
     /// all chosen files were there, so it is written again. What comes back is how this run ends.
     pub(super) async fn start_again_for_more(
@@ -43,8 +52,6 @@ impl BtDownloadCommand {
         let mut group = self.group.recover_mut();
         group.request_restart();
         group.pause()?;
-        Ok(Aria2Error::DownloadFailed(
-            "BitTorrent download halted".into(),
-        ))
+        Ok(super::new_places::halted())
     }
 }

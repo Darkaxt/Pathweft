@@ -1,6 +1,6 @@
 //! Pathweft: what a download carries over a stop, a save and a restart beside its options.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -17,6 +17,7 @@ const WEB_SEEDS_KEY: &str = "aria2-rust-web-seeds";
 const CHANGED_FILES_KEY: &str = "aria2-rust-changed-uris";
 const TOLD_SEEDS_KEY: &str = "aria2-rust-told-web-seeds";
 const UNPLACED_KEY: &str = "aria2-rust-unplaced-files";
+const OWN_PLACES_KEY: &str = "aria2-rust-own-places";
 const CHECK_KEY: &str = "aria2-rust-check-files";
 
 /// It goes from a download to its result, to the session, and to the download that replaces it. No caller can set it and no
@@ -36,6 +37,10 @@ pub(super) struct Carried {
     list_name: Option<String>,
     /// #935: its files that are not at their places, by index from 0.
     pub(super) unplaced: BTreeMap<usize, Unplaced>,
+    /// #971: the place each file has taken on the disk, by index from 0. None when an earlier version began it.
+    pub(super) own_places: Option<BTreeMap<usize, u64>>,
+    /// The files whose place is another file's. The next start looks again.
+    pub(super) refused: BTreeSet<usize>,
     /// See `RequestGroup::check_files_at_start`.
     pub(super) check_files: bool,
     /// The hashes of its torrent. The session has them otherwise.
@@ -109,6 +114,9 @@ impl Carried {
         }
         if !self.unplaced.is_empty() {
             put(options, UNPLACED_KEY, &self.unplaced);
+        }
+        if let Some(places) = &self.own_places {
+            put(options, OWN_PLACES_KEY, places);
         }
         if self.check_files {
             put(options, CHECK_KEY, &true);
@@ -284,6 +292,8 @@ impl RequestGroup {
             self.set_output_name(name.as_str());
         }
         let mut carried = ended.carried().clone();
+        carried.refused.clear();
+        carried.own_places = carried.own_places.or_else(|| ended.written_places());
         for file in carried.unplaced.values_mut() {
             file.error = None;
         }
@@ -301,6 +311,7 @@ impl RequestGroup {
         carried.changed_files = read(options, CHANGED_FILES_KEY);
         carried.told_seeds = read(options, TOLD_SEEDS_KEY);
         carried.unplaced = read(options, UNPLACED_KEY);
+        carried.own_places = read(options, OWN_PLACES_KEY);
         carried.check_files = read(options, CHECK_KEY);
         let errors = carried.unplaced.iter_mut().filter_map(|(at, file)| Some((*at, file.error.take()?)));
         self.bt_file_errors.recover_mut().extend(errors);

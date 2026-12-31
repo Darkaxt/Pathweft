@@ -36,7 +36,7 @@ async fn import_into_unwritable_folder_beside_writable_folder() {
         .set_file_absolute_path(0, blocker.join("sub").join("a.bin"))
         .unwrap();
     layout.set_selected_files(&[true, true, true]);
-    let (copied, failed) = layout.import_selected_files_from_part_file(None).await;
+    let (copied, failed) = layout.import_selected_files_from_part_file(&Default::default(), None).await;
 
     assert!(copied, "C should still be copied even though A failed");
     assert_eq!(failed, vec![0]);
@@ -106,7 +106,7 @@ async fn gone_place_routes_to_part_file_b_completes_then_error_cleared_a_complet
     let a_new = user_dir.join("a_fixed.bin");
     layout.set_file_absolute_path(0, a_new.clone()).unwrap();
     layout.clear_file_error(0);
-    let (copied, failed) = layout.import_selected_files_from_part_file(None).await;
+    let (copied, failed) = layout.import_selected_files_from_part_file(&Default::default(), None).await;
     assert!(copied);
     assert!(failed.is_empty());
     write_piece_to_multi_files_coalesced(

@@ -77,7 +77,7 @@ impl Item {
 
     /// This submission wants it at another place than `path`, where the engine has it.
     pub(super) fn elsewhere(&self, path: &str) -> bool {
-        !self.at.is_empty() && !same_place(path, &self.at)
+        !self.at.is_empty() && !stands_for(Path::new(path), Path::new(&self.at))
     }
 
     /// What became of the copy for this submission.

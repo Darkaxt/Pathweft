@@ -73,6 +73,8 @@ pub(super) struct TorrentFile {
     pub error: String,
     pub priority: String,
     pub own: bool,
+    /// What is at its place is of this download (#971).
+    pub claimed: bool,
 }
 
 /// What is kept of a torrent beside the engine's list.
@@ -128,7 +130,7 @@ impl Kept {
                 // Asked for again: one that failed is tried again, and one that is off the disk made anew.
                 c.error.clear();
                 c.made &= c.place().exists();
-            } else if key_of(&file.place.to_string_lossy()) != key_of(&place.to_string_lossy()) {
+            } else if !stands_for(&file.place, place) {
                 self.copies.push(Copy::new(w.index, place.clone(), file, w.own));
             }
         }
@@ -262,7 +264,7 @@ pub(super) fn chosen(d: &Value) -> Vec<TorrentFile> {
             error = d["errorMessage"].as_str().unwrap_or("").into();
         }
         let priority = Some(text("priority")).filter(|p| !p.is_empty()).unwrap_or_else(|| "normal".into());
-        TorrentFile { index: number(&f["index"]) as usize, name: text("name"), place: PathBuf::from(text("path").replace('/', "\\")), length, done, state, error, priority, own: false }
+        TorrentFile { index: number(&f["index"]) as usize, name: text("name"), place: PathBuf::from(text("path").replace('/', "\\")), length, done, state, error, priority, own: false, claimed: f["claimed"] != false }
     }).collect()
 }
 
@@ -577,7 +579,7 @@ impl Links {
     /// Takes files out of the choice, the last one with the download.
     pub(super) async fn let_go_files(&self, gid: &str, files: &[usize], delete_from_disk: bool) -> Result<(), String> {
         let turn = self.torrents.turn.lock().await;
-        let d = self.torrent_row(gid).await?;
+        let d = self.row_with_places(gid).await?;
         let there = chosen(&d);
         let theirs: Vec<&TorrentFile> = there.iter().filter(|f| files.contains(&f.index)).collect();
         if theirs.is_empty() {
@@ -609,11 +611,20 @@ impl Links {
             if !last && live(&d) {
                 return self.delete_when_written(gid, theirs, turn).await;
             }
-            for f in theirs {
+            for f in theirs.into_iter().filter(|f| f.claimed) {
                 delete_file(&f.place, &f.name).await?;
             }
         }
         Ok(())
+    }
+
+    /// The row of a torrent, once a file that has just got a place is there or has another name (#971).
+    async fn row_with_places(&self, gid: &str) -> Result<Value, String> {
+        let d = self.torrent_row(gid).await?;
+        if d["status"] != "active" || chosen(&d).iter().all(|f| f.claimed) || !self.settled(gid).await {
+            return Ok(d);
+        }
+        self.torrent_row(gid).await
     }
 
     /// Deletes files that a torrent has let go, once nothing writes to them any more.
@@ -633,7 +644,7 @@ impl Links {
             let places: Vec<String> = files.iter().map(|f| f.place.display().to_string()).collect();
             return Err(format!("It is off the list, but its drive does not answer, so it was not deleted: {}", places.join(", ")));
         }
-        for f in files {
+        for f in files.into_iter().filter(|f| f.claimed) {
             delete_file(&f.place, &f.name).await?;
         }
         Ok(())
@@ -779,6 +790,15 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
         t.own.extend(there.iter().map(|f| f.index));
     }
     t.let_go(files);
+}
+
+/// Whether the file at `real` is the one asked for at `asked`: the engine gives it a number when another file has the name (#971).
+pub(super) fn stands_for(real: &Path, asked: &Path) -> bool {
+    let (is, was) = (key_of(&real.to_string_lossy()), key_of(&asked.to_string_lossy()));
+    let from = was.rfind('\\').map_or(0, |at| at + 1);
+    let dot = was[from..].rfind('.').filter(|at| *at > 0 && from + at + 1 < was.len()).map_or(was.len(), |at| from + at);
+    let number = is.strip_prefix(&was[..dot]).and_then(|rest| rest.strip_suffix(&was[dot..])).and_then(|rest| rest.strip_prefix('.'));
+    is == was || number.is_some_and(|n| !n.is_empty() && n.len() < 5 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment.

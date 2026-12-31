@@ -183,7 +183,9 @@ impl BtDownloadCommand {
                         .as_ref()
                         .and_then(|ctx| ctx.get_file_entries().get(index))
                         .is_none_or(|entry| entry.is_requested());
-                    requested && (layout.part_file().is_none() || layout.is_file_selected(index))
+                    requested
+                        && (layout.part_file().is_none()
+                            || layout.is_file_selected(index) && layout.is_file_healthy(index))
                 })
                 .filter_map(|index| layout.file_absolute_path(index).map(PathBuf::from))
                 .collect(),

@@ -24,7 +24,7 @@ mod routes;
 #[cfg(test)] mod torbox_tests;
 mod touch;
 mod waiting;
-use super::torrent_files::{FileId, Want};
+use super::torrent_files::{FileId, Want, stands_for};
 use files::{file_id, gid_of, index_of};
 pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use joined::with_files;

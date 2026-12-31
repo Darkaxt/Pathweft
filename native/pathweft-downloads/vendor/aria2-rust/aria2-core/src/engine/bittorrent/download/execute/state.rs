@@ -36,8 +36,10 @@ impl BtDownloadCommand {
         if let Some(ref layout) = self.multi_file_layout
             && layout.part_file().is_some()
         {
+            let mut but = self.group.recover().refused_files();
+            but.extend(&self.adopted_files);
             let (_any_copied, failed_imports) = layout
-                .import_selected_files_from_part_file(self.open_file_budget.as_ref())
+                .import_selected_files_from_part_file(&but, self.open_file_budget.as_ref())
                 .await;
             if !failed_imports.is_empty() {
                 warn!(

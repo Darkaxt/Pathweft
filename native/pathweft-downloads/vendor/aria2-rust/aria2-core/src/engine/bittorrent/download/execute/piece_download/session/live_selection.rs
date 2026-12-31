@@ -1,6 +1,7 @@
 //! Live file selection, per-file pause, and per-file priority updates (TORR-02, TORR-06).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 
 use tokio::task::JoinSet;
@@ -18,6 +19,7 @@ use crate::request::request_group::file_selection::{
 use crate::util::rwlock_ext::RwLockRecover;
 
 use super::PieceDownloadSession;
+use super::super::super::new_places::NewPlace;
 use super::wait::SeenChanges;
 
 /// Snapshot of a torrent's chosen files, paused files, and per-file priorities.
@@ -119,6 +121,76 @@ impl PieceDownloadSession<'_> {
         }
     }
 
+    /// Puts a chosen file at its place, which is settled first when it is a new one (#971). False when another file stays there.
+    async fn put_file(
+        &mut self,
+        index: usize,
+        target: Option<&Path>,
+        being_fetched: &[usize],
+        web_seeds: &HashMap<u32, WorkLease<u32>>,
+    ) -> Result<bool> {
+        let new = self.command.multi_file_layout.as_ref().and_then(|layout| {
+            let asked = target.map(Path::to_path_buf).or_else(|| layout.file_absolute_path(index))?;
+            let length = layout.get_file_info(index)?.length;
+            let is_own = self.command.group.recover().is_own_place(index, &asked);
+            (!is_own).then_some(NewPlace { index, asked, length })
+        });
+        let Some(new) = new else {
+            self.command.group.recover().allow_file(index);
+            self.bring_file(index, target).await;
+            self.selection_seam.make_file_wanted(index, target).await?;
+            return Ok(true);
+        };
+        let settled = match self.command.settle(&new, Some(&self.piece_manager), false).await? {
+            Ok(settled) => settled,
+            Err(error) => {
+                // The layout keeps the old place, so nothing goes to the new one.
+                if let Some(layout) = &self.command.multi_file_layout {
+                    let _ = layout.set_file_selected_live(index, true);
+                }
+                self.command.group.recover().refuse_file(index, error);
+                return Ok(false);
+            }
+        };
+        self.command.group.recover_mut().file_is_at(index, &new.asked, &settled.path, settled.own);
+        if settled.right && let Some(layout) = self.command.multi_file_layout.clone() {
+            layout.adopt_file(index, settled.path);
+            self.take_pieces_of(&layout, index, being_fetched, web_seeds).await;
+        } else {
+            self.bring_file(index, Some(&settled.path)).await;
+            self.selection_seam.make_file_wanted(index, Some(&settled.path)).await?;
+        }
+        Ok(true)
+    }
+
+    /// All pieces of this file have just been found right on the disk. One that is on its way comes as usual.
+    async fn take_pieces_of(
+        &mut self,
+        layout: &MultiFileLayout,
+        index: usize,
+        being_fetched: &[usize],
+        web_seeds: &HashMap<u32, WorkLease<u32>>,
+    ) {
+        let Some(file) = layout.get_file_info(index).filter(|file| file.length > 0) else { return };
+        for piece in file.start_piece..=file.end_piece {
+            if self.piece_picker.is_completed(piece)
+                || self.in_flight_pieces.contains_key(&piece)
+                || being_fetched.contains(&(piece as usize))
+                || web_seeds.contains_key(&piece)
+            {
+                continue;
+            }
+            self.piece_manager.mark_piece_complete(piece);
+            self.piece_picker.mark_completed(piece);
+            super::super::super::checkpoint::mark_piece_completed(&self.completed_bitfield, piece);
+            self.command.completed_bytes += layout.content_bytes_in_piece(piece);
+            self.command.progress.set_completed_length(self.command.completed_bytes);
+            // The saved state gets them with the next piece only.
+            self.command.group.recover().check_files_at_start();
+            self.swarm.broadcast_have(piece).await;
+        }
+    }
+
     /// Hashes the pieces of a file that has just been put at its place. Those that are not right there are fetched again.
     async fn reopen_wrong_pieces(&mut self, layout: &MultiFileLayout, file: &FileInfo) -> Result<()> {
         if file.length == 0 {
@@ -197,10 +269,9 @@ impl PieceDownloadSession<'_> {
                     .as_deref()
                     .filter(|p| !p.is_empty())
                     .map(std::path::Path::new);
-                self.bring_file(idx, target_path).await;
-                self.selection_seam
-                    .make_file_wanted(idx, target_path)
-                    .await?;
+                if !self.put_file(idx, target_path, being_fetched, queues.active_web_seeds).await? {
+                    continue;
+                }
                 if let Some(ref layout) = self.command.multi_file_layout
                     && let Some(info) = layout.get_file_info(idx)
                 {

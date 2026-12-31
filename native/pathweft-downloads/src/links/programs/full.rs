@@ -110,10 +110,12 @@ impl Item {
         if let Some(n) = index_of(&self.id) {
             return has.files.iter().find(|f| f.index == n);
         }
+        let named = |real: &str| stands_for(Path::new(real), Path::new(&self.place));
+        let at_place = || has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or_else(|| has.files.iter().find(|f| named(&f.path)));
         match has.holds {
             0 if self.place.is_empty() => has.files.iter().find(|f| f.index == self.file),
-            1 => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or(has.files.first().filter(|_| has.files.len() == 1)),
-            _ => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)),
+            1 => at_place().or(has.files.first().filter(|_| has.files.len() == 1)),
+            _ => at_place(),
         }
     }
 
