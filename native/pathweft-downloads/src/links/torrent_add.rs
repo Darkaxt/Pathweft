@@ -2,7 +2,7 @@
 //! already joined.
 
 use super::add::{Added, Plan};
-use super::torrent_files::{Kept, LOST, PLACES, SELECT, TorrentFile, Want, as_lines, by_file, chosen, hash as hash_of, list, listed, places, stands_for};
+use super::torrent_files::{Kept, LOST, PLACES, SELECT, TorrentFile, Want, as_lines, by_file, chosen, hash as hash_of, list, listed, places};
 use super::{Links, key_of};
 use crate::folders::resolve_dir;
 use crate::resolver::{Found, Kind, LinkFile, magnet_hash, text};
@@ -359,8 +359,8 @@ impl Links {
         let (copies, wants): (Vec<bool>, Vec<Want>) = all.filter(|(_, w)| was.iter().any(|t| t.index == w.index)).unzip();
         for (w, copy) in wants.iter().zip(copies) {
             let (Some(file), Some(place)) = (there.iter_mut().find(|t| t.index == w.index), &w.place) else { continue };
-            if !copy && placed.insert(w.index) && live(&d) && file.state != "complete" && !stands_for(&file.place, place) {
-                file.place.clone_from(place);
+            if !copy && placed.insert(w.index) && live(&d) && file.state != "complete" && !file.is_for(place) {
+                (file.place, file.asked) = (place.clone(), None);
                 set.insert(w.index, place.to_string_lossy().into_owned());
                 moves = true;
             }

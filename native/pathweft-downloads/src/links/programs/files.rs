@@ -51,12 +51,12 @@ impl Item {
     pub(super) fn live_as(&self, has: &Seen, whole: bool) -> (Live, String) {
         let as_all = || (has.live.clone(), has.error.clone());
         if index_of(&self.id).is_none() {
-            return if self.alone && has.live.state == "complete" && self.elsewhere(&has.path) { self.as_copy(has) } else { as_all() };
+            return if self.alone && has.live.state == "complete" && self.elsewhere(&has.path, &has.asked) { self.as_copy(has) } else { as_all() };
         }
         let told = |state, note: &str| Live { state, note: note.into(), ..has.live.clone() };
         let Some(f) = self.own(has) else {
             // The finish history knows the download; a copy at another place is still being made then.
-            return if has.live.state == "complete" && self.elsewhere(&has.path) { self.as_copy(has) } else { as_all() };
+            return if has.live.state == "complete" && self.elsewhere(&has.path, &has.asked) { self.as_copy(has) } else { as_all() };
         };
         if whole {
             return (told("complete", ""), String::new());
@@ -68,7 +68,7 @@ impl Item {
             // The torrent has ended without it.
             return if has.live.state == "complete" { (told("failed", ""), UNWRITTEN.into()) } else { as_all() };
         }
-        if self.elsewhere(&f.path) && (f.size > 0 && f.done >= f.size || self.copy(has).is_some_and(|p| p.error.is_some())) {
+        if self.elsewhere(&f.path, &f.asked) && (f.size > 0 && f.done >= f.size || self.copy(has).is_some_and(|p| p.error.is_some())) {
             return self.as_copy(has);
         }
         if f.paused && matches!(has.live.state, "downloading" | "waiting") {
@@ -77,9 +77,9 @@ impl Item {
         as_all()
     }
 
-    /// This submission wants it at another place than `path`, where the engine has it.
-    pub(super) fn elsewhere(&self, path: &str) -> bool {
-        !self.at.is_empty() && !stands_for(Path::new(path), Path::new(&self.at))
+    /// This submission wants it at another place than `path`, where the engine has it. `asked`: the place that the engine was asked for.
+    pub(super) fn elsewhere(&self, path: &str, asked: &str) -> bool {
+        !self.at.is_empty() && !same_place(path, &self.at) && !same_place(asked, &self.at)
     }
 
     /// What became of the copy for this submission.
@@ -237,6 +237,22 @@ impl Programs {
         }
         drop(b);
         let _ = self.save();
+    }
+
+    /// The download is added again, and asks for its files by the names that they have now: who asked for another one goes by these too (#980).
+    pub(in crate::links) fn follow_names(&self, gid: &str, files: &[TorrentFile]) {
+        let mut any = false;
+        let mut b = self.book();
+        for (f, asked) in files.iter().filter_map(|f| Some((f, f.asked.as_ref()?.to_string_lossy()))) {
+            let id = file_id(gid, f.index);
+            for i in b.submissions.iter_mut().flat_map(|s| &mut s.items).filter(|i| i.id == id && same_place(&i.at, &asked)) {
+                (i.at, any) = (f.place.to_string_lossy().into_owned(), true);
+            }
+        }
+        drop(b);
+        if any {
+            let _ = self.save();
+        }
     }
 
     /// A submission has this file of a download.
@@ -404,18 +420,21 @@ impl Links {
         };
         self.leave_places(id, gid, files, &free)?;
         // Its last file would take the download along, from which somebody still waits to choose.
-        if waited && there.iter().all(|f| free.contains(&f.index)) {
-            self.back_to_the_choice(gid, &there, delete).await?;
-            return Ok(free);
-        }
+        let back = if waited && there.iter().all(|f| free.contains(&f.index)) { self.back_to_the_choice(id, gid, delete).await? } else { None };
         // Who is left has paused these.
         if !stop.is_empty() {
             self.pause_files(gid, &stop, true).await?;
         }
-        if !free.is_empty() {
-            self.let_go_files(gid, &free, delete).await?;
+        let went = match back {
+            Some(went) => went,
+            None if free.is_empty() => Vec::new(),
+            None => self.let_go_for(Some(id), gid, &free, delete).await?,
+        };
+        // Somebody asked for the rest meanwhile and goes on with it.
+        if went.len() < free.len() {
+            self.leave_places(id, gid, files, &went)?;
         }
-        Ok(free)
+        Ok(went)
     }
 
     /// Files that others go on with: what this submission alone wanted at a place of its own is not copied there any more.
@@ -443,9 +462,15 @@ impl Links {
     }
 
     /// The last files of a torrent go, and somebody still has to choose from it: it waits for that choice again, without them. None of them
-    /// starts with a Resume, and what is chosen next does not come on top of them.
-    async fn back_to_the_choice(&self, gid: &str, files: &[TorrentFile], delete: bool) -> Result<(), String> {
+    /// starts with a Resume, and what is chosen next does not come on top of them. Gives the files that went. None, with nothing changed: the
+    /// owner or another submission wants one by now (#983).
+    async fn back_to_the_choice(&self, id: &str, gid: &str, delete: bool) -> Result<Option<Vec<usize>>, String> {
         let turn = self.torrents.turn.lock().await;
+        let files = self.torrent_files(gid).await?;
+        let mut went: Vec<usize> = files.iter().map(|f| f.index).collect();
+        if self.free_now(id, gid, &went).await?.len() < went.len() {
+            return Ok(None);
+        }
         let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
         let live = matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"));
         if live {
@@ -463,7 +488,11 @@ impl Links {
             }
         })?;
         let _ = self.rpc.save_session().await;
-        if delete { self.delete_when_written(gid, files.iter().collect(), turn).await } else { Ok(()) }
+        if delete {
+            let again = self.delete_when_written(gid, files.iter().collect(), turn).await?;
+            went.retain(|n| !again.contains(n));
+        }
+        Ok(Some(went))
     }
 
     /// After files of a shared download were asked for: they run although another submission paused them, or they wait when this one is paused

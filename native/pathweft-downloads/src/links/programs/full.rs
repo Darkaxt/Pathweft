@@ -43,6 +43,8 @@ pub struct Take {
 pub(super) struct Inside {
     pub(super) index: usize,
     pub(super) path: String,
+    /// The place that was asked for, when the engine gave it another name (#980).
+    pub(super) asked: String,
     pub(super) size: u64,
     pub(super) done: u64,
     pub(super) chosen: bool,
@@ -83,6 +85,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             size: number(&f["length"]),
             done: number(&f["completedLength"]),
             chosen: true,
+            asked: f["askedPath"].as_str().unwrap_or("").replace('/', "\\"),
             paused: f["paused"] == true || f["paused"] == "true",
             priority: f["priority"].as_str().unwrap_or("normal").into(),
             error: f["error"].as_str().unwrap_or("").into(),
@@ -104,14 +107,20 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
     Vec::new()
 }
 
+impl Inside {
+    /// The file that was asked for at this place.
+    pub(super) fn lies_at(&self, place: &str) -> bool {
+        self.path.eq_ignore_ascii_case(place) || !self.asked.is_empty() && self.asked.eq_ignore_ascii_case(place)
+    }
+}
+
 impl Item {
     /// This file among those of the download. A torrent in a link list does not tell its own before its description is there.
     pub(super) fn own<'a>(&self, has: &'a Seen) -> Option<&'a Inside> {
         if let Some(n) = index_of(&self.id) {
             return has.files.iter().find(|f| f.index == n);
         }
-        let named = |real: &str| stands_for(Path::new(real), Path::new(&self.place));
-        let at_place = || has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or_else(|| has.files.iter().find(|f| named(&f.path)));
+        let at_place = || has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)).or_else(|| has.files.iter().find(|f| f.lies_at(&self.place)));
         match has.holds {
             0 if self.place.is_empty() => has.files.iter().find(|f| f.index == self.file),
             1 => at_place().or(has.files.first().filter(|_| has.files.len() == 1)),
@@ -126,12 +135,12 @@ impl Item {
             return (Own { name: has.name.clone(), path: has.path.clone(), size: has.size, done: has.done }, false);
         }
         if self.alone {
-            let path = if self.elsewhere(&has.path) { self.copy_path(has) } else { has.path.clone() };
+            let path = if self.elsewhere(&has.path, &has.asked) { self.copy_path(has) } else { has.path.clone() };
             return (Own { name: String::new(), path, size: has.size, done: has.done }, false);
         }
         match self.own(has) {
             Some(f) => {
-                let copied = self.elsewhere(&f.path);
+                let copied = self.elsewhere(&f.path, &f.asked);
                 let path = if copied { self.copy_path(has) } else { f.path.clone() };
                 // An empty file is there once it is on the disk. One that was asked for at another place is there when its copy is: a file that
                 // lies there is not ours by its size.
@@ -140,7 +149,7 @@ impl Item {
                 (Own { name: String::new(), path, size: f.size, done: f.done }, done && placed)
             }
             None => {
-                let path = if self.elsewhere(&has.path) && self.copy(has).is_some() {
+                let path = if self.elsewhere(&has.path, &has.asked) && self.copy(has).is_some() {
                     self.copy_path(has)
                 } else if !self.path.is_empty() {
                     self.path.clone()

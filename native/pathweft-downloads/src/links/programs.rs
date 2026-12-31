@@ -24,7 +24,7 @@ mod routes;
 #[cfg(test)] mod torbox_tests;
 mod touch;
 mod waiting;
-use super::torrent_files::{FileId, Want, stands_for};
+use super::torrent_files::{FileId, Want};
 use files::{file_id, gid_of, index_of};
 pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use joined::{with_files, without_files};
@@ -363,7 +363,7 @@ impl Book {
             }
             // A torrent in a link list numbers its files in its own way.
             if !i.place.is_empty() && choosing.is_none() && has.described && index_of(&i.id).is_none() && !has.torrent_name.is_empty()
-                && let Some(n) = has.files.iter().find(|f| f.index > 0 && f.path.eq_ignore_ascii_case(&i.place)).map(|f| f.index)
+                && let Some(n) = has.files.iter().find(|f| f.index > 0 && f.lies_at(&i.place)).map(|f| f.index)
             {
                 (i.id, changed) = (file_id(&i.id, n), true);
             }
@@ -426,6 +426,8 @@ struct Seen {
     live: Live,
     name: String,
     path: String,
+    /// As in `Inside`, of one that the finish history tells.
+    asked: String,
     dir: String,
     torrent_name: String,
     file_count: usize,
@@ -616,11 +618,15 @@ impl Links {
                 // DL-36, DL-46: a page that came in place of the file is passed over, and what passes is tried again.
                 let goes_on = match row.live.state {
                     "complete" => s.page_instead(gid, d),
+                    "failed" if self.magnets.held(gid) => {
+                        (row.live.state, row.error) = ("paused", String::new());
+                        None
+                    }
                     "failed" => self.coming_back(&s, d),
                     _ => None,
                 };
                 if let Some(note) = goes_on {
-                    (row.live.state, row.live.note, row.error) = ("waiting", note, String::new());
+                    (row.live.state, row.live.note, row.live.retry_at, row.error) = ("waiting", note, self.magnets.next(gid), String::new());
                 }
                 if let Some(note) = waiting::behind(&running, d) {
                     row.live.note = note;
@@ -652,7 +658,8 @@ impl Links {
                 let whole = |r| if matches!(r, Ok(None)) && index_of(id).is_some() { self.finished.file(gid_of(id)) } else { r };
                 match whole(self.finished.file(id)) {
                     Ok(Some((path, name, size))) => {
-                        seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, size, done: size, ..Default::default() });
+                        let asked = self.finished.asked(id).unwrap_or_default();
+                        seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, asked, size, done: size, ..Default::default() });
                         true
                     }
                     Ok(None) => true,
@@ -869,8 +876,12 @@ impl Links {
 
     async fn pause_one(&self, id: &str, paused: bool) -> Result<(), String> {
         if !id.starts_with("job-") {
+            // A magnet that failed waits for its next try (#984).
             if paused {
-                return self.engine_does("aria2.pause", id).await;
+                return if self.magnets.hold(Some(id)) > 0 { Ok(()) } else { self.engine_does("aria2.pause", id).await };
+            }
+            if self.magnets.held(id) {
+                return self.try_again(id).await.map(|_| ());
             }
             return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }

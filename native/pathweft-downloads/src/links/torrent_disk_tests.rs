@@ -361,10 +361,18 @@ async fn a_file_that_was_never_there_takes_no_other_one_along() {
     s.end().await;
 }
 
-#[test]
-fn a_numbered_name_stands_for_the_asked_one() {
-    use crate::links::torrent_files::stands_for;
-    let is = |real: &str, asked: &str| stands_for(Path::new(real), Path::new(asked));
-    assert!(is("D:/A/n.BIN", "d:\\a\\n.bin") && is("D:/A/n.1.bin", "D:/A/n.bin") && is("D:/A/n.12", "D:/A/n") && is("D:/A.b/n.3", "D:/A.b/n"));
-    assert!(!is("D:/B/n.1.bin", "D:/A/n.bin") && !is("D:/A/n.x.bin", "D:/A/n.bin") && !is("D:/A/n..bin", "D:/A/n.bin") && !is("D:/A/nn.1.bin", "D:/A/n.bin"));
+/// #985: both files lie in one piece, so the second is whole out of the part file as soon as it is chosen.
+#[tokio::test]
+async fn a_file_that_is_whole_as_its_torrent_starts_is_noted_once() {
+    let (dir, swarm) = (Scratch::new(), set_of(2, 5000, ALL).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1], "").await.gid;
+    states(&s, &gid, &[(1, "complete")]).await;
+    until("the first is noted", async || (finished(&s).len() == 1).then_some(())).await;
+    let now = s.links.want_files(&gid, &[Want { index: 2, place: None, own: true }]).await.unwrap().gid;
+    states(&s, &now, &[(1, "complete"), (2, "complete")]).await;
+    // Some rounds more, for what comes late or twice.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(finished(&s), [1, 2].map(|index| FileId { gid: now.clone(), index }.to_string()));
+    s.end().await;
 }

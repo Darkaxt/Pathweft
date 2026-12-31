@@ -5,6 +5,7 @@
 use super::engine::{done, replacement_status, typed_header};
 use super::mirrors::{Mirror, Mirrors, address_failed, declared, exact, folder_and_name, site_name};
 use super::replacement::{Next, SIZE};
+use super::magnet_retry::is_unnamed;
 use super::{Handed, Links, Source, Store, Work, key_of, keys, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
@@ -219,7 +220,7 @@ impl Links {
         }
         let Some(h) = s.downloads.get(gid) else {
             let stays = self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).contains(gid);
-            return (!stays && can_wait(d)).then(|| passing(d, &site_name(&direct(addresses(d)[0], None)))).flatten().map(|(why, _)| why);
+            return (!stays && !self.magnets.held(gid) && can_wait(d)).then(|| passing(d, &site_name(&direct(addresses(d)[0], None)))).flatten().map(|(why, _)| self.magnets.words(gid, why));
         };
         if h.renewing {
             return Some(RENEWING.into());
@@ -324,6 +325,10 @@ impl Links {
         }
         if !can_wait(d) || passing(d, "").is_none() || folder_and_name(d).is_none() {
             self.stays(gid);
+            return false;
+        }
+        if is_unnamed(d) {
+            self.magnet_again(gid).await;
             return false;
         }
         let byparrs = detect_retryable_http_status(d["errorMessage"].as_str().unwrap_or("")).is_some();

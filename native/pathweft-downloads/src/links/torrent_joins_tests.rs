@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "magnet_retry_tests.rs"]
+mod magnets;
+
 /// `first` is paused in the service's folder; `select` failed in the folder `second`, where a folder stood in the place of file `bad`.
 async fn second_failed(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str, bad: usize) -> (Service, String, String) {
     second_failed_with(dir, swarm, first, select, bad, |_, _| ()).await

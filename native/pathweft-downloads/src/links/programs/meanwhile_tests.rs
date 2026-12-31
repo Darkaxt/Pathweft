@@ -1,0 +1,215 @@
+//! What the owner asks for while a program lets go (#983), names that are asked for or given (#980), and finishes that no event told (#985).
+
+use super::*;
+use crate::links::torrent_copies::Look;
+use crate::links::torrent_files::chosen;
+
+fn write(folder: &Path, files: &[usize]) {
+    std::fs::create_dir_all(folder.join("Set")).unwrap();
+    for n in files {
+        std::fs::write(folder.join(format!("Set/{n}.bin")), [*n as u8; SIZE as usize]).unwrap();
+    }
+}
+
+fn there(folder: &Path, n: usize) -> bool {
+    folder.join(format!("Set/{n}.bin")).exists()
+}
+
+/// As the owner adds the torrent file with these files chosen.
+async fn owner_adds(l: &Links, folder: &Path, files: &[usize]) {
+    let plan = Plan { dir: Some(folder.into()), start: "now".into(), files: HashMap::from([(0, files.to_vec())]), ..Default::default() };
+    let added = l.add(vec![(0, Some(torrent()))], plan).await;
+    assert!(added.errors.is_empty(), "{added:?}");
+}
+
+fn deletes(l: &Arc<Links>, id: &str) -> tokio::task::JoinHandle<Result<Value, String>> {
+    let (l, id) = (Arc::clone(l), id.to_string());
+    tokio::spawn(async move { l.program_change(&id, "delete", &[]).await })
+}
+
+async fn answer(going: tokio::task::JoinHandle<Result<Value, String>>) -> Value {
+    tokio::time::timeout(Duration::from_secs(20), going).await.expect("it waits for ever").unwrap().unwrap()
+}
+
+/// File 1 went with its bytes, and file 2 is told as kept.
+fn only_the_first_went(v: &Value, dir: &Path) {
+    let of = |n: usize| v["submission"]["files"][n]["error"].as_str().unwrap_or("").to_string();
+    assert_eq!((&v["errors"], told(v)), (&json!([]), all(&[(1, "cancelled"), (2, "cancelled")])), "{v}");
+    assert_eq!((of(0).as_str(), of(1).as_str()), ("Its files were deleted", ""), "{v}");
+    assert!(!there(dir, 1) && there(dir, 2));
+}
+
+#[tokio::test]
+async fn what_the_owner_adds_while_a_program_waits_for_a_place_stays() {
+    let (l, dir, e, _) = links().await;
+    owner_adds(&l, &dir, &[3]).await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    { let mut e = e.lock().unwrap(); (e.stuck, e.unclaimed) = (true, true); }
+    let going = deletes(&l, &a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!going.is_finished() && select(&e) == [1, 2, 3]);
+    owner_adds(&l, &dir, &[2]).await;
+    { let mut e = e.lock().unwrap(); (e.stuck, e.unclaimed) = (false, false); }
+    only_the_first_went(&answer(going).await, &dir);
+    assert_eq!(select(&e), [2, 3]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn what_the_owner_adds_again_before_it_is_deleted_is_told_as_kept() {
+    let (l, dir, e, _) = links().await;
+    owner_adds(&l, &dir, &[3]).await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    e.lock().unwrap().stuck = true;
+    let going = deletes(&l, &a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!going.is_finished() && select(&e) == [3]);
+    owner_adds(&l, &dir, &[2]).await;
+    e.lock().unwrap().stuck = false;
+    only_the_first_went(&answer(going).await, &dir);
+    assert_eq!(select(&e), [2, 3]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The program has the last files, and another one still waits to choose from the torrent.
+#[tokio::test]
+async fn a_torrent_does_not_go_back_to_the_choice_with_a_file_that_the_owner_took_meanwhile() {
+    let (l, dir, e, _) = links().await;
+    submit(&l, "p0", &dir, torrent(), &[], |p| p.choose = true).await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    l.follow_programs().await;
+    write(&dir, &[1, 2]);
+    let turn = l.torrents.turn.lock().await;
+    let going = deletes(&l, &a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!going.is_finished());
+    // His add has the turn here, and writes this down in it.
+    l.keep_torrent("t", &hash(), |t| t.own.extend([2])).unwrap();
+    drop(turn);
+    only_the_first_went(&answer(going).await, &dir);
+    assert_eq!((select(&e), e.lock().unwrap().choose), (vec![2], false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_link_list_of_the_owner_that_joins_during_the_wait_stops_the_cancel() {
+    let (l, dir, e, _) = links().await;
+    owner_adds(&l, &dir, &[3]).await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    { let mut e = e.lock().unwrap(); (e.stuck, e.unclaimed) = (true, true); }
+    let going = deletes(&l, &a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!going.is_finished());
+    {
+        let mut e = e.lock().unwrap();
+        let mut d = e.row(false);
+        (d["gid"], d["status"], d["followedBy"]) = (json!("l"), json!("complete"), json!(["t"]));
+        d["pathweftFiles"]["selected"] = json!([e.file(2)]);
+        e.ended.push(d);
+        (e.stuck, e.unclaimed) = (false, false);
+    }
+    let v = answer(going).await;
+    assert!(v["errors"].as_array().unwrap().len() == 2 && v["errors"][0]["message"].as_str().unwrap().contains("just joining"), "{v}");
+    assert!(select(&e) == [1, 2, 3] && there(&dir, 1) && there(&dir, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn at(v: &Value) -> PathBuf {
+    v["submission"]["files"][0]["path"].as_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn a_name_with_a_number_that_was_asked_for_is_a_place_of_its_own() {
+    let (l, dir, e, _) = links().await;
+    let one = dir.join("one");
+    let numbered = one.join("Set").join("1.1.bin");
+    owner_adds(&l, &dir, &[3]).await;
+    l.want_files("t", &[Want { index: 1, place: Some(numbered.clone()), own: true }]).await.unwrap();
+    let a = id(&submit(&l, "p1", &one, torrent(), &[1], |_| ()).await);
+    std::fs::create_dir_all(one.join("Set")).unwrap();
+    std::fs::write(&numbered, [1; SIZE as usize]).unwrap();
+    e.lock().unwrap().done.insert(1);
+    assert_eq!(states(&l, &a).await, all(&[(1, "waiting")]), "it has nothing at its own place yet");
+    l.follow_finished().await;
+    l.make_copies().await;
+    let v = l.program_status(&a).await.unwrap();
+    assert_eq!((told(&v), at(&v)), (all(&[(1, "complete")]), one.join("Set").join("1.bin")));
+    assert!(there(&one, 1) && numbered.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The engine found another file at the place, and says so.
+#[tokio::test]
+async fn a_file_that_got_a_number_is_the_one_that_was_asked_for() {
+    for later in ["the row", "the history", "a retry"] {
+        let (l, dir, e, _) = links().await;
+        let one = dir.join("one");
+        owner_adds(&l, &dir, &[3]).await;
+        let a = id(&submit(&l, "p1", &one, torrent(), &[1], |_| ()).await);
+        write(&one, &[1]);
+        let real = one.join("Set").join("1.1.bin");
+        let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        e.lock().unwrap().renamed.insert(1, (text(&real), text(&one.join("Set/1.bin"))));
+        l.follow_programs().await;
+        // Asked for once more by the owner it is still no second place.
+        l.want_files("t", &[Want { index: 1, place: Some(one.join("Set").join("1.bin")), own: true }]).await.unwrap();
+        assert!(l.store().torrents.iter().all(|t| t.copies.is_empty()), "{later}");
+        std::fs::write(&real, [1; SIZE as usize]).unwrap();
+        e.lock().unwrap().done.insert(1);
+        match later {
+            "the history" => {
+                l.follow_finished().await;
+                e.lock().unwrap().there = false;
+            }
+            "a retry" => {
+                // It is asked for under the name that it has.
+                let row = e.lock().unwrap().row(true);
+                l.programs.follow_names("t", &chosen(&row));
+                e.lock().unwrap().renamed.insert(1, (text(&real), String::new()));
+            }
+            _ => {}
+        }
+        let v = l.program_status(&a).await.unwrap();
+        assert_eq!((told(&v), at(&v)), (all(&[(1, "complete")]), real), "{later}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn ids(l: &Links) -> Vec<String> {
+    l.finished(0)["finished"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_finish_that_no_event_told_is_noted_once_and_told_to_the_programs() {
+    let (l, dir, e, _) = links().await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    // One with a copy of the second file.
+    let two = dir.join("two");
+    let b = id(&submit(&l, "p2", &two, torrent(), &[2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    e.lock().unwrap().done.extend([1, 2]);
+    for _ in 0..3 {
+        l.follow_finished().await;
+        l.follow_programs().await;
+    }
+    assert_eq!(ids(&l), ["t#1", "t#2"]);
+    l.make_copies().await;
+    assert_eq!((states(&l, &a).await, states(&l, &b).await), (all(&[(1, "complete"), (2, "complete")]), all(&[(2, "complete")])));
+    // The event comes after all, and once more as the torrent starts under another id.
+    let mut row = e.lock().unwrap().row(false);
+    l.files_complete(&row, Look::File(1));
+    row["gid"] = json!("u");
+    l.files_complete(&row, Look::File(1));
+    l.files_complete(&row, Look::Round);
+    assert_eq!(ids(&l), ["u#1", "u#2"], "the programs find them by the id they have now");
+    // Fetched anew it has finished again.
+    let file = std::fs::File::options().write(true).open(dir.join("Set/1.bin")).unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+    row["gid"] = json!("v");
+    l.files_complete(&row, Look::File(1));
+    assert_eq!(ids(&l), ["u#1", "u#2", "v#1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

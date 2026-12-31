@@ -63,7 +63,7 @@ pub(super) struct Wanted {
 }
 
 /// A chosen file. `state`: waiting, running, paused, complete or error.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct TorrentFile {
     pub index: usize,
     pub name: String,
@@ -76,6 +76,16 @@ pub(super) struct TorrentFile {
     pub own: bool,
     /// What is at its place is of this download (#971).
     pub claimed: bool,
+    /// The place that was asked for, while the engine gave it another name because of a file that was there (#980).
+    pub asked: Option<PathBuf>,
+}
+
+impl TorrentFile {
+    /// Whether this is the file that was asked for at `place`.
+    pub(super) fn is_for(&self, place: &Path) -> bool {
+        let same = |at: &Path| key_of(&at.to_string_lossy()) == key_of(&place.to_string_lossy());
+        same(&self.place) || self.asked.as_deref().is_some_and(same)
+    }
 }
 
 /// What is kept of a torrent beside the engine's list.
@@ -112,7 +122,7 @@ impl Kept {
         !self.whole && !self.listed && self.own.is_empty() && self.copies.is_empty() && self.cleared.is_empty() && self.gone.is_empty() && self.requests.is_empty()
     }
 
-    fn owns(&self, index: usize) -> bool {
+    pub(super) fn owns(&self, index: usize) -> bool {
         self.whole || self.own.contains(&index)
     }
 
@@ -134,7 +144,7 @@ impl Kept {
                 // Asked for again: one that failed is tried again, and one that is off the disk made anew.
                 c.error.clear();
                 c.made &= c.place().exists();
-            } else if !stands_for(&file.place, place) {
+            } else if !file.is_for(place) {
                 self.copies.push(Copy::new(w.index, place.clone(), file, w.own));
             }
         }
@@ -230,7 +240,7 @@ impl Store {
         if t.whole {
             t.own.clear();
         }
-        t.copies.retain(|c| !there.iter().any(|f| c.is(f.index, &f.place)));
+        t.copies.retain(|c| !there.iter().any(|f| c.index == f.index && f.is_for(&c.path)));
         // Of what is complete by now the engine tells nothing any more.
         t.complete(&there.iter().filter(|f| f.state == "complete").collect::<Vec<_>>());
         self.torrents.retain(|t| !t.is_empty());
@@ -294,7 +304,8 @@ pub(super) fn chosen(d: &Value) -> Vec<TorrentFile> {
             error = d["errorMessage"].as_str().unwrap_or("").into();
         }
         let priority = Some(text("priority")).filter(|p| !p.is_empty()).unwrap_or_else(|| "normal".into());
-        TorrentFile { index: number(&f["index"]) as usize, name: text("name"), place: PathBuf::from(text("path").replace('/', "\\")), length, done, state, error, priority, own: false, claimed: f["claimed"] != false }
+        let asked = Some(text("askedPath")).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.replace('/', "\\")));
+        TorrentFile { index: number(&f["index"]) as usize, name: text("name"), place: PathBuf::from(text("path").replace('/', "\\")), length, done, state, error, priority, own: false, claimed: f["claimed"] != false, asked }
     }).collect()
 }
 
@@ -506,11 +517,13 @@ impl Links {
             Err(CallError::Rejected(e)) if not_there(&e) => {
                 let mut files = Vec::new();
                 for w in had {
-                    let of = match self.finished.file(&FileId { gid: gid.into(), index: w.index }.to_string()).ok()? {
+                    let id = FileId { gid: gid.into(), index: w.index }.to_string();
+                    let asked = self.finished.asked(&id).map(PathBuf::from);
+                    let of = match self.finished.file(&id).ok()? {
                         None if had.len() == 1 => self.finished.file(gid).ok()?,
                         of => of,
                     };
-                    files.extend(of.map(|(place, name, length)| TorrentFile { index: w.index, name, place: place.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false, claimed: true }));
+                    files.extend(of.map(|(place, name, length)| TorrentFile { index: w.index, name, place: place.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false, claimed: true, asked }));
                 }
                 Some(files)
             }
@@ -808,13 +821,4 @@ impl Links {
 
 fn set_paused(d: &Value, index: usize) -> bool {
     d["pathweftFiles"]["selected"].as_array().into_iter().flatten().any(|f| number(&f["index"]) as usize == index && f["paused"] == true)
-}
-
-/// Whether the file at `real` is the one asked for at `asked`: the engine gives it a number when another file has the name (#971).
-pub(super) fn stands_for(real: &Path, asked: &Path) -> bool {
-    let (is, was) = (key_of(&real.to_string_lossy()), key_of(&asked.to_string_lossy()));
-    let from = was.rfind('\\').map_or(0, |at| at + 1);
-    let dot = was[from..].rfind('.').filter(|at| *at > 0 && from + at + 1 < was.len()).map_or(was.len(), |at| from + at);
-    let number = is.strip_prefix(&was[..dot]).and_then(|rest| rest.strip_suffix(&was[dot..])).and_then(|rest| rest.strip_prefix('.'));
-    is == was || number.is_some_and(|n| !n.is_empty() && n.len() < 5 && n.bytes().all(|b| b.is_ascii_digit()))
 }

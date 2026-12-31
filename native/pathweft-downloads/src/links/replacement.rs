@@ -4,7 +4,7 @@ use super::programs::without_files;
 use super::mirrors::{folder_and_name, site_name};
 use super::retry::size_again;
 use super::torrent_add::{hash_in, same_place};
-use super::torrent_files::{PLACES, SELECT, TorrentFile, Want, as_lines, by_file, list, listed};
+use super::torrent_files::{PLACES, SELECT, TorrentFile, Want, as_lines, by_file, chosen, list, listed};
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
 use crate::modules::preserved_download_options;
@@ -103,7 +103,7 @@ pub(super) struct Later {
     pub(super) files: Vec<usize>,
     /// The id that the add was given: another one is the download it joined.
     #[serde(default)]
-    own: String,
+    pub(super) own: String,
 }
 
 pub(super) struct Replacement<'a> {
@@ -173,6 +173,7 @@ impl Links {
     pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let mut options = options.clone();
         let row = self.row_of(gid, d, uris, &options);
+        self.programs.follow_names(gid, &chosen(d));
         let joins = self.keep_places(gid, d, &mut options).await.map_err(CallError::Rejected)?;
         let bare: Vec<String> = if joins.1.is_some() { uris.iter().map(|u| without_files(u)).collect() } else { uris.to_vec() };
         self.move_with(gid, row, &bare, &options, joins).await
@@ -432,11 +433,12 @@ impl Links {
 
     /// Whether another row that has not ended has the torrent of this one: the move goes there then.
     async fn joined_instead(&self, gid: &str, m: &Moving) -> bool {
-        if m.row.is_some() {
+        // Only a torrent joins another row. A magnet that never knew its files did so when that one has those it asked for (#984).
+        if m.row.is_some() && !self.store().joins.contains_key(gid) {
             return false;
         }
-        let Ok(d) = self.rpc.tell_status_of(gid, &["infoHash"]).await else { return false };
-        let Ok(Some(there)) = self.held(d["infoHash"].as_str().unwrap_or("")).await else { return false };
+        let Ok(d) = self.rpc.tell_status_of(gid, &["infoHash", "pathweftFiles"]).await else { return false };
+        let Ok(Some(there)) = self.held(&hash_in(&d)).await else { return false };
         let Some(to) = there["gid"].as_str().filter(|to| *to != gid) else { return false };
         if let Some(m) = self.store().moving.get_mut(gid) {
             m.to = to.into();

@@ -1,13 +1,16 @@
 //! When each file finished (DL-39): kept here because the engine forgets it at its next start.
 
 use super::mirrors::folder_and_name;
+use super::torrent_copies::Look;
+use super::torrent_files::TorrentFile;
 use super::{Links, Store, now};
 use crate::modules::write_json_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::UNIX_EPOCH;
 
 const KEPT: usize = 1000;
 pub(super) const FINISHED_KEYS: &[&str] = &[
@@ -26,11 +29,16 @@ struct Finish {
     /// A torrent whose files are listed by themselves; it only says that it has finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     by_file: bool,
+    /// The place that was asked for, of a file that got another name because of one that was there (#980).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    asked: String,
 }
 
 #[derive(Default)]
 struct State {
     list: Vec<Finish>,
+    /// The complete files of torrents that were looked at in this run, by download: the list does not keep all of a long one.
+    seen: HashMap<String, BTreeSet<usize>>,
     /// The engine's counts when its list was last read.
     counts: String,
     dirty: bool,
@@ -69,6 +77,7 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
         dir,
         gid: d["gid"].as_str()?.into(),
         by_file: torrent && d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1),
+        asked: String::new(),
     })
 }
 
@@ -116,15 +125,45 @@ impl Finished {
         Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.dir.join(&f.name).to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
     }
 
-    /// One file of a torrent. `set`: the torrent's name when its state was only read, as one of an earlier version was listed as a whole.
-    pub(super) fn note_file(&self, id: String, place: &Path, size: u64, time: u64, set: Option<&str>) {
-        let (Some(dir), Some(name)) = (place.parent(), place.file_name().and_then(|n| n.to_str())) else { return };
+    /// The place that was asked for, of a file that finished under another name.
+    pub(super) fn asked(&self, id: &str) -> Option<String> {
+        self.state().list.iter().find(|f| f.gid == id && !f.asked.is_empty()).map(|f| f.asked.clone())
+    }
+
+    /// Whether this file was complete at an earlier look of this run.
+    pub(super) fn has_seen(&self, gid: &str, index: usize) -> bool {
+        self.state().seen.get(gid).is_some_and(|files| files.contains(&index))
+    }
+
+    pub(super) fn forget_seen(&self, there: &HashSet<&str>) {
+        self.state().seen.retain(|gid, _| there.contains(gid.as_str()));
+    }
+
+    /// One complete file of the torrent `set`. The first look after a start brings no news. The engine tells a whole file at each start of its
+    /// torrent, also under a new id: it is news when it was written after it was noted (#985).
+    pub(super) fn note_file(&self, id: String, f: &TorrentFile, time: u64, set: &str, look: Look) {
+        let (Some(dir), Some(name)) = (f.place.parent(), f.place.file_name().and_then(|n| n.to_str())) else { return };
         let gid = id.split('#').next().unwrap_or("").to_string();
+        let news = look != Look::Start;
+        let written = std::fs::metadata(&f.place).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|t| t.as_secs());
         let mut state = self.state();
-        if set.is_some_and(|set| state.list.iter().any(|f| !f.by_file && (f.gid == gid || f.name == set && !set.is_empty() && dir.starts_with(&f.dir)))) {
+        state.seen.entry(gid.clone()).or_default().insert(f.index);
+        if state.list.iter().any(|k| k.gid == id) {
             return;
         }
-        state.note(Finish { time, name: name.into(), size, dir: dir.into(), gid: id, by_file: false }, set.is_some());
+        let known = |k: &Finish| !news || written.is_some_and(|at| at <= k.time);
+        // An earlier version listed the torrent as a whole.
+        if state.list.iter().any(|k| !k.by_file && (k.gid == gid || k.name == set && !set.is_empty() && dir.starts_with(&k.dir)) && known(k)) {
+            return;
+        }
+        let asked = f.asked.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        // Programs find it by the id that it has now.
+        if news && let Some(k) = state.list.iter_mut().find(|k| k.gid.contains('#') && k.name == name && k.dir == dir && k.size == f.length && known(k)) {
+            (k.gid, k.asked) = (id, asked);
+            state.dirty = true;
+            return;
+        }
+        state.note(Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked }, !news);
     }
 
     pub(super) fn flush(&self) {
@@ -203,7 +242,9 @@ impl Links {
         for d in rows.iter().filter(|d| !d["followedBy"].is_array()) {
             // Not written down it is at the next look at that torrent.
             let _ = self.keep_listed(d);
-            self.ready_copies(d);
+            if d["infoHash"].is_string() {
+                self.files_complete(d, Look::Round);
+            }
         }
         let at = now();
         let mut new = false;
@@ -324,15 +365,15 @@ mod tests {
         let old: Finish = serde_json::from_value(json!({ "time": 1, "name": "Set", "size": 7, "dir": "D:/Out", "gid": "t" })).unwrap();
         let history = Finished::open(&dir);
         history.state().note(old, true);
-        let place = Path::new("D:/Out/Set/1.bin");
+        let file = TorrentFile { index: 1, place: "D:/Out/Set/1.bin".into(), length: 7, ..Default::default() };
         // Its state was read after the update, also under a new id.
         for id in ["t#1", "u#1"] {
-            history.note_file(id.into(), place, 7, 2, Some("Set"));
+            history.note_file(id.into(), &file, 2, "Set", Look::Start);
         }
         assert_eq!(history.state().list.len(), 1);
         // An event is news, but only once.
         for _ in 0..2 {
-            history.note_file("u#1".into(), place, 7, 2, None);
+            history.note_file("u#1".into(), &file, 2, "Set", Look::File(1));
         }
         assert_eq!(history.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["t", "u#1"]);
     }

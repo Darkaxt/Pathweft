@@ -403,7 +403,7 @@ impl Links {
         self.hold(gid).map(|held| held.len())
     }
 
-    /// Pause all, as far as it is ours: the open choices and the waiting jobs, or neither of them.
+    /// Pause all, as far as it is ours: the open choices, and the waiting jobs and magnets, or neither of them.
     pub async fn pause_all(&self) -> Result<Value, String> {
         let _go = self.programs.go.lock().await;
         let held = self.hold(None)?;
@@ -413,7 +413,7 @@ impl Links {
     /// `changed` jobs, `held` starts. `error`: nothing is paused, but that the starts are back could not be written down.
     fn pause_jobs(&self, held: Vec<String>) -> Result<Value, String> {
         match self.pause(None, true) {
-            Ok(changed) => Ok(json!({ "changed": changed, "held": held.len() })),
+            Ok(changed) => Ok(json!({ "changed": changed + self.magnets.hold(None), "held": held.len() })),
             Err(e) if held.is_empty() => Err(e),
             Err(e) => {
                 self.programs.book().start_again(&held);

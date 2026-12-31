@@ -1,6 +1,7 @@
 use super::*;
 use crate::links::programs::{Go, Order, Routes, Take};
 use crate::links::replacement::tests::{mock_rpc, test_links};
+use crate::links::torrent_copies::Look;
 use crate::resolver::web::{Req, Resp, Web};
 use crate::resolver::{Found, Kind};
 use std::path::PathBuf;
@@ -84,7 +85,8 @@ fn fetched(l: &Links, job: &str, gid: &str, bytes: &[u8]) -> PathBuf {
     drop(s);
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(&at, bytes).unwrap();
-    l.finished.note_file(gid.into(), &at, bytes.len() as u64, now(), None);
+    let file = TorrentFile { place: at.clone(), length: bytes.len() as u64, ..Default::default() };
+    l.finished.note_file(gid.into(), &file, now(), "", Look::File(0));
     at
 }
 

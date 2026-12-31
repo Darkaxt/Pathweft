@@ -14,6 +14,7 @@ use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 /// All about one download, also its files.
 const ROW: &[&str] = &["gid", "status", "totalLength", "completedLength", "dir", "errorMessage", "infoHash", "bittorrent", "belongsTo", "pathweftMark", "pathweftChoose", "pathweftFiles", "files"];
 const NOT_THERE: &str = "Its torrent is in the list already, but this file was not found in it";
+const JOINING: &str = "A link list of the owner is just joining this download; try again";
 pub(super) const NONE_OF_THEM: &str = "The torrent has none of the files that were asked for";
 
 /// The info hashes a torrent or a magnet can have in the engine's list.
@@ -157,7 +158,7 @@ impl Book {
                 let is = |name: &str| own.ends_with(&format!("\\{}", name.replace('/', "\\").to_lowercase()));
                 let asked = Path::new(&i.place);
                 let exact = had.iter().find(|f| files::same_place(&f.place.to_string_lossy(), &i.place));
-                let at_place = exact.or_else(|| had.iter().find(|f| stands_for(&f.place, asked))).map(|f| f.index);
+                let at_place = exact.or_else(|| had.iter().find(|f| f.is_for(asked))).map(|f| f.index);
                 // The longest name: a file of the same name can lie in a folder of the torrent.
                 let by_name = || files.iter().filter(|(_, name, size)| is(name) && (i.size == 0 || *size == i.size)).max_by_key(|(_, name, _)| name.len()).map(|(n, ..)| *n);
                 match index_of(&i.id).or(at_place).or_else(by_name) {
@@ -172,6 +173,16 @@ impl Book {
             }
         }
     }
+}
+
+/// The ended row of a torrent in a link list of the owner that joined another download: its id, that one's, and what he wants there.
+fn his_join(d: &Value) -> Option<(&str, &str, Vec<Want>)> {
+    let (old, new) = (d["gid"].as_str()?, d["followedBy"][0].as_str()?);
+    if d["status"] != "complete" || d["infoHash"].as_str().is_none_or(str::is_empty) || d["pathweftMark"].is_string() || d["belongsTo"].is_string() || old == new {
+        return None;
+    }
+    let wants: Vec<Want> = chosen(d).into_iter().map(|f| Want { index: f.index, place: Some(f.place), own: true }).collect();
+    (!wants.is_empty()).then_some((old, new, wants))
 }
 
 /// How a torrent or a magnet goes to the engine when a download of it is there.
@@ -343,12 +354,25 @@ impl Links {
         led
     }
 
+    /// Of these files those that nobody but the submission `id` has at this moment. The caller has the torrents' turn: whoever asks for one
+    /// writes that down under it.
+    pub(in crate::links) async fn free_now(&self, id: &str, gid: &str, files: &[usize]) -> Result<Vec<usize>, String> {
+        // Making them his needs the turn, so that is left to the next try.
+        if self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await?.iter().any(|d| his_join(d).is_some_and(|(_, to, _)| to == gid)) {
+            return Err(JOINING.into());
+        }
+        let s = self.store();
+        let b = self.programs.book();
+        let his = |n: usize| s.torrent(gid).is_some_and(|t| t.owns(n));
+        Ok(files.iter().copied().filter(|n| !his(*n) && !b.others(&files::file_id(gid, *n), id).0).collect())
+    }
+
     /// Before a program pauses or lets go of files of this download: a link list of the owner may just have joined it, and what that chose
     /// is his (#966).
     pub(super) async fn his_lists(&self, gid: &str) -> Result<(), String> {
         for d in self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await?.iter().filter(|d| d["followedBy"][0] == gid) {
             if !self.led_his(d).await {
-                return Err("A link list of the owner is just joining this download; try again".into());
+                return Err(JOINING.into());
             }
         }
         Ok(())
@@ -357,13 +381,9 @@ impl Links {
     /// The same for a link list of the owner, which no submission has: its files are his in the download that goes on. `d`: the ended row.
     /// False: it is to be tried again.
     pub(in crate::links) async fn led_his(&self, d: &Value) -> bool {
-        let (Some(old), Some(new)) = (d["gid"].as_str(), d["followedBy"][0].as_str()) else { return true };
-        if d["status"] != "complete" || d["infoHash"].as_str().is_none_or(str::is_empty) || d["pathweftMark"].is_string() || d["belongsTo"].is_string() || old == new {
-            return true;
-        }
-        let wants: Vec<Want> = chosen(d).into_iter().map(|f| Want { index: f.index, place: Some(f.place), own: true }).collect();
-        if wants.is_empty() || self.want_files(new, &wants).await.is_err() {
-            return wants.is_empty();
+        let Some((old, new, wants)) = his_join(d) else { return true };
+        if self.want_files(new, &wants).await.is_err() {
+            return false;
         }
         self.programs.share(new);
         self.store().note_moved(old, new);

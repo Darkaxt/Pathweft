@@ -33,6 +33,7 @@ mod hand_over;
 mod in_memory;
 mod keys;
 mod limits;
+mod magnet_retry;
 mod mirrors;
 mod places;
 mod programs;
@@ -385,6 +386,7 @@ pub struct Links {
     /// Failed downloads that only the user starts again, and the engine's counts when they were last looked at (DL-46).
     stays_failed: Mutex<HashSet<String>>,
     looked_at: Mutex<String>,
+    magnets: magnet_retry::Magnets,
     /// How many names are looked up at a time (DL-32).
     lookups: tokio::sync::Semaphore,
     /// What other programs submitted (docs/DOWNLOADS-PROGRAMS.md).
@@ -457,7 +459,7 @@ impl Links {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
         let accounts = accounts::Accounts::new(downloads_dir, Arc::clone(&settings));
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), torrents: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox: Mutex::default() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), magnets: Default::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, accounts, finished: finished::Finished::open(downloads_dir), shared: Default::default(), torrents: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new(), #[cfg(test)] test_torbox: Mutex::default() };
         if migrated {
             let _ = links.save();
         }

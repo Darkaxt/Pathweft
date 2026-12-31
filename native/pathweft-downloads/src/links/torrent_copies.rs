@@ -48,6 +48,17 @@ pub(super) struct Copy {
     pub error: String,
 }
 
+/// Why the files of a torrent are looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// The first time after a start, or when events were missed.
+    Start,
+    /// The engine told that this one is complete.
+    File(usize),
+    /// Again and again: an event can be lost.
+    Round,
+}
+
 fn is_none(p: &Path) -> bool {
     p.as_os_str().is_empty()
 }
@@ -148,7 +159,7 @@ impl Links {
         const KEYS: &[&str] = &["gid", "status", "infoHash", "bittorrent", "pathweftFiles"];
         for _ in 0..5 {
             match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(KEYS)]).await {
-                Ok(d) => return self.files_complete(&d, Some(index)),
+                Ok(d) => return self.files_complete(&d, Look::File(index)),
                 // It is no download of this list, or gone already.
                 Err(CallError::Rejected(_)) => return,
                 Err(CallError::Uncertain(_)) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
@@ -157,19 +168,19 @@ impl Links {
         self.read_all_files().await;
     }
 
-    /// Takes the complete files of a torrent over, or only this one.
-    fn files_complete(&self, d: &Value, only: Option<usize>) {
+    /// Takes the complete files of a torrent over, or only the one that was told.
+    pub(super) fn files_complete(&self, d: &Value, look: Look) {
         let gid = d["gid"].as_str().unwrap_or("");
         let files = chosen(d);
-        let files: Vec<&TorrentFile> = files.iter().filter(|f| f.state == "complete" && only.is_none_or(|n| n == f.index)).collect();
+        let files: Vec<&TorrentFile> = files.iter().filter(|f| f.state == "complete" && !matches!(look, Look::File(n) if n != f.index)).collect();
         if files.is_empty() {
             return;
         }
         if d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1) {
             let set = d["bittorrent"]["info"]["name"].as_str().unwrap_or("");
-            for f in &files {
+            for f in files.iter().filter(|f| look != Look::Round || !self.finished.has_seen(gid, f.index)) {
                 let id = FileId { gid: gid.into(), index: f.index }.to_string();
-                self.finished.note_file(id, &f.place, f.length, now(), only.is_none().then_some(set));
+                self.finished.note_file(id, f, now(), set, look);
             }
             self.finished.flush();
         }
@@ -185,13 +196,6 @@ impl Links {
         }
     }
 
-    /// The engine tells nothing of a file that is whole as its torrent starts, for example out of the part file (#971, #972).
-    pub(super) fn ready_copies(&self, d: &Value) {
-        if self.store().torrent(d["gid"].as_str().unwrap_or("")).is_some_and(|t| t.copies.iter().any(|c| !c.ready)) {
-            self.files_complete(d, None);
-        }
-    }
-
     /// The states of all files, once: what became complete while nobody listened.
     pub(super) async fn read_all_files(&self) {
         let rows = loop {
@@ -201,7 +205,7 @@ impl Links {
             }
         };
         self.settle_kept(|s| s.arrived(&rows));
-        rows.iter().filter(|d| d["infoHash"].is_string()).for_each(|d| self.files_complete(d, None));
+        rows.iter().filter(|d| d["infoHash"].is_string()).for_each(|d| self.files_complete(d, Look::Start));
         let open: Vec<String> = self.store().torrents.iter().filter(|t| !t.requests.is_empty()).map(|t| t.gid.clone()).collect();
         for gid in open {
             self.place_files(&gid).await;

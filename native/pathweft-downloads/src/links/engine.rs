@@ -4,6 +4,7 @@
 use super::mirrors::{CAPTCHA, Mirror, WAIT, exact, folder_and_name, site_name, told};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
 use super::replacement::{Next, OUTPUT, SIZE};
+use super::magnet_retry::is_magnet;
 use super::torrent_files::FileId;
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
@@ -385,6 +386,7 @@ impl Links {
         let Work::File { source } = &work else {
             return;
         };
+        if let Source::Direct { url, .. } = source && is_magnet(url) { return self.hand_over_magnet(&job, url).await; }
         let (turned, mut turned_rx) = watch::channel(false);
         let hooks: Arc<dyn DirectHooks> = Arc::new(JobHooks {
             links: Arc::clone(self),
@@ -527,7 +529,7 @@ impl Links {
     pub(super) async fn freshen(self: &Arc<Self>) {
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
         let counts = ["numStopped", "numStoppedTotal"].map(|n| stat[n].as_str().unwrap_or("")).join(":");
-        if self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
+        if !self.magnets.due() && self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
             return;
         }
         const FOLLOW_KEYS: &[&str] = &["gid", "status", "errorCode", "errorMessage", "totalLength", "completedLength", "writtenFile", "infoHash", "pathweftFiles"];
@@ -579,6 +581,7 @@ impl Links {
                 Way::Refresh => self.refresh(d).await,
             };
         }
+        if !open { self.magnets.looked(); }
         *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) = if open { String::new() } else { counts };
     }
 
@@ -672,6 +675,8 @@ impl Links {
     pub(super) async fn forget_gone(&self) {
         let Ok(all) = self.everything().await else { return };
         let there: HashSet<&str> = all.iter().filter_map(|d| d["gid"].as_str()).collect();
+        self.finished.forget_seen(&there);
+        self.magnets.forget(&there);
         let before = self.store().downloads.len();
         {
             let mut s = self.store();

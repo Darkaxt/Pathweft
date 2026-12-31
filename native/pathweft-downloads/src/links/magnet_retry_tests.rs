@@ -1,0 +1,123 @@
+//! A magnet that failed before its description came is tried again by itself while its torrent is in the list by then (#984).
+
+use super::*;
+use crate::links::LATER;
+
+/// It has failed and waits for its next try.
+async fn waits(s: &Service, failed: &str) {
+    s.ended("error", 1).await;
+    until("it waits", async || (s.links.magnets.next(failed) > 0).then_some(())).await;
+    let view = s.links.view(vec![failed.into()], Vec::new()).await.unwrap();
+    assert!(view["returning"][failed].as_str().is_some_and(|why| why.contains("again in")) && view["jobs"] == json!([]), "{view}");
+    assert_eq!(rows_of(s).await.len(), 2);
+}
+
+async fn both_places(s: &Service, swarm: &Swarm, there: &str, program: Option<&str>) {
+    swarm.seed.allow.send_replace(ALL);
+    go_on(s, there).await;
+    states(s, there, &[(1, "complete"), (2, "complete")]).await;
+    all_there(s, swarm, there, &[(1, ""), (1, "second"), (2, "second")]).await;
+    let Some(id) = program else { return };
+    let files = until("the program has its files", async || {
+        let files = s.links.program_status(id).await.ok()?["submission"]["files"].as_array()?.clone();
+        (files.len() == 2 && files.iter().all(|f| f["state"] == "complete")).then_some(files)
+    })
+    .await;
+    for (n, file) in (1..).zip(&files) {
+        assert_eq!(file["download"], *there, "{file}");
+        assert!(file["path"].as_str().is_some_and(|p| p.replace('/', "\\").ends_with(&format!("second\\Set\\n{n}.bin"))), "{file}");
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_retry_joins_the_torrent_with_both_places() {
+    for by_program in [false, true] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let mut id = None;
+        let (there, failed) = unnamed_saved(&dir, &swarm, true, "select-file=1,2", |s, second| id = by_program.then(|| s.links.programs.with_file(second))).await;
+        LATER.set(0);
+        let s = start(&dir).await;
+        waits(&s, &failed).await;
+        LATER.set(130);
+        joined(&s).await;
+        let plain = { let store = s.links.store(); (store.jobs.len(), store.downloads.len()) };
+        assert_eq!(plain, (0, 0), "it is no plain link");
+        both_places(&s, &swarm, &there, id.as_deref()).await;
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_retry_whose_answer_is_lost_still_joins() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let (there, failed) = unnamed_saved(&dir, &swarm, true, "select-file=1,2", |_, _| ()).await;
+    let s = unnamed_started(&dir, &failed).await;
+    // The same service, but for one answer of its engine.
+    let Service { rpc, links, stop, engine, rounds, out } = s;
+    stop.send(true).unwrap();
+    rounds.await.unwrap();
+    let (permits, settings) = (Arc::clone(&links.permits), Arc::clone(&links.settings));
+    drop(links);
+    let (port, adds) = losing(rpc.url().to_string(), "aria2.addUri").await;
+    let clients = Arc::new(RwLock::new(Clients::new(Default::default()).unwrap()));
+    let links = Links::new(RpcClient::new(port, "s").unwrap(), clients, settings, permits, &dir.0, Default::default()).unwrap();
+    let (stop, stopped) = watch::channel(false);
+    let rounds = tokio::spawn(Arc::clone(&links).run(stopped));
+    let s = Service { rpc, links, stop, engine, rounds, out };
+    waits(&s, &failed).await;
+    LATER.set(130);
+    joined(&s).await;
+    assert_eq!(adds.load(SeqCst), 1, "it was not added a second time");
+    both_places(&s, &swarm, &there, None).await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_paused_one_is_not_tried_again_by_itself() {
+    for by_program in [false, true] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let mut id = None;
+        let (there, failed) = unnamed_saved(&dir, &swarm, true, "select-file=1,2", |s, second| id = by_program.then(|| s.links.programs.with_file(second))).await;
+        LATER.set(0);
+        let s = start(&dir).await;
+        waits(&s, &failed).await;
+        if let Some(id) = &id {
+            let v = s.links.program_change(id, "pause", &[]).await.unwrap();
+            assert_eq!((&v["errors"], &v["submission"]["files"][0]["state"]), (&json!([]), &json!("paused")), "{v}");
+        } else {
+            assert_eq!(s.links.pause_all().await.unwrap()["changed"], 1);
+        }
+        LATER.set(1000);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(rows_of(&s).await.len() == 2 && s.links.store().moving.is_empty());
+        if let Some(id) = &id {
+            let v = s.links.program_change(id, "resume", &[]).await.unwrap();
+            assert_eq!(v["errors"], json!([]), "{v}");
+        } else {
+            s.links.resume(&failed).await.unwrap();
+        }
+        joined(&s).await;
+        both_places(&s, &swarm, &there, id.as_deref()).await;
+        s.end().await;
+    }
+}
+
+/// An earlier version kept such a magnet as a waiting job.
+#[tokio::test]
+async fn a_magnet_that_waits_as_a_job_joins_the_torrent_with_both_places() {
+    for by_program in [false, true] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let s = start(&dir).await;
+        let there = give(&s, &swarm, &[1], "").await.gid;
+        s.rpc.call_checked("aria2.pause", vec![json!(there)]).await.unwrap();
+        states(&s, &there, &[(1, "paused")]).await;
+        let id = by_program.then(|| s.links.programs.with_file("job-old"));
+        let job = json!({ "id": "job-old", "work": { "kind": "file", "source": { "kind": "direct", "url": swarm.magnet } }, "name": "download", "unnamed": true, "again": true, "dir": s.out.join("second"), "options": { "select-file": "1,2" } });
+        s.links.store().jobs.push(serde_json::from_value(job).unwrap());
+        s.links.wake_all();
+        until("it is no job any more", async || s.links.store().jobs.is_empty().then_some(())).await;
+        joined(&s).await;
+        both_places(&s, &swarm, &there, id.as_deref()).await;
+        s.end().await;
+    }
+}

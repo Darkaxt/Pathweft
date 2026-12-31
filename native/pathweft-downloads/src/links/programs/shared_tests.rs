@@ -5,6 +5,9 @@ use crate::links::replacement::tests::{mock_rpc, test_links};
 use aria2_protocol::bittorrent::magnet::files_in_link;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "meanwhile_tests.rs"]
+mod meanwhile;
+
 const FILES: usize = 40;
 const SIZE: u64 = 4;
 
@@ -36,6 +39,12 @@ struct Engine {
     undelivered: BTreeSet<usize>,
     /// A write to its drive does not end.
     stuck: bool,
+    /// What lies at the places is of somebody else so far.
+    unclaimed: bool,
+    /// The files that got another name because of one that was there: their paths, and the places that were asked for.
+    renamed: BTreeMap<usize, (String, String)>,
+    /// Further rows that have ended.
+    ended: Vec<Value>,
     options: BTreeMap<String, String>,
     adds: usize,
     /// The next add arrives and its answer is lost, or it does not even arrive.
@@ -56,7 +65,12 @@ impl Engine {
     fn file(&self, n: usize) -> Value {
         let path = self.places().get(&n).cloned().unwrap_or_else(|| format!("{}/Set/{n}.bin", self.dir));
         let done = if self.done.contains(&n) { SIZE } else { 0 };
-        json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "delivered": self.done.contains(&n) && !self.undelivered.contains(&n), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n), "priority": if n == 3 { "high" } else { "normal" } })
+        let (path, asked) = self.renamed.get(&n).cloned().unwrap_or((path, String::new()));
+        let mut file = json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "delivered": self.done.contains(&n) && !self.undelivered.contains(&n), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n), "priority": if n == 3 { "high" } else { "normal" }, "claimed": !self.unclaimed });
+        if !asked.is_empty() {
+            file["askedPath"] = json!(asked);
+        }
+        file
     }
 
     fn row(&self, full: bool) -> Value {
@@ -130,7 +144,7 @@ impl Engine {
             }
             "aria2.tellActive" => ok(if running { json!([self.row(false)]) } else { json!([]) }),
             "aria2.tellWaiting" if params[1] == 0 && self.there && self.status == "paused" => ok(json!([self.row(false)])),
-            "aria2.tellStopped" if params[1] == 0 && self.there && self.status == "complete" => ok(json!([self.row(false)])),
+            "aria2.tellStopped" if params[1] == 0 => ok((self.there && self.status == "complete").then(|| self.row(false)).into_iter().chain(self.ended.iter().cloned()).collect()),
             "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
             "aria2.tellStatus" if self.there && params[1] == "t" => ok(self.row(true)),
             "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID is not found" } }),
