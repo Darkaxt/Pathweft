@@ -129,7 +129,9 @@ impl Links {
             let path = path.strip_prefix(text::safe_name(set)).ok().filter(|p| !p.as_os_str().is_empty()).unwrap_or(path);
             Some(LinkFile { index, path: path.to_string_lossy().replace('\\', "/"), size: 0 })
         }).collect();
-        (!files.is_empty()).then(|| Found { name: Some(set.into()), files, ..Default::default() })
+        let mut f = Found::default();
+        (f.name, f.files) = (Some(set.into()), files);
+        Some(f).filter(|f| !f.files.is_empty())
     }
 
     /// Adds a torrent or its magnet, or its files to the download that has it. `picked`: the chosen files, none for all.
