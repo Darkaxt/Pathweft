@@ -1,6 +1,7 @@
 //! When each file finished (DL-39): kept here because the engine forgets it at its next start.
 
 use super::mirrors::folder_and_name;
+use crate::rpc_client::first_file;
 use super::torrent_copies::Look;
 use super::torrent_files::{FileId, TorrentFile};
 use super::{Links, Store, now};
@@ -26,6 +27,9 @@ struct Finish {
     size: u64,
     dir: PathBuf,
     gid: String,
+    /// The file itself, of a torrent that has only this one and gave it another name or folder than `dir` and `name` say (#994).
+    #[serde(default, skip_serializing_if = "no_path")]
+    path: PathBuf,
     /// A torrent whose files are listed by themselves; it only says that it has finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     by_file: bool,
@@ -38,6 +42,10 @@ struct Finish {
     written: u64,
 }
 
+fn no_path(p: &PathBuf) -> bool {
+    p.as_os_str().is_empty()
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -48,6 +56,11 @@ fn written(place: &Path) -> Option<u64> {
 }
 
 impl Finish {
+    /// Where the file lies.
+    fn place(&self) -> PathBuf {
+        if no_path(&self.path) { self.dir.join(&self.name) } else { self.path.clone() }
+    }
+
     /// What lies there is what was noted: nobody wrote to it since.
     fn is_still(&self, written: Option<u64>) -> bool {
         written.is_some_and(|at| at == self.written || at / 1000 <= self.time)
@@ -92,15 +105,22 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
     if torrent && torrent_name.is_none() || file.starts_with("[METADATA]") {
         return None;
     }
+    let place = folder.join(&file);
     let dir = if torrent { d["dir"].as_str().map(PathBuf::from).unwrap_or(folder) } else { folder };
+    let name = torrent_name.map_or(file, str::to_string);
+    let alone = torrent && d["pathweftFiles"]["count"] == 1;
+    // By its parts: the engine writes both slashes.
+    let path = if alone && place != dir.join(&name) { place } else { PathBuf::new() };
+    let asked = if alone { first_file(d)["askedPath"].as_str().or(d["pathweftFiles"]["selected"][0]["askedPath"].as_str()).unwrap_or("").replace('/', "\\") } else { String::new() };
     Some(Finish {
         time,
-        name: torrent_name.map_or(file, str::to_string),
+        name,
+        path,
         size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
         dir,
         gid: d["gid"].as_str()?.into(),
         by_file: torrent && d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1),
-        asked: String::new(),
+        asked,
         written: 0,
     })
 }
@@ -108,7 +128,7 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
 impl State {
     /// A torrent that goes on seeding after a restart has a new id but finished only once.
     fn note(&mut self, f: Finish, torrent: bool) -> bool {
-        let known = self.list.iter().any(|k| k.gid == f.gid || torrent && k.name == f.name && k.dir == f.dir && k.size == f.size);
+        let known = self.list.iter().any(|k| k.gid == f.gid || torrent && k.name == f.name && k.dir == f.dir && k.path == f.path && k.size == f.size);
         if !known {
             self.dirty = true;
             self.list.push(f);
@@ -146,7 +166,7 @@ impl Finished {
 
     /// Path, name and size of what finished under this id.
     pub(super) fn file(&self, gid: &str) -> Result<Option<(String, String, u64)>, String> {
-        Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.dir.join(&f.name).to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
+        Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.place().to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
     }
 
     /// The place that was asked for, of a file that finished under another name.
@@ -205,7 +225,7 @@ impl Finished {
             state.list.remove(n);
             state.dirty = true;
             let to = state.list.iter().rposition(|k| k.time <= time).map_or(0, |n| n + 1);
-            state.list.insert(to, Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked, written: at.unwrap_or(0) });
+            state.list.insert(to, Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, path: PathBuf::new(), by_file: false, asked, written: at.unwrap_or(0) });
             return;
         }
         let known = |k: &Finish| !news || k.is_still(at) || handed.as_ref() == Some(&k.gid);
@@ -219,7 +239,7 @@ impl Finished {
             state.dirty = true;
             return;
         }
-        state.note(Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked, written: at.unwrap_or(0) }, !news);
+        state.note(Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, path: PathBuf::new(), by_file: false, asked, written: at.unwrap_or(0) }, !news);
     }
 
     pub(super) fn flush(&self) {
@@ -325,7 +345,7 @@ impl Links {
     /// `pathweft.finished`: what finished since then, the oldest first.
     pub fn finished(&self, since: u64) -> Value {
         let s = self.finished.state();
-        json!({ "finished": s.list.iter().filter(|f| f.time >= since && !f.by_file).map(|f| json!({ "time": f.time, "name": f.name, "size": f.size, "dir": f.dir, "id": f.gid })).collect::<Vec<_>>() })
+        json!({ "finished": s.list.iter().filter(|f| f.time >= since && !f.by_file).map(|f| json!({ "time": f.time, "name": f.name, "size": f.size, "dir": if no_path(&f.path) { &f.dir } else { f.path.parent().unwrap_or(&f.dir) }, "path": f.place(), "id": f.gid })).collect::<Vec<_>>() })
     }
 }
 
@@ -496,6 +516,32 @@ mod tests {
         written_at(600);
         told("e", 600);
         assert_eq!(ids(), [("c#1".into(), 100), ("d#1".into(), 500), ("e#1".into(), 600)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #994: another file has the name of the torrent, or it was given its own.
+    #[test]
+    fn the_only_file_of_a_torrent_is_told_where_it_lies() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let row = |gid: &str, path: &str, asked: &str| {
+            let mut file = json!({ "index": "1", "path": path });
+            if !asked.is_empty() {
+                file["askedPath"] = json!(asked);
+            }
+            json!({ "gid": gid, "status": "complete", "infoHash": "ab", "totalLength": "5", "dir": "D:/Out", "bittorrent": { "info": { "name": "a.iso" } }, "pathweftFiles": { "count": 1, "first": { "path": path }, "selected": [file] } })
+        };
+        let history = Finished::open(&dir);
+        let note = |d: &Value| history.state().note(finish(d, 1).unwrap(), true);
+        assert!(note(&row("plain", "D:/Out/a.iso", "")) && note(&row("number", "D:/Out/a.1.iso", "D:/Out/a.iso")) && note(&row("own", "D:/Out/b/mine.iso", "")));
+        assert!(!note(&row("later", "D:/Out/a.1.iso", "")), "it goes on seeding under another id");
+        history.flush();
+        let history = Finished::open(&dir);
+        let file = |gid: &str| history.file(gid).unwrap().unwrap();
+        assert_eq!(file("plain").0, "D:\\Out\\a.iso");
+        assert_eq!((file("number").0.as_str(), file("number").1.as_str()), ("D:\\Out\\a.1.iso", "a.iso"));
+        assert_eq!((history.asked("number").as_deref(), history.asked("plain")), (Some("D:\\Out\\a.iso"), None));
+        assert_eq!(file("own").0, "D:\\Out\\b\\mine.iso");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -352,6 +352,42 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     s.end().await;
 }
 
+/// #994: the torrent has one file, and another one lies at its place. The path is still known once the engine has forgotten the torrent.
+#[tokio::test]
+async fn the_only_file_of_a_torrent_keeps_its_real_path_after_the_engine_forgot_it() {
+    use crate::links::programs::{Go, Order, Routes, Take};
+    let (dir, swarm) = (Scratch::new(), set_of(1, LENGTH, ALL).await);
+    let mut s = start(&dir).await;
+    let folder = s.out.join("b");
+    let place = folder.join("Set/n1.bin");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(&place, vec![7u8; LENGTH + 5000]).unwrap();
+    let mut found = crate::resolver::Found::default();
+    (found.kind, found.url, found.files) = (crate::resolver::Kind::Torrent(swarm.torrent.clone()), "https://a.example/set.torrent".into(), crate::resolver::opened::files_inside(&swarm.torrent));
+    let order = Order { program: "p".into(), name: "p".into(), key: "k".into(), fingerprint: "f".into(), folder: folder.clone() };
+    let plan = Plan { dir: Some(folder), start: "now".into(), ..Default::default() };
+    let take = Take { source: "s".into(), found, files: vec![1] };
+    let v = Arc::clone(&s.links).submission_add(order, vec![take], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();
+    let id = v["submission"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    let gid = s.ended("complete", 1).await[0]["gid"].as_str().unwrap().to_string();
+    until("it is noted", async || (finished(&s).len() == 1).then_some(())).await;
+    s.rpc.remove_download_result(&gid).await.unwrap();
+    for restart in [false, true] {
+        if restart {
+            s.end().await;
+            s = start(&dir).await;
+        }
+        let v = s.links.program_status(&id).await.unwrap();
+        let file = &v["submission"]["files"][0];
+        let path = PathBuf::from(file["path"].as_str().unwrap_or_default());
+        assert!(file["state"] == "complete" && path != place && path.parent() == place.parent(), "{restart}: {v}");
+        assert!(std::fs::read(&path).unwrap() == bytes_of(&swarm, 1, LENGTH));
+        let told = s.links.finished(0)["finished"][0].clone();
+        assert_eq!(told["path"].as_str().map(PathBuf::from), Some(path), "{told}");
+    }
+    s.end().await;
+}
+
 /// The torrent is paused, so the joined file has not come to its place yet.
 #[tokio::test]
 async fn a_file_that_was_never_there_takes_no_other_one_along() {

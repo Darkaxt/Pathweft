@@ -658,7 +658,7 @@ impl Links {
                 let whole = |r| if matches!(r, Ok(None)) && index_of(id).is_some() { self.finished.file(gid_of(id)) } else { r };
                 match whole(self.finished.file(id)) {
                     Ok(Some((path, name, size))) => {
-                        let asked = self.finished.asked(id).unwrap_or_default();
+                        let asked = self.finished.asked(id).or_else(|| self.finished.asked(gid_of(id))).unwrap_or_default();
                         seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, asked, size, done: size, ..Default::default() });
                         true
                     }

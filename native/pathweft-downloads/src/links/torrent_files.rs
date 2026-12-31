@@ -519,7 +519,7 @@ impl Links {
                 let mut files = Vec::new();
                 for w in had {
                     let id = FileId { gid: gid.into(), index: w.index }.to_string();
-                    let asked = self.finished.asked(&id).map(PathBuf::from);
+                    let asked = self.finished.asked(&id).or_else(|| (had.len() == 1).then(|| self.finished.asked(gid)).flatten()).map(PathBuf::from);
                     let of = match self.finished.file(&id).ok()? {
                         None if had.len() == 1 => self.finished.file(gid).ok()?,
                         of => of,
