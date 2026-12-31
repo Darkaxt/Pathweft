@@ -45,6 +45,8 @@ struct Engine {
     foreign: BTreeSet<usize>,
     /// It does not answer whose the files are.
     silent: bool,
+    /// It takes no change of the choice.
+    refuses: bool,
     /// The files that got another name because of one that was there: their paths, and the places that were asked for.
     renamed: BTreeMap<usize, (String, String)>,
     /// Further rows that have ended.
@@ -161,6 +163,7 @@ impl Engine {
                 o["pause-metadata"] = json!(self.choose.to_string());
                 ok(o)
             }
+            "aria2.changeOption" if self.refuses => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "No" } }),
             "aria2.changeOption" => {
                 for (name, value) in params[2].as_object().unwrap() {
                     let value = value.as_str().unwrap_or("").to_string();

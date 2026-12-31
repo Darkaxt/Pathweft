@@ -364,7 +364,6 @@ impl Api {
             "pathweft.chooseFiles" => {
                 let (id, files) = (text("id").ok_or("Missing id")?, numbers(&p["files"]));
                 self.links.choose_files(&id, &files, flag("start")).await?;
-                self.links.chosen_by_owner(&id, &files)?;
                 Ok(json!({}))
             }
             "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),

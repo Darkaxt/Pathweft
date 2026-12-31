@@ -28,6 +28,9 @@ pub(super) struct Choice {
     /// Others have the download too: only the files of the one that chose change (TORR-08).
     #[serde(default, skip_serializing_if = "no")]
     apart: bool,
+    /// The owner chose, in Details: the files are his from the moment on that the engine is told (#995).
+    #[serde(default, skip_serializing_if = "no")]
+    owner: bool,
     /// The folder of a torrent of several files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) root: Option<String>,
@@ -124,7 +127,7 @@ impl Book {
             says
         }).collect();
         let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false, apart, root: root_of(d) }
+        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false, apart, owner: by.is_none(), root: root_of(d) }
     }
 
     /// Somebody else has this download too, or it was there before this submission came.
@@ -245,7 +248,7 @@ impl Links {
             return self.choose(choice).await;
         }
         // No submission has it: there is nothing to keep in step.
-        self.select(gid, &choice.list, start).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        self.select(gid, &choice.list, start, choice.owner).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
         if start {
             self.go_on(gid).await?;
         } else {
@@ -286,7 +289,7 @@ impl Links {
             }).is_ok();
             return Err(e);
         }
-        match if c.apart { Ok(()) } else { self.select(&c.gid, &c.list, c.start).await } {
+        match if c.apart { Ok(()) } else { self.select(&c.gid, &c.list, c.start, c.owner).await } {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
@@ -340,7 +343,7 @@ impl Links {
         };
         if undecided && stop {
             // The widening below would let it go for a moment.
-            self.select(&c.gid, &c.list, false).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+            self.select(&c.gid, &c.list, false, false).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
         }
         let gid = self.want_files(&c.gid, &wants).await?.gid;
         if !left.is_empty() {
@@ -444,9 +447,23 @@ impl Links {
 
     /// Which files of a download are fetched. One that runs goes on meanwhile, as with a join: only what changes is started or stopped.
     /// `start`: it is let go next, which ends its waiting for a choice; one that stays paused is told here.
-    async fn select(&self, gid: &str, list: &str, start: bool) -> Result<(), CallError> {
+    /// `owner`: he chose. In the same turn they are written down as his, so that no program lets go of one in between; not when it is refused.
+    async fn select(&self, gid: &str, list: &str, start: bool, owner: bool) -> Result<(), CallError> {
         // Another change of its files reads and writes the same options.
         let _turn = self.torrents.turn.lock().await;
+        if !owner {
+            return self.tell_choice(gid, list, start).await;
+        }
+        let files = list.split(',').filter_map(|n| n.parse().ok()).collect();
+        let before = self.choose_as_owner(gid, &files).map_err(CallError::Rejected)?;
+        let told = self.tell_choice(gid, list, start).await;
+        if matches!(told, Err(CallError::Rejected(_))) {
+            self.not_chosen(gid, before);
+        }
+        told
+    }
+
+    async fn tell_choice(&self, gid: &str, list: &str, start: bool) -> Result<(), CallError> {
         let options = self.rpc.call_checked("aria2.getOption", vec![json!(gid)]).await?;
         let had = |name: &str| options[name].as_str().unwrap_or("");
         if had("select-file") == list {

@@ -784,12 +784,18 @@ impl Links {
         Ok(())
     }
 
-    /// The owner chose the files of a download anew.
-    pub fn chosen_by_owner(&self, gid: &str, files: &[usize]) -> Result<(), String> {
-        self.keep_torrent(gid, "", |t| {
-            (t.whole, t.listed, t.own) = (false, true, files.iter().copied().collect());
+    /// The owner chooses the files of a download anew. The caller has the turn, and tells the engine in it (#995). Gives what was his before.
+    pub(super) fn choose_as_owner(&self, gid: &str, files: &BTreeSet<usize>) -> Result<Kept, String> {
+        let before = self.keep_torrent(gid, "", |t| {
+            (t.whole, t.listed, t.own) = (false, true, files.clone());
             t.cleared.retain(|n| !files.contains(n));
-        }).map(|_| ())
+        })?;
+        Ok(before.into_iter().find(|t| t.gid == gid).unwrap_or_default())
+    }
+
+    /// The engine did not take that choice.
+    pub(super) fn not_chosen(&self, gid: &str, before: Kept) {
+        let _ = self.keep_torrent(gid, "", |t| (t.whole, t.listed, t.own, t.cleared) = (before.whole, before.listed, before.own, before.cleared));
     }
 
     /// `pathweft.fileChange`: one change for several files, of any torrents.

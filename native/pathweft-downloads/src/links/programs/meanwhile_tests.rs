@@ -117,6 +117,32 @@ async fn a_link_list_of_the_owner_that_joins_during_the_wait_stops_the_cancel() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #995: nothing comes between the owner's choice and the note that the files are his.
+#[tokio::test]
+async fn what_the_owner_chooses_in_details_is_his_as_soon_as_it_is_chosen() {
+    let (l, dir, e, _) = links().await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    let his = || l.store().torrent("t").map(|t| t.own.clone()).unwrap_or_default();
+    e.lock().unwrap().refuses = true;
+    assert!(l.choose_files("t", &[2], false).await.is_err());
+    assert!(his().is_empty() && !std::fs::read_to_string(dir.join("links.json")).unwrap_or_default().contains("\"own\""), "a choice that failed leaves nothing");
+    e.lock().unwrap().refuses = false;
+    // The cancel waits for the same turn, right behind the choice.
+    let turn = l.torrents.turn.lock().await;
+    let choice = tokio::spawn({ let l = Arc::clone(&l); async move { l.choose_files("t", &[2], false).await } });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let going = deletes(&l, &a);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!choice.is_finished() && !going.is_finished() && his().is_empty());
+    drop(turn);
+    choice.await.unwrap().unwrap();
+    answer(going).await;
+    assert_eq!((select(&e), his()), (vec![2], BTreeSet::from([2])));
+    assert!(there(&dir, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #996: another file came to the place of the first one since the engine wrote it.
 #[tokio::test]
 async fn only_what_the_engine_proves_to_be_its_own_is_deleted() {
