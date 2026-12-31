@@ -124,7 +124,7 @@ async fn a_torrent_file_counts_only_with_its_own_files() {
             rounds(&l).await;
             let given = given.lock().unwrap().clone();
             let [(_, options)] = given.as_slice() else { panic!("{name}: {given:?}") };
-            assert_eq!((options["pathweft-choose"] == "true", options["select-file"].as_str()), (choose, chosen.first().map(|_| "2")));
+            assert_eq!((options["pathweft-choose"] == "true", options["select-file"].as_str()), (choose, Some(if choose { "1,2" } else { "2" })));
             assert_eq!(from_torbox(&l), Vec::<String>::new());
             let _ = std::fs::remove_dir_all(&dir);
         }

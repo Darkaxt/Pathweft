@@ -446,6 +446,12 @@ impl Command for MagnetDownloadCommand {
             )?;
             {
                 let mut group = self.group.recover_mut();
+                if let Some(path) = group
+                    .get_download_context()
+                    .and_then(|c| c.get_file_entries().first().map(|f| f.effective_path()))
+                {
+                    group.set_resolved_output_path(path);
+                }
                 group.set_parsed_bt_metadata(torrent_bytes, &torrent);
                 group.pause()?;
             }

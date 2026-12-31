@@ -630,10 +630,10 @@ mod tests {
         l.pause(None, true).unwrap();
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "No".into() }).await;
         let ready = crate::torbox::Entry { id: 7, ready: true, name: "Set".into(), files: vec![crate::torbox::File { id: 1, name: "a.bin".into(), size: 4, ..Default::default() }], ..Default::default() };
-        l.split(&job, crate::torbox::Section::Torrents, &ready);
+        l.split(&job, crate::torbox::Section::Torrents, &ready).await;
         assert!(matches!(l.store().jobs.as_slice(), [j] if j.id == job.id && j.paused && j.step != Step::Failed));
         l.pause(None, false).unwrap();
-        l.split(&job, crate::torbox::Section::Torrents, &ready);
+        l.split(&job, crate::torbox::Section::Torrents, &ready).await;
         assert!(matches!(l.store().jobs.as_slice(), [j] if j.id != job.id && !j.paused));
         let _ = std::fs::remove_dir_all(&dir);
     }

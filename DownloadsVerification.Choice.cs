@@ -132,7 +132,9 @@ internal static partial class DownloadsVerification
                         return Task.FromResult(Json(new { submission = Submission(), errors = Array.Empty<string>() }));
                     case "pathweft.programDownloads":
                         return Task.FromResult(Json(new { downloads = There().Select(n => new { number = n, id = "0000000000000001", whole = true, shared = false, with = Array.Empty<int>() }).ToArray(), own = new[] { "0000000000000001" } }));
-                    default: return Task.FromResult(Json(new { }));
+                    case "pathweft.captchas":
+                        return Task.FromResult(Json(new { captchas = Array.Empty<object>() }));
+                    default: return Task.FromResult(Json(new { jobs = Array.Empty<object>(), notes = new { } }));
                 }
             };
             client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<string>()));
@@ -149,7 +151,8 @@ internal static partial class DownloadsVerification
                 ["submission"] = "sub-pack",
             });
             var listed = status["submission"]?["files"] as JsonArray;
-            bool allListed = (string)status["state"] == "ok" && (string)status["submission"]?["state"] == "choose_files" && listed is { Count: Many };
+            bool allListed = (string)status["state"] == "ok" && (bool)status["complete"] == true && status["missing"]!.AsArray().Count == 0
+                && (string)status["submission"]?["state"] == "choose_files" && listed is { Count: Many };
             for (int i = 0; allListed && i < Many; i++)
             {
                 int n = i + 1;
