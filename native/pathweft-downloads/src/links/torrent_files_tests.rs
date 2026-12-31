@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::links::replacement::tests::{mock_rpc, test_links};
-use crate::links::torrent_copies::PARTS;
+use crate::links::torrent_copies::{Copy, PARTS};
 use crate::links::torrent_files::{FileId, Want};
 use crate::settings::FolderRule;
 
@@ -167,6 +167,14 @@ async fn two_saved_downloads_of_one_torrent_stay_and_another_add_joins_one() {
     for (place, n) in [("Set/n1.bin", 1), ("Set/n2.bin", 2), ("Set/n4.bin", 4), ("second/Set/n3.bin", 3)] {
         assert!(std::fs::read(s.out.join(place)).unwrap() == bytes_of(&swarm, n, LENGTH), "{place}");
     }
+    // Each has its own state, also after a restart.
+    s.links.clear_files(&paused, &[1]).await.unwrap();
+    let kept = |s: &Service, gid: &str| s.links.store().torrent(gid).map(|t| t.cleared.clone()).unwrap_or_default();
+    s.links.keep_torrent(&running, &hash, |t| t.cleared.extend([3])).unwrap();
+    assert_eq!((kept(&s, &paused), kept(&s, &running)), ([1].into(), [3].into()));
+    s.end().await;
+    let s = start(&dir).await;
+    assert_eq!((kept(&s, &paused), kept(&s, &running)), ([1].into(), [3].into()));
     s.end().await;
 }
 
@@ -223,13 +231,18 @@ async fn a_second_place_is_a_whole_copy_also_after_a_stop_between_copy_and_renam
     s.end().await;
     let copy = dir.out().join("b/Set/n1.bin");
     std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::write(copy.with_file_name("n1.bin.pathweft-copy"), b"half").unwrap();
+    let half = copy.with_file_name(".half.pathweft-copy");
+    std::fs::write(&half, b"half").unwrap();
+    let list = dir.0.join("links.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    kept["torrents"][0]["copies"][0]["unfinished"] = json!(half);
+    std::fs::write(&list, kept.to_string()).unwrap();
     assert!(!copy.exists());
 
     let s = start(&dir).await;
     until("the copy is made", async || copy.exists().then_some(())).await;
     assert!(std::fs::read(&copy).unwrap() == bytes_of(&swarm, 1, LENGTH));
-    assert!(!copy.with_file_name("n1.bin.pathweft-copy").exists() && !copy.with_file_name("n2.bin").exists());
+    assert!(!half.exists() && !copy.with_file_name("n2.bin").exists());
     s.end().await;
 }
 
@@ -415,19 +428,205 @@ async fn the_part_file_of_a_failed_download_goes_with_its_row() {
 }
 
 #[tokio::test]
-async fn a_failed_one_that_starts_again_joins_the_download_that_is_there() {
+async fn another_add_of_an_ended_torrent_goes_on_with_its_row() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, ALL).await);
     let s = start(&dir).await;
-    let old = failing(&s, &swarm, &[1, 2]).await;
-    swarm.seed.have.send_replace(Vec::new());
-    let there = give(&s, &swarm, &[3], "").await;
-    assert!(!there.joined && there.gid != old);
-    s.links.resume(&old).await.unwrap();
-    until("one row is left", async || (rows_of(&s).await.len() == 1 && s.links.store().moving.is_empty()).then_some(())).await;
-    assert_eq!(s.links.store().moved.get(&old).map(|m| m.0.clone()), Some(there.gid.clone()));
-    let files: Vec<usize> = s.links.torrent_files(&there.gid).await.unwrap().iter().map(|f| f.index).collect();
-    assert_eq!(files, [1, 2, 3]);
+    let old = failing(&s, &swarm, &[1]).await;
+    // One that failed gets the new file and is tried again.
+    let second = give(&s, &swarm, &[3], "").await;
+    assert_eq!((second.joined, second.replaced.as_ref(), second.added.clone()), (true, Some(&old), Some(vec![3])));
+    until("one row is left", async || (rows_of(&s).await.len() == 1).then_some(())).await;
+    states(&s, &second.gid, &[(1, "complete"), (3, "complete")]).await;
+    s.ended("complete", 1).await;
+    // All of it is there: the same once more changes nothing, also not as a magnet.
+    let again = give(&s, &swarm, &[1, 3], "").await;
+    assert_eq!((again.gid.as_str(), again.added, again.present, again.replaced), (second.gid.as_str(), Some(vec![]), Some(vec![1, 3]), None));
+    let by_magnet = give_magnet(&s, &format!("{}&so=2", swarm.magnet), &[], "").await;
+    assert_eq!((by_magnet.gid.as_str(), by_magnet.added, by_magnet.present), (second.gid.as_str(), Some(vec![]), Some(vec![3])));
+    assert_eq!(rows_of(&s).await.len(), 1);
+    // A finished one gets another file.
+    let third = give(&s, &swarm, &[2], "").await;
+    assert_eq!(third.added, Some(vec![2]));
+    until("one row is left again", async || (rows_of(&s).await.len() == 1).then_some(())).await;
+    states(&s, &third.gid, &[(1, "complete"), (2, "complete"), (3, "complete")]).await;
+    for n in 1..=3 {
+        assert!(std::fs::read(s.out.join(format!("Set/n{n}.bin"))).unwrap() == bytes_of(&swarm, n, LENGTH), "{n}");
+    }
     s.end().await;
+}
+
+#[tokio::test]
+async fn resume_of_one_file_of_a_failed_torrent_fetches_it() {
+    let (dir, swarm) = (Scratch::new(), set_of(2, LENGTH, ALL).await);
+    let s = start(&dir).await;
+    let old = failing(&s, &swarm, &[1]).await;
+    let first = format!("{old}#1");
+    let answer = s.links.file_change(std::slice::from_ref(&first), "resume", false, "").await.unwrap();
+    assert_eq!((&answer["changed"], &answer["errors"]), (&json!([first]), &json!({})));
+    let new = answer["moved"][&old].as_str().unwrap_or_else(|| panic!("{answer}"));
+    states(&s, new, &[(1, "complete")]).await;
+    assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    s.end().await;
+}
+
+async fn give_magnet(s: &Service, magnet: &str, files: &[usize], folder: &str) -> crate::links::Joined {
+    let mut f = crate::resolver::Found::default();
+    (f.kind, f.url) = (crate::resolver::Kind::Magnet, magnet.to_string());
+    let files = if files.is_empty() { HashMap::new() } else { HashMap::from([(0, files.to_vec())]) };
+    let mut added = s.links.add(vec![(0, Some(f))], Plan { dir: Some(s.out.join(folder)), start: "now".into(), files, ..Default::default() }).await;
+    assert!(added.errors.is_empty() && added.torrents.len() == 1, "{added:?}");
+    added.torrents.remove(0)
+}
+
+#[tokio::test]
+async fn magnets_without_names_keep_their_folders_and_their_picks() {
+    // With nothing allowed the peer does not even give the description.
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let first = give_magnet(&s, &format!("{}&so=0", swarm.magnet), &[], "a").await;
+    // What he picked counts, not what the magnet names.
+    let second = give_magnet(&s, &format!("{}&so=0", swarm.magnet), &[2], "b").await;
+    let third = give_magnet(&s, &swarm.magnet, &[1], "c").await;
+    assert!(second.joined && third.joined && second.gid == first.gid);
+    s.end().await;
+
+    let s = start(&dir).await;
+    assert_eq!(s.links.store().torrents.iter().map(|t| t.own.clone()).collect::<Vec<_>>(), [[1, 2].into()]);
+    swarm.seed.have.send_replace(Vec::new());
+    swarm.seed.allow.send_replace(ALL);
+    let gid = until("the folders are taken over", async || s.links.store().torrents.iter().find(|t| t.requests.is_empty()).map(|t| t.gid.clone())).await;
+    swarm.seed.have.send_replace((0..6).collect());
+    states(&s, &gid, &[(1, "complete"), (2, "complete")]).await;
+    let copy = s.out.join("c/Set/n1.bin");
+    until("the third folder has its copy", async || copy.exists().then_some(())).await;
+    for (place, n) in [("a/Set/n1.bin", 1), ("b/Set/n2.bin", 2), ("c/Set/n1.bin", 1)] {
+        assert!(std::fs::read(s.out.join(place)).unwrap() == bytes_of(&swarm, n, LENGTH), "{place}");
+    }
+    assert!(!s.out.join("a/Set/n2.bin").exists() && !s.out.join("b/Set/n1.bin").exists());
+    assert!(s.links.torrent_files(&gid).await.unwrap().iter().all(|f| f.own));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_copy_never_touches_another_file_and_its_real_place_is_told() {
+    let (dir, swarm) = (Scratch::new(), set_of(1, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1], "").await.gid;
+    let asked = |folder: &str| s.out.join(folder).join("n1.bin");
+    // The same length, but another file.
+    let (others, beside) = (vec![7u8; LENGTH], asked("b").with_file_name("n1.bin.pathweft-copy"));
+    std::fs::create_dir_all(s.out.join("b")).unwrap();
+    std::fs::write(asked("b"), &others).unwrap();
+    std::fs::write(&beside, b"not ours").unwrap();
+    let want = |folder: &str, own: bool| Want { index: 1, place: Some(asked(folder)), own };
+    s.links.want_files(&gid, &[want("b", false), want("c", false), want("d", false), want("d", true)]).await.unwrap();
+    assert!(s.links.copies_of(&gid, 1).iter().all(|c| !c.done && c.path.is_none()));
+    // Nobody wants c any more; d is the owner's too.
+    s.links.withdraw_place(&gid, 1, &asked("c")).unwrap();
+    s.links.withdraw_place(&gid, 1, &asked("d")).unwrap();
+    swarm.seed.allow.send_replace(ALL);
+    until("both copies are made", async || Some(s.links.copies_of(&gid, 1)).filter(|c| c.len() == 2 && c.iter().all(|c| c.done))).await;
+    // One that was withdrawn while it was being written gets no name.
+    let file = s.links.torrent_files(&gid).await.unwrap().remove(0);
+    let (links, late, id) = (Arc::clone(&s.links), Copy::new(1, asked("c"), &file, false), gid.clone());
+    let unfinished = s.out.join("late");
+    tokio::task::spawn_blocking(move || links.make_copy(&id, &late, &unfinished)).await.unwrap().unwrap();
+    assert!(!asked("c").exists() && !s.out.join("late").exists());
+    s.end().await;
+
+    let s = start(&dir).await;
+    let told: Vec<_> = s.links.copies_of(&gid, 1).into_iter().map(|c| (c.asked, c.path.unwrap(), c.done, c.error)).collect();
+    let real = dir.out().join("b").join("n1 (2).bin");
+    let d = dir.out().join("d").join("n1.bin");
+    assert_eq!(told, [(dir.out().join("b").join("n1.bin"), real.clone(), true, None), (d.clone(), d.clone(), true, None)]);
+    assert!(std::fs::read(dir.out().join("b/n1.bin")).unwrap() == others && std::fs::read(&beside).unwrap() == b"not ours");
+    assert!([real, d].iter().all(|p| std::fs::read(p).unwrap() == swarm.seed.data));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn the_reader_of_finished_files_stops_without_an_engine() {
+    let (links, dir) = test_links(RpcClient::new(crate::pick_free_loopback_port().unwrap(), "s").unwrap());
+    let (stop, stopped) = watch::channel(false);
+    let reader = tokio::spawn(Arc::clone(&links).torrent_loop(Links::engine_events(), stopped));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), reader).await.expect("it still waits for the engine").unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An engine with one running torrent of two files; `more` changes its first file.
+fn running(place: &Path, more: Value, settled: bool) -> Value {
+    let file = |n: usize, path: PathBuf| json!({ "index": n, "name": format!("n{n}.bin"), "path": path, "length": 8, "completedLength": 0, "paused": false });
+    let mut first = file(1, place.into());
+    more.as_object().unwrap().iter().for_each(|(k, v)| first[k] = v.clone());
+    json!({ "gid": "00ab", "status": "active", "infoHash": "ab".repeat(20), "bittorrent": { "info": { "name": "Set" } }, "pathweftFiles": { "count": 2, "settled": settled, "selected": [first, file(2, place.with_file_name("n2.bin"))] } })
+}
+
+fn answer(result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
+}
+
+/// The engine has a write of the file left when it takes the change, and does it a moment later.
+#[tokio::test]
+async fn a_file_is_deleted_only_after_the_last_write_of_it() {
+    let scratch = Scratch::new();
+    let place = scratch.0.join("n1.bin");
+    std::fs::write(&place, b"old").unwrap();
+    let (file, changed, looks) = (place.clone(), AtomicBool::new(false), AtomicU64::new(0));
+    let rpc = mock_rpc(move |method, _| match method {
+        "aria2.tellStatus" => {
+            let mut settled = true;
+            if changed.load(SeqCst) {
+                settled = looks.fetch_add(1, SeqCst) >= 3;
+                if !settled {
+                    std::fs::write(&file, b"late").unwrap();
+                }
+            }
+            answer(running(&file, json!({}), settled))
+        }
+        "aria2.changeOption" => {
+            changed.store(true, SeqCst);
+            answer(json!("OK"))
+        }
+        "aria2.getOption" => answer(json!({})),
+        _ => answer(json!("OK")),
+    })
+    .await;
+    let (links, dir) = test_links(rpc);
+    links.let_go_files("00ab", &[1], true).await.unwrap();
+    assert!(!place.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn resume_of_a_failed_file_starts_its_running_torrent_over() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (log, paused) = (Arc::clone(&asked), AtomicBool::new(false));
+    let rpc = mock_rpc(move |method, _| {
+        if matches!(method, "aria2.pause" | "aria2.unpause") {
+            paused.store(method == "aria2.pause", SeqCst);
+            log.lock().unwrap().push(method.to_string());
+        }
+        match method {
+            "aria2.tellStatus" => {
+                // Its bytes came with the pieces of the other file, but it could not be written.
+                let mut d = running(Path::new("C:/none/n1.bin"), json!({ "completedLength": 8, "delivered": false, "error": "Access is denied" }), true);
+                if paused.load(SeqCst) {
+                    d["status"] = json!("paused");
+                }
+                answer(d)
+            }
+            "aria2.getOption" => answer(json!({})),
+            _ => answer(json!("OK")),
+        }
+    })
+    .await;
+    let (links, dir) = test_links(rpc);
+    assert_eq!(links.torrent_files("00ab").await.unwrap()[0].state, "error");
+    links.pause_files("00ab", &[1], false).await.unwrap();
+    assert_eq!(*asked.lock().unwrap(), ["aria2.pause", "aria2.unpause"]);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]

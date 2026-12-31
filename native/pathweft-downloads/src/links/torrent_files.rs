@@ -1,6 +1,7 @@
 //! The files of one torrent, each by itself (docs/DOWNLOADS-TORRENTS.md): chosen, paused, let go, cleared and put first without touching the
 //! others. What the engine cannot know, whose choice a file is and where else it is wanted, is kept in links.json.
 
+use super::torrent_add::Request;
 use super::torrent_copies::Copy;
 use super::{Links, Store, key_of, plain_error};
 use crate::rpc_client::CallError;
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -16,9 +17,9 @@ pub(super) const SELECT: &str = "select-file";
 pub(super) const PLACES: &str = "pathweft-file-places";
 pub(super) const PAUSED: &str = "pathweft-file-pause";
 pub(super) const PRIORITY: &str = "pathweft-file-priority";
-const KEYS: &[&str] = &["gid", "status", "infoHash", "seeder", "dir", "bittorrent", "errorMessage", "pathweftChoose", "pathweftFiles"];
+const KEYS: &[&str] = &["gid", "status", "infoHash", "seeder", "dir", "bittorrent", "errorMessage", "pathweftChoose", "pathweftFiles", "stopping"];
 const GONE: &str = "It is no longer in the list as it was; look at the list again";
-const LOST: &str = "The engine's answer was lost; look at the list";
+pub(super) const LOST: &str = "The engine's answer was lost; look at the list";
 const UNSAVED: &str = "The list of downloads could not be saved, so nothing was changed";
 
 /// One file of a torrent, `<gid>#<index>`; the index counts from 1, as in select-file.
@@ -93,11 +94,14 @@ pub(super) struct Kept {
     /// Files let go after the download had ended: the engine changes no choice of such a one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub gone: BTreeSet<usize>,
+    /// Adds that came before the names of the files, the first one first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<Request>,
 }
 
 impl Kept {
     fn is_empty(&self) -> bool {
-        !self.whole && self.own.is_empty() && self.copies.is_empty() && self.cleared.is_empty() && self.gone.is_empty()
+        !self.whole && self.own.is_empty() && self.copies.is_empty() && self.cleared.is_empty() && self.gone.is_empty() && self.requests.is_empty()
     }
 
     fn owns(&self, index: usize) -> bool {
@@ -128,6 +132,19 @@ impl Kept {
         }
     }
 
+    pub(super) fn show(&mut self, files: impl Iterator<Item = usize>) {
+        for n in files {
+            self.cleared.remove(&n);
+            self.gone.remove(&n);
+        }
+    }
+
+    pub(super) fn ask(&mut self, request: Request) {
+        if !self.requests.contains(&request) {
+            self.requests.push(request);
+        }
+    }
+
     fn take_in(&mut self, other: Self) {
         self.whole |= other.whole;
         self.cleared.retain(|n| !other.own.contains(n));
@@ -135,6 +152,7 @@ impl Kept {
         self.cleared.extend(other.cleared);
         self.gone.extend(other.gone);
         self.own.extend(other.own);
+        other.requests.into_iter().for_each(|r| self.ask(r));
         for c in other.copies {
             if !self.copies.iter().any(|have| have.is(c.index, &c.path)) {
                 self.copies.push(c);
@@ -223,7 +241,8 @@ pub(super) fn chosen(d: &Value) -> Vec<TorrentFile> {
     d["pathweftFiles"]["selected"].as_array().into_iter().flatten().map(|f| {
         let text = |name: &str| f[name].as_str().unwrap_or("").to_string();
         let (length, done, mut error) = (number(&f["length"]), number(&f["completedLength"]), text("error"));
-        let state = if done >= length && d["bittorrent"]["info"].is_object() {
+        // Its bytes can all be there and not in its own file: that one could not be written.
+        let state = if done >= length && f["delivered"] != false && d["bittorrent"]["info"].is_object() {
             "complete"
         } else if !error.is_empty() || matches!(status, "error" | "removed") {
             "error"
@@ -246,7 +265,7 @@ fn live(d: &Value) -> bool {
     matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"))
 }
 
-fn hash(d: &Value) -> &str {
+pub(super) fn hash(d: &Value) -> &str {
     d["infoHash"].as_str().unwrap_or("")
 }
 
@@ -267,11 +286,11 @@ pub(super) fn list(numbers: impl IntoIterator<Item = usize>) -> String {
 }
 
 /// The lines `N=value` of a list by files.
-fn by_file(lines: &str) -> BTreeMap<usize, String> {
+pub(super) fn by_file(lines: &str) -> BTreeMap<usize, String> {
     lines.lines().filter_map(|l| l.split_once('=')).filter_map(|(n, v)| Some((n.trim().parse().ok()?, v.to_string()))).collect()
 }
 
-fn as_lines(of: &BTreeMap<usize, String>) -> String {
+pub(super) fn as_lines(of: &BTreeMap<usize, String>) -> String {
     of.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("\n")
 }
 
@@ -330,6 +349,16 @@ impl Links {
         Ok(before)
     }
 
+    /// What is kept finds its download.
+    pub(super) fn settle_kept(&self, change: impl FnOnce(&mut Store)) {
+        let mut s = self.store();
+        let before = s.torrents.clone();
+        change(&mut s);
+        if s.torrents != before && let Err(e) = self.write(&mut s) {
+            tracing::warn!("{e}");
+        }
+    }
+
     /// The engine did not take it: as it was before.
     pub(super) fn keep_as_before(&self, before: Vec<Kept>) {
         let mut s = self.store();
@@ -372,7 +401,7 @@ impl Links {
                 },
             }
         }
-        self.widen_ended(gid, files).await
+        self.widen_ended(gid, files, false).await
     }
 
     /// None when the download is just finished and takes no more files.
@@ -408,6 +437,7 @@ impl Links {
                 // It may have the change: asked for once more nothing is added twice.
                 Err(CallError::Uncertain(_)) => return Err(LOST.into()),
             }
+            self.place_files_now(gid).await;
             // It had stopped itself with nothing left but files that are paused, or waited for this choice.
             let idle = known.iter().filter(|f| f.state != "complete").all(|f| set_paused(d, f.index));
             if d["status"] == "paused" && idle {
@@ -420,7 +450,7 @@ impl Links {
     }
 
     /// The torrent has ended: it is added again with what it had and the new files. The engine checks what is there and fetches nothing twice.
-    async fn widen_ended(&self, gid: &str, files: &[Want]) -> Result<Wanted, String> {
+    pub(super) async fn widen_ended(&self, gid: &str, files: &[Want], paused: bool) -> Result<Wanted, String> {
         let _reservation = self.reserve_replacement(gid).ok_or("It is being added again this moment; try again")?;
         let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
         let row = self.torrent_row(gid).await?;
@@ -433,10 +463,18 @@ impl Links {
             let magnet = super::shared::magnet_of(&d).ok_or("This torrent cannot be added again")?;
             let mut o = self.kept_options(gid, &d).await?;
             let mut at = by_file(o.get(PLACES).and_then(Value::as_str).unwrap_or(""));
-            at.extend(added.iter().filter_map(|w| Some((w.index, w.place.as_ref()?.to_string_lossy().into_owned()))));
+            // One that was chosen before keeps its place, and gets this one as a copy.
+            let new = added.iter().filter(|w| !there.iter().any(|f| f.index == w.index));
+            at.extend(new.filter_map(|w| Some((w.index, w.place.as_ref()?.to_string_lossy().into_owned()))));
+            let mut stay = listed(o.get(PAUSED).and_then(Value::as_str).unwrap_or(""));
+            stay.retain(|n| !wanted.added.contains(n));
             let select: BTreeSet<usize> = there.iter().map(|f| f.index).chain(wanted.added.iter().copied()).collect();
             o.insert(SELECT.into(), json!(list(select)));
             o.insert(PLACES.into(), json!(as_lines(&at)));
+            o.insert(PAUSED.into(), json!(list(stay)));
+            if paused {
+                o.insert("pause".into(), json!("true"));
+            }
             match self.move_in_engine(gid, &d, &[magnet], &o).await {
                 Ok(new) => wanted.gid = new,
                 Err(CallError::Rejected(e)) => { self.keep_as_before(before); return Err(plain_error(&e)) }
@@ -449,10 +487,19 @@ impl Links {
 
     /// Pauses or resumes single files. With none left to fetch the whole download is paused, and it goes on with the first that is resumed.
     pub(super) async fn pause_files(&self, gid: &str, files: &[usize], paused: bool) -> Result<(), String> {
+        self.pause_or_go_on(gid, files, paused).await.map(|_| ())
+    }
+
+    /// Gives the id of the download, another one when it had ended.
+    pub(super) async fn pause_or_go_on(&self, gid: &str, files: &[usize], paused: bool) -> Result<String, String> {
         let _turn = self.torrents.turn.lock().await;
         let d = self.torrent_row(gid).await?;
         if !live(&d) {
-            return Err(if paused { "This download has ended".into() } else { "This download has ended; start it again as a whole".into() });
+            if paused {
+                return Err("This download has ended".into());
+            }
+            let again = chosen(&d).iter().filter(|f| f.state != "complete" && files.contains(&f.index)).map(|f| Want { index: f.index, place: None, own: false }).collect::<Vec<_>>();
+            return self.widen_ended(gid, &again, false).await.map(|w| w.gid);
         }
         if d["pathweftChoose"] == "true" {
             return Err("Choose its files first".into());
@@ -477,9 +524,24 @@ impl Links {
             self.engine_does("aria2.pause", gid).await?;
         } else if !paused && whole && open.iter().any(|n| files.contains(n)) {
             self.engine_does("aria2.unpause", gid).await?;
+        } else if !paused && chosen(&d).iter().any(|f| f.state == "error" && files.contains(&f.index)) {
+            self.start_over(gid).await?;
         }
         let _ = self.rpc.save_session().await;
-        Ok(())
+        Ok(gid.into())
+    }
+
+    /// The engine tries a file that failed again when its torrent starts, with all that it has.
+    async fn start_over(&self, gid: &str) -> Result<(), String> {
+        self.engine_does("aria2.pause", gid).await?;
+        for _ in 0..300 {
+            let d = self.torrent_row(gid).await?;
+            if d["status"] == "paused" && d["stopping"] != "true" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.engine_does("aria2.unpause", gid).await
     }
 
     /// Resume of a whole torrent leaves files alone that were paused singly. When there are no others, those are what is meant.
@@ -538,11 +600,25 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         if delete_from_disk {
+            self.settled(gid).await;
             for f in theirs {
                 delete(&f.place, &f.name).await?;
             }
         }
         Ok(())
+    }
+
+    /// A write that began before a file was let go would make it again. The engine says when there is none left.
+    async fn settled(&self, gid: &str) {
+        let mut lost = 0;
+        while lost < 3 && !self.torrents.stop.load(SeqCst) {
+            match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {
+                Ok(d) if live(&d) && d["pathweftFiles"]["settled"] == false => lost = 0,
+                Err(CallError::Uncertain(_)) => lost += 1,
+                _ => return,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Files that were let go after the end are not fetched when the torrent starts again.
@@ -620,7 +696,7 @@ impl Links {
         if action == "priority" && !matches!(priority, "high" | "normal" | "low") {
             return Err("The priority is high, normal or low".into());
         }
-        let (mut torrents, mut errors, mut changed) = (BTreeMap::<String, Vec<usize>>::new(), Map::new(), Vec::new());
+        let (mut torrents, mut errors, mut changed, mut moved) = (BTreeMap::<String, Vec<usize>>::new(), Map::new(), Vec::new(), Map::new());
         for id in ids {
             match FileId::parse(id) {
                 Some(f) => torrents.entry(f.gid).or_default().push(f.index),
@@ -640,7 +716,7 @@ impl Links {
             let (files, missing): (Vec<usize>, Vec<usize>) = files.into_iter().partition(|n| there.contains(n));
             errors.extend(missing.iter().map(|n| (format!("{gid}#{n}"), json!(GONE))));
             let done = match action {
-                "pause" | "resume" => self.pause_files(&now, &files, action == "pause").await,
+                "pause" | "resume" => self.pause_or_go_on(&now, &files, action == "pause").await.map(|to| if to != gid { moved.insert(gid.clone(), json!(to)); }),
                 "remove" => self.let_go_files(&now, &files, delete).await,
                 "clear" => self.clear_files(&now, &files).await,
                 _ => self.put_files_first(&now, &files, priority).await,
@@ -651,7 +727,7 @@ impl Links {
                 Err(e) => errors.extend(ids.map(|id| (id, json!(e)))),
             }
         }
-        Ok(json!({ "changed": changed, "errors": errors }))
+        Ok(json!({ "changed": changed, "errors": errors, "moved": moved }))
     }
 }
 
