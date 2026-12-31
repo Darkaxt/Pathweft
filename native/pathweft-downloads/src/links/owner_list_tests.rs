@@ -10,7 +10,19 @@ async fn give_list(s: &Service, swarm: &Swarm) {
 }
 
 async fn row_with(s: &Service, files: &[usize]) -> String {
-    until("its file is chosen", async || Some(only_row(s).await).filter(|(_, there)| there == files)).await.0
+    let mut last = Vec::new();
+    for _ in 0..200 {
+        last = rows_of(s).await;
+        last.retain(|d| !d["belongsTo"].is_string());
+        if let [row] = last.as_slice() {
+            let gid = row["gid"].as_str().unwrap();
+            if s.links.torrent_files(gid).await.is_ok_and(|there| there.iter().map(|f| f.index).eq(files.iter().copied())) {
+                return gid.into();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not {files:?}: {last:?}");
 }
 
 async fn own(s: &Service, gid: &str) -> Vec<usize> {

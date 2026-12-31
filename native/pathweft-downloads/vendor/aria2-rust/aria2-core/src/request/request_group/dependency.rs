@@ -442,6 +442,18 @@ impl BtDependency {
         let mut ctx = ctx;
         apply_file_mappings(&mut ctx, &self.file_mappings).map_err(|error| error.to_string())?;
         if !self.file_mappings.is_empty() && !self.is_chosen_in_torrent() {
+            let numbers = ctx.get_file_entries().iter().enumerate();
+            let listed = numbers
+                .filter(|(_, file)| file.is_requested())
+                .map(|(index, _)| index + 1)
+                .collect();
+            {
+                // Before anybody can join it: later the choice is not only the list's.
+                let mut payload = payload.recover_mut();
+                if payload.options().pathweft_mark.is_none() {
+                    payload.note_listed(&super::file_selection::format_index_list(&listed));
+                }
+            }
             // The list's own numbers mean other files here.
             if let Some(chosen) = choice_of_names(&mut ctx) {
                 payload.recover_mut().apply_runtime_options(chosen)?;

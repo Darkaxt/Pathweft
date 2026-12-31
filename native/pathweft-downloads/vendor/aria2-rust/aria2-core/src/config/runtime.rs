@@ -315,6 +315,7 @@ pub const INITIAL_REQUEST_OPTIONS: &[&str] = &[
     "parameterized-uri",
     "pathweft-encrypted",
     "pathweft-file-places",
+    "pathweft-listed",
     "pathweft-mark",
     "pathweft-no-torrents",
     "pathweft-output",

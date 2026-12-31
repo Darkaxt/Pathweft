@@ -5,6 +5,7 @@ use super::lists::{Hand, Part};
 use super::routes::named;
 use super::waiting::described;
 use super::*;
+use crate::links::finished::FINISHED_KEYS;
 use crate::links::torrent_files::{TorrentFile, chosen, list};
 use crate::resolver::text::safe_name;
 use aria2_protocol::bittorrent::magnet::{MagnetLink, files_in_link};
@@ -338,6 +339,17 @@ impl Links {
             }
         }
         led
+    }
+
+    /// Before a program pauses or lets go of files of this download: a link list of the owner may just have joined it, and what that chose
+    /// is his (#966).
+    pub(super) async fn his_lists(&self, gid: &str) -> Result<(), String> {
+        for d in self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await?.iter().filter(|d| d["followedBy"][0] == gid) {
+            if !self.led_his(d).await {
+                return Err("A link list of the owner is just joining this download; try again".into());
+            }
+        }
+        Ok(())
     }
 
     /// The same for a link list of the owner, which no submission has: its files are his in the download that goes on. `d`: the ended row.

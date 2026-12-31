@@ -340,6 +340,10 @@ pub struct HttpFtpArgs {
     #[arg(long = "pathweft-mark", value_name = "TEXT")]
     pub pathweft_mark: Option<String>,
 
+    /// The files of a torrent that a link list of nobody's mark chose; the engine sets it
+    #[arg(long = "pathweft-listed", value_name = "NUMBERS")]
+    pub pathweft_listed: Option<String>,
+
     /// Use only the plain addresses of a metalink
     #[arg(long = "pathweft-no-torrents", num_args(0..=1), require_equals = true, default_missing_value = "true", value_name = "true|false")]
     pub pathweft_no_torrents: Option<bool>,

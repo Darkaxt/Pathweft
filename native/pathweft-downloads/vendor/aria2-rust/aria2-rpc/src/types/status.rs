@@ -300,6 +300,9 @@ pub struct StatusInfo {
     /// Pathweft PROG-15: what the service added this download for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_mark: Option<String>,
+    /// Pathweft #966: the files of a torrent that a link list without a mark chose, as "2,3".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_listed: Option<String>,
     /// Pathweft DL-24: "true" while the download waits for its files to be chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_choose: Option<String>,
@@ -436,6 +439,7 @@ impl Default for StatusInfo {
             written_file: None,
             pathweft_size: None,
             pathweft_mark: None,
+            pathweft_listed: None,
             pathweft_choose: None,
             pathweft_private: None,
             pathweft_trackers: None,

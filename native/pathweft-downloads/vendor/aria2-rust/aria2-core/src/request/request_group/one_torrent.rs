@@ -185,7 +185,23 @@ impl RequestGroup {
                 snapshot.insert("pathweft-mark".into(), mark.clone().into());
             }
         }
+        if let Some(listed) = ended.attrs.get("pathweftListed") {
+            self.note_listed(listed);
+        }
         self.check_files_at_start();
+    }
+
+    /// #966: a link list chose these files, besides those that one chose before.
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn note_listed(&mut self, files: &str) {
+        let all = match &self.options.pathweft_listed {
+            Some(before) if before != files => format!("{before},{files}"),
+            _ => files.to_string(),
+        };
+        if let Some(snapshot) = &mut self.option_snapshot {
+            snapshot.insert("pathweft-listed".into(), all.clone().into());
+        }
+        Arc::make_mut(&mut self.options).pathweft_listed = Some(all);
     }
 
     /// Only for one that is in no list yet.

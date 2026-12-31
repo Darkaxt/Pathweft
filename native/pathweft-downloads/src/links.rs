@@ -821,11 +821,15 @@ impl Links {
             "gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed",
             "uploadSpeed", "dir", "errorCode", "errorMessage", "infoHash", "seeder", "bittorrent",
             "stopping", "writtenFile", "belongsTo", "pathweftSize", "pathweftMark", "pathweftChoose",
-            "pathweftFiles",
+            "pathweftFiles", "pathweftListed",
         ];
         let mut all = self.rpc.tell_active_keys(ALL_KEYS).await?;
         all.extend(self.rpc.tell_waiting_all_keys(ALL_KEYS).await?);
         all.extend(self.rpc.tell_stopped_all_keys(ALL_KEYS).await?);
+        for d in &all {
+            // Not written down it is before anything is done with that torrent.
+            let _ = self.keep_listed(d);
+        }
         Ok(all)
     }
 }

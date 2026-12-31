@@ -227,6 +227,7 @@ impl Links {
 
     /// The numbers of these files that nobody else wants to go on: no other submission, and not the owner.
     async fn only_here(&self, id: &str, gid: &str, files: &Of) -> Result<Vec<usize>, String> {
+        self.his_lists(gid).await?;
         let there = self.torrent_files(gid).await?;
         let his = |n: usize| there.iter().any(|f| f.index == n && f.own);
         let b = self.programs.book();
@@ -312,6 +313,7 @@ impl Links {
 
     /// Tells the numbers that left the download.
     pub(super) async fn let_go_numbers(&self, id: &str, gid: &str, files: &[usize], delete: bool) -> Result<Vec<usize>, String> {
+        self.his_lists(gid).await?;
         let there = self.torrent_files(gid).await?;
         let (free, stop, waited) = {
             let b = self.programs.book();

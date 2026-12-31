@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 const KEPT: usize = 1000;
+pub(super) const FINISHED_KEYS: &[&str] = &[
+    "gid", "status", "totalLength", "completedLength", "dir", "infoHash",
+    "seeder", "bittorrent", "followedBy", "pathweftFiles", "pathweftListed", "writtenFile", "pathweftMark", "belongsTo",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Finish {
@@ -180,10 +184,6 @@ impl Links {
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
         let count = |n: &str| stat[n].as_str().unwrap_or("").to_string();
         let counts = ["numActive", "numWaiting", "numStopped", "numStoppedTotal"].map(count).join(":");
-        const FINISHED_KEYS: &[&str] = &[
-            "gid", "status", "totalLength", "completedLength", "dir", "infoHash",
-            "seeder", "bittorrent", "followedBy", "pathweftFiles", "writtenFile", "pathweftMark", "belongsTo",
-        ];
         let mut rows = Vec::new();
         if self.finished.state().counts != counts {
             let Ok(stopped) = self.rpc.tell_stopped_all_keys(FINISHED_KEYS).await else { return };
@@ -199,6 +199,10 @@ impl Links {
         // A torrent changes no count when it goes from downloading to seeding.
         if count("numActive") != "0" {
             rows.extend(self.rpc.tell_active_keys(FINISHED_KEYS).await.unwrap_or_default());
+        }
+        for d in rows.iter().filter(|d| !d["followedBy"].is_array()) {
+            // Not written down it is at the next look at that torrent.
+            let _ = self.keep_listed(d);
         }
         let at = now();
         let mut new = false;

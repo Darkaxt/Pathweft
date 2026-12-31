@@ -91,6 +91,9 @@ impl CoreRpcBackend {
         // Pathweft PROG-15.
         info.pathweft_mark = group.options().pathweft_mark.clone();
 
+        // Pathweft (#966).
+        info.pathweft_listed = group.options().pathweft_listed.clone();
+
         // Pathweft DL-24.
         info.pathweft_choose = group.waits_for_choice().then(|| "true".to_string());
 
@@ -212,6 +215,7 @@ impl CoreRpcBackend {
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
         info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
+        info.pathweft_listed = result.attrs.get("pathweftListed").cloned();
         info.pathweft_private = result.attrs.get("pathweftPrivate").cloned();
         #[cfg(feature = "bittorrent")]
         {

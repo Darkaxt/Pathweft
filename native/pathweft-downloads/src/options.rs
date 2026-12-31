@@ -83,6 +83,7 @@ pub const OWNED_OPTIONS: &[(&str, &str)] = &[
     ("pathweft-file-priority", "Set by Pathweft for each download"),
     ("pathweft-size", "Set by Pathweft for each download"),
     ("pathweft-mark", "Set by Pathweft for each download"),
+    ("pathweft-listed", "Set by the engine for each download"),
     ("pathweft-no-torrents", "Set by Pathweft for each download"),
     // Parsed by the engine but not used at run time (DL-19)
     ("dscp", "Accepted by the engine but has no effect"),

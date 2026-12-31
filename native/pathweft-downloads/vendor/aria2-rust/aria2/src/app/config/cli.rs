@@ -293,6 +293,7 @@ impl App {
         set_bool_true!("use-head", h.use_head);
         set_bool_true!("pathweft-encrypted", h.pathweft_encrypted);
         set_str!("pathweft-mark", h.pathweft_mark);
+        set_str!("pathweft-listed", h.pathweft_listed);
         set_bool_true!("pathweft-no-torrents", h.pathweft_no_torrents);
         set_str!("pathweft-output", h.pathweft_output);
         set_str!("pathweft-size", h.pathweft_size);
