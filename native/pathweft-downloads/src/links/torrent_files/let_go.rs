@@ -1,7 +1,8 @@
 //! Files that leave a torrent, and with them the disk when nothing writes to them any more and nobody else has them.
 
-use super::evidence::{Evidence, OTHER, Stamp, UNPROVEN, delete_only};
+use super::evidence::{Evidence, Stamp, UNPROVEN, delete_only};
 use super::*;
+use crate::links::torrent_add::same_place;
 use aria2_core::filesystem::control_file::ControlFile;
 use std::sync::atomic::Ordering::SeqCst;
 use tokio::sync::MutexGuard;
@@ -96,9 +97,9 @@ impl Links {
         // Out of his sight, but a program still waits for it.
         let waited = |n: usize| there.iter().any(|f| f.index == n && f.state != "complete") && self.programs.waits_for(gid, n);
         let last = left.iter().all(|n| hidden(*n) && !waited(*n));
-        let mut proof = if delete_from_disk { self.evidence(gid, &theirs).await } else { Evidence::default() };
+        let mut proof = if delete_from_disk { self.evidence(gid).await } else { Evidence::default() };
         if last {
-            self.take_away(gid, delete_from_disk.then_some((theirs.as_slice(), &mut proof))).await?;
+            self.take_away(gid, delete_from_disk.then_some(&mut proof)).await?;
             self.keep_torrent(gid, hash(&d), |t| {
                 t.let_go(files);
                 (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default();
@@ -156,7 +157,7 @@ impl Links {
     async fn delete_when_certain(&self, gid: &str, files: Vec<&TorrentFile>, proof: &Evidence, taken: bool, whole: bool, turn: MutexGuard<'_, ()>) -> Gone {
         let mut gone = Gone::default();
         // What lies at the place of the others is not of this download (#971). It is named when the list showed it as the download's.
-        let (mut files, others): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.into_iter().partition(|f| f.claimed);
+        let (mut files, others): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.into_iter().partition(|f| f.claimed || proof.of(f.index).is_some());
         let shown: Vec<&TorrentFile> = others.into_iter().filter(|f| (whole || f.state == "complete") && !matches!(Stamp::of(&f.place), Ok(None))).collect();
         gone.stay(&shown, UNPROVEN);
         if files.is_empty() {
@@ -182,38 +183,52 @@ impl Links {
             gone.stay(&files, why);
             return gone;
         }
+        self.delete_proven(gid, &files, proof, whole, &mut gone).await;
+        gone
+    }
+
+    /// Only what the engine names, where it has it now. What lies where the list had shown the file is not touched. The caller has the turn.
+    async fn delete_proven(&self, gid: &str, files: &[&TorrentFile], proof: &Evidence, whole: bool, gone: &mut Gone) {
         let Ok(places) = self.places_of_others(gid).await else {
-            gone.stay(&files, UNREAD);
-            return gone;
+            return gone.stay(files, UNREAD);
         };
-        // Under another path it can be the same file.
-        let ids: BTreeSet<(u32, u64)> = if whole { places.iter().filter_map(|p| Stamp::of(Path::new(p)).ok()??.id()).collect() } else { BTreeSet::new() };
-        let (kept, free): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.iter().copied().partition(|f| places.contains(&key_of(&f.place.to_string_lossy())));
         let now = self.store().id_now(gid);
-        // The look comes before the engine's answer, and only what it saw is deleted.
-        let looks: Vec<_> = free.iter().map(|f| Stamp::of(&f.place)).collect();
-        let claimed = match self.claimed_now(&now).await {
-            Ok(claimed) => claimed,
-            Err(why) => {
-                gone.stay(&files, why);
-                return gone;
-            }
+        let last = match self.claimed_now(&now).await {
+            Ok(last) => last.unwrap_or_default(),
+            Err(why) => return gone.stay(files, why),
         };
-        // One that stays keeps no other one on the disk.
-        gone.stay(&kept, SHARED);
-        for (f, there) in free.into_iter().zip(looks) {
-            let done = match proof.allows(f, there, claimed.as_ref()) {
-                Ok(Some(ours)) if ours.id().is_some_and(|id| ids.contains(&id)) => Err(SHARED.into()),
-                Ok(ours) => delete_file(&f.place, &f.name, ours).await.map(|()| ours.is_some()),
-                Err(why) => Err(why.into()),
+        // It may name no file any more that it has let go. The answer before is as good: the mark has to fit what lies there now.
+        let found = |f: &TorrentFile| last.of(f.index).or_else(|| proof.of(f.index));
+        // Under another path it can be the same file.
+        let ids: BTreeSet<(u32, u64)> = if whole || files.iter().any(|f| found(f).is_some_and(|p| !same_place(&p.place, &f.place))) {
+            places.iter().filter_map(|p| Stamp::of(Path::new(p)).ok()??.id()).collect()
+        } else {
+            BTreeSet::new()
+        };
+        for f in files.iter().copied() {
+            let Some(ours) = found(f) else {
+                match Stamp::of(&f.place) {
+                    Ok(None) => clear_folders(&f.place, &f.name),
+                    _ => gone.stay(&[f], UNPROVEN),
+                }
+                continue;
+            };
+            // One that stays keeps no other one on the disk.
+            let done = if places.contains(&key_of(&ours.place.to_string_lossy())) || ids.contains(&ours.id) {
+                Err(SHARED.to_string())
+            } else if ours.place.parent().zip(f.place.parent()).is_none_or(|(now, then)| !same_place(now, then)) {
+                Err("it lies in another folder now than the list said".into())
+            } else {
+                delete_only(&ours.place, |there| ours.is(there)).await
             };
             match done {
-                Ok(true) => gone.deleted.push(f.place.clone()),
-                Ok(false) => {}
-                Err(why) => gone.stay(&[f], &why),
+                Ok(there) => {
+                    clear_folders(&ours.place, &f.name);
+                    gone.deleted.extend(there.then(|| ours.place.clone()));
+                }
+                Err(why) => gone.kept.push((ours.place.clone(), why)),
             }
         }
-        gone
     }
 
     /// What the download has chosen now, under the id it has now; nothing when it is gone or waits for a choice.
@@ -305,8 +320,8 @@ async fn delete_control(d: &Value, alone: Option<&Path>, gone: &mut Gone) {
         if named.is_none_or(|h| !h.eq_ignore_ascii_case(hash(d))) {
             continue;
         }
-        match delete_only(&place, &there).await {
-            Ok(()) => gone.deleted.push(place),
+        match delete_only(&place, |now| *now == there).await {
+            Ok(gone_now) => gone.deleted.extend(gone_now.then_some(place)),
             Err(why) => gone.kept.push((place, why)),
         }
     }
@@ -320,14 +335,8 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
     t.let_go(files);
 }
 
-/// Off the disk, with the folders of the torrent that are empty then. `ours`: only this file goes; None when nothing lay there. Otherwise the
-/// reason why it stays.
-async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<(), String> {
-    match ours {
-        Some(ours) => delete_only(place, &ours).await?,
-        None if !matches!(Stamp::of(place), Ok(None)) => return Err(OTHER.into()),
-        None => {}
-    }
+/// The folders of the torrent that are empty once this file is gone.
+fn clear_folders(place: &Path, name: &str) {
     let inside = key_of(name);
     if inside.contains('\\') && key_of(&place.to_string_lossy()).ends_with(&format!("\\{inside}")) {
         let folders = place.ancestors().skip(1).take(inside.matches('\\').count());
@@ -337,5 +346,4 @@ async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<()
             }
         }
     }
-    Ok(())
 }

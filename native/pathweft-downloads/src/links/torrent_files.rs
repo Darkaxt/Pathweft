@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::Notify;
 
-mod evidence;
+pub(in crate::links) mod evidence;
 mod let_go;
 
 pub(super) const SELECT: &str = "select-file";
@@ -750,8 +750,8 @@ impl Links {
     }
 
     /// The download goes, also from the results.
-    /// `proof`: of the files that are deleted then, looked up once more after the last write, before the engine forgets them (#996).
-    async fn take_away(&self, gid: &str, mut proof: Option<(&[&TorrentFile], &mut evidence::Evidence)>) -> Result<(), String> {
+    /// `proof`: whose the files are that are deleted then, asked once more after the last write, before the engine forgets them (#996).
+    async fn take_away(&self, gid: &str, mut proof: Option<&mut evidence::Evidence>) -> Result<(), String> {
         let _reservation = self.reserve_replacement(gid).ok_or("It is being added again this moment; try again")?;
         if self.rpc.remove_download_result(gid).await.is_ok() {
             return Ok(());
@@ -763,14 +763,14 @@ impl Links {
         // The engine takes a moment to stop it.
         for n in 0..50 {
             let ended = match &mut proof {
-                Some((files, proof)) if n < 49 => {
+                Some(proof) if n < 49 => {
                     let ended = match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {
                         Ok(d) => !live(&d) && d["pathweftFiles"]["settled"] != false,
                         Err(CallError::Rejected(e)) if not_there(&e) => break,
                         Err(_) => false,
                     };
                     if ended {
-                        **proof = self.evidence(gid, files).await;
+                        **proof = self.evidence(gid).await;
                     }
                     ended
                 }

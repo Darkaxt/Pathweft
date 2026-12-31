@@ -3,6 +3,7 @@
 use super::*;
 use crate::links::replacement::tests::{mock_rpc, test_links};
 use crate::links::torrent_copies::{Copy, PARTS};
+use crate::links::torrent_files::evidence::claim_of;
 use crate::links::torrent_files::{FileId, Want};
 use crate::settings::FolderRule;
 
@@ -592,7 +593,9 @@ fn running(place: &Path, more: Value, settled: bool) -> Value {
     let file = |n: usize, path: PathBuf| json!({ "index": n, "name": format!("n{n}.bin"), "path": path, "length": 8, "completedLength": 0, "paused": false });
     let mut first = file(1, place.into());
     more.as_object().unwrap().iter().for_each(|(k, v)| first[k] = v.clone());
-    json!({ "gid": "00ab", "status": "active", "infoHash": "ab".repeat(20), "pathweftClaimed": [1, 2], "bittorrent": { "info": { "name": "Set" } }, "pathweftFiles": { "count": 2, "settled": settled, "selected": [first, file(2, place.with_file_name("n2.bin"))] } })
+    let second = place.with_file_name("n2.bin");
+    let own: Vec<Value> = [(1, place), (2, &second)].into_iter().filter_map(|(n, p)| claim_of(n, p)).collect();
+    json!({ "gid": "00ab", "status": "active", "infoHash": "ab".repeat(20), "pathweftClaimed": own, "bittorrent": { "info": { "name": "Set" } }, "pathweftFiles": { "count": 2, "settled": settled, "selected": [first, file(2, second.clone())] } })
 }
 
 fn answer(result: Value) -> Value {

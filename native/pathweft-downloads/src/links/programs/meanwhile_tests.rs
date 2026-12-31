@@ -198,6 +198,29 @@ async fn a_whole_torrent_deletes_its_own_files_and_names_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #996: the engine settles at another name after the row was read, and an unrelated file stays at the old place.
+#[tokio::test]
+async fn a_file_that_gets_its_name_after_the_list_was_read_is_deleted_there() {
+    // With others left, as the last one, and with the whole torrent: then the engine has forgotten the row before the file goes.
+    for (chosen, asked) in [(&[2, 3][..], "t#2"), (&[2][..], "t#2"), (&[2, 3][..], "t")] {
+        let (l, dir, e, _) = links().await;
+        owner_adds(&l, &dir, chosen).await;
+        write(&dir, chosen);
+        let (old, new) = (dir.join("Set").join("2.bin"), dir.join("Set").join("2.1.bin"));
+        std::fs::write(&old, "of somebody else").unwrap();
+        std::fs::write(&new, [2; SIZE as usize]).unwrap();
+        let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        e.lock().unwrap().settles.insert(2, (text(&new), text(&old)));
+        let told = l.file_change(&[asked.into()], "remove", true, "").await.unwrap();
+        assert_eq!((&told["changed"], &told["errors"]), (&json!([asked]), &json!({})), "{told}");
+        assert!(std::fs::read(&old).unwrap() == b"of somebody else" && !new.exists(), "{chosen:?} {told}");
+        assert!(!told.to_string().contains(r"\\2.bin"), "{told}");
+        assert_eq!(there(&dir, 3), asked == "t#2" && chosen.contains(&3));
+        assert_eq!(e.lock().unwrap().there, asked == "t#2" && chosen.contains(&3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[tokio::test]
 async fn without_an_answer_whose_they_are_nothing_is_deleted() {
     let (l, dir, e, _) = links().await;
