@@ -149,7 +149,7 @@ async fn a_restart_goes_on_with_the_name_and_settles_a_new_place() {
             swarm.seed.allow.send_replace(13);
             host.checked(&gid, 3 * PIECE).await;
         }
-        host = Host::start_in(host.stop().await).await;
+        host = Host::start_in(host.end().await).await;
         if host.status(&gid) == Some(DownloadStatus::Paused) {
             host.call(BackendRequest::Unpause { gid: gid.clone() }).await;
         }

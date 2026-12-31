@@ -39,7 +39,12 @@ pub(super) struct Seen {
 
 impl Seen {
     fn of(path: &Path) -> Option<Self> {
-        let open = std::fs::File::open(path).ok()?;
+        let mut look = std::fs::OpenOptions::new();
+        look.read(true);
+        // Only its attributes: to open it for reading would wait for a program that holds it.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut look, 0x80);
+        let open = look.open(path).ok()?;
         let file = open.metadata().ok().filter(|file| file.is_file())?;
         #[cfg(all(windows, feature = "bittorrent"))]
         let id = crate::filesystem::sparse_file::FileState::of(&open).ok().map(|state| state.id());
@@ -228,9 +233,14 @@ impl RequestGroup {
     pub(super) fn look_at_held_places(&self) {
         let saved = since_1970(SystemTime::now());
         for (index, path) in self.held_paths() {
-            if let Some(place) = self.carried.recover_mut().own_places.as_mut().and_then(|all| all.get_mut(&index)) {
-                place.look(&path);
-                place.saved = Some(saved);
+            // The disk can take long: nobody waits for the list meanwhile.
+            let Some(mut place) = self.of_place(index, OwnPlace::clone) else { continue };
+            place.look(&path);
+            if let Some(now) = self.carried.recover_mut().own_places.as_mut().and_then(|all| all.get_mut(&index))
+                && now.held
+                && now.at == place.at
+            {
+                (now.seen, now.saved) = (place.seen, Some(saved));
             }
         }
     }

@@ -69,7 +69,7 @@ async fn the_web_seed_of_a_later_request_gives_the_files() {
         let second = host.add_uri(&magnet, host.options("2")).await;
         assert_eq!((second.joined, &second.gid), (true, &first.gid));
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         open.send_replace(true);
         host.all_done().await;
@@ -92,7 +92,7 @@ async fn a_file_that_cannot_be_written_is_not_told_as_finished() {
     let mut host = host;
     for restart in [false, true] {
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         within("the end", || host.live().is_empty()).await;
         let result = host.app.request_man.find_stopped_result(gid).unwrap();

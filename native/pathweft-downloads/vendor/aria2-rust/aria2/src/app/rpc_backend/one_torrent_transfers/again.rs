@@ -142,7 +142,7 @@ async fn places_named_before_the_description_is_there_are_used() {
         }
         assert_eq!(host.live().len(), 1);
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         swarm.seed.allow.send_replace(ALL);
         host.all_done().await;

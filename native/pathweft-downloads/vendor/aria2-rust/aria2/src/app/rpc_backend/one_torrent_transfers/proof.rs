@@ -65,7 +65,7 @@ async fn a_file_that_is_chosen_again_looks_who_lies_at_its_place() {
                 host.pause(&gid).await;
                 let second = with(&host.options("2"), "pause", "true");
                 assert!(host.add_torrent(&swarm.torrent, second).await.joined);
-                host = Host::start_in(host.stop().await).await;
+                host = Host::start_in(host.end().await).await;
                 host.unpause(&gid).await;
             } else {
                 assert!(host.add_torrent(&swarm.torrent, host.options("2")).await.joined);
@@ -125,6 +125,19 @@ async fn right_pieces_do_not_make_a_file_ours() {
         assert!(read(&host.file("two.1.bin")) == real(&swarm.seed, &EVEN, 2), "active: {active}");
         host.stop().await;
     }
+}
+
+/// The program ended while it wrote: the list was saved before, and nobody has touched the file since.
+#[tokio::test]
+async fn a_file_goes_on_after_an_end_without_a_word() {
+    let (host, swarm, gid) = part_of_the_second(&[]).await;
+    let host = Host::start_in(host.stop().await).await;
+    swarm.seed.allow.send_replace(ALL);
+    host.all_done().await;
+    assert_eq!(host.place_of(&gid, 2).await, host.file("two.bin"));
+    assert!(read(&host.file("two.bin")) == real(&swarm.seed, &EVEN, 2));
+    assert!(!host.left("downloads").contains("set/two.1.bin"));
+    host.stop().await;
 }
 
 /// #982: the same for the clean-up.
@@ -288,7 +301,7 @@ async fn a_moved_file_that_is_not_chosen_is_not_made() {
         let places = format!("2={}", place.display());
         host.change(&gid, json!({ "pathweft-file-places": places, "select-file": "1" })).await;
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         host.unpause(&gid).await;
         runs(&host, &gid).await;
@@ -383,7 +396,7 @@ async fn a_file_that_is_whole_at_the_start_is_told_once() {
     runs(&host, &gid).await;
     host.checked(&gid, SECOND).await;
     assert_eq!(told_files(&mut events, &gid).await, [2]);
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     runs(&host, &gid).await;
     assert!(told_files(&mut events, &gid).await.is_empty());
     swarm.seed.allow.send_replace(ALL);
@@ -426,7 +439,7 @@ async fn the_place_that_was_asked_for_is_told_until_there_is_a_new_one() {
     }
     assert_eq!(told["askedPath"], asked, "{told}");
     assert!(host.told(&gid, 1).await["askedPath"].is_null());
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     runs(&host, &gid).await;
     assert_eq!(host.told(&gid, 2).await["askedPath"], asked);
     let free = place.with_file_name("free.bin");
