@@ -255,7 +255,7 @@ async fn a_file_that_is_whole_at_the_start_is_told_once() {
     assert_eq!(told_files(&mut events, &gid).await, [2]);
     let host = Host::start_in(host.stop().await).await;
     runs(&host, &gid).await;
-    assert_eq!(told_files(&mut events, &gid).await, []);
+    assert!(told_files(&mut events, &gid).await.is_empty());
     swarm.seed.allow.send_replace(ALL);
     host.all_done().await;
     assert_eq!(told_files(&mut events, &gid).await, [1]);
