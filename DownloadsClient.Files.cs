@@ -13,11 +13,13 @@ internal sealed partial class DownloadsClient
     // single-link file whose length fits the engine's length for it (exactly, once complete), with the .aria2
     // control file present while unfinished and absent once complete. The check and the deletion use one handle
     // (no-follow, no sharing), so the file checked is the file deleted. Everything else is kept and reported.
+    // #1003: of a torrent the service deletes the files, because only the engine can prove which it wrote itself.
     internal async Task<DownloadDeleteResult> RemoveAndDeleteAsync(string gid, bool deleteFiles, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return await RemoveJobAsync(gid, cancel);
         var item = await EngineStatusAsync(gid, cancel);
         if (item == null) return new DownloadDeleteResult(false, [], [], LastError ?? "The download was not found.");
+        if (deleteFiles && (item.IsTorrent || !string.IsNullOrEmpty(item.InfoHash))) return await RemoveTorrentAsync(item, cancel);
 
         bool stoppedNow = false;
         if (item.Status is "active" or "waiting" or "paused")
@@ -71,13 +73,15 @@ internal sealed partial class DownloadsClient
         var parts = new List<string>();
         if (stoppedNow) parts.Add("The download was stopped.");
         if (err != null) parts.Add(err);
-        if (kept.Count > 0) parts.Add("Kept: " + string.Join("; ", kept.Select(k => $"{Path.GetFileName(k.Path)} ({k.Reason})")));
+        if (kept.Count > 0) parts.Add(KeptText(kept));
         if (failed.Count > 0) parts.Add("Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})")));
         if (!cleared) parts.Add("Its row " + (uncertain ? "may not have been cleared" : "could not be cleared") + (LastError == null ? "." : ": " + LastError));
         bool clean = cleared && err == null && kept.Count == 0 && failed.Count == 0;
         return new DownloadDeleteResult(cleared, deleted.ToArray(), failed.ToArray(), clean ? null : string.Join(" ", parts),
             kept.ToArray(), uncertain, stoppedNow);
     }
+
+    static string KeptText(IEnumerable<(string Path, string Reason)> kept) => "Kept: " + string.Join("; ", kept.Select(k => $"{Path.GetFileName(k.Path)} ({k.Reason})"));
 
     // One output of a download: its payload with the engine's length for it, and while unfinished its .aria2
     // control file. Payload and control are checked together and deleted together, or both are kept.

@@ -583,7 +583,6 @@ internal sealed partial class PerformancePanel
         var errors = new List<string>();
         foreach (var item in whole)
         {
-            if (deleteFiles && DeletesByFile(item)) { await RemoveFilesAsync([.. item.TorrentFiles.Select(f => DownloadTree.FileOf(item, f))], true, errors); continue; }
             var res = await DownloadsClientInstance.RemoveAndDeleteAsync(item.Gid, deleteFiles);
             if (!string.IsNullOrEmpty(res.Error)) errors.Add(res.Error);
         }

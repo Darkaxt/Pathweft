@@ -561,10 +561,6 @@ internal sealed partial class PerformancePanel
         return all is [var one] ? one : null;
     }
 
-    /// Whether files are deleted by the service: it leaves alone those taken off the list before, and knows a file's place outside the torrent's folder.
-    static bool DeletesByFile(DownloadItem torrent) => torrent is { TorrentFileCount: > 1, TorrentFiles.Length: > 0 }
-        && (torrent.TorrentFiles.Length < torrent.SelectedFileCount || torrent.TorrentFiles.Any(f => f.Place.Length > 0 && !f.Place.StartsWith(DownloadsClient.WithSeparator(torrent.Dir.Replace('/', '\\')), StringComparison.OrdinalIgnoreCase)));
-
     /// Off the list, with their data when deleteFiles. A file that another download has too stays on the disk, as when a whole download is removed.
     async Task RemoveFilesAsync(DownloadItem[] files, bool deleteFiles, List<string> errors)
     {

@@ -798,7 +798,8 @@ impl Links {
         let _ = self.keep_torrent(gid, "", |t| (t.whole, t.listed, t.own, t.cleared) = (before.whole, before.listed, before.own, before.cleared));
     }
 
-    /// `pathweft.fileChange`: one change for several files, of any torrents.
+    /// `pathweft.fileChange`: one change for several files, of any torrents. `remove` takes the id of a torrent too, for all of it (#1003); the
+    /// answer then names what was `deleted`, and what was `kept` with the reason.
     pub async fn file_change(&self, ids: &[String], action: &str, delete: bool, priority: &str) -> Result<Value, String> {
         if !matches!(action, "pause" | "resume" | "remove" | "clear" | "priority") {
             return Err("Unknown action".into());
@@ -807,8 +808,10 @@ impl Links {
             return Err("The priority is high, normal or low".into());
         }
         let (mut torrents, mut errors, mut changed, mut moved) = (BTreeMap::<String, Vec<usize>>::new(), Map::new(), Vec::new(), Map::new());
+        let mut whole = Vec::new();
         for id in ids {
             match FileId::parse(id) {
+                None if action == "remove" && !id.is_empty() && !id.contains('#') => whole.push(id),
                 Some(f) => torrents.entry(f.gid).or_default().push(f.index),
                 None => { errors.insert(id.clone(), json!("This is no file of a torrent")); }
             }
@@ -837,7 +840,23 @@ impl Links {
                 Err(e) => errors.extend(ids.map(|id| (id, json!(e)))),
             }
         }
-        Ok(json!({ "changed": changed, "errors": errors, "moved": moved }))
+        let (mut deleted, mut kept) = (Vec::new(), Vec::new());
+        for gid in &whole {
+            let now = self.store().moved.get(*gid).map_or_else(|| gid.to_string(), |(to, _)| to.clone());
+            match self.let_go_whole(&now, delete).await {
+                Ok(gone) => {
+                    changed.push(gid.to_string());
+                    deleted.extend(gone.deleted);
+                    kept.extend(gone.kept.into_iter().map(|(path, reason)| json!({ "path": path, "reason": reason })));
+                }
+                Err(e) => { errors.insert(gid.to_string(), json!(e)); }
+            }
+        }
+        let mut told = json!({ "changed": changed, "errors": errors, "moved": moved });
+        if !whole.is_empty() {
+            (told["deleted"], told["kept"]) = (json!(deleted), json!(kept));
+        }
+        Ok(told)
     }
 }
 

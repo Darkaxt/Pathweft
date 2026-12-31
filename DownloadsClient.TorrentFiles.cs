@@ -84,6 +84,19 @@ internal sealed partial class DownloadsClient
             Words(r.GetProperty("errors")), r.TryGetProperty("moved", out var moved) ? Words(moved) : []);
     }
 
+    /// A whole torrent with its files, as one request (#1003). The service deletes what is proven to be the download's own and names the rest.
+    async Task<DownloadDeleteResult> RemoveTorrentAsync(DownloadItem item, CancellationToken cancel)
+    {
+        JsonElement r;
+        try { r = await CallLinksAsync("pathweft.fileChange", new { ids = new[] { item.Gid }, action = "remove", delete = true, priority = (string)null }, true, cancel); }
+        catch (DownloadUncertainOutcomeException ex) { return new(false, [], [], ex.Message, Uncertain: true); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new(false, [], [], ex.Message); }
+        if (r.GetProperty("errors").EnumerateObject().Select(e => e.Value.GetString()).FirstOrDefault() is { } error) return new(false, [], [], error);
+        string[] deleted = r.TryGetProperty("deleted", out var gone) ? [.. gone.EnumerateArray().Select(p => p.GetString())] : [];
+        (string Path, string Reason)[] kept = r.TryGetProperty("kept", out var stay) ? [.. stay.EnumerateArray().Select(k => (Str(k, "path"), Str(k, "reason")))] : [];
+        return new(true, deleted, [], kept.Length == 0 ? null : KeptText(kept), kept, Stopped: item.Status is "active" or "waiting" or "paused");
+    }
+
     static bool HasFiles(JsonElement el, out JsonElement files, out JsonElement selected)
     {
         selected = default;

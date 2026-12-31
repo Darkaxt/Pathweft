@@ -165,6 +165,39 @@ async fn only_what_the_engine_proves_to_be_its_own_is_deleted() {
     }
 }
 
+/// #1003: the window, a program (through the app) and an agent remove a whole torrent with this one request.
+#[tokio::test]
+async fn a_whole_torrent_deletes_its_own_files_and_names_the_others() {
+    let gone = |v: &Value, which: &str| -> Vec<String> {
+        let name = |p: &Value| Path::new(p.as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+        v[which].as_array().unwrap().iter().map(|k| name(if which == "kept" { &k["path"] } else { k })).collect()
+    };
+    for (files, foreign) in [(&[1, 2, 3][..], 2), (&[1][..], 1)] {
+        let (l, dir, e, _) = links().await;
+        owner_adds(&l, &dir, files).await;
+        write(&dir, files);
+        { let mut e = e.lock().unwrap(); e.done.extend(files); e.foreign.insert(foreign); }
+        let told = l.file_change(&["t".into()], "remove", true, "").await.unwrap();
+        assert_eq!((&told["changed"], &told["errors"]), (&json!(["t"]), &json!({})), "{told}");
+        assert_eq!(gone(&told, "kept"), [format!("{foreign}.bin")]);
+        assert!(told["kept"][0]["reason"].as_str().unwrap().contains("not proven"), "{told}");
+        let own: Vec<usize> = files.iter().copied().filter(|n| *n != foreign).collect();
+        assert_eq!(gone(&told, "deleted"), own.iter().map(|n| format!("{n}.bin")).collect::<Vec<_>>());
+        assert!(files.iter().all(|n| there(&dir, *n) == (*n == foreign)) && !e.lock().unwrap().there);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // What was taken off the list before stays, and without files the download goes all the same.
+    let (l, dir, e, _) = links().await;
+    owner_adds(&l, &dir, &[1, 2]).await;
+    write(&dir, &[1, 2]);
+    e.lock().unwrap().done.extend([1, 2]);
+    l.clear_files("t", &[1]).await.unwrap();
+    let told = l.file_change(&["t".into()], "remove", true, "").await.unwrap();
+    assert!(there(&dir, 1) && !there(&dir, 2) && !e.lock().unwrap().there && gone(&told, "deleted") == ["2.bin"], "{told}");
+    assert!(l.file_change(&["t".into()], "pause", false, "").await.unwrap()["errors"]["t"].is_string());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn without_an_answer_whose_they_are_nothing_is_deleted() {
     let (l, dir, e, _) = links().await;

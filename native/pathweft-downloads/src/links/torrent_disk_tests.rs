@@ -388,6 +388,46 @@ async fn the_only_file_of_a_torrent_keeps_its_real_path_after_the_engine_forgot_
     s.end().await;
 }
 
+/// #1003, with the engine: one file was there whole before, one was replaced by another of the same length, and one is the download's own.
+#[tokio::test]
+async fn a_whole_torrent_takes_only_its_own_files_off_the_disk() {
+    for count in [3, 1] {
+        let (dir, swarm) = (Scratch::new(), set_of(count, LENGTH, ALL).await);
+        let s = start(&dir).await;
+        let place = |n: usize| s.out.join(format!("Set/n{n}.bin"));
+        std::fs::create_dir_all(s.out.join("Set")).unwrap();
+        std::fs::write(place(1), bytes_of(&swarm, 1, LENGTH)).unwrap();
+        let all: Vec<usize> = (1..=count).collect();
+        let gid = give(&s, &swarm, &all, "").await.gid;
+        states(&s, &gid, &all.iter().map(|n| (*n, "complete")).collect::<Vec<_>>()).await;
+        if count == 3 {
+            std::fs::remove_file(place(2)).unwrap();
+            std::fs::write(place(2), vec![7u8; LENGTH]).unwrap();
+        }
+        let told = s.links.file_change(&[gid.clone()], "remove", true, "").await.unwrap();
+        let mut kept: Vec<PathBuf> = told["kept"].as_array().unwrap().iter().map(|k| k["path"].as_str().unwrap().into()).collect();
+        kept.sort();
+        assert_eq!(kept, if count == 3 { vec![place(1), place(2)] } else { vec![place(1)] }, "{told}");
+        assert!(place(1).exists() && place(2).exists() == (count == 3) && !place(3).exists(), "{told}");
+        assert!(rows_of(&s).await.is_empty());
+        s.end().await;
+    }
+}
+
+/// An unfinished one leaves nothing: not its file, and not what the engine kept to go on with.
+#[tokio::test]
+async fn an_unfinished_torrent_leaves_nothing_behind() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 1).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1, 2, 3], "").await.gid;
+    until("something was written", async || std::fs::read_dir(s.out.join("Set")).is_ok_and(|mut d| d.next().is_some()).then_some(())).await;
+    let told = s.links.file_change(&[gid], "remove", true, "").await.unwrap();
+    assert_eq!((&told["errors"], &told["kept"]), (&json!({}), &json!([])), "{told}");
+    let left: Vec<_> = std::fs::read_dir(&s.out).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?} {told}");
+    s.end().await;
+}
+
 /// The torrent is paused, so the joined file has not come to its place yet.
 #[tokio::test]
 async fn a_file_that_was_never_there_takes_no_other_one_along() {

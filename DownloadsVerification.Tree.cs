@@ -172,6 +172,7 @@ internal static partial class DownloadsVerification
             {
                 string[] ids = [.. sent.GetProperty("ids").EnumerateArray().Select(i => i.GetString())];
                 calls.Add($"{sent.GetProperty("action").GetString()} {string.Join("+", ids)}" + (sent.GetProperty("delete").GetBoolean() ? " delete" : "") + (sent.GetProperty("priority").GetString() is { } p ? " " + p : ""));
+                if (ids is [TreeGid]) return Task.FromResult(Json(new { changed = ids, errors = new { }, moved = new { }, deleted = new[] { @"D:\Out\Set\f1.bin" }, kept = new[] { new { path = @"D:\Out\Set\f2.bin", reason = "another file lies there now" } } }));
                 if (sent.GetProperty("action").GetString() == "priority") rank = sent.GetProperty("priority").GetString();
                 return Task.FromResult(Json(new { changed = ids, errors = new { } }));
             }
@@ -235,10 +236,13 @@ internal static partial class DownloadsVerification
             await panel.ClearSelectedFilesForVerificationAsync();
             Choose(TreeGid);
             await panel.DownloadsRemoveSelectedAsync(deleteFiles: true, skipConfirm: true);
-            string whole = calls[^1];
+            string whole = calls[^1], named = panel.DownloadsMessageForVerification;
             string rest = string.Join(", ", calls.Take(calls.Count - 1));
-            check(state == "Paused" && rest == $"resume {TreeGid}#5, remove {TreeGid}#5 delete, clear {TreeGid}#1" && whole.StartsWith($"remove {TreeGid}#1+", StringComparison.Ordinal) && whole.EndsWith(" delete", StringComparison.Ordinal) && !whole.Contains($"{TreeGid}#3+", StringComparison.Ordinal),
-                $"TORR-06 resume, remove and clear go to the file, and removing the torrent leaves alone what was cleared before: {state}; {rest}; {whole.Length} characters");
+            check(state == "Paused" && rest == $"resume {TreeGid}#5, remove {TreeGid}#5 delete, clear {TreeGid}#1" && whole == $"remove {TreeGid} delete" && named == "Kept: f2.bin (another file lies there now)",
+                $"TORR-06 resume, remove and clear go to the file, and the service removes a whole torrent in one request and names what stays (#1003): {state}; {rest}; {whole}; {named}");
+            var gone = await client.RemoveAndDeleteAsync(TreeGid, true);
+            check(gone is { Removed: true, Stopped: true, Uncertain: false, Deleted: [@"D:\Out\Set\f1.bin"], Kept: [{ Path: @"D:\Out\Set\f2.bin", Reason: "another file lies there now" }] } && !calls.Any(c => c.StartsWith("aria2.", StringComparison.Ordinal)),
+                $"TORR-06 programs and agents get the same answer of a whole torrent, and nothing is removed beside it: {string.Join(", ", calls)}");
             calls.Clear();
             await panel.ClearFinishedForVerificationAsync();
             check(string.Join(", ", calls) == $"clear {TreeGid}#1+{TreeGid}#2", "TORR-09 Clear finished clears the finished files of a torrent that goes on: " + string.Join(", ", calls));
