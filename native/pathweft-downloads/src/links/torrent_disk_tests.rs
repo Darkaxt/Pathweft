@@ -9,39 +9,76 @@ unsafe extern "system" {
     fn DeviceIoControl(file: *mut std::ffi::c_void, code: u32, input: *const u8, input_size: u32, output: *mut u8, output_size: u32, returned: *mut u32, overlapped: *mut [u64; 4]) -> i32;
 }
 
-/// Whoever opens this file waits until it is dropped (a batch oplock).
-fn hold(place: &Path) -> std::fs::File {
+/// A file that whoever opens it for its bytes waits for, until this is dropped (a batch oplock).
+struct Held {
+    _file: std::fs::File,
+    state: *const [u64; 4],
+}
+
+// SAFETY: `state` is never freed, and is only read.
+unsafe impl Send for Held {}
+
+impl Held {
+    /// Windows ends the request when somebody opens the file.
+    fn is_waited_for(&self) -> bool {
+        const STILL_PENDING: u64 = 0x103;
+        // SAFETY: `state` stays for the whole process.
+        unsafe { std::ptr::read_volatile(self.state.cast::<u64>()) != STILL_PENDING }
+    }
+}
+
+/// None while somebody has the file open. It is opened for reading only: that moves no time of it, so it stays its writer's own.
+fn hold(place: &Path) -> Option<Held> {
     const OVERLAPPED: u32 = 0x4000_0000;
     const REQUEST_BATCH_OPLOCK: u32 = 0x0009_0008;
+    const IN_USE: i32 = 32;
+    const NOT_GRANTED: i32 = 300;
     const PENDING: i32 = 997;
-    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).custom_flags(OVERLAPPED).open(place).unwrap();
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(OVERLAPPED).open(place) {
+        Ok(file) => file,
+        Err(e) if e.raw_os_error() == Some(IN_USE) => return None,
+        Err(e) => panic!("{e}"),
+    };
     // Windows writes to it when the wait begins, which may be at any time.
-    let state = Box::leak(Box::new([0u64; 4]));
+    let state: *mut [u64; 4] = Box::leak(Box::new([0u64; 4]));
     // SAFETY: the handle is open, and `state` stays for the whole process.
     let done = unsafe { DeviceIoControl(file.as_raw_handle(), REQUEST_BATCH_OPLOCK, std::ptr::null(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), state) };
     let error = std::io::Error::last_os_error();
-    assert!(done == 0 && error.raw_os_error() == Some(PENDING), "no oplock: {error}");
-    file
+    match error.raw_os_error() {
+        Some(PENDING) if done == 0 => Some(Held { _file: file, state }),
+        Some(NOT_GRANTED) if done == 0 => None,
+        _ => panic!("no oplock: {done} {error}"),
+    }
 }
 
-/// #947: both files lie in one piece, and its write waits at the first one when the second is let go.
+/// #947: the second piece has the end of one file and all of the other, and its write waits at the first file when the other is let go. The
+/// engine wrote the first piece before: only a file of its own is one it waits for (#971).
 #[tokio::test]
 async fn a_file_let_go_during_a_real_write_does_not_come_back() {
-    let (dir, swarm) = (Scratch::new(), set_of(2, 5000, 0).await);
+    const FIRST: usize = BLOCK + 1000;
+    let files = format!("5:filesld6:lengthi{FIRST}e4:pathl6:n1.bineed6:lengthi1000e4:pathl6:n2.bineee4:name3:Set");
+    let (dir, swarm) = (Scratch::new(), swarm_with(&files, "", FIRST + 1000, BLOCK, Duration::from_millis(1), ALL).await);
+    swarm.seed.have.send_replace(vec![0]);
     let s = start(&dir).await;
     let gid = give(&s, &swarm, &[1, 2], "").await.gid;
-    until("the peer is asked", async || (swarm.seed.asked.load(SeqCst) > 0).then_some(())).await;
     let (first, second) = (s.out.join("Set/n1.bin"), s.out.join("Set/n2.bin"));
-    std::fs::create_dir_all(first.parent().unwrap()).unwrap();
-    let held = Arc::new(Mutex::new(Some(hold(&first))));
+    until("the first piece is written", async || {
+        let row = s.rpc.tell_status(&gid).await.ok()?;
+        (row["completedLength"] == BLOCK.to_string() && first.exists()).then_some(())
+    })
+    .await;
+    let held = Arc::new(Mutex::new(Some(until("its writer has closed it", async || hold(&first)).await)));
+    let waits = || held.lock().unwrap().as_ref().expect("too late").is_waited_for();
+    assert!(!second.exists() && !waits());
     // A test that goes wrong must not wait for ever.
     let late = Arc::clone(&held);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(25));
         late.lock().unwrap().take();
     });
-    swarm.seed.allow.send_replace(ALL);
-    until("the piece is sent", async || (!swarm.seed.sent.lock().unwrap().is_empty()).then_some(())).await;
+    swarm.seed.have.send_replace(vec![0, 1]);
+    until("the second piece is sent", async || swarm.seed.sent.lock().unwrap().contains(&(1, 0)).then_some(())).await;
+    until("its write waits at the first file", async || waits().then_some(())).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!second.exists(), "the write did not wait");
 
@@ -55,7 +92,9 @@ async fn a_file_let_go_during_a_real_write_does_not_come_back() {
     going.await.unwrap().unwrap();
     states(&s, &gid, &[(1, "complete")]).await;
     assert!(!second.exists(), "it came back");
-    assert!(std::fs::read(&first).unwrap() == bytes_of(&swarm, 1, 5000));
+    assert!(std::fs::read(&first).unwrap() == swarm.seed.data[..FIRST]);
+    let names: Vec<_> = std::fs::read_dir(first.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["n1.bin"]);
     s.end().await;
 }
 
