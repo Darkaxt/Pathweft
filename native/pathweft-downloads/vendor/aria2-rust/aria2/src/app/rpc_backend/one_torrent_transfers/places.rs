@@ -212,7 +212,7 @@ async fn a_single_file_is_written_where_it_is_told() {
     for (pieces, restart, taken) in [(0, false, false), (0, false, true), (2, false, true), (2, true, false), (6, false, false), (6, true, true)] {
         let case = format!("{pieces} pieces, restart: {restart}, taken: {taken}");
         let (mut host, swarm) = (Host::start().await, swarm_of(&format!("6:lengthi{ALONE}e4:name8:file.bin"), ALONE, PIECE, Duration::from_millis(1), 0).await);
-        let gid = host.add_torrent(&swarm.torrent, with(&host.options(""), "seed-time", "10")).await.gid;
+        let gid = host.add_torrent(&swarm.torrent, with(&host.options("1"), "seed-time", "10")).await.gid;
         runs(&host, &gid).await;
         let old = host.downloads().join("file.bin");
         if pieces > 0 {

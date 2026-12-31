@@ -171,6 +171,8 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let s = start(&dir).await;
     let gid = give(&s, &swarm, &[1], "").await.gid;
+    // The torrent stays in the list over the restart.
+    s.links.pause_files(&gid, &[1], true).await.unwrap();
     let place = s.out.join("b/Set/n2.bin");
     let others = vec![7u8; LENGTH + 5000];
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();
@@ -184,7 +186,7 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     let v = Arc::clone(&s.links).submission_add(order, vec![take], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();
     let id = v["submission"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     swarm.seed.allow.send_replace(ALL);
-    states(&s, &gid, &[(1, "complete"), (2, "complete")]).await;
+    states(&s, &gid, &[(1, "paused"), (2, "complete")]).await;
     let mut s = s;
     let real = place.with_file_name("n2.1.bin");
     for restart in [false, true] {
@@ -206,6 +208,8 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
     let v = s.links.program_change(&id, "delete", &[]).await.unwrap();
     assert_eq!(v["errors"], json!([]), "{v}");
     assert!(!real.exists() && std::fs::read(&place).unwrap() == others);
+    s.links.pause_files(&gid, &[1], false).await.unwrap();
+    states(&s, &gid, &[(1, "complete")]).await;
     assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
     s.end().await;
 }
