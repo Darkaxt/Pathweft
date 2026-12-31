@@ -1,4 +1,6 @@
 use crate::error::{Aria2Error, Result};
+use crate::filesystem::own_files::Mark;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod native;
@@ -34,9 +36,19 @@ pub struct ControlFile {
     torrent_piece_length: Option<u32>,
     native_piece_length: Option<u32>,
     native_layout: bool,
+    /// What the writers left of the files of a torrent.
+    own_files: BTreeMap<u64, Mark>,
 }
 
 impl ControlFile {
+    pub(crate) fn own_files(&self) -> &BTreeMap<u64, Mark> {
+        &self.own_files
+    }
+
+    pub(crate) fn set_own_files(&mut self, marks: BTreeMap<u64, Mark>) {
+        self.own_files = marks;
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -211,6 +223,7 @@ impl ControlFile {
             torrent_piece_length: None,
             native_piece_length: Some(piece_length),
             native_layout: false,
+            own_files: BTreeMap::new(),
         })
     }
 

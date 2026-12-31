@@ -78,10 +78,13 @@ impl RequestGroup {
         Arc::clone(&self.carried.recover().own_files)
     }
 
-    /// `there`: the files at the places of a download that an earlier version began. That one kept no list of them.
-    pub(crate) fn know_own_places(&self, there: impl Iterator<Item = (usize, PathBuf)>) {
-        let places = there.map(|(index, path)| (index, OwnPlace::new(&path))).collect();
-        self.carried.recover_mut().own_places.get_or_insert(places);
+    /// The places of files that a run before this one had, and that the list does not know.
+    pub(crate) fn recall_places(&self, there: Vec<(usize, PathBuf)>) {
+        let mut carried = self.carried.recover_mut();
+        let places = carried.own_places.get_or_insert_default();
+        for (index, path) in there {
+            places.entry(index).or_insert_with(|| OwnPlace::new(&path));
+        }
     }
 
     fn of_place<T>(&self, index: usize, ask: impl FnOnce(&OwnPlace) -> T) -> Option<T> {

@@ -68,22 +68,31 @@ impl BtDownloadCommand {
             .collect()
     }
 
-    /// A download of an earlier version kept no list of its places, and one that was taken off the list left its control file. Its files
-    /// have their places, but nothing tells whether they are still its own: only their right pieces are used.
+    /// A download of an earlier version kept no list of its places, and one that was taken off the list left its state. The evidence in
+    /// that state tells which files are still its own. Of any other one only the right pieces are used.
     pub(super) async fn recall_own_places(&self) {
-        let (known, has_pieces, unplaced) = {
+        let (known, has_pieces, unplaced, own) = {
             let group = self.group.recover();
-            (group.knows_own_places(), group.has_pieces(), group.unplaced_files())
+            (group.knows_own_places(), group.has_pieces(), group.unplaced_files(), group.own_files())
         };
+        let state = self.state_beside(&self.output_path, true).await;
+        if let Some(state) = &state {
+            let paths: Vec<_> = match &self.multi_file_layout {
+                Some(layout) => (0..layout.num_files()).map(|index| (index, layout.file_absolute_path(index))).collect(),
+                None => vec![(0, Some(self.output_path.clone()))],
+            };
+            let there = paths.into_iter().filter_map(|(index, path)| Some((index, path?)));
+            let ours = there.filter(|(_, path)| own.recall(path, state.own_files())).collect();
+            self.group.recover().recall_places(ours);
+        }
         if known {
             return;
         }
-        let beside = self.bits_beside(&self.output_path, true).await.is_some();
-        let files = if has_pieces || beside { self.written_files() } else { Vec::new() };
+        let files = if has_pieces || state.is_some() { self.written_files() } else { Vec::new() };
         let there = files.into_iter().filter(|file| {
             !unplaced.contains_key(&file.index) && file.asked.is_file()
         });
-        self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)));
+        self.group.recover().recall_places(there.map(|file| (file.index, file.asked)).collect());
     }
 
     /// The pieces in the state of this torrent that lies beside the output. `old`: also of one that names no torrent.

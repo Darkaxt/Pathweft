@@ -182,6 +182,7 @@ impl ControlFile {
             torrent_piece_length,
             native_piece_length: None,
             native_layout: false,
+            own_files: Default::default(),
         }))
     }
 

@@ -67,6 +67,15 @@ fn chosen_only(engine: &Engine) -> DownloadOptions {
     }
 }
 
+/// As Pathweft adds it: shared pieces of files that are not chosen go into a file of their own.
+fn with_part_file(engine: &Engine) -> DownloadOptions {
+    let parts = engine.dir.path().join("parts");
+    DownloadOptions {
+        pathweft_part_dir: Some(parts.to_string_lossy().into_owned()),
+        ..chosen_only(engine)
+    }
+}
+
 #[tokio::test]
 async fn a_file_beside_a_chosen_one_takes_only_what_was_written() {
     let (engine, swarm) = (Engine::start(), torrent(ALL).await);
@@ -104,7 +113,7 @@ async fn space_that_an_older_version_reserved_is_given_back() {
     let set = engine.dir.path().join("set");
     std::fs::create_dir(&set).unwrap();
     std::fs::write(set.join("zeros"), vec![0; BIG]).unwrap();
-    let gid = engine.add(1, "bt://1", Some(&swarm.torrent), chosen_only(&engine));
+    let gid = engine.add(1, "bt://1", Some(&swarm.torrent), with_part_file(&engine));
     engine.has(gid, PIECE).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(taken(&set.join("zeros")) >= BIG, "it was there before");
@@ -153,7 +162,7 @@ async fn space_that_an_older_version_reserved_is_given_back() {
         .send_replace((0..seed.data.len().div_ceil(PIECE)).collect());
     seed.allow.send_replace(ALL);
     let engine = Engine::start_in(dir, None);
-    let gid = engine.add(2, "bt://1", Some(&swarm.torrent), chosen_only(&engine));
+    let gid = engine.add(2, "bt://1", Some(&swarm.torrent), with_part_file(&engine));
     let result = engine.ended(gid, 20).await;
     assert_eq!(
         result.status,
@@ -185,12 +194,9 @@ async fn space_that_an_older_version_reserved_is_given_back() {
     assert!(taken(&set.join("chosen")) >= 3 * PIECE);
 
     let read = |name: &str| std::fs::read(set.join(name)).unwrap();
-    let shared = PIECE - 1000;
-    let mut behind = zeros.clone();
-    behind[..shared].copy_from_slice(&real(&swarm, "behind")[..shared]);
     assert!(read("chosen") == real(&swarm, "chosen"));
     assert!(read("before") == before);
-    assert!(read("behind") == behind);
+    assert!(read("behind") == zeros);
     assert!(read("begun") == begun);
     assert!(read("data") == data);
     assert!(read("row") == zeros);

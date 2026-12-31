@@ -33,6 +33,16 @@ pub(crate) struct Mark {
 }
 
 impl Mark {
+    /// For the state of a torrent.
+    pub(crate) fn numbers(&self) -> [u64; 5] {
+        let (volume, high, low) = self.id;
+        [volume.into(), high.into(), low.into(), self.written as u64, self.changed as u64]
+    }
+
+    pub(crate) fn from_numbers([volume, high, low, written, changed]: [u64; 5]) -> Self {
+        Self { id: (volume as u32, high as u32, low as u32), written: written as i64, changed: changed as i64 }
+    }
+
     /// It asks for the attributes only: to open the file for reading would wait for a program that holds it.
     pub(crate) fn at(path: &Path) -> Option<Self> {
         let mut look = OpenOptions::new();
@@ -186,6 +196,17 @@ impl OwnFiles {
     /// Whether the file at this place is the one that was written, and nobody has touched it since.
     pub(crate) fn is_own(&self, path: &Path) -> bool {
         self.known(path).is_some_and(|mark| Mark::at(path) == Some(mark))
+    }
+
+    /// `marks`: from the state beside the torrent, which can be newer than the session, or be left without one. True when the file is
+    /// still as its writer left it.
+    pub(crate) fn recall(&self, path: &Path, marks: &BTreeMap<u64, Mark>) -> bool {
+        let Some(mark) = marks.get(&key_of(path)) else { return false };
+        let is_own = Mark::at(path) == Some(*mark);
+        if is_own {
+            *lock(&self.entry(key_of(path)).mark) = Some(*mark);
+        }
+        is_own
     }
 
     fn open(&self, path: &Path) -> io::Result<OwnFile> {

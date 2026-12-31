@@ -238,7 +238,7 @@ async fn a_numbered_file_that_is_chosen_again_keeps_its_number() {
     host.stop().await;
 }
 
-/// Nothing but the state beside the torrent is left: no file there is ours, but the right pieces are used.
+/// The state beside the torrent has the evidence of the first file only. That one goes on; the second name is somebody else's.
 #[tokio::test]
 async fn a_state_without_a_list_of_places_speaks_for_no_other_file() {
     let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 5).await);
@@ -253,16 +253,16 @@ async fn a_state_without_a_list_of_places_speaks_for_no_other_file() {
     swarm.seed.allow.send_replace(ALL);
     host.all_done().await;
     assert!(read(&host.file("two.bin")) == foreign);
-    assert_eq!(host.left("downloads"), names(&["set/one.1.bin", "set/one.bin", "set/two.1.bin", "set/two.bin"]));
-    assert!(read(&host.file("one.1.bin")) == real(&swarm.seed, &EVEN, 1));
+    assert_eq!(host.left("downloads"), names(&["set/one.bin", "set/two.1.bin", "set/two.bin"]));
+    assert!(read(&host.file("one.bin")) == real(&swarm.seed, &EVEN, 1));
     assert_eq!(host.place_of(&gid, 2).await, host.file("two.1.bin"));
     assert!(again(&swarm) <= 1, "fetched again");
     host.stop().await;
 }
 
-/// An older version ended before any piece of the file was whole. Only its blocks are in the state beside the torrent.
+/// It ended before any piece of the file was whole, and only the state beside the torrent is left. That has the blocks and the evidence.
 #[tokio::test]
-async fn a_file_with_blocks_only_stays() {
+async fn a_file_with_blocks_only_keeps_its_name() {
     for foreign in [false, true] {
         let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 3).await);
         // One piece only, so that no other one is begun.
@@ -292,10 +292,10 @@ async fn a_file_with_blocks_only_stays() {
         }
         assert!(host.live().is_empty(), "foreign: {foreign}, {} sent, {}", sent(&swarm.seed), host.files_of(&gid).await);
         host.all_done().await;
-        let real_place = host.file("two.1.bin");
+        let real_place = if foreign { host.file("two.1.bin") } else { place.clone() };
         assert_eq!(host.place_of(&gid, 2).await, real_place);
         assert!(read(&real_place) == real(&swarm.seed, &EVEN, 2));
-        assert!(read(&place) == there, "the other file has changed");
+        assert!(!foreign || read(&place) == there, "the other file has changed");
         host.stop().await;
     }
 }

@@ -6,9 +6,11 @@
 //! compatibility only.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::Result;
 use crate::filesystem::control_file::{ControlFile, ControlFileInFlightPiece};
+use crate::filesystem::own_files::OwnFiles;
 
 pub(crate) struct BtCheckpoint {
     control_file: Option<ControlFile>,
@@ -20,6 +22,8 @@ pub(crate) struct BtCheckpoint {
     was_there: bool,
     /// Whether the folder it lies in was there at the start.
     has_folder: bool,
+    /// #971: goes along with every save.
+    own_files: Arc<OwnFiles>,
 }
 
 impl BtCheckpoint {
@@ -103,6 +107,7 @@ impl BtCheckpoint {
             info_hash,
             was_there,
             has_folder: has_folder(output_path),
+            own_files: Arc::default(),
         };
         if checkpoint.control_file.is_none() {
             checkpoint.control_file = Some(
@@ -115,6 +120,11 @@ impl BtCheckpoint {
             }
         }
         Ok(checkpoint)
+    }
+
+    pub(crate) fn with_own_files(mut self, own: Arc<OwnFiles>) -> Self {
+        self.own_files = own;
+        self
     }
 
     /// It was saved by an earlier run of this torrent.
@@ -196,6 +206,7 @@ impl BtCheckpoint {
         // newer than the checkpoint that can actually be restored.
         let mut next = control_file.clone();
         next.set_bitfield(bitfield.to_vec());
+        next.set_own_files(self.own_files.marks());
         next.set_in_flight_pieces(in_flight_pieces.to_vec());
         next.update_completed_length(completed_length.min(self.total_length));
         if let Err(error) = next.save().await {

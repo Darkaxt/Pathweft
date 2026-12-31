@@ -228,6 +228,8 @@ impl PieceDownloadSession<'_> {
                     "File I/O error isolated to failed file; excluding its pieces while other chosen files continue"
                 );
                 self.piece_picker.mark_reserved(piece_index, false);
+                // It is asked for again when its file has got another place (#971).
+                self.piece_picker.mark_in_progress(piece_index, false);
                 self.in_flight_pieces.remove(&piece_index);
                 self.refresh_healthy_allowed_pieces()?;
                 Ok(PieceCommitOutcome::FileErrorIsolated)
