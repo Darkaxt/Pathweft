@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::torrent::file_layout::{FileInfo, MultiFileLayout};
+use crate::error::{Aria2Error, Result};
 use crate::util::rwlock_ext::RwLockRecover;
 
 fn has_piece(bits: &[u8], piece: u32) -> bool {
@@ -100,6 +101,26 @@ impl BtDownloadCommand {
             }
         }
         self.check_integrity |= self.group.recover().must_check_files();
+    }
+
+    /// #935: a file that cannot be opened at its place fails alone, before space is taken for all of them.
+    pub(super) fn find_unwritable_files(&self) -> Result<()> {
+        let Some(layout) = self.multi_file_layout.as_ref().filter(|l| l.part_file().is_some())
+        else {
+            return Ok(());
+        };
+        for index in (0..layout.num_files()).filter(|&index| layout.is_file_selected(index)) {
+            if let Some(path) = layout.file_absolute_path(index)
+                && let Err(error) = std::fs::OpenOptions::new().write(true).open(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                layout.set_file_error(index, format!("open failed: {error}"));
+            }
+        }
+        match layout.first_selected_file_error() {
+            Some(error) if !layout.any_selected_file_healthy() => Err(Aria2Error::FileIo(error)),
+            _ => Ok(()),
+        }
     }
 
     /// The start has put every chosen file at its place, but for those with an error.

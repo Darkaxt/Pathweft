@@ -47,6 +47,7 @@ impl BtDownloadCommand {
             }
         }
 
+        self.find_unwritable_files()?;
         let payload_exists = self.bt_payload_exists();
         let checkpoint =
             crate::engine::bittorrent::persistence::checkpoint::BtCheckpoint::open_checked(
