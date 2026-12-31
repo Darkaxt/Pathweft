@@ -10,7 +10,7 @@ use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFile;
 use crate::util::rwlock_ext::RwLockRecover;
 
-fn has_piece(bits: &[u8], piece: u32) -> bool {
+pub(super) fn has_piece(bits: &[u8], piece: u32) -> bool {
     bits.get(piece as usize / 8).is_some_and(|byte| byte & (0x80 >> (piece % 8)) != 0)
 }
 
@@ -92,18 +92,24 @@ impl BtDownloadCommand {
             (group.unplaced_files(), group.get_bt_bitfield().unwrap_or_default())
         };
         if let Some(layout) = &self.multi_file_layout {
-            let refused = self.group.recover().refused_files();
             for (index, file) in unplaced {
-                if refused.contains(&index) || self.adopted_files.contains(&index) {
+                if self.adopted_files.contains(&index) {
                     continue;
                 }
-                if let (Some(from), Some(to)) = (file.from, layout.file_absolute_path(index)) {
+                // Until it is chosen and its place is settled the source stays noted (#981).
+                let is_settled = |to: &PathBuf| {
+                    (layout.is_file_selected(index) || layout.part_file().is_none())
+                        && self.group.recover().is_own_place(index, to)
+                };
+                let to = layout.file_absolute_path(index).filter(is_settled);
+                if let (Some(from), Some(to)) = (file.from, to) {
                     self.group.recover().check_files_at_start();
                     bring_along(layout, index, from, to, &bits).await;
                 }
             }
         } else if let Some(from) = unplaced.get(&0).and_then(|file| file.from.clone())
             && from != self.output_path
+            && self.is_in_place(0, &self.output_path)
         {
             self.bring_single_file(from, &bits).await;
         }
@@ -173,13 +179,22 @@ impl BtDownloadCommand {
         }
     }
 
+    /// It lies whole at this place, or the place is its own.
+    fn is_in_place(&self, index: usize, path: &Path) -> bool {
+        self.adopted_files.contains(&index) || self.group.recover().is_own_place(index, path)
+    }
+
     /// The start has put every chosen file at its place, but for those with an error.
     pub(super) fn files_are_in_place(&self) {
-        let group = self.group.recover();
-        group.files_are_checked();
+        self.group.recover().files_are_checked();
+        let place = |index: usize, path: &Path| {
+            if self.is_in_place(index, path) {
+                self.group.recover().file_is_placed(index, path);
+            }
+        };
         let Some(layout) = &self.multi_file_layout else {
             // A single file is written at its place only.
-            group.file_is_placed(0, &self.output_path);
+            place(0, &self.output_path);
             return;
         };
         for index in 0..layout.num_files() {
@@ -187,7 +202,7 @@ impl BtDownloadCommand {
                 && layout.is_file_healthy(index)
                 && let Some(path) = layout.file_absolute_path(index)
             {
-                group.file_is_placed(index, &path);
+                place(index, &path);
             }
         }
     }

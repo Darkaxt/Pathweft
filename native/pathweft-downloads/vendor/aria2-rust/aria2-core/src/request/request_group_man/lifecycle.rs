@@ -472,29 +472,6 @@ impl RequestGroupMan {
         self.force_shutdown_requested.load(Ordering::Acquire)
     }
 
-    /// Remove all groups that have not started yet.
-    ///
-    /// A force shutdown must not leave queued work behind while the engine is
-    /// terminating. Active groups are deliberately untouched here: the engine
-    /// still owns their command handles and will force-halt them through
-    /// [`Self::force_halt_all`].
-    pub fn force_remove_reserved(&self) -> usize {
-        let _lifecycle = self.lifecycle_guard();
-        let groups = self.reserved.drain();
-        let removed = groups.len();
-        for group_lock in groups {
-            let gid = group_lock.recover().gid();
-            let mut group = group_lock.recover_mut();
-            let _ = group.remove();
-            self.record_stopped_result(group.create_download_result());
-            self.unregister_group(gid);
-        }
-        if removed > 0 {
-            info!(removed, "Removed reserved downloads during force shutdown");
-        }
-        removed
-    }
-
     // ── Option Updates ──────────────────────────────────────────────────
 
     /// Apply a raw option batch to a group without classifying immediate and

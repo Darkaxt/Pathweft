@@ -11,6 +11,7 @@ use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::piece::PieceManager;
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFile;
+use crate::request::request_group::Ownership;
 use crate::util::rwlock_ext::RwLockRecover;
 
 /// A file and the place it is to have.
@@ -68,7 +69,8 @@ impl BtDownloadCommand {
     }
 
     /// A download of an earlier version kept no list of its places, and one that was taken off the list left its control file: what is
-    /// at the places of such a one is its own, but for files that were just given a place.
+    /// at the places of such a one can be its own, but for files that were just given a place. The state of a torrent with several files
+    /// says nothing of one of them, so their content has to.
     pub(super) async fn recall_own_places(&self) {
         let (known, has_pieces, unplaced) = {
             let group = self.group.recover();
@@ -77,22 +79,25 @@ impl BtDownloadCommand {
         if known {
             return;
         }
-        let begun = has_pieces || self.has_state_beside(&self.output_path, true).await;
+        let beside = self.bits_beside(&self.output_path, true).await.is_some();
+        let begun = has_pieces || beside;
+        let proven = beside && self.multi_file_layout.is_none();
         let files = if begun { self.written_files() } else { Vec::new() };
         let there = files.into_iter().filter(|file| {
             !unplaced.contains_key(&file.index) && file.asked.is_file()
         });
-        self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)));
+        self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)), proven);
     }
 
-    /// Whether the state of this torrent lies beside the output. `old`: also one that names no torrent.
-    async fn has_state_beside(&self, output: &Path, old: bool) -> bool {
+    /// The pieces in the state of this torrent that lies beside the output. `old`: also of one that names no torrent.
+    pub(super) async fn bits_beside(&self, output: &Path, old: bool) -> Option<Vec<u8>> {
         let hash = self.group.recover().get_bt_info_hash_hex().unwrap_or_default();
         let control = ControlFile::load(&ControlFile::control_path_for(output)).await;
-        control.ok().flatten().is_some_and(|control| match control.torrent_info_hash() {
+        let control = control.ok().flatten().filter(|control| match control.torrent_info_hash() {
             Some(own) => hash.to_ascii_lowercase().starts_with(&hex::encode(own)),
             None => old && control.is_torrent_checkpoint(),
-        })
+        });
+        control.map(|control| control.bitfield().to_vec())
     }
 
     /// Before the start touches the disk.
@@ -101,18 +106,31 @@ impl BtDownloadCommand {
         if self.output_path_reservation.is_none() {
             return Ok(());
         }
+        self.group.recover().forget_refused();
+        self.read_unchosen_where_they_were();
         let mut new = self.written_files();
-        {
+        new.retain(|file| {
             let group = self.group.recover();
-            group.forget_refused();
-            new.retain(|file| !group.is_own_place(file.index, &file.asked));
-        }
-        // Whoever asks for a check of what is there means these files. They must have the length, as for any other download.
-        let given = self.check_integrity || self.hash_check_only || self.bt_seed_unverified;
+            let own = group.ownership(file.index, &file.asked) == Ownership::Own;
+            if own {
+                group.hold_place(file.index);
+            }
+            !own
+        });
+        let bits = if new.is_empty() { Vec::new() } else { self.noted_pieces().await };
         let taken = |file: &NewPlace| !matches!(what_is_at(&file.asked, file.length), There::Nothing);
         let hashes = if new.iter().any(taken) { Some(self.start_hashes()?) } else { None };
         for file in new {
-            match self.settle(&file, hashes.as_ref(), given).await? {
+            let was_own = self.group.recover().has_place(file.index, &file.asked);
+            if was_own && self.is_still_own(&file, hashes.as_ref(), &bits).await? {
+                self.group.recover().hold_place(file.index);
+                continue;
+            }
+            if was_own && bits.iter().any(|byte| *byte != 0) {
+                // Its pieces are noted, but went with the file.
+                self.group.recover().check_files_at_start();
+            }
+            match self.settle(&file, hashes.as_ref(), &bits).await? {
                 Ok(settled) => {
                     let real = settled.path;
                     if settled.right {
@@ -126,9 +144,10 @@ impl BtDownloadCommand {
                         None => self.output_path.clone_from(&real),
                     }
                     let mut group = self.group.recover_mut();
-                    group.file_is_at(file.index, &file.asked, &real, settled.own);
+                    group.file_is_at(file.index, &file.asked, &real, settled.own, settled.right);
                 }
                 Err(error) => {
+                    self.group.recover().lose_place(file.index, &file.asked);
                     self.group.recover().refuse_file(file.index, error.clone());
                     let apart = self.multi_file_layout.as_ref().is_some_and(|l| l.part_file().is_some());
                     if !apart {
@@ -147,7 +166,7 @@ impl BtDownloadCommand {
         Ok(())
     }
 
-    fn start_hashes(&self) -> Result<PieceManager> {
+    pub(super) fn start_hashes(&self) -> Result<PieceManager> {
         let mut meta = TorrentMeta::parse(&self.torrent_data)
             .map_err(|error| Aria2Error::BittorrentParse(format!("Torrent parse error: {error}")))?;
         let (pieces, length, total) =
@@ -155,13 +174,13 @@ impl BtDownloadCommand {
         Ok(take_piece_manager(&mut meta, pieces, length, total))
     }
 
-    /// The inner error: another file is there and stays, and no other name is allowed. `given`: a file of the same length is taken as
-    /// it is and repaired.
+    /// The inner error: another file is there and stays, and no other name is allowed. `bits`: the pieces that are
+    /// noted as complete.
     pub(super) async fn settle(
         &self,
         file: &NewPlace,
         hashes: Option<&PieceManager>,
-        given: bool,
+        bits: &[u8],
     ) -> Result<std::result::Result<Settled, String>> {
         let own = |path: PathBuf| Settled { path, right: false, own: true };
         let Some(places) = &self.output_path_reservation else {
@@ -179,9 +198,16 @@ impl BtDownloadCommand {
                 There::Unreadable => {
                     return Ok(Ok(Settled { path: asked.clone(), right: false, own: false }));
                 }
-                There::SameLength if given => return Ok(Ok(own(asked.clone()))),
+                // It is only read, and stays whose it is.
+                _ if self.hash_check_only => {
+                    return Ok(Ok(Settled { path: asked.clone(), right: true, own: false }));
+                }
                 There::SameLength if self.is_right(file, hashes).await? => {
                     return Ok(Ok(Settled { path: asked.clone(), right: true, own: true }));
+                }
+                // Whoever asks for a check of what is there and allows to overwrite it wants it repaired.
+                There::SameLength if overwrite && (self.check_integrity || self.bt_seed_unverified) => {
+                    return Ok(Ok(own(asked.clone())));
                 }
                 _ if overwrite => {
                     return Ok(match std::fs::remove_file(asked) {
@@ -206,10 +232,14 @@ impl BtDownloadCommand {
                     return Ok(Ok(own(path)));
                 }
                 // It can have got this name just before the program ended, without a word of it in the saved list.
-                if self.multi_file_layout.is_none() && self.has_state_beside(&path, false).await {
+                if self.multi_file_layout.is_none() && self.bits_beside(&path, false).await.is_some() {
                     return Ok(Ok(own(path)));
                 }
                 let numbered = NewPlace { index: *index, asked: path, length: *length };
+                // It had this name before it was let go or was to go elsewhere.
+                if self.is_still_own(&numbered, hashes, bits).await? {
+                    return Ok(Ok(own(numbered.asked)));
+                }
                 if matches!(there, There::SameLength) && self.is_right(&numbered, hashes).await? {
                     return Ok(Ok(Settled { path: numbered.asked, right: true, own: true }));
                 }

@@ -380,6 +380,9 @@ pub struct PathweftSelectedFile {
     /// What is at `path` is of this download, so it may be deleted with it (#971).
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub claimed: bool,
+    /// The place that was asked for, only while the file has another name because of a file that was there (#971).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_path: Option<String>,
 }
 
 fn yes() -> bool {

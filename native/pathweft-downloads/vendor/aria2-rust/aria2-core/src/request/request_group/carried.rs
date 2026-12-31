@@ -8,6 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::RequestGroup;
 use super::one_torrent::Unplaced;
+use super::own_places::OwnPlace;
 use crate::request::request_group_man::InfoHashKey;
 use crate::session::session_entry::strip_uri_userinfo;
 use crate::util::rwlock_ext::RwLockRecover;
@@ -18,6 +19,7 @@ const CHANGED_FILES_KEY: &str = "aria2-rust-changed-uris";
 const TOLD_SEEDS_KEY: &str = "aria2-rust-told-web-seeds";
 const UNPLACED_KEY: &str = "aria2-rust-unplaced-files";
 const OWN_PLACES_KEY: &str = "aria2-rust-own-places";
+const TOLD_FILES_KEY: &str = "aria2-rust-told-files";
 const CHECK_KEY: &str = "aria2-rust-check-files";
 
 /// It goes from a download to its result, to the session, and to the download that replaces it. No caller can set it and no
@@ -38,7 +40,9 @@ pub(super) struct Carried {
     /// #935: its files that are not at their places, by index from 0.
     pub(super) unplaced: BTreeMap<usize, Unplaced>,
     /// #971: the place each file has taken on the disk, by index from 0. None when an earlier version began it.
-    pub(super) own_places: Option<BTreeMap<usize, u64>>,
+    pub(super) own_places: Option<BTreeMap<usize, OwnPlace>>,
+    /// #985: the files that were told to be complete, by index from 0. None when an earlier version began it.
+    pub(super) told: Option<BTreeSet<usize>>,
     /// The files whose place is another file's. The next start looks again.
     pub(super) refused: BTreeSet<usize>,
     /// See `RequestGroup::check_files_at_start`.
@@ -117,6 +121,9 @@ impl Carried {
         }
         if let Some(places) = &self.own_places {
             put(options, OWN_PLACES_KEY, places);
+        }
+        if let Some(told) = &self.told {
+            put(options, TOLD_FILES_KEY, told);
         }
         if self.check_files {
             put(options, CHECK_KEY, &true);
@@ -293,7 +300,8 @@ impl RequestGroup {
         }
         let mut carried = ended.carried().clone();
         carried.refused.clear();
-        carried.own_places = carried.own_places.or_else(|| ended.written_places());
+        carried.own_places = ended.places_left();
+        carried.told = carried.told.or_else(|| (!ended.info_hash.is_empty()).then(|| ended.told_files()));
         for file in carried.unplaced.values_mut() {
             file.error = None;
         }
@@ -312,6 +320,7 @@ impl RequestGroup {
         carried.told_seeds = read(options, TOLD_SEEDS_KEY);
         carried.unplaced = read(options, UNPLACED_KEY);
         carried.own_places = read(options, OWN_PLACES_KEY);
+        carried.told = read(options, TOLD_FILES_KEY);
         carried.check_files = read(options, CHECK_KEY);
         let errors = carried.unplaced.iter_mut().filter_map(|(at, file)| Some((*at, file.error.take()?)));
         self.bt_file_errors.recover_mut().extend(errors);

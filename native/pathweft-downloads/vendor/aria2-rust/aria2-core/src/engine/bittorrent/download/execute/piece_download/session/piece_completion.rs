@@ -154,10 +154,9 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
                     && layout.is_file_selected(file_index)
                     // Its bytes went into the part file, for the sake of a neighbour (#935).
                     && layout.is_file_healthy(file_index)
-                    && !self.session.emitted_complete_files.contains(&file_index)
                     && layout.file_completed_bytes(file_index, &bf) == info.length
+                    && self.session.command.group.recover().note_told(file_index)
                 {
-                    self.session.emitted_complete_files.insert(file_index);
                     crate::engine::download_event_hooks::DownloadEventHooks::shared()
                         .fire_file_complete(gid_hex.clone(), file_index);
                 }

@@ -1,0 +1,211 @@
+//! Pathweft #971: whether what lies at a place that a file of a torrent has taken is still that file. It can have been deleted and
+//! replaced while nobody had it in his hands.
+
+use std::io::Read;
+use std::path::PathBuf;
+
+use super::moved_files::has_piece;
+use super::new_places::{NewPlace, halted};
+use super::start_check::{piece_is_right, single_piece_is_right};
+use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::bittorrent::piece::PieceManager;
+use crate::error::Result;
+use crate::request::request_group::Ownership;
+use crate::util::rwlock_ext::RwLockRecover;
+
+/// A file that a download made to its full length and did not write to yet: nobody loses anything with it.
+async fn holds_nothing(path: PathBuf) -> bool {
+    let read = move || -> std::io::Result<bool> {
+        let mut file = std::fs::File::open(path)?;
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            match file.read(&mut buffer)? {
+                0 => return Ok(true),
+                count if buffer[..count].iter().any(|byte| *byte != 0) => return Ok(false),
+                _ => {}
+            }
+        }
+    };
+    matches!(tokio::task::spawn_blocking(read).await, Ok(Ok(true)))
+}
+
+impl BtDownloadCommand {
+    /// The pieces that are noted as complete before the start has read its state.
+    pub(super) async fn noted_pieces(&self) -> Vec<u8> {
+        let bits = self.group.recover().get_bt_bitfield().filter(|bits| bits.iter().any(|byte| *byte != 0));
+        match bits {
+            Some(bits) => bits,
+            None => self.bits_beside(&self.output_path, true).await.unwrap_or_default(),
+        }
+    }
+
+    /// Whether the file at this place is still the one of this download, by how it looked or by its content. True also when nothing
+    /// lies there.
+    pub(super) async fn is_still_own(
+        &self,
+        file: &NewPlace,
+        hashes: Option<&PieceManager>,
+        bits: &[u8],
+    ) -> Result<bool> {
+        match self.group.recover().ownership(file.index, &file.asked) {
+            Ownership::Own => return Ok(true),
+            Ownership::Foreign => return Ok(false),
+            Ownership::Unproven => {}
+        }
+        let there = match std::fs::metadata(&file.asked) {
+            Err(error) => return Ok(error.kind() == std::io::ErrorKind::NotFound),
+            Ok(there) => there,
+        };
+        if !there.is_file() || there.len() > file.length {
+            return Ok(false);
+        }
+        match self.noted_is_right(file, hashes, bits).await? {
+            Some(right) => Ok(right),
+            None => Ok(holds_nothing(file.asked.clone()).await),
+        }
+    }
+
+    /// Whether all pieces that are noted for this file are in it. A piece that it shares counts only when it has none of its own.
+    /// None: nothing is noted for it.
+    pub(super) async fn noted_is_right(
+        &self,
+        file: &NewPlace,
+        hashes: Option<&PieceManager>,
+        bits: &[u8],
+    ) -> Result<Option<bool>> {
+        let Some(hashes) = hashes else { return Ok(None) };
+        let layout = self.multi_file_layout.as_ref().map(|l| l.with_file_at(file.index, file.asked.clone()));
+        let noted: Vec<u32> = match &layout {
+            None => (0..hashes.num_pieces()).filter(|&piece| has_piece(bits, piece)).collect(),
+            Some(layout) => {
+                let Some(info) = layout.get_file_info(file.index).filter(|info| info.length > 0) else {
+                    return Ok(None);
+                };
+                let all: Vec<u32> =
+                    (info.start_piece..=info.end_piece).filter(|&piece| has_piece(bits, piece)).collect();
+                let alone = |piece: &u32| layout.files_overlapping_piece(*piece).len() == 1;
+                let its_own: Vec<u32> = all.iter().copied().filter(alone).collect();
+                if its_own.is_empty() { all } else { its_own }
+            }
+        };
+        if noted.is_empty() {
+            return Ok(None);
+        }
+        for piece in noted {
+            // A running download looks at that between its pieces.
+            if self.checkpoint.is_none() && self.group.recover().must_stop() {
+                return Err(halted());
+            }
+            let right = match &layout {
+                Some(layout) => piece_is_right(hashes, layout, piece).await?,
+                None => single_piece_is_right(hashes, &file.asked, piece).await?,
+            };
+            if !right {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+
+    /// #981: a file that is not chosen and is to go elsewhere stays where it was until somebody chooses it. Only then its new place is
+    /// settled, and its pieces go there.
+    pub(super) fn read_unchosen_where_they_were(&self) {
+        let Some(layout) = self.multi_file_layout.as_ref().filter(|layout| layout.part_file().is_some()) else {
+            return;
+        };
+        for (index, file) in self.group.recover().unplaced_files() {
+            if let Some(from) = file.from.filter(|_| !layout.is_file_selected(index)) {
+                let _ = layout.set_file_absolute_path_live(index, from);
+            }
+        }
+    }
+
+    /// Nothing writes to the files any more.
+    pub(super) fn rest_places(&self) {
+        let group = self.group.recover();
+        let Some(layout) = &self.multi_file_layout else {
+            group.rest_place(0, &self.output_path, false);
+            return;
+        };
+        for index in 0..layout.num_files() {
+            if let Some(path) = layout.file_absolute_path(index) {
+                group.rest_place(index, &path, false);
+            }
+        }
+    }
+
+    /// #982: deletes the files nobody chose that this download wrote, and no other: not one that lay there before, and not one that
+    /// may have come since.
+    pub(super) async fn remove_unselected_files(&self) -> Result<()> {
+        let (Some(layout), Some(context)) = (&self.multi_file_layout, self.group.recover().get_download_context())
+        else {
+            return Ok(());
+        };
+        let (mut hashes, bits) = (None, self.group.recover().get_bt_bitfield().unwrap_or_default());
+        for (index, entry) in context.get_file_entries().iter().enumerate() {
+            let Some(asked) = layout.file_absolute_path(index).filter(|_| !entry.is_requested()) else { continue };
+            let ownership = {
+                let group = self.group.recover();
+                if group.was_found(index) { Ownership::Foreign } else { group.ownership(index, &asked) }
+            };
+            let file = NewPlace { index, asked, length: entry.length() };
+            let own = match ownership {
+                Ownership::Own => true,
+                Ownership::Foreign => false,
+                Ownership::Unproven => {
+                    if hashes.is_none() {
+                        hashes = Some(self.start_hashes()?);
+                    }
+                    let fits = std::fs::metadata(&file.asked).is_ok_and(|there| there.len() <= file.length);
+                    fits && self.noted_is_right(&file, hashes.as_ref(), &bits).await? == Some(true)
+                }
+            };
+            if !own {
+                continue;
+            }
+            match std::fs::remove_file(&file.asked) {
+                Ok(()) => tracing::info!(path = %file.asked.display(), "Removed unselected BitTorrent file"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    tracing::warn!(path = %file.asked.display(), %error, "Could not remove unselected BitTorrent file");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// #985: tells the files that are whole as the torrent starts, as one that is completed later. Those that were told before a
+    /// restart are not told again.
+    pub(super) fn tell_whole_files(&self) {
+        let group = self.group.recover();
+        let whole = self.whole_files(&group.get_bt_bitfield().unwrap_or_default());
+        let gid = group.gid().to_hex_string();
+        for index in group.untold_files(whole) {
+            crate::engine::download_event_hooks::DownloadEventHooks::shared().fire_file_complete(gid.clone(), index);
+        }
+    }
+
+    /// The files that were whole when an earlier version ended count as told.
+    pub(super) fn recall_told_files(&self) {
+        let group = self.group.recover();
+        group.know_told_files(|| {
+            let bits = group.get_bt_bitfield().unwrap_or_default();
+            let mut whole = if group.has_pieces() { self.whole_files(&bits) } else { Default::default() };
+            let unplaced = group.unplaced_files();
+            whole.retain(|index| !unplaced.contains_key(index));
+            whole
+        });
+    }
+
+    fn whole_files(&self, bits: &[u8]) -> std::collections::BTreeSet<usize> {
+        let Some(layout) = &self.multi_file_layout else { return Default::default() };
+        let is_whole = |index: &usize| {
+            layout.is_file_selected(*index)
+                && layout.is_file_healthy(*index)
+                && layout.get_file_info(*index).is_some_and(|info| {
+                    info.length == 0 || layout.file_completed_bytes(*index, bits) == info.length
+                })
+        };
+        (0..layout.num_files()).filter(is_whole).collect()
+    }
+}

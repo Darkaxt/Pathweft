@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -69,7 +69,6 @@ pub(super) struct PieceDownloadSession<'a> {
         Box<dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam>,
     /// Snapshot of which 0-based files were chosen (`select-file`) on the last selection pass.
     pub(super) last_chosen_files: Vec<bool>,
-    pub(super) emitted_complete_files: HashSet<usize>,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal

@@ -328,7 +328,11 @@ async fn run_v2_or_hybrid_download(hybrid: bool, on_disk: bool) {
     let (tmp, file_contents, asked) = fetch(
         7631 + u64::from(hybrid) + 2 * u64::from(on_disk),
         |tracker| build_torrent(tracker, hybrid),
-        |options| options.check_integrity = on_disk,
+        |options| {
+            options.check_integrity = on_disk;
+            // The download did not write them itself (#979).
+            options.allow_overwrite = on_disk;
+        },
         |dir, contents| {
             if on_disk {
                 write_files(&dir.join(root_name(hybrid)), contents);
@@ -378,6 +382,7 @@ async fn a_file_that_was_not_chosen_does_not_stop_the_check_at_the_start() {
             build,
             |options| {
                 options.check_integrity = true;
+                options.allow_overwrite = true;
                 options.select_file = Some(select.join(","));
             },
             |dir, contents| {

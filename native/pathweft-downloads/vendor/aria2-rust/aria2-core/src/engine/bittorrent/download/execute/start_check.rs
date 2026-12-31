@@ -82,21 +82,25 @@ pub(super) async fn piece_is_right(
 
 /// #971: the same for all pieces of a torrent with one file.
 pub(super) async fn single_file_is_right(hashes: &PieceManager, path: &Path) -> Result<bool> {
-    let nominal = u64::from(hashes.piece_length());
     for index in 0..hashes.num_pieces() {
-        let Some(expected) = hashes.expected_piece_verification(index) else { continue };
-        let start = u64::from(index) * nominal;
-        let length = hashes.total_size().saturating_sub(start).min(nominal) as usize;
-        let parts = vec![(path.to_path_buf(), start, 0, length)];
-        let data = crate::filesystem::disk_io_pool::shared()
-            .run(move || read_parts(length, &parts), "new place read")
-            .await?;
-        let Some(data) = data else { return Ok(false) };
-        if !verify_piece_hash_async(Some(expected), data).await?.0 {
+        if !single_piece_is_right(hashes, path, index).await? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+pub(super) async fn single_piece_is_right(hashes: &PieceManager, path: &Path, index: u32) -> Result<bool> {
+    let Some(expected) = hashes.expected_piece_verification(index) else { return Ok(true) };
+    let nominal = u64::from(hashes.piece_length());
+    let start = u64::from(index) * nominal;
+    let length = hashes.total_size().saturating_sub(start).min(nominal) as usize;
+    let parts = vec![(path.to_path_buf(), start, 0, length)];
+    let data = crate::filesystem::disk_io_pool::shared()
+        .run(move || read_parts(length, &parts), "new place read")
+        .await?;
+    let Some(data) = data else { return Ok(false) };
+    Ok(verify_piece_hash_async(Some(expected), data).await?.0)
 }
 
 /// Reads the pieces from the files and checks them one after the other.
