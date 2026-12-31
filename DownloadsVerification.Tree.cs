@@ -241,7 +241,7 @@ internal static partial class DownloadsVerification
             check(state == "Paused" && rest == $"resume {TreeGid}#5, remove {TreeGid}#5 delete, clear {TreeGid}#1" && whole == $"remove {TreeGid} delete" && named == "Kept: f2.bin (another file lies there now)",
                 $"TORR-06 resume, remove and clear go to the file, and the service removes a whole torrent in one request and names what stays (#1003): {state}; {rest}; {whole}; {named}");
             var gone = await client.RemoveAndDeleteAsync(TreeGid, true);
-            check(gone is { Removed: true, Stopped: true, Uncertain: false, Deleted: [@"D:\Out\Set\f1.bin"], Kept: [{ Path: @"D:\Out\Set\f2.bin", Reason: "another file lies there now" }] } && !calls.Any(c => c.StartsWith("aria2.", StringComparison.Ordinal)),
+            check(gone is { Removed: true, Stopped: true, Uncertain: false, Deleted: [@"D:\Out\Set\f1.bin"], Kept: [(@"D:\Out\Set\f2.bin", "another file lies there now")] } && !calls.Any(c => c.StartsWith("aria2.", StringComparison.Ordinal)),
                 $"TORR-06 programs and agents get the same answer of a whole torrent, and nothing is removed beside it: {string.Join(", ", calls)}");
             calls.Clear();
             await panel.ClearFinishedForVerificationAsync();
