@@ -598,7 +598,11 @@ async fn a_file_is_deleted_only_after_the_last_write_of_it() {
                     std::fs::write(&file, b"late").unwrap();
                 }
             }
-            answer(running(&file, json!({}), settled))
+            let mut d = running(&file, json!({}), settled);
+            if changed.load(SeqCst) {
+                d["pathweftFiles"]["selected"].as_array_mut().unwrap().remove(0);
+            }
+            answer(d)
         }
         "aria2.changeOption" => {
             changed.store(true, SeqCst);

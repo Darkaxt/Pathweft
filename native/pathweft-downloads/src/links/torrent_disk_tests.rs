@@ -135,8 +135,8 @@ async fn a_file_that_cannot_be_written_is_told_and_comes_after_the_repair() {
 async fn a_failed_one_joins_the_other_download_and_keeps_its_place() {
     let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
     let place = dir.out().join("second/Set/n3.bin");
-    std::fs::create_dir_all(&place).unwrap();
     let (s, paused, failed) = two_saved(&dir, &swarm).await;
+    std::fs::create_dir_all(&place).unwrap();
     // Both have something kept.
     for (gid, n) in [(&paused, 1), (&failed, 3)] {
         s.links.keep_torrent(gid, &swarm.hash, |t| t.own.extend([n])).unwrap();
