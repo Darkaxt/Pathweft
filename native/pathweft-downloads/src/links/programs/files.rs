@@ -381,7 +381,7 @@ impl Links {
     /// After files of a shared download were asked for: they run although another submission paused them, or they wait when this one is paused
     /// and nobody else wants them, the owner included.
     pub(super) async fn run_or_stop(&self, id: &str, gid: &str, files: &[usize], stop: bool) -> Result<(), String> {
-        let his: HashSet<usize> = if stop { self.torrent_files(gid).await?.into_iter().filter(|f| f.own).map(|f| f.index).collect() } else { HashSet::new() };
+        let his: HashSet<usize> = if stop { self.torrent_files(gid).await?.into_iter().filter(|f| f.own || f.state == "complete").map(|f| f.index).collect() } else { HashSet::new() };
         let these: Vec<usize> = {
             let b = self.programs.book();
             let own = |n: usize| b.submissions.iter().any(|s| s.id == id && s.items.iter().any(|i| i.paused && i.id == file_id(gid, n)));

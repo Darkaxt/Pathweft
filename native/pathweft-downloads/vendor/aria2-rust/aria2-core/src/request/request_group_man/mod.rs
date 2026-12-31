@@ -119,6 +119,19 @@ pub struct RequestGroupMan {
     timeout_attempts: DashMap<GroupId, (u32, u64)>,
 }
 
+/// Where a run begins to count its ids. Two engines of one process that start in the same second share the events, so not the ids too.
+fn first_gid() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |now| now.as_secs() << 20);
+    let next = |last: u64| now.max(last + (1 << 20));
+    let last = LAST
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| Some(next(last)))
+        .unwrap_or_default();
+    next(last)
+}
+
 impl RequestGroupMan {
     pub fn new() -> Self {
         info!("Initializing request group manager");
@@ -135,11 +148,7 @@ impl RequestGroupMan {
             max_concurrent: AtomicU32::new(5), // Default matching aria2
             // Pathweft DL-16: ids never repeat from one run to the next (C++ aria2 draws them at random). Counted from 1, a new
             // download got the id of an old one, and with it that one's notes and source.
-            next_gid: AtomicU64::new(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(1, |now| now.as_secs() << 20),
-            ),
+            next_gid: AtomicU64::new(first_gid()),
             event_scope_id: NEXT_EVENT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
             global_download_limit: std::sync::RwLock::new(None),
             global_upload_limit: std::sync::RwLock::new(None),

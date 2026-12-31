@@ -175,6 +175,8 @@ impl Book {
 pub(super) struct Joining {
     pub(super) url: String,
     pub(super) places: Option<String>,
+    /// That download has ended.
+    pub(super) ended: Option<String>,
 }
 
 impl Links {
@@ -186,6 +188,12 @@ impl Links {
             return Ok(None);
         }
         let there = self.everything().await?.iter().any(|d| hash_is(d, &hashes) && ["active", "waiting", "paused"].contains(&d["status"].as_str().unwrap_or("")));
+        let mut ended = None;
+        for hash in hashes.iter().filter(|_| !there) {
+            ended = ended.or(self.rows_of_torrent(hash).await?.1);
+        }
+        let ended = ended.and_then(|d| d["gid"].as_str().map(str::to_string));
+        let there = there || ended.is_some();
         drop(self.programs.commit(|b| {
             let Some((p, _)) = b.part(id, part) else { return false };
             (p.hashes, p.dir, p.wanted) = (hashes, dir.to_string_lossy().into_owned(), named_by(f));
@@ -198,7 +206,7 @@ impl Links {
             Kind::Torrent(b) if !chosen.is_empty() && !["out", "index-out"].iter().any(|o| plan.options.contains_key(*o)) => places(b, dir, chosen),
             _ => None,
         };
-        Ok(there.then(|| Joining { url: without_files(&f.url), places }))
+        Ok(there.then(|| Joining { url: without_files(&f.url), places, ended }))
     }
 
     /// The download that this link joined, by the engine's `answer` or by the info hash when that was lost. False: there is none.

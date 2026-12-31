@@ -209,6 +209,13 @@ impl Links {
                 return;
             }
         };
+        // It goes on with the new files, as it does for the owner (TORR-12), and all who have it follow.
+        if let Some(gid) = joining.as_ref().and_then(|j| j.ended.as_deref())
+            && let Ok(all) = self.everything().await
+            && self.take_joined(id, part, &all, Some(gid)).await
+        {
+            return;
+        }
         let later = self.programs.book().part(id, part).is_some_and(|(p, _)| p.later);
         let mut o = super::super::options(dir, plan.plain);
         merge_plan_options(&mut o, &plan.options, Vec::new(), false);

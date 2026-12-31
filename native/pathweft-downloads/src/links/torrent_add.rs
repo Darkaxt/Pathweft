@@ -334,7 +334,7 @@ impl Links {
     }
 
     /// The downloads of this torrent that have not ended, the last one with files that has, and the last that failed before it had any.
-    async fn rows_of_torrent(&self, hash: &str) -> Result<(Vec<Value>, Option<Value>, Option<Value>), String> {
+    pub(super) async fn rows_of_torrent(&self, hash: &str) -> Result<(Vec<Value>, Option<Value>, Option<Value>), String> {
         if hash.is_empty() {
             return Ok(Default::default());
         }
