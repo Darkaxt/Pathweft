@@ -511,7 +511,7 @@ internal sealed partial class PerformancePanel
         if (files.Length == 0) return;
         try
         {
-            var (_, refused) = await DownloadsClientInstance.ChangeFilesAsync([.. files.Select(f => f.Gid)], action, delete, priority);
+            var (_, refused, _) = await DownloadsClientInstance.ChangeFilesAsync([.. files.Select(f => f.Gid)], action, delete, priority);
             errors.AddRange(refused.Select(e => files.Length > 1 && files.FirstOrDefault(f => f.Gid == e.Key)?.Name is { } name ? name + ": " + e.Value : e.Value));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(ex.Message); }

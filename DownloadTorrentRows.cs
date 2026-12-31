@@ -13,6 +13,10 @@ internal static class DownloadFileItems
     internal static bool IsFile(string id) => DownloadFileId.TryParse(id, out _, out _);
     internal static string GidOf(string id) => DownloadFileId.TryParse(id, out string gid, out _) ? gid : id;
 
+    /// The id of a file after a change: a torrent that had ended can go on under another one.
+    internal static string Now(string id, IReadOnlyDictionary<string, string> moved) =>
+        DownloadFileId.TryParse(id, out string gid, out int number) && moved.TryGetValue(gid, out string to) ? DownloadFileId.Of(to, number) : id;
+
     /// What belongs to the whole torrent (its speed, its error, its archive, its queue) is left out.
     internal static DownloadItem Of(DownloadItem i, DownloadTorrentFile f) => i with
     {
@@ -113,8 +117,8 @@ internal sealed partial class DownloadProgramsCommand
         foreach (var (id, error) in (await client.ChangeFilesAsync([.. ids], "priority", priority: ask.Priority)).Errors) fail(id, error);
     }
 
-    /// Pause, resume and cancel of files by their ids, each torrent told once.
-    async Task OnFilesAsync(Request ask, DownloadItem[] files, Action<string, string> fail, JsonArray deleted, JsonArray kept)
+    /// Pause, resume and cancel of files by their ids, each torrent told once. `ids` gets the new ones of files whose torrent had ended.
+    async Task OnFilesAsync(Request ask, DownloadItem[] files, HashSet<string> ids, Action<string, string> fail, JsonArray deleted, JsonArray kept)
     {
         if (ask.Kind == "cancel")
         {
@@ -140,7 +144,10 @@ internal sealed partial class DownloadProgramsCommand
             if (these.Length == 0) return;
             try
             {
-                foreach (var (id, error) in (await client.ChangeFilesAsync([.. these.Select(f => f.Gid)], action, delete)).Errors) fail(id, error);
+                var (_, errors, moved) = await client.ChangeFilesAsync([.. these.Select(f => f.Gid)], action, delete);
+                foreach (var (id, error) in errors) fail(id, error);
+                foreach (var f in these)
+                    if (DownloadFileItems.Now(f.Gid, moved) is var now && now != f.Gid) { ids.Remove(f.Gid); ids.Add(now); }
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { foreach (var f in these) fail(f.Gid, ex.Message); }
         }
@@ -218,15 +225,16 @@ internal static partial class McpTools
             try
             {
                 bool was = delete && File.Exists(file.FirstFile);
-                string error = (await McpDownloadsClient.ChangeFilesAsync([id], action, delete, cancel: ct)).Errors.GetValueOrDefault(id);
+                var (_, errors, moved) = await McpDownloadsClient.ChangeFilesAsync([id], action, delete, cancel: ct);
+                string error = errors.GetValueOrDefault(id), nowId = DownloadFileItems.Now(id, moved);
                 var list = await McpDownloadsClient.ListAllPagedAsync(ct);
-                var now = list == null ? null : DownloadFileItems.Find(list.Items, id, out _);
+                var now = list == null ? null : DownloadFileItems.Find(list.Items, nowId, out _);
                 bool stays = was && File.Exists(file.FirstFile);
                 bool done = action switch { "pause" => now?.Status == "paused", "resume" => now?.Status is "active" or "waiting" or "complete", _ => list is { Complete: true } && now == null };
                 object after = action switch
                 {
                     "pause" => new { paused = id, status = now?.Status },
-                    "resume" => new { resumed = id, id, status = now?.Status, errors = Array.Empty<string>() },
+                    "resume" => new { resumed = id, id = nowId, status = now?.Status, errors = Array.Empty<string>() },
                     _ => new
                     {
                         removed = done ? id : null, stopped = false, deleted = was && !stays ? new[] { file.FirstFile } : [], kept = Array.Empty<object>(),

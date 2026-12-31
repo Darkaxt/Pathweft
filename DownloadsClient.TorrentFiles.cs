@@ -74,13 +74,14 @@ internal sealed partial class DownloadsClient
     sealed record KeptTorrent(HashSet<int> Cleared, Dictionary<int, string> Errors);
     sealed record KeptSet(DownloadSet Set, string Path);
 
-    /// pathweft.fileChange: pause, resume, remove, clear or priority. Throws as CallLinksAsync does.
-    internal async Task<(string[] Changed, Dictionary<string, string> Errors)> ChangeFilesAsync(string[] ids, string action, bool delete = false, string priority = null, CancellationToken cancel = default)
+    /// pathweft.fileChange: pause, resume, remove, clear or priority. Moved: the new ids of downloads that had ended and go on. Throws as CallLinksAsync does.
+    internal async Task<(string[] Changed, Dictionary<string, string> Errors, Dictionary<string, string> Moved)> ChangeFilesAsync(string[] ids, string action, bool delete = false, string priority = null, CancellationToken cancel = default)
     {
-        if (ids.Length == 0) return ([], []);
+        if (ids.Length == 0) return ([], [], []);
+        static Dictionary<string, string> Words(JsonElement o) => o.EnumerateObject().ToDictionary(e => e.Name, e => e.Value.GetString() ?? "", StringComparer.Ordinal);
         var r = await CallLinksAsync("pathweft.fileChange", new { ids, action, delete, priority }, true, cancel);
         return ([.. r.GetProperty("changed").EnumerateArray().Select(i => i.GetString())],
-            r.GetProperty("errors").EnumerateObject().ToDictionary(e => e.Name, e => e.Value.GetString() ?? "", StringComparer.Ordinal));
+            Words(r.GetProperty("errors")), r.TryGetProperty("moved", out var moved) ? Words(moved) : []);
     }
 
     static bool HasFiles(JsonElement el, out JsonElement files, out JsonElement selected)
@@ -104,7 +105,9 @@ internal sealed partial class DownloadsClient
             string place = (Str(f, "path") ?? "").Replace('/', '\\'), error = Str(f, "error") ?? "";
             long length = ParseLong(f, "length"), done = ParseLong(f, "completedLength");
             bool paused = f.TryGetProperty("paused", out var p) && p.ValueKind == JsonValueKind.True;
-            string state = done >= length ? "complete" : error.Length > 0 || status is "error" or "removed" ? "error" : paused || status == "paused" ? "paused" : status == "active" ? "active" : "waiting";
+            // Its bytes can all be there and not at its place.
+            bool delivered = !f.TryGetProperty("delivered", out var d) || d.ValueKind != JsonValueKind.False;
+            string state = done >= length && delivered ? "complete" : error.Length > 0 || status is "error" or "removed" ? "error" : paused || status == "paused" ? "paused" : status == "active" ? "active" : "waiting";
             if (state == "error" && error.Length == 0) error = failed;
             string name = Str(f, "name") is { Length: > 0 } told ? told.Replace('\\', '/') : InsideTorrent(place, dir, torrent);
             files.Add(new(index, name.Length > 0 ? name : $"File {index}", place, length, done, state, error, Str(f, "priority") ?? "normal"));
@@ -187,7 +190,7 @@ internal sealed partial class DownloadsClient
         if (ids.Length == 0) return 0;
         try
         {
-            var (changed, refused) = await ChangeFilesAsync(ids, "clear", cancel: cancel);
+            var (changed, refused, _) = await ChangeFilesAsync(ids, "clear", cancel: cancel);
             errors.AddRange(refused.Values.Distinct());
             return changed.Length;
         }

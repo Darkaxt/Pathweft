@@ -327,7 +327,7 @@ internal sealed partial class DownloadProgramsCommand
         string kind = ask.Kind;
         if (kind != "change" && items.Where(i => DownloadFileItems.IsFile(i.Gid)).ToArray() is { Length: > 0 } files)
         {
-            await OnFilesAsync(ask, files, Fail, deleted, kept);
+            await OnFilesAsync(ask, files, ids, Fail, deleted, kept);
             items = [.. items.Except(files)];
             if (items.Length == 0) kind = null;
         }
