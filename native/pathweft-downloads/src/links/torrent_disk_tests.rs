@@ -335,11 +335,19 @@ async fn a_program_gets_its_file_beside_another_one_and_deletes_only_that() {
         assert!(std::fs::read(&real).unwrap() == bytes_of(&swarm, 2, LENGTH));
         assert!(std::fs::read(&place).unwrap() == others);
     }
+    // #980: added again for another file it asks for this one by the name that it has.
+    s.links.pause_files(&gid, &[1], false).await.unwrap();
+    s.ended("complete", 1).await;
+    let now = s.links.want_files(&gid, &[Want { index: 3, place: None, own: true }]).await.unwrap().gid;
+    assert_ne!(now, gid);
+    states(&s, &now, &[(1, "complete"), (2, "complete"), (3, "complete")]).await;
+    s.links.follow_programs().await;
+    let v = s.links.program_status(&id).await.unwrap();
+    let file = &v["submission"]["files"][0];
+    assert_eq!((file["state"].as_str(), file["path"].as_str().map(|p| p.replace('/', "\\"))), (Some("complete"), Some(real.to_string_lossy().replace('/', "\\"))), "{v}");
     let v = s.links.program_change(&id, "delete", &[]).await.unwrap();
     assert_eq!(v["errors"], json!([]), "{v}");
     assert!(!real.exists() && std::fs::read(&place).unwrap() == others);
-    s.links.pause_files(&gid, &[1], false).await.unwrap();
-    states(&s, &gid, &[(1, "complete")]).await;
     assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
     s.end().await;
 }

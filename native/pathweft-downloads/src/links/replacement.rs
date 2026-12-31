@@ -166,17 +166,18 @@ impl Links {
         self.believe(gid, &d, &mut options);
         // The sign-in is the one kept for the site, not the link's own: started again the link meets the same 401 and gets it again (#501).
         let own: Map<String, Value> = options.iter().filter(|(k, _)| !matches!(k.as_str(), "http-user" | "ftp-user")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        self.move_with(gid, &d, self.row_of(gid, &d, uris, &own), uris, &options, (Vec::new(), None)).await
+        self.move_with(gid, &self.files_now(gid, &d).await, self.row_of(gid, &d, uris, &own), uris, &options, (Vec::new(), None)).await
     }
 
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
     pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let mut options = options.clone();
         let row = self.row_of(gid, d, uris, &options);
-        self.programs.follow_names(gid, &chosen(d));
+        let files = self.files_now(gid, d).await;
+        self.programs.follow_names(gid, &files);
         let joins = self.keep_places(gid, d, &mut options).await.map_err(CallError::Rejected)?;
         let bare: Vec<String> = if joins.1.is_some() { uris.iter().map(|u| without_files(u)).collect() } else { uris.to_vec() };
-        self.move_with(gid, d, row, &bare, &options, joins).await
+        self.move_with(gid, &files, row, &bare, &options, joins).await
     }
 
     /// The torrent will join another download of it (TORR-12), perhaps in another folder: its files stay where they were to be. Tells
@@ -214,7 +215,15 @@ impl Links {
         Ok((had, Some(later)))
     }
 
-    async fn move_with(&self, gid: &str, d: &Value, row: Option<Row>, uris: &[String], options: &Map<String, Value>, (had, later): Joins) -> Result<String, CallError> {
+    /// The chosen files of a torrent. A row that was read without naming its keys does not have them.
+    async fn files_now(&self, gid: &str, d: &Value) -> Vec<TorrentFile> {
+        if !d["infoHash"].is_string() {
+            return Vec::new();
+        }
+        self.rpc.tell_status_of(gid, &["status", "bittorrent", "pathweftFiles"]).await.map(|d| chosen(&d)).unwrap_or_default()
+    }
+
+    async fn move_with(&self, gid: &str, files: &[TorrentFile], row: Option<Row>, uris: &[String], options: &Map<String, Value>, (had, later): Joins) -> Result<String, CallError> {
         let to = engine_id();
         let mut options = super::in_memory::whole(options.clone());
         options.insert("gid".into(), json!(to));
@@ -222,7 +231,7 @@ impl Links {
         // parts to remove at the end (#885).
         options.insert("pathweft-reuse-metadata".into(), json!(gid));
         // Before the add: the new row can tell its files at once.
-        self.finished.hand_over(gid, &to, &chosen(d));
+        self.finished.hand_over(gid, &to, files);
         {
             let mut s = self.store();
             s.moving.insert(gid.into(), Moving { to: to.clone(), since: now(), row });
