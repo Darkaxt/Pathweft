@@ -4,8 +4,9 @@ using System.Text.Json;
 
 namespace FileExplorer;
 
-/// A file that finished downloading (DL-39).
-internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long Size, string Dir, string Id = null)
+/// A file that finished downloading (DL-39). `Path`: the file itself, which can have another name than the torrent that it is all of; null
+/// for several files told as one, and from an older service.
+internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long Size, string Dir, string Id = null, string Path = null)
 {
     /// TORR-10: the torrent that TorBox fetched it of, while the service knows it.
     internal string Set { get; init; }
@@ -35,7 +36,7 @@ internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long S
         {
             first ??= folder;
             if (common == null) { common = folder; continue; }
-            while (!string.IsNullOrEmpty(common) && !DownloadsClient.WithSeparator(folder).StartsWith(DownloadsClient.WithSeparator(common), StringComparison.OrdinalIgnoreCase)) common = Path.GetDirectoryName(common);
+            while (!string.IsNullOrEmpty(common) && !DownloadsClient.WithSeparator(folder).StartsWith(DownloadsClient.WithSeparator(common), StringComparison.OrdinalIgnoreCase)) common = System.IO.Path.GetDirectoryName(common);
             if (string.IsNullOrEmpty(common)) return first;
         }
         return common ?? "";
@@ -44,6 +45,8 @@ internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long S
 
 internal sealed partial class DownloadsClient
 {
+    internal static FinishedDownload ReadFinished(JsonElement f) => new(DateTimeOffset.FromUnixTimeSeconds(ParseLong(f, "time")), Str(f, "name") ?? "", ParseLong(f, "size"), Str(f, "dir") ?? "", Str(f, "id"), Str(f, "path")?.Replace('/', '\\'));
+
     /// What finished since then, the oldest first; null when the service gives no answer. It is not started for this.
     internal async Task<FinishedDownload[]> FinishedAsync(DateTimeOffset since, CancellationToken cancel = default)
     {
@@ -60,7 +63,7 @@ internal sealed partial class DownloadsClient
                 if (port == 0 || ReadRpcInfo() is not { } info) return null;
                 answer = (await CallRawAsync(port, info.Secret, "pathweft.finished", [args], cancel)).Value;
             }
-            FinishedDownload[] all = [.. answer.GetProperty("finished").EnumerateArray().Select(f => new FinishedDownload(DateTimeOffset.FromUnixTimeSeconds(ParseLong(f, "time")), Str(f, "name") ?? "", ParseLong(f, "size"), Str(f, "dir") ?? "", Str(f, "id")))];
+            FinishedDownload[] all = [.. answer.GetProperty("finished").EnumerateArray().Select(ReadFinished)];
             if (all.Count(f => !DownloadFileId.TryParse(f.Id, out _, out _)) < 2) return all;
             var sets = (await ReadJobsAsync([], [], cancel)).Sets;
             return [.. all.Select(f => f.Id != null && sets.TryGetValue(f.Id, out var of) ? f with { Set = "torbox:" + of.Set.Id } : f)];

@@ -130,6 +130,14 @@ internal static partial class DownloadsVerification
         var files = Enumerable.Range(1, 30).Select(n => new FinishedDownload(at.AddSeconds(n * 60), $"f{n}.bin", 10, n % 2 == 0 ? @"D:\Out\Set\a" : @"D:\Out\Set\b", $"g#{n}")).ToList();
         var told = FinishedDownload.Grouped([.. files, new(at.AddSeconds(90), "x.zip", 5, @"D:\Out", "h"), new(at.AddHours(9), "f31.bin", 10, @"D:\Out\Set", "g#31")]);
         check(told is [{ Name: "x.zip" }, { Name: "30 files of a torrent", Size: 300, Dir: @"D:\Out\Set" }, { Name: "f31.bin" }], "TORR-09 30 files of a torrent that finish together are told once: " + string.Join(", ", told.Select(t => t.Name)));
+
+        // #994: another file had the name of the torrent.
+        static FinishedDownload Read(string json) { using var d = System.Text.Json.JsonDocument.Parse(json); return DownloadsClient.ReadFinished(d.RootElement); }
+        var renamed = Read("""{ "time": 60, "name": "set.iso", "size": 5, "dir": "D:/Out", "path": "D:/Out/set.1.iso", "id": "ab" }""");
+        var older = Read("""{ "time": 60, "name": "set.iso", "size": 5, "dir": "D:\\Out", "id": "ab" }""");
+        string PathOf(FinishedDownload f) => (string)DownloadProgramsCommand.FinishedRow(f)["path"];
+        check(FinishedDownload.Grouped([renamed]) is [{ Name: "set.iso", Path: @"D:\Out\set.1.iso" }] && told[1].Path == null && PathOf(renamed) == @"D:\Out\set.1.iso" && PathOf(older) == @"D:\Out\set.iso",
+            $"PROG-20 a program gets the path of a finished file that has another name than its torrent: {PathOf(renamed)}, {PathOf(older)}");
     }
 
     static async Task CheckTreePageAsync(string dir, Action<bool, string> check)

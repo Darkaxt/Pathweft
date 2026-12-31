@@ -137,12 +137,15 @@ internal sealed partial class DownloadProgramsCommand
                 ["schedule"] = Schedule(state),
             };
         if (ask.Since is { } since && await gaps.TryAsync("finished", () => client.FinishedAsync(since)) is { } finished)
-            o["finished"] = new JsonArray([.. finished.Select(f => new JsonObject { ["time"] = f.Time.ToUnixTimeSeconds(), ["name"] = Public(f.Name), ["size"] = f.Size, ["folder"] = f.Dir })]);
+            o["finished"] = new JsonArray([.. finished.Select(FinishedRow)]);
         if (await gaps.TryAsync("captchas", () => client.CaptchasAsync()) is { } asks) o["captchas"] = Captchas(asks);
         if (await gaps.TryAsync("browser_links", () => client.PendingAsync()) is { } pending)
             o["browser_links"] = new JsonArray([.. pending.Select(p => new JsonObject { ["session"] = p.Id, ["package"] = p.Package })]);
         return gaps.Into(o);
     }
+
+    /// Name and folder do not always make the path: the only file of a torrent can have another name than the torrent.
+    internal static JsonObject FinishedRow(FinishedDownload f) => new() { ["time"] = f.Time.ToUnixTimeSeconds(), ["name"] = Public(f.Name), ["size"] = f.Size, ["folder"] = f.Dir, ["path"] = f.Path ?? Path.Combine(f.Dir, f.Name) };
 
     static JsonObject Schedule(DownloadsState state) => state == null ? null : new() { ["active"] = state.Schedule.On, ["until"] = state.Schedule.On ? state.Schedule.Until : null };
 
