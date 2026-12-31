@@ -296,7 +296,7 @@ async fn a_cancel_takes_only_what_nobody_else_wants() {
     assert_eq!((&v["errors"], told(&v)), (&json!([]), all(&[(1, "cancelled"), (2, "cancelled")])));
     assert_eq!((select(&e), states(&l, &b).await), (vec![2, 3, 4], all(&[(2, "downloading"), (3, "downloading"), (4, "downloading")])));
     // The owner chose the third himself.
-    l.chosen_by_owner("t", &[3]).unwrap();
+    l.choose_as_owner("t", &BTreeSet::from([3])).unwrap();
     let of = |v: &Value| v["downloads"].as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap().to_string(), d["apart"] == true)).collect::<Vec<_>>();
     assert_eq!(of(&l.program_downloads(&b, &[]).await.unwrap()), [("t".to_string(), true), ("t".into(), false), ("t".into(), true)]);
     let v = l.program_change(&b, "cancel", &[]).await.unwrap();
@@ -403,7 +403,7 @@ async fn who_lets_a_shared_file_go_gets_no_copy_of_it() {
 async fn a_program_does_not_pause_what_the_owner_chose() {
     let (l, dir, e, _) = links().await;
     let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
-    l.chosen_by_owner("t", &[1]).unwrap();
+    l.choose_as_owner("t", &BTreeSet::from([1])).unwrap();
     let v = l.program_change(&a, "pause", &[]).await.unwrap();
     assert_eq!((&v["errors"], told(&v)), (&json!([]), all(&[(1, "paused"), (2, "paused")])));
     assert_eq!(e.lock().unwrap().paused().into_iter().collect::<Vec<_>>(), [2]);

@@ -742,7 +742,7 @@ impl Links {
         }
         self.keep_torrent(gid, hash(&d), |t| t.cleared.extend(there.iter().map(|f| f.index).filter(|n| files.contains(n))))?;
         if !live(&d) && self.store().torrent(gid).is_some_and(|t| there.iter().all(|f| t.hides(f.index))) {
-            self.take_away(gid).await?;
+            self.take_away(gid, None).await?;
             self.keep_torrent(gid, hash(&d), |t| (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default())?;
             let _ = self.rpc.save_session().await;
         }
