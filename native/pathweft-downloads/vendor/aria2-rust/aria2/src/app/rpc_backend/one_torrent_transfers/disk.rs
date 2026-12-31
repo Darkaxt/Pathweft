@@ -104,7 +104,8 @@ async fn a_file_that_cannot_be_written_is_not_told_as_finished() {
         assert_eq!(files["settled"], json!(true));
         assert!(read(&host.file("good")) == real(&swarm.seed, &SMALL, 3));
     }
-    while let Ok(event) = events.try_recv() {
+    while let Ok(event) = tokio::time::timeout(Duration::from_millis(100), events.recv()).await {
+        let event = event.expect("events were lost");
         let wrong = matches!(&event, DownloadNotification::FileComplete { gid: of, file_index: 1 } if of == gid);
         assert!(!wrong, "told as complete");
     }
