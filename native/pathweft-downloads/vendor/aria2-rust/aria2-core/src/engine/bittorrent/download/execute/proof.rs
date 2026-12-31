@@ -76,7 +76,11 @@ impl BtDownloadCommand {
         }
         match &layout {
             Some(layout) => bring_along(layout, file.index, file.asked.clone(), to.into(), &right).await,
-            None => self.bring_single_file(file.asked.clone(), to, &right).await,
+            None => {
+                // The download does not know its lengths yet.
+                let lengths = (hashes.piece_length(), file.length);
+                self.bring_single_file(file.asked.clone(), to, &right, lengths).await;
+            }
         }
         Ok(())
     }

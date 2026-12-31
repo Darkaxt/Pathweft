@@ -111,18 +111,25 @@ impl BtDownloadCommand {
             && from != self.output_path
             && self.is_in_place(0, &self.output_path)
         {
-            self.bring_single_file(from, &self.output_path, &bits).await;
+            let lengths = {
+                let group = self.group.recover();
+                (group.get_bt_piece_length(), group.get_total_length_atomic())
+            };
+            self.bring_single_file(from, &self.output_path, &bits, lengths).await;
         }
         self.check_integrity |= self.group.recover().must_check_files();
     }
 
     /// #974: the file of a torrent with one file.
-    pub(super) async fn bring_single_file(&self, from: PathBuf, to: &Path, bits: &[u8]) {
-        let (piece_length, length) = {
-            let group = self.group.recover();
-            group.check_files_at_start();
-            (group.get_bt_piece_length(), group.get_total_length_atomic())
-        };
+    /// `piece_length` and `length` of the torrent.
+    pub(super) async fn bring_single_file(
+        &self,
+        from: PathBuf,
+        to: &Path,
+        bits: &[u8],
+        (piece_length, length): (u32, u64),
+    ) {
+        self.group.recover().check_files_at_start();
         if piece_length == 0 || length == 0 {
             return;
         }
