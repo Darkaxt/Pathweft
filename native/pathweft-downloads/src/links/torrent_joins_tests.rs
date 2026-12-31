@@ -191,6 +191,21 @@ async fn a_hidden_file_that_a_program_waits_for_keeps_the_download() {
 /// The saved list of an earlier version: a paused download of file 1, which knows its files or, as a magnet, does not, and a magnet of files
 /// 1 and 2 for the folder `second`, which fails before its description comes.
 async fn unnamed_failed(dir: &Scratch, swarm: &Swarm, named: bool, places: &str) -> (Service, String, String) {
+    let more = if places.is_empty() { "select-file=1,2".into() } else { format!("select-file=1,2\n pathweft-file-places={places}") };
+    let (there, failed) = unnamed_saved(dir, swarm, named, &more, |_, _| ()).await;
+    let s = start(dir).await;
+    unnamed_ended(&s, &failed).await;
+    (s, there, failed)
+}
+
+async fn unnamed_ended(s: &Service, failed: &str) {
+    let ended = s.ended("error", 1).await;
+    assert!(ended[0]["gid"] == failed && !ended[0]["bittorrent"]["info"].is_object(), "{ended:?}");
+    assert_eq!(rows_of(s).await.len(), 2);
+}
+
+/// `more`: further options of the second. `with`: what else that version knew of it.
+async fn unnamed_saved(dir: &Scratch, swarm: &Swarm, named: bool, more: &str, with: impl FnOnce(&Service, &str)) -> (String, String) {
     let s = start(dir).await;
     let there = if named {
         let gid = give(&s, swarm, &[1], "").await.gid;
@@ -201,22 +216,19 @@ async fn unnamed_failed(dir: &Scratch, swarm: &Swarm, named: bool, places: &str)
         let options = json!({ "dir": s.out.to_string_lossy(), "select-file": "1", "pause": "true" });
         s.rpc.call_checked("aria2.addUri", vec![json!([swarm.magnet]), options]).await.unwrap().as_str().unwrap().to_string()
     };
+    let failed = format!("{:016x}", u64::from_str_radix(&there, 16).unwrap() + 1);
+    with(&s, &failed);
     s.end().await;
     let _ = std::fs::remove_file(dir.0.join("links.json"));
-    let failed = format!("{:016x}", u64::from_str_radix(&there, 16).unwrap() + 1);
     let session = dir.0.join("session.txt");
     let saved = std::fs::read_to_string(&session).unwrap();
     assert!(saved.contains(&there), "{saved}");
-    let mut second = format!("{}\n GID={failed}\n dir={}\n select-file=1,2\n bt-stop-timeout=2\n", swarm.magnet, dir.out().join("second").to_string_lossy());
-    if !places.is_empty() {
-        second.push_str(&format!(" pathweft-file-places={places}\n"));
+    let mut second = format!("{}\n GID={failed}\n dir={}\n bt-stop-timeout=2\n", swarm.magnet, dir.out().join("second").to_string_lossy());
+    if !more.is_empty() {
+        second.push_str(&format!(" {more}\n"));
     }
     std::fs::write(&session, format!("{saved}\n{second}")).unwrap();
-    let s = start(dir).await;
-    let ended = s.ended("error", 1).await;
-    assert!(ended[0]["gid"] == failed.as_str() && !ended[0]["bittorrent"]["info"].is_object(), "{ended:?}");
-    assert_eq!(rows_of(&s).await.len(), 2);
-    (s, there, failed)
+    (there, failed)
 }
 
 /// #972: the failed one never had its description, the other one has.
@@ -279,5 +291,108 @@ async fn a_join_that_never_came_can_be_tried_again() {
     go_on(&s, &paused).await;
     states(&s, &paused, &[(1, "complete"), (3, "complete")]).await;
     all_there(&s, &swarm, &paused, &[(1, ""), (1, "second"), (3, "second")]).await;
+    s.end().await;
+}
+
+/// #972: a program has the second one, by numbers or all of it, and its files at its own places as soon as they have names.
+#[tokio::test]
+async fn a_program_gets_its_files_of_a_torrent_without_names_at_its_places() {
+    for (named, whole) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let mut id = String::new();
+        let (there, failed) = unnamed_saved(&dir, &swarm, named, if whole { "" } else { "select-file=1,2" }, |s, second| id = s.links.programs.with_file(second)).await;
+        let s = start(&dir).await;
+        unnamed_ended(&s, &failed).await;
+        let answer = s.links.program_change(&id, "resume", &[]).await.unwrap();
+        assert_eq!(answer["errors"], json!([]), "{answer}");
+        joined(&s).await;
+        swarm.seed.allow.send_replace(ALL);
+        go_on(&s, &there).await;
+        let numbers: Vec<usize> = if whole { vec![1, 2, 3] } else { vec![1, 2] };
+        let files = until("the program has its files", async || {
+            let files = s.links.program_status(&id).await.unwrap()["submission"]["files"].take();
+            let files = files.as_array().unwrap().clone();
+            (files.len() == numbers.len() && files.iter().all(|f| f["state"] == "complete")).then_some(files)
+        })
+        .await;
+        for (n, file) in numbers.iter().zip(&files) {
+            let end = format!("second\\Set\\n{n}.bin");
+            assert!(file["path"].as_str().is_some_and(|p| p.replace('/', "\\").ends_with(&end)), "named: {named}, whole: {whole}, {file}");
+            assert!(*n == 1 || !s.out.join(format!("Set/n{n}.bin")).exists(), "named: {named}, whole: {whole}");
+        }
+        let gid = rows_of(&s).await[0]["gid"].as_str().unwrap().to_string();
+        let places: Vec<(usize, &str)> = std::iter::once((1, "")).chain(numbers.iter().map(|n| (*n, "second"))).collect();
+        all_there(&s, &swarm, &gid, &places).await;
+        s.end().await;
+    }
+}
+
+/// #972: it lets go before the names are known, and nothing of its own is fetched.
+#[tokio::test]
+async fn a_program_that_lets_go_of_a_torrent_without_names_takes_only_its_own() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let mut id = String::new();
+    let (there, failed) = unnamed_saved(&dir, &swarm, false, "select-file=1,2", |s, second| id = s.links.programs.with_file(second)).await;
+    let s = start(&dir).await;
+    unnamed_ended(&s, &failed).await;
+    s.links.resume(&failed).await.unwrap();
+    joined(&s).await;
+    let answer = s.links.program_change(&id, "cancel", &[]).await.unwrap();
+    assert!(answer["errors"] == json!([]) && answer["submission"]["state"] == "cancelled", "{answer}");
+    swarm.seed.allow.send_replace(ALL);
+    go_on(&s, &there).await;
+    until("file 1 is whole", async || std::fs::read(s.out.join("Set/n1.bin")).is_ok_and(|b| b == bytes_of(&swarm, 1, LENGTH)).then_some(())).await;
+    let gid = rows_of(&s).await[0]["gid"].as_str().unwrap().to_string();
+    let left: Vec<usize> = s.links.torrent_files(&gid).await.unwrap().iter().map(|f| f.index).collect();
+    assert_eq!(left, [1]);
+    assert!(!s.out.join("second/Set").exists() && !s.out.join("Set/n2.bin").exists());
+    s.end().await;
+}
+
+/// #972: the other one gets its description, and is done with it, before the answer to the add is there.
+#[tokio::test]
+async fn names_that_come_before_the_answer_to_the_add_are_not_missed() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let (there, failed) = unnamed_saved(&dir, &swarm, false, "select-file=1,2", |_, _| ()).await;
+    let s = start(&dir).await;
+    unnamed_ended(&s, &failed).await;
+    // The same service, but for one answer of its engine.
+    let Service { rpc, links, stop, engine, rounds, out } = s;
+    stop.send(true).unwrap();
+    rounds.await.unwrap();
+    let (permits, settings) = (Arc::clone(&links.permits), Arc::clone(&links.settings));
+    drop(links);
+    let held = Arc::new(tokio::sync::Notify::new());
+    let (port, adds) = holding(rpc.url().to_string(), "aria2.addUri", Some(Arc::clone(&held))).await;
+    let clients = Arc::new(RwLock::new(Clients::new(Default::default()).unwrap()));
+    let links = Links::new(RpcClient::new(port, "s").unwrap(), clients, settings, permits, &dir.0, Default::default()).unwrap();
+    let (stop, stopped) = watch::channel(false);
+    let rounds = tokio::spawn(Arc::clone(&links).run(stopped));
+    let s = Service { rpc, links, stop, engine, rounds, out };
+    swarm.seed.have.send_replace(Vec::new());
+    let retry = tokio::spawn({
+        let links = Arc::clone(&s.links);
+        async move { links.resume(&failed).await }
+    });
+    until("the engine has the add", async || (adds.load(SeqCst) == 1).then_some(())).await;
+    assert!(s.links.store().torrent(&there).is_some_and(|t| !t.requests.is_empty()));
+    swarm.seed.allow.send_replace(ALL);
+    if s.rpc.tell_status(&there).await.unwrap()["status"] == "paused" {
+        s.rpc.call_checked("aria2.unpause", vec![json!(there)]).await.unwrap();
+    }
+    until("the first has its names and places", async || {
+        let gid = rows_of(&s).await.into_iter().find(|d| d["bittorrent"]["info"].is_object())?["gid"].as_str()?.to_string();
+        s.links.store().torrent(&gid).is_none_or(|t| t.requests.is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(s.links.store().moving.len(), 1, "the answer is still held");
+    held.notify_one();
+    retry.await.unwrap().unwrap();
+    joined(&s).await;
+    let gid = until("the folders are taken over", async || s.links.store().torrents.iter().find(|t| t.requests.is_empty()).map(|t| t.gid.clone())).await;
+    swarm.seed.have.send_replace((0..6).collect());
+    states(&s, &gid, &[(1, "complete"), (2, "complete")]).await;
+    all_there(&s, &swarm, &gid, &[(1, ""), (1, "second"), (2, "second")]).await;
+    assert!(!s.out.join("Set/n2.bin").exists());
     s.end().await;
 }

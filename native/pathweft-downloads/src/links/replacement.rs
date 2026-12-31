@@ -1,9 +1,10 @@
 //! A stopped engine row has one replacement owner until the queue is durable.
 
+use super::programs::without_files;
 use super::mirrors::{folder_and_name, site_name};
 use super::retry::size_again;
 use super::torrent_add::{hash_in, same_place};
-use super::torrent_files::{PLACES, SELECT, TorrentFile, Want, as_lines, by_file, list};
+use super::torrent_files::{PLACES, SELECT, TorrentFile, Want, as_lines, by_file, list, listed};
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
 use crate::modules::preserved_download_options;
@@ -74,6 +75,9 @@ pub(super) struct Row {
     url: Option<String>,
 }
 
+/// What the owner wants of a download that joins another one, and how the programs get theirs when that is not known yet.
+type Joins = (Vec<Want>, Option<Later>);
+
 impl Row {
     /// The options of a new start, into the file it had: the engine may have chosen another name than was asked for (#502). Something whole under its name, with no word of what it is, is neither gone on with nor written over.
     fn anew(&self) -> Map<String, Value> {
@@ -89,6 +93,17 @@ impl Row {
         }
         options
     }
+}
+
+/// How the programs get their files of a torrent that failed before its description came and joins another download.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Later {
+    pub(super) dir: PathBuf,
+    /// None for all.
+    pub(super) files: Vec<usize>,
+    /// The id that the add was given: another one is the download it joined.
+    #[serde(default)]
+    own: String,
 }
 
 pub(super) struct Replacement<'a> {
@@ -151,20 +166,22 @@ impl Links {
         self.believe(gid, &d, &mut options);
         // The sign-in is the one kept for the site, not the link's own: started again the link meets the same 401 and gets it again (#501).
         let own: Map<String, Value> = options.iter().filter(|(k, _)| !matches!(k.as_str(), "http-user" | "ftp-user")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        self.move_with(gid, self.row_of(gid, &d, uris, &own), uris, &options, Vec::new()).await
+        self.move_with(gid, self.row_of(gid, &d, uris, &own), uris, &options, (Vec::new(), None)).await
     }
 
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
     pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let mut options = options.clone();
-        let had = self.keep_places(gid, d, &mut options).await.map_err(CallError::Rejected)?;
-        self.move_with(gid, self.row_of(gid, d, uris, &options), uris, &options, had).await
+        let row = self.row_of(gid, d, uris, &options);
+        let joins = self.keep_places(gid, d, &mut options).await.map_err(CallError::Rejected)?;
+        let bare: Vec<String> = if joins.1.is_some() { uris.iter().map(|u| without_files(u)).collect() } else { uris.to_vec() };
+        self.move_with(gid, row, &bare, &options, joins).await
     }
 
     /// The torrent will join another download of it (TORR-12), perhaps in another folder: its files stay where they were to be. Tells
     /// which it wants, and where. What it has hidden is not asked for again.
-    async fn keep_places(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) -> Result<Vec<Want>, String> {
-        let Some(there) = self.held(&hash_in(d)).await?.filter(|there| there["gid"] != gid) else { return Ok(Vec::new()) };
+    async fn keep_places(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) -> Result<Joins, String> {
+        let Some(there) = self.held(&hash_in(d)).await?.filter(|there| there["gid"] != gid) else { return Ok(Default::default()) };
         let mut places = by_file(options.get(PLACES).and_then(Value::as_str).unwrap_or(""));
         let had = self.wanted_by(gid, &there, options, &places).await?;
         for w in &had {
@@ -176,10 +193,27 @@ impl Links {
             options.insert(SELECT.into(), json!(list(had.iter().map(|w| w.index))));
         }
         options.insert(PLACES.into(), json!(as_lines(&places)));
-        Ok(had)
+        if d["bittorrent"]["info"].is_object() || !self.programs.has_download(gid) {
+            return Ok((had, None));
+        }
+        let text = |name: &str| options.get(name).and_then(Value::as_str).unwrap_or("");
+        let later = Later { dir: text("dir").into(), files: listed(text(SELECT)).into_iter().collect(), own: String::new() };
+        // Only what is the owner's goes with the add.
+        let named = there["bittorrent"]["info"].is_object();
+        let his = if named { (!had.is_empty()).then(|| had.iter().map(|w| w.index).collect()) } else { self.asked_for(gid) };
+        match his {
+            Some(files) if !files.is_empty() => drop(options.insert(SELECT.into(), json!(list(files)))),
+            Some(_) => drop(options.remove(SELECT)),
+            None => {
+                options.remove(SELECT);
+                options.remove(PLACES);
+                options.insert("pause-metadata".into(), json!("true"));
+            }
+        }
+        Ok((had, Some(later)))
     }
 
-    async fn move_with(&self, gid: &str, row: Option<Row>, uris: &[String], options: &Map<String, Value>, had: Vec<Want>) -> Result<String, CallError> {
+    async fn move_with(&self, gid: &str, row: Option<Row>, uris: &[String], options: &Map<String, Value>, (had, later): Joins) -> Result<String, CallError> {
         let to = engine_id();
         let mut options = super::in_memory::whole(options.clone());
         options.insert("gid".into(), json!(to));
@@ -192,9 +226,13 @@ impl Links {
             if !had.is_empty() {
                 s.joins.insert(gid.into(), had);
             }
+            if let Some(later) = later {
+                s.later.insert(gid.into(), Later { own: to.clone(), ..later });
+            }
             if let Err(e) = self.write(&mut s) {
                 s.moving.remove(gid);
                 s.joins.remove(gid);
+                s.later.remove(gid);
                 return Err(CallError::Rejected(e));
             }
         }
@@ -273,6 +311,7 @@ impl Links {
             let change = |s: &mut Store| {
                 s.moving.remove(gid);
                 s.joins.remove(gid);
+                s.later.remove(gid);
                 s.downloads.remove(gid);
                 let mut job = job_for(id.clone(), h, 0, &row.dir, &row.name, options, Next::Restart);
                 if row.name.is_empty() {
@@ -322,7 +361,11 @@ impl Links {
         }
         let Some((had, there)) = self.met(gid, to).await else { return };
         let apart: Vec<(usize, PathBuf)> = had.iter().filter_map(|w| Some((w.index, w.place.clone()?))).filter(|(n, place)| there.iter().any(|f| f.index == *n && !same_place(&f.place, place))).collect();
-        self.programs.want_copies(gid, &apart, had.len() == 1);
+        let later = self.store().later.get(gid).cloned();
+        match &later {
+            Some(l) => self.programs.choose_later(gid, to, l, l.own != to),
+            None => self.programs.want_copies(gid, &apart, had.len() == 1),
+        }
         let change = |s: &mut Store| {
             if !had.is_empty() {
                 s.torrent_joins(gid, to, &had, &there);
@@ -378,6 +421,7 @@ impl Links {
             let mut s = self.store();
             s.moving.remove(gid);
             s.joins.remove(gid);
+            s.later.remove(gid);
             if let Some(h) = s.downloads.get_mut(gid) {
                 h.renewing = false;
             }
@@ -734,6 +778,7 @@ impl Store {
             return false;
         }
         self.joins.remove(old);
+        self.later.remove(old);
         self.replaced.insert(old.to_string());
         if let Some(mut h) = self.downloads.remove(old) {
             (h.at, h.renewing) = (now(), false);

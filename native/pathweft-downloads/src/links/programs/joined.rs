@@ -57,7 +57,7 @@ fn hash_is(d: &Value, hashes: &[String]) -> bool {
 }
 
 /// The magnet without the files it names.
-fn without_files(url: &str) -> String {
+pub(in crate::links) fn without_files(url: &str) -> String {
     match url.split_once('?') {
         Some((start, rest)) => format!("{start}?{}", rest.split('&').filter(|p| !p.get(..3).is_some_and(|n| n.eq_ignore_ascii_case("so="))).collect::<Vec<_>>().join("&")),
         None => url.into(),

@@ -2,7 +2,9 @@
 //! download, and each pauses, resumes and lets go of its own files only.
 
 use super::*;
+use super::lists::{Hand, Part};
 use crate::links::Placed;
+use crate::links::replacement::Later;
 use crate::links::torbox::ALONE;
 use crate::links::torrent_files::TorrentFile;
 
@@ -193,6 +195,45 @@ impl Programs {
         let mut b = self.book();
         for i in b.submissions.iter_mut().flat_map(|s| &mut s.items).filter(|i| i.id == id && i.at.is_empty()) {
             i.at = place.to_string_lossy().into_owned();
+        }
+        drop(b);
+        let _ = self.save();
+    }
+
+    /// A submission has this download, and the owner has it too.
+    pub(in crate::links) fn is_shared(&self, gid: &str) -> bool {
+        self.book().submissions.iter().flat_map(|s| &s.items).any(|i| gid_of(&i.id) == gid && i.shared)
+    }
+
+    /// The download `old`, whose files have no names, goes on in `new`: who has it chooses its files there as with a magnet that finds its
+    /// torrent in the list. `joined`: `new` was there before.
+    pub(in crate::links) fn choose_later(&self, old: &str, new: &str, l: &Later, joined: bool) {
+        let mut b = self.book();
+        // What no submission has is the owner's.
+        let owners = joined && !b.submissions.iter().flat_map(|s| &s.items).any(|i| gid_of(&i.id) == new && i.state != State::Cancelled && !i.shared);
+        for s in &mut b.submissions {
+            for i in s.items.iter_mut().filter(|i| i.id == old && i.file == 0 && !i.alone && i.open()) {
+                if s.parts.get(i.part).is_none() {
+                    // An older form has no parts, and all of its links the number of the first.
+                    s.parts.resize_with(s.parts.len().max(1), Part::default);
+                    i.part = s.parts.len();
+                    s.parts.push(Part { source: i.url.clone(), ..Default::default() });
+                }
+                let p = &mut s.parts[i.part];
+                if !p.choose {
+                    (p.choose, p.later) = (true, true);
+                }
+                (p.names, p.joined, p.hand) = (true, joined, Hand::Done);
+                if p.dir.is_empty() {
+                    p.dir = l.dir.to_string_lossy().into_owned();
+                }
+                if p.wanted.is_empty() {
+                    p.wanted.clone_from(&l.files);
+                }
+                i.state = State::Open;
+                i.shared |= owners;
+                i.error.clear();
+            }
         }
         drop(b);
         let _ = self.save();

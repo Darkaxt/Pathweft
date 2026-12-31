@@ -338,12 +338,17 @@ async fn pause_all_and_resume_all_leave_a_file_alone_that_was_paused_by_itself()
 
 /// Hands each request on to the engine; the answer to the first call of `method` is lost.
 async fn losing(engine: String, method: &'static str) -> (u16, Arc<AtomicU64>) {
+    holding(engine, method, None).await
+}
+
+/// The same, or that answer comes when `held` is told.
+async fn holding(engine: String, method: &'static str, held: Option<Arc<tokio::sync::Notify>>) -> (u16, Arc<AtomicU64>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (port, adds) = (listener.local_addr().unwrap().port(), Arc::new(AtomicU64::new(0)));
     let counted = Arc::clone(&adds);
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
-            let (engine, adds) = (engine.clone(), Arc::clone(&counted));
+            let (engine, adds, held) = (engine.clone(), Arc::clone(&counted), held.clone());
             tokio::spawn(async move {
                 let (mut request, mut part) = (Vec::new(), vec![0u8; 16 * KIB]);
                 let body = loop {
@@ -362,7 +367,8 @@ async fn losing(engine: String, method: &'static str) -> (u16, Arc<AtomicU64>) {
                 let answer = reqwest::Client::builder().no_proxy().build().unwrap().post(&engine).header("Content-Type", "application/json").body(body).send().await.unwrap();
                 let (status, answer) = (answer.status().as_u16(), answer.bytes().await.unwrap());
                 if is_add && adds.fetch_add(1, SeqCst) == 0 {
-                    return;
+                    let Some(held) = held else { return };
+                    held.notified().await;
                 }
                 let _ = stream.write_all(format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len()).as_bytes()).await;
                 let _ = stream.write_all(&answer).await;

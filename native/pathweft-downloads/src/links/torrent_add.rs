@@ -174,8 +174,17 @@ impl Links {
             let s = self.store();
             (s.torrent(gid).map(|t| t.requests.clone()).unwrap_or_default(), s.torrent(&to).is_some_and(|t| !t.requests.is_empty()))
         };
-        if mine.is_empty() {
-            mine = requests_in(options, at, !self.programs.has_download(gid));
+        let programs = self.programs.has_download(gid);
+        if mine.is_empty() && (!programs || self.programs.is_shared(gid)) {
+            mine = requests_in(options, at, true);
+        }
+        if programs {
+            // They choose theirs themselves once the names are known.
+            mine.retain(|r| r.own);
+            self.keep_torrent(gid, "", |t| t.requests.clone_from(&mine))?;
+            if mine.is_empty() {
+                return Ok(Vec::new());
+            }
         }
         if there["bittorrent"]["info"].is_object() {
             let f = self.named(&to).await.ok_or("The engine did not answer")?;
@@ -195,6 +204,13 @@ impl Links {
         }
         self.keep_torrent(gid, &hash_in(there), |t| mine.into_iter().for_each(|r| t.ask(r)))?;
         Ok(Vec::new())
+    }
+
+    /// The numbers of the files that are asked for without names, none of them for all. None: nothing is.
+    pub(super) fn asked_for(&self, gid: &str) -> Option<Vec<usize>> {
+        let s = self.store();
+        let requests = &s.torrent(gid).filter(|t| !t.requests.is_empty())?.requests;
+        Some(if requests.iter().any(|r| r.files.is_empty()) { Vec::new() } else { requests.iter().flat_map(|r| r.files.iter().copied()).collect::<BTreeSet<_>>().into_iter().collect() })
     }
 
     /// Adds a torrent or its magnet, or its files to the download that has it. `picked`: the chosen files, none for all.
