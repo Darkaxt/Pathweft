@@ -1,6 +1,8 @@
 use super::{ControlFile, ControlFileInFlightPiece, checksum_length, validate_in_flight_pieces};
 use crate::error::{Aria2Error, Result};
+use crate::filesystem::own_files::Mark;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // The prefix of every newly-written file is the official aria2 v1 format.
@@ -15,11 +17,14 @@ const EXT_HAS_CHECKSUM: u16 = 0x0002;
 const EXT_TORRENT_CHECKPOINT: u16 = 0x0004;
 const EXT_HAS_INFO_HASH: u16 = 0x0008;
 const EXT_HAS_PIECE_LENGTH: u16 = 0x0010;
+/// Pathweft #971: `OwnFiles::marks`. Each has the key of its place and what the writer left of the file.
+const EXT_HAS_OWN_FILES: u16 = 0x0020;
 const EXT_KNOWN_FLAGS: u16 = EXT_HAS_COMPLETED_LENGTH
     | EXT_HAS_CHECKSUM
     | EXT_TORRENT_CHECKPOINT
     | EXT_HAS_INFO_HASH
-    | EXT_HAS_PIECE_LENGTH;
+    | EXT_HAS_PIECE_LENGTH
+    | EXT_HAS_OWN_FILES;
 
 #[derive(Debug, Default)]
 struct ProjectExtension {
@@ -29,6 +34,7 @@ struct ProjectExtension {
     torrent_checkpoint: bool,
     torrent_info_hash: Option<[u8; 20]>,
     torrent_piece_length: Option<u32>,
+    own_files: BTreeMap<u64, Mark>,
 }
 
 pub(super) fn serialize_project_extension(control_file: &ControlFile) -> Result<Vec<u8>> {
@@ -69,6 +75,9 @@ pub(super) fn serialize_project_extension(control_file: &ControlFile) -> Result<
     if control_file.torrent_piece_length.is_some() {
         flags |= EXT_HAS_PIECE_LENGTH;
     }
+    if !control_file.own_files.is_empty() {
+        flags |= EXT_HAS_OWN_FILES;
+    }
 
     let mut payload = Vec::with_capacity(8 + 1 + 4 + 32 + 20 + 4);
     payload.extend_from_slice(&control_file.completed_length.to_be_bytes());
@@ -82,6 +91,13 @@ pub(super) fn serialize_project_extension(control_file: &ControlFile) -> Result<
     }
     if let Some(piece_length) = control_file.torrent_piece_length {
         payload.extend_from_slice(&piece_length.to_be_bytes());
+    }
+    if flags & EXT_HAS_OWN_FILES != 0 {
+        payload.extend_from_slice(&(control_file.own_files.len() as u32).to_be_bytes());
+        for (key, mark) in &control_file.own_files {
+            payload.extend_from_slice(&key.to_be_bytes());
+            mark.numbers().iter().for_each(|number| payload.extend_from_slice(&number.to_be_bytes()));
+        }
     }
 
     let payload_length = u32::try_from(payload.len()).map_err(|_| {
@@ -200,6 +216,17 @@ fn parse_project_extension(data: &[u8]) -> Result<Option<ProjectExtension>> {
     } else {
         None
     };
+    let mut own_files = BTreeMap::new();
+    if flags & EXT_HAS_OWN_FILES != 0 {
+        for _ in 0..reader.u32("extension file count")? {
+            let key = reader.u64("extension file place")?;
+            let mut numbers = [0; 5];
+            for number in &mut numbers {
+                *number = reader.u64("extension file evidence")?;
+            }
+            own_files.insert(key, Mark::from_numbers(numbers));
+        }
+    }
     if !reader.remaining().is_empty() {
         return Err(Aria2Error::FileIo(
             "Control file extension contains unexpected payload bytes".to_string(),
@@ -213,6 +240,7 @@ fn parse_project_extension(data: &[u8]) -> Result<Option<ProjectExtension>> {
         torrent_checkpoint,
         torrent_info_hash,
         torrent_piece_length,
+        own_files,
     }))
 }
 
@@ -343,7 +371,9 @@ pub(super) fn parse_native_control_file(path: &Path, data: &[u8]) -> Result<Opti
     let mut torrent_checkpoint = is_torrent;
     let mut final_info_hash = torrent_info_hash;
     let mut final_piece_length = is_torrent.then_some(piece_length);
+    let mut own_files = BTreeMap::new();
     if let Some(extension) = project_extension {
+        own_files = extension.own_files;
         if let Some(value) = extension.completed_length {
             if value > total_length {
                 return Err(Aria2Error::FileIo(
@@ -402,6 +432,7 @@ pub(super) fn parse_native_control_file(path: &Path, data: &[u8]) -> Result<Opti
         torrent_piece_length: final_piece_length,
         native_piece_length: Some(piece_length),
         native_layout: true,
+        own_files,
     }))
 }
 

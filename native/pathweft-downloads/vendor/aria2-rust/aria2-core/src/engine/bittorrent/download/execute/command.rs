@@ -158,7 +158,6 @@ impl Command for BtDownloadCommand {
             );
             self.restored_bytes = self.completed_bytes;
             self.tell_whole_files();
-            self.rest_places();
             self.ends_now()?;
             let started_at = self.started_at.unwrap_or_else(Instant::now);
             self.finalize_download(started_at, &meta).await?;
@@ -303,7 +302,7 @@ impl Command for BtDownloadCommand {
                     &verified_piece_indices,
                 )
                 .await;
-            self.rest_places();
+            self.finish_single_file().await;
             self.layout_in_use = None;
             self.group.recover().clear_bt_peer_snapshots();
             verified_piece_indices = self.complete_pieces(num_pieces);

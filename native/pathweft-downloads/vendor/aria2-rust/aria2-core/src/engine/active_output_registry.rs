@@ -12,6 +12,8 @@ use tracing::{debug, info, warn};
 
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFile;
+#[cfg(feature = "bittorrent")]
+use crate::filesystem::own_files::OwnFiles;
 
 const MAX_OUTPUT_FILENAME_BYTES: usize = 255;
 
@@ -71,10 +73,18 @@ pub(crate) struct OutputPathReservation {
     inner: Arc<Mutex<HashSet<PathBuf>>>,
     /// Each with the number of its file.
     paths: Mutex<Vec<(usize, PathBuf)>>,
+    /// Pathweft #971: the evidence that every writer at these places asks for.
+    own: Option<Arc<OwnFiles>>,
 }
 
 #[cfg(feature = "bittorrent")]
 impl OutputPathReservation {
+    pub(crate) fn guarded_by(mut self, own: Arc<OwnFiles>) -> Self {
+        self.own_paths().iter().for_each(|(_, path)| own.guard(path));
+        self.own = Some(own);
+        self
+    }
+
     fn own_paths(&self) -> MutexGuard<'_, Vec<(usize, PathBuf)>> {
         self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -88,6 +98,9 @@ impl OutputPathReservation {
         let mut registry = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let free = registry.insert(path.to_path_buf());
         if free {
+            if let Some(files) = &self.own {
+                files.guard(path);
+            }
             own.push((file, path.to_path_buf()));
         }
         free
@@ -97,6 +110,9 @@ impl OutputPathReservation {
         let mut own = self.own_paths();
         if let Some(at) = own.iter().position(|(of, taken)| *of == file && taken == path) {
             let (_, path) = own.remove(at);
+            if let Some(files) = &self.own {
+                files.unguard(&path);
+            }
             release_paths(&self.inner, [&path]);
         }
     }
@@ -113,6 +129,9 @@ pub(crate) fn numbered_places(path: &Path) -> impl Iterator<Item = PathBuf> {
 #[cfg(feature = "bittorrent")]
 impl Drop for OutputPathReservation {
     fn drop(&mut self) {
+        if let Some(own) = &self.own {
+            self.own_paths().iter().for_each(|(_, path)| own.unguard(path));
+        }
         release_paths(&self.inner, self.own_paths().iter().map(|(_, path)| path));
     }
 }
@@ -169,6 +188,7 @@ impl ActiveOutputRegistry {
         Ok(OutputPathReservation {
             inner: Arc::clone(&self.inner),
             paths: Mutex::new(paths),
+            own: None,
         })
     }
 

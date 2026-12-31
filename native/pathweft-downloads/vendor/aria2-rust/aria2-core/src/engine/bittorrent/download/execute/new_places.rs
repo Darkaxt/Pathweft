@@ -11,7 +11,7 @@ use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::piece::PieceManager;
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFile;
-use crate::request::request_group::Ownership;
+use crate::filesystem::own_files::Mark;
 use crate::util::rwlock_ext::RwLockRecover;
 
 /// A file and the place it is to have.
@@ -68,25 +68,31 @@ impl BtDownloadCommand {
             .collect()
     }
 
-    /// A download of an earlier version kept no list of its places, and one that was taken off the list left its control file: what is
-    /// at the places of such a one can be its own, but for files that were just given a place. The state of a torrent with several files
-    /// says nothing of one of them, so their content has to.
+    /// A download of an earlier version kept no list of its places, and one that was taken off the list left its state. The evidence in
+    /// that state tells which files are still its own. Of any other one only the right pieces are used.
     pub(super) async fn recall_own_places(&self) {
-        let (known, has_pieces, unplaced) = {
+        let (known, has_pieces, unplaced, own) = {
             let group = self.group.recover();
-            (group.knows_own_places(), group.has_pieces(), group.unplaced_files())
+            (group.knows_own_places(), group.has_pieces(), group.unplaced_files(), group.own_files())
         };
+        let state = self.state_beside(&self.output_path, true).await;
+        if let Some(state) = &state {
+            let paths: Vec<_> = match &self.multi_file_layout {
+                Some(layout) => (0..layout.num_files()).map(|index| (index, layout.file_absolute_path(index))).collect(),
+                None => vec![(0, Some(self.output_path.clone()))],
+            };
+            let there = paths.into_iter().filter_map(|(index, path)| Some((index, path?)));
+            let ours = there.filter(|(_, path)| own.recall(path, state.own_files())).collect();
+            self.group.recover().recall_places(ours);
+        }
         if known {
             return;
         }
-        let beside = self.bits_beside(&self.output_path, true).await.is_some();
-        let begun = has_pieces || beside;
-        let proven = beside && self.multi_file_layout.is_none();
-        let files = if begun { self.written_files() } else { Vec::new() };
+        let files = if has_pieces || state.is_some() { self.written_files() } else { Vec::new() };
         let there = files.into_iter().filter(|file| {
             !unplaced.contains_key(&file.index) && file.asked.is_file()
         });
-        self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)), proven);
+        self.group.recover().recall_places(there.map(|file| (file.index, file.asked)).collect());
     }
 
     /// The pieces in the state of this torrent that lies beside the output. `old`: also of one that names no torrent.
@@ -114,12 +120,9 @@ impl BtDownloadCommand {
         let mut new = self.written_files();
         new.retain(|file| {
             let group = self.group.recover();
-            let own = group.ownership(file.index, &file.asked) == Ownership::Own;
+            let own = group.is_own_place(file.index, &file.asked);
             if own {
-                if group.was_cut_off(file.index, &file.asked) {
-                    group.check_files_at_start();
-                }
-                group.hold_place(file.index);
+                group.settle_place(file.index);
             }
             !own
         });
@@ -128,16 +131,16 @@ impl BtDownloadCommand {
         let hashes = if new.iter().any(taken) { Some(self.start_hashes()?) } else { None };
         for file in new {
             let was_own = self.group.recover().has_place(file.index, &file.asked);
-            if was_own && self.is_still_own(&file, hashes.as_ref(), &bits).await? {
-                self.group.recover().hold_place(file.index);
-                continue;
-            }
             if was_own {
                 self.forget_what_went_with(&file, &bits).await?;
             }
             match self.settle(&file, hashes.as_ref()).await? {
                 Ok(settled) => {
                     let real = settled.path;
+                    if was_own && !settled.right && real != file.asked && let Some(hashes) = &hashes {
+                        self.group.recover().check_files_at_start();
+                        self.copy_right_pieces(&file, &real, hashes, &bits).await?;
+                    }
                     if settled.right {
                         self.adopted_files.insert(file.index);
                         self.group.recover().check_files_at_start();
@@ -210,7 +213,13 @@ impl BtDownloadCommand {
                 }
                 // Whoever asks for a check of what is there and allows to overwrite it wants it repaired.
                 There::SameLength if overwrite && (self.check_integrity || self.bt_seed_unverified) => {
-                    return Ok(Ok(own(asked.clone())));
+                    return Ok(match self.group.recover().own_files().accept(asked) {
+                        Ok(()) => Ok(own(asked.clone())),
+                        Err(error) => {
+                            places.release(*index, asked);
+                            Err(format!("{} could not be opened: {error}", asked.display()))
+                        }
+                    });
                 }
                 _ if overwrite => {
                     return Ok(match std::fs::remove_file(asked) {
@@ -251,6 +260,11 @@ impl BtDownloadCommand {
     /// Whether all pieces of the file at the place are right. One shared with a file whose bytes are not there cannot be proven.
     async fn is_right(&self, file: &NewPlace, hashes: Option<&PieceManager>) -> Result<bool> {
         let Some(hashes) = hashes else { return Ok(false) };
+        let before = Mark::at(&file.asked);
+        Ok(self.has_right_pieces(file, hashes).await? && before == Mark::at(&file.asked))
+    }
+
+    async fn has_right_pieces(&self, file: &NewPlace, hashes: &PieceManager) -> Result<bool> {
         let Some(layout) = &self.multi_file_layout else {
             return single_file_is_right(hashes, &file.asked).await;
         };

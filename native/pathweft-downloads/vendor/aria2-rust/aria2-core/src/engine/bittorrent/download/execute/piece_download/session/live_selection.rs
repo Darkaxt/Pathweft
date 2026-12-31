@@ -137,7 +137,7 @@ impl PieceDownloadSession<'_> {
         let mut new = None;
         if let Some(file) = place
             // It may have been replaced while nobody had chosen it.
-            && !self.command.is_still_own(&file, Some(&self.piece_manager), &bits).await?
+            && !self.command.is_still_own(&file)
         {
             new = Some(file);
         }
@@ -145,7 +145,7 @@ impl PieceDownloadSession<'_> {
             {
                 let group = self.command.group.recover();
                 group.allow_file(index);
-                group.hold_place(index);
+                group.settle_place(index);
             }
             self.bring_file(index, target).await;
             self.selection_seam.make_file_wanted(index, target).await?;
@@ -157,6 +157,9 @@ impl PieceDownloadSession<'_> {
                 // The layout keeps the old place, so nothing goes to the new one.
                 if let Some(layout) = &self.command.multi_file_layout {
                     let _ = layout.set_file_selected_live(index, true);
+                    if layout.file_absolute_path(index).is_some_and(|path| path == new.asked) {
+                        layout.set_file_error(index, error.clone());
+                    }
                 }
                 self.command.group.recover().lose_place(index, &new.asked);
                 self.command.group.recover().refuse_file(index, error);
@@ -173,10 +176,12 @@ impl PieceDownloadSession<'_> {
             layout.adopt_file(index, settled.path);
             self.take_pieces_of(&layout, index, being_fetched, web_seeds).await;
         } else {
-            // What lies at the place that was asked for is not of this file.
             let layout = self.command.multi_file_layout.as_ref();
             if layout.and_then(|layout| layout.file_absolute_path(index)).is_some_and(|from| from != new.asked) {
                 self.bring_file(index, Some(&settled.path)).await;
+            } else {
+                // What lies at the place that was asked for is not of this file, but can have pieces of it.
+                self.command.copy_right_pieces(&new, &settled.path, &self.piece_manager, &bits).await?;
             }
             self.selection_seam.make_file_wanted(index, Some(&settled.path)).await?;
         }
@@ -312,6 +317,9 @@ impl PieceDownloadSession<'_> {
                         if (info.length == 0 || layout.file_completed_bytes(idx, &bf) == info.length)
                             && self.command.group.recover().note_told(idx)
                         {
+                            if let Some(path) = layout.file_absolute_path(idx) {
+                                self.command.finish_file(path).await;
+                            }
                             crate::engine::download_event_hooks::DownloadEventHooks::shared()
                                 .fire_file_complete(gid_hex.clone(), idx);
                         }
@@ -319,14 +327,7 @@ impl PieceDownloadSession<'_> {
                 }
             } else if !now_chosen && was_chosen {
                 self.selection_seam.make_file_unwanted(idx).await?;
-                let group = self.command.group.recover();
-                group.forget_told(idx);
-                // Without a part file a shared piece is still written to it.
-                if let Some(layout) = self.command.multi_file_layout.as_ref().filter(|layout| layout.part_file().is_some())
-                    && let Some(path) = layout.file_absolute_path(idx)
-                {
-                    group.rest_place(idx, &path);
-                }
+                self.command.group.recover().forget_told(idx);
             }
         }
         self.last_chosen_files = state.chosen_files;

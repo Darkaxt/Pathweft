@@ -8,7 +8,9 @@ use tracing::{debug, info};
 use aria2_protocol::bittorrent::torrent::parser::InfoDict;
 
 use crate::engine::bittorrent::torrent::part_file::PartFile;
+use crate::filesystem::disk_writer::SeekableDiskWriter;
 use crate::filesystem::open_file_budget::OpenFileBudget;
+use crate::filesystem::positioned_disk_writer::PositionedDiskWriter;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TorrentFileEntry {
@@ -876,7 +878,7 @@ impl MultiFileLayout {
         let file_end = file_start + file.length;
 
         let mut copied_pieces = Vec::new();
-        let mut dest_file: Option<tokio::fs::File> = None;
+        let mut dest_file: Option<PositionedDiskWriter> = None;
 
         for piece_idx in file.start_piece..=file.end_piece {
             let piece_start = u64::from(piece_idx) * pl;
@@ -919,29 +921,19 @@ impl MultiFileLayout {
                         .await
                         .map_err(|e| format!("create_dir_all failed: {e}"))?;
                 }
-                let f = tokio::fs::OpenOptions::new()
-                    .create(true)
-                    .read(true)
-                    .write(true)
-                    .open(&abs_path)
-                    .await
-                    .map_err(|e| format!("open destination failed: {e}"))?;
+                let mut f = PositionedDiskWriter::new(&abs_path, None);
+                f.open().await.map_err(|e| format!("open destination failed: {e}"))?;
                 dest_file = Some(f);
             }
 
-            use std::io::SeekFrom;
-            use tokio::io::{AsyncSeekExt, AsyncWriteExt};
             let f = dest_file.as_mut().unwrap();
-            f.seek(SeekFrom::Start(file_offset))
-                .await
-                .map_err(|e| format!("seek destination failed: {e}"))?;
-            f.write_all(&bytes)
+            f.write_at(file_offset, &bytes)
                 .await
                 .map_err(|e| format!("write destination failed: {e}"))?;
             copied_pieces.push(piece_idx);
         }
 
-        if let Some(f) = dest_file {
+        if let Some(mut f) = dest_file {
             f.sync_all()
                 .await
                 .map_err(|e| format!("sync destination failed: {e}"))?;

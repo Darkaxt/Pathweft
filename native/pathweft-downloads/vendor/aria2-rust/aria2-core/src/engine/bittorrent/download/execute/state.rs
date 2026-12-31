@@ -59,7 +59,8 @@ impl BtDownloadCommand {
                 num_pieces as usize,
                 network_info_hash,
             )
-            .await?;
+            .await?
+            .with_own_files(self.group.recover().own_files());
         let checkpoint_completed_length = checkpoint.completed_length();
         let (command_completed_length, visible_completed_length) =
             initial_bt_progress(self.check_integrity, checkpoint_completed_length);

@@ -222,12 +222,12 @@ impl BtDownloadCommand {
                     ))
                 })?;
             }
-            tokio::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&path)
-                .await
+            // One that is there already is right.
+            if tokio::fs::metadata(&path).await.is_ok_and(|file| file.is_file() && file.len() == 0) {
+                continue;
+            }
+            crate::filesystem::own_files::open_for_writing(&path)
+                .and_then(|file| file.set_len(0))
                 .map_err(|error| {
                     Aria2Error::FileCreate(format!(
                         "Failed to create zero-length payload '{}': {error}",

@@ -119,7 +119,7 @@ async fn a_file_damaged_by_an_old_version_ends_right() {
     file[3 * short..3 * short + 2 * BLOCK]
         .copy_from_slice(&seed.data[3 * PIECE..3 * PIECE + 2 * BLOCK]);
     let path = engine.dir.path().join(NAME);
-    std::fs::write(&path, file).unwrap();
+    std::fs::write(&path, &file).unwrap();
     let state = ControlFile::control_path_for(&path);
     let mut state = ControlFile::open_or_create(&state, seed.data.len() as u64, 4)
         .await
@@ -137,7 +137,9 @@ async fn a_file_damaged_by_an_old_version_ends_right() {
     state.save().await.unwrap();
 
     let gid = engine.add(1, "bt://1", Some(&swarm.torrent), engine.options());
-    engine.completes(gid, &swarm).await;
+    // Nothing proves whose the file is (#971): it stays, and its right pieces go into a new one.
+    engine.completes_at(gid, &swarm, "file.1.bin").await;
+    assert!(std::fs::read(&path).unwrap() == file);
     let fetched = seed.sent.lock().unwrap().clone();
     let fetched = |piece: u32| fetched.iter().filter(|(p, _)| *p == piece).count();
     assert_eq!([0, 1, 2, 3].map(fetched), [0, 0, 4, 4]);

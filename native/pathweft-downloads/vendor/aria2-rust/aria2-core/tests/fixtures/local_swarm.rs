@@ -475,6 +475,10 @@ impl Engine {
     }
 
     pub async fn completes(&self, gid: GroupId, swarm: &Swarm) {
+        self.completes_at(gid, swarm, NAME).await;
+    }
+
+    pub async fn completes_at(&self, gid: GroupId, swarm: &Swarm, name: &str) {
         let result = self.ended(gid, 20).await;
         assert_eq!(
             result.status,
@@ -482,7 +486,7 @@ impl Engine {
             "{}",
             result.message
         );
-        assert!(std::fs::read(self.dir.path().join(NAME)).unwrap() == swarm.seed.data);
+        assert!(std::fs::read(self.dir.path().join(name)).unwrap() == swarm.seed.data);
     }
 
     pub async fn stop(self) -> tempfile::TempDir {
