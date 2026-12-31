@@ -149,3 +149,22 @@ async fn the_owners_list_gives_the_named_file_and_joins_his_torrent() {
         s.end().await;
     }
 }
+
+#[tokio::test]
+async fn a_programs_file_follows_its_torrent_that_goes_on_under_another_id() {
+    let (dir, swarm) = (Scratch::new(), set_of(2, LENGTH, ALL).await);
+    let s = start(&dir).await;
+    let first = submit(&s, "p1", "set.torrent", swarm.torrent.clone(), 1).await;
+    let old = file(&s, &first, |f| f["state"] == "complete").await["download"].clone();
+    s.ended("complete", 1).await;
+    let second = submit(&s, "p2", "set.torrent", swarm.torrent.clone(), 2).await;
+    let new = file(&s, &second, |f| f["state"] == "complete").await["download"].clone();
+    assert_ne!(new, old);
+    file(&s, &first, |f| f["state"] == "complete" && f["download"] == new).await;
+    assert_eq!(only_row(&s).await, (new.as_str().unwrap().to_string(), vec![1, 2]));
+    // Gone with its files only by its own program's word.
+    s.links.program_change(&second, "cancel", &[]).await.unwrap();
+    assert_eq!(s.links.program_status(&first).await.unwrap()["submission"]["files"][0]["state"], "complete");
+    assert!(is_second(&swarm, &s.out.join("p2/Set/n2.bin")) && std::fs::read(s.out.join("p1/Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    s.end().await;
+}

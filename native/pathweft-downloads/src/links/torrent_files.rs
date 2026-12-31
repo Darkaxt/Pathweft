@@ -612,7 +612,7 @@ impl Links {
     }
 
     /// A write that began before a file was let go would make it again. The engine says when there is none left.
-    async fn settled(&self, gid: &str) {
+    pub(super) async fn settled(&self, gid: &str) {
         let mut lost = 0;
         while lost < 3 && !self.torrents.stop.load(SeqCst) {
             match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {

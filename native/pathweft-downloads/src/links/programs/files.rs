@@ -257,10 +257,12 @@ impl Links {
         } else {
             let numbers: Vec<usize> = files.iter().map(|(_, n, _)| *n).collect();
             let failed: Vec<Want> = files.iter().filter(|(.., i)| i.state == State::Failed).map(|(_, n, i)| i.want(*n)).collect();
+            // One that had ended goes on under another id.
+            let mut gid = gid.to_string();
             if !failed.is_empty() {
-                self.want_files(gid, &failed).await?;
+                gid = self.want_files(&gid, &failed).await?.gid;
             }
-            self.pause_files(gid, &numbers, false).await?;
+            let gid = &self.pause_or_go_on(&gid, &numbers, false).await?;
             // The whole download can have been paused beside its files.
             if self.rpc.tell_status(gid).await?["status"] == "paused" && self.resume_or_leave(gid).await? {
                 return Err(waiting::CHOOSE_FIRST.into());
@@ -368,26 +370,12 @@ impl Links {
         })?;
         let _ = self.rpc.save_session().await;
         if delete {
-            if live {
-                self.until_settled(gid).await?;
-            }
+            self.settled(gid).await;
             for f in files {
                 delete_file(&f.place, &f.name).await?;
             }
         }
         Ok(())
-    }
-
-    /// The engine writes no file of it any more.
-    async fn until_settled(&self, gid: &str) -> Result<(), String> {
-        for _ in 0..100 {
-            let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
-            if d["status"] == "paused" && d["pathweftFiles"]["settled"] != false {
-                return Ok(());
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        Err("The engine still writes its files, so they were not deleted; try again".into())
     }
 
     /// After files of a shared download were asked for: they run although another submission paused them, or they wait when this one is paused
