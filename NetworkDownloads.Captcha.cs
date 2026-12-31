@@ -228,9 +228,10 @@ internal sealed partial class PerformancePanel
     }
 
     /// What the downloads do, in one line: "3.2 MB/s · 2 failed", "12 failed · 2 waiting", "Idle" when nothing is left to do.
-    internal static string DownloadsLine(IReadOnlyCollection<DownloadItem> items)
+    internal static string DownloadsLine(IReadOnlyCollection<DownloadItem> downloads)
     {
-        if (items.Count == 0) return "No downloads";
+        var items = DownloadSets.Lines(downloads);
+        if (items.Length == 0) return "No downloads";
         long speed = items.Sum(i => i.DownloadSpeed);
         var parts = new List<string>();
         if (speed > 0) parts.Add(FmtSpeed(speed));

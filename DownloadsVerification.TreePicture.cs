@@ -1,7 +1,9 @@
 #if DEBUG
 using System.IO;
 using System.Text.Json;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace FileExplorer;
 
@@ -13,14 +15,14 @@ internal static partial class DownloadsVerification
         string pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? dir;
         Directory.CreateDirectory(dir);
         const string name = "A collection with a rather long name, volumes 1 to 12, complete and in the best quality there is";
-        object File(int n, string path, long done, bool paused = false, string error = null) => new
+        object File(int n, string path, long done, bool paused = false, string error = null, bool delivered = true) => new
         {
-            index = n.ToString(), path = $"D:/Downloads/{name}/{path}", name = path, length = "734003200", completedLength = done.ToString(), paused, priority = "normal", error,
+            index = n.ToString(), path = $"D:/Downloads/{name}/{path}", name = path, length = "734003200", completedLength = done.ToString(), paused, priority = "normal", error, delivered,
         };
         object[] files =
         [
             File(1, "Volume 1/Disc 1/01 - Opening.mkv", 734003200), File(2, "Volume 1/Disc 1/02 - A chapter with a long name of its own that goes on for quite a while.mkv", 367001600),
-            File(3, "Volume 1/Notes.pdf", 0, paused: true), File(4, "Volume 2/01 - The second volume.mkv", 73400320, error: "Not enough space on the disk"), File(5, "Read me.txt", 734003200),
+            File(3, "Volume 1/Notes.pdf", 0, paused: true), File(4, "Volume 2/01 - The second volume.mkv", 734003200, error: "Not enough space on the disk", delivered: false), File(5, "Read me.txt", 734003200),
         ];
         object Plain(string gid, string file) => new { gid, status = "waiting", dir = "D:/Downloads", totalLength = "52428800", completedLength = "0", pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = $"D:/Downloads/{file}", length = "52428800", completedLength = "0", uris = Array.Empty<object>() } } };
         var client = new DownloadsClient(dir);
@@ -34,6 +36,7 @@ internal static partial class DownloadsVerification
         client.ResolverOverrideForVerification = (_, _) => Task.FromResult(Json(new { jobs = Array.Empty<object>(), notes = new { }, torrents = new { }, torboxSets = new { } }));
         client.ServiceProcessRunningForVerification = true;
         client.Enabled = true;
+        var look = (Settings.NativeTheme, Settings.NativeMode);
         var (panel, window) = DownloadsPageShown(client);
         window.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "Palette.E8E8E8"); // as the main window has it
         try
@@ -56,8 +59,21 @@ internal static partial class DownloadsVerification
             panel.OpenDetailsForVerification();
             await panel.RefreshDownloadDetailsAsync();
             await Picture(window, Path.Combine(pictures, "downloads-torrent-file-details.png"));
+            panel.CloseDetailsForVerification();
+            foreach (string mode in new[] { "light", "dark" })
+            {
+                (Settings.NativeTheme, Settings.NativeMode) = (true, mode);
+                Appearance.Apply();
+                ((Grid)window.Content).Background = new SolidColorBrush(Appearance.Background);
+                await Picture(window, Path.Combine(pictures, $"downloads-torrent-{mode}.png"));
+            }
         }
-        finally { window.Close(); }
+        finally
+        {
+            window.Close();
+            (Settings.NativeTheme, Settings.NativeMode) = look;
+            Appearance.Apply();
+        }
     }
 }
 #endif

@@ -416,7 +416,7 @@ internal static partial class DownloadsVerification
             await panel.ForceStartSelectedAsync();
             check(started.SequenceEqual(["0000000000000006 whole"]), "CHO-2: Force start of one row that waits for a choice is the user's own start: " + string.Join(", ", started));
             string behind = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == "0000000000000008")?.StatusText;
-            check(behind == "Waiting (Another download of this torrent is running)", "CHO-6: a second download of a running torrent says what it waits for: " + behind);
+            check(behind == "Waiting (Another download of this torrent is running)", "CHO-6, TORR-11: of two downloads of one torrent that an earlier version left, the one that waits says what for: " + behind);
 
             // 5. #747: the card on a page of its own. A missing totals answer says "Stopped" only without the process.
             bool totalsSilent = true;

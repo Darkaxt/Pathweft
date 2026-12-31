@@ -24,7 +24,7 @@ Torrents that waited for a choice of files started whole after a time-out, a res
 | CHO-3 | A torrent that waits for a choice comes back waiting after a time-out or a restart, also one from an earlier version whose submission still waits. |
 | CHO-4 | Space is reserved only for the chosen files. Pause, stop and remove end it at once; reserving is no reason for a time-out. |
 | CHO-5 | A submission that waits keeps no copy of the torrent's file list: the files are read when asked for, and after a choice only the chosen ones are kept. Measured with 35 submissions of a torrent with 14,375 files: `programs.json` stays under 1 MB and is written in under a second. |
-| CHO-6 | A second download of a torrent that is running waits for its turn; it does not fail. Its row says "Another download of this torrent is running". |
+| CHO-6 | No add makes a second download of a torrent (TORR-01), and "Again" joins the one that is there (TORR-12). Of two that an earlier version left in the list (TORR-11) one waits while the other runs; it does not fail, and its row says "Another download of this torrent is running". |
 | CHO-7 | At the first start after the update nothing that still waits for a choice starts, in whatever state the earlier version saved it. When `programs.json` is there but cannot be read, the engine does not start. Programs see the new behaviour as `torrent_choice` in the capabilities. |
 
 ## Where it applies

@@ -107,6 +107,7 @@ internal sealed partial class DownloadsClient
             bool paused = f.TryGetProperty("paused", out var p) && p.ValueKind == JsonValueKind.True;
             // Its bytes can all be there and not at its place.
             bool delivered = !f.TryGetProperty("delivered", out var d) || d.ValueKind != JsonValueKind.False;
+            if (!delivered) done = Math.Min(done, Math.Max(0, length - 1)); // so no sum of them looks finished
             string state = done >= length && delivered ? "complete" : error.Length > 0 || status is "error" or "removed" ? "error" : paused || status == "paused" ? "paused" : status == "active" ? "active" : "waiting";
             if (state == "error" && error.Length == 0) error = failed;
             string name = Str(f, "name") is { Length: > 0 } told ? told.Replace('\\', '/') : InsideTorrent(place, dir, torrent);

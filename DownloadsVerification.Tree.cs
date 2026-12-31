@@ -37,6 +37,7 @@ internal static partial class DownloadsVerification
         try
         {
             await CheckTreePageAsync(Path.Combine(scratch, "page"), check);
+            await CheckTreeParityAsync(Path.Combine(scratch, "parity"), check);
             await TreePictureAsync(Path.Combine(scratch, "picture"), check);
             await CheckTreeAddBoxAsync(Path.Combine(scratch, "box"), check);
             await CheckTreeUnpackAsync(Path.Combine(scratch, "unpack"), check);

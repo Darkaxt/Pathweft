@@ -113,7 +113,7 @@ public partial class MainWindow
             if (grabWait == null) return;
             var fresh = failedTold.Observe(result, tell);
             if (fresh.Length > 0 && !PerformancePanel.DownloadsInView)
-                Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
+                Notices.ScreenNotice.Show("downloads", DownloadFailureNotices.Title(fresh), fresh[0].Problem + ": Network, Downloads");
         }
         finally { failureNoticeRead.Release(); }
     }
@@ -156,6 +156,13 @@ internal sealed class DownloadFailureNotices
 {
     readonly HashSet<(string Id, string Episode)> told = new();
     bool initialized;
+
+    /// TORR-10: files that TorBox fetches of one torrent are one download.
+    internal static string Title(DownloadItem[] fresh)
+    {
+        var rows = DownloadSets.Lines(fresh);
+        return rows.Length > 1 ? $"{rows.Length} downloads failed" : fresh.Length > 1 ? $"{fresh.Length} files of {rows[0].Name} failed" : rows[0].Name + " failed";
+    }
 
     internal DownloadItem[] Observe(DownloadListResult result, bool announce)
     {

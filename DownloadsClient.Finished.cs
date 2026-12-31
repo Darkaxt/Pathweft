@@ -7,6 +7,9 @@ namespace FileExplorer;
 /// A file that finished downloading (DL-39).
 internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long Size, string Dir, string Id = null)
 {
+    /// TORR-10: the torrent that TorBox fetched it of, while the service knows it.
+    internal string Set { get; init; }
+
     static readonly TimeSpan Together = TimeSpan.FromMinutes(5);
 
     /// TORR-09: files of one torrent that finished one soon after the other are told as one.
@@ -16,7 +19,8 @@ internal sealed record FinishedDownload(DateTimeOffset Time, string Name, long S
         var last = new Dictionary<string, List<FinishedDownload>>(StringComparer.Ordinal);
         foreach (var f in all.OrderBy(f => f.Time))
         {
-            if (!DownloadFileId.TryParse(f.Id, out string gid, out _)) { told.Add([f]); continue; }
+            if (!DownloadFileId.TryParse(f.Id, out string gid, out _)) gid = f.Set;
+            if (gid == null) { told.Add([f]); continue; }
             if (last.TryGetValue(gid, out var group) && f.Time - group[^1].Time <= Together) { group.Add(f); continue; }
             told.Add(last[gid] = [f]);
         }
@@ -56,7 +60,10 @@ internal sealed partial class DownloadsClient
                 if (port == 0 || ReadRpcInfo() is not { } info) return null;
                 answer = (await CallRawAsync(port, info.Secret, "pathweft.finished", [args], cancel)).Value;
             }
-            return [.. answer.GetProperty("finished").EnumerateArray().Select(f => new FinishedDownload(DateTimeOffset.FromUnixTimeSeconds(ParseLong(f, "time")), Str(f, "name") ?? "", ParseLong(f, "size"), Str(f, "dir") ?? "", Str(f, "id")))];
+            FinishedDownload[] all = [.. answer.GetProperty("finished").EnumerateArray().Select(f => new FinishedDownload(DateTimeOffset.FromUnixTimeSeconds(ParseLong(f, "time")), Str(f, "name") ?? "", ParseLong(f, "size"), Str(f, "dir") ?? "", Str(f, "id")))];
+            if (all.Count(f => !DownloadFileId.TryParse(f.Id, out _, out _)) < 2) return all;
+            var sets = (await ReadJobsAsync([], [], cancel)).Sets;
+            return [.. all.Select(f => f.Id != null && sets.TryGetValue(f.Id, out var of) ? f with { Set = "torbox:" + of.Set.Id } : f)];
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException or OperationCanceledException) { return null; }
     }

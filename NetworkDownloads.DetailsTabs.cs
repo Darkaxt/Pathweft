@@ -58,7 +58,7 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn { CellTemplate = new DataTemplate { VisualTree = check }, Width = 48 });
         view.Columns.Add(new GridViewColumn { Header = "File", CellTemplate = TextCell(nameof(DownloadFileRow.Name)), Width = 340 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = TextCell(nameof(DownloadFileRow.SizeText)), Width = 90 });
-        view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell(nameof(DownloadFileRow.ProgressText)), Width = 80 });
+        view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell(nameof(DownloadFileRow.ProgressText)), Width = 110 });
         detailsFilesList.View = view;
         detailsFilesList.ItemsSource = detailsFileRows;
         AutomationProperties.SetName(detailsFilesList, "Download files");
@@ -92,6 +92,11 @@ internal sealed partial class PerformancePanel
         var row = downloadsList.SelectedItem as DownloadRow;
         detailsFilesChooseMode = row != null && DownloadsClient.WaitsForChoice(row.Engine);
 
+        // The engine's bytes of a file can all be there and not at its place.
+        var chosen = (row?.Engine.TorrentFiles ?? []).ToDictionary(f => f.Index);
+        string Progress(DownloadFileEntry f) => chosen.GetValueOrDefault(f.Index) is { State: not "complete" } own
+            ? $"{(own.Length > 0 ? DownloadItem.Percent(own.Done, own.Length) : 0):0.#}%" + (own.State == "error" ? " · Error" : "") : $"{f.Progress:0.#}%";
+
         detailsFilesLoading = true;
         try
         {
@@ -108,7 +113,7 @@ internal sealed partial class PerformancePanel
                         Name = display,
                         Selected = f.Selected,
                         SizeText = f.Length > 0 ? MainWindow.Fmt(f.Length) : "—",
-                        ProgressText = $"{f.Progress:0.#}%"
+                        ProgressText = Progress(f)
                     };
                     fr.PropertyChanged += (_, e) =>
                     {
@@ -126,7 +131,7 @@ internal sealed partial class PerformancePanel
                 for (int i = 0; i < files.Length; i++)
                 {
                     detailsFileRows[i].SizeText = files[i].Length > 0 ? MainWindow.Fmt(files[i].Length) : "—";
-                    detailsFileRows[i].ProgressText = $"{files[i].Progress:0.#}%";
+                    detailsFileRows[i].ProgressText = Progress(files[i]);
                     if (!detailsFilesDirty) detailsFileRows[i].Selected = files[i].Selected;
                 }
             }

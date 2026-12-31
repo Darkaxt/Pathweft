@@ -32,7 +32,10 @@ internal sealed record DownloadItem(
     internal string SetPath { get; init; }
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
-    internal double Progress => TotalLength > 0 ? Math.Clamp(CompletedLength * 100.0 / TotalLength, 0, 100) : (Status == "complete" ? 100 : 0);
+    internal double Progress => TotalLength > 0 ? Percent(CompletedLength, TotalLength) : (Status == "complete" ? 100 : 0);
+
+    /// 100 only when nothing is missing; one decimal is shown.
+    internal static double Percent(long done, long of) => done >= of ? 100 : Math.Clamp(done * 100.0 / of, 0, 99.9);
     internal string FirstFile => Files.Length > 0 ? Files[0] : null;
 }
 

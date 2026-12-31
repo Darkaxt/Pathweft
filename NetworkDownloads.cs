@@ -312,6 +312,13 @@ internal sealed partial class PerformancePanel
         downloadsCardText.Text = CardStopped;
     }
 
+    static string CardValue(IReadOnlyCollection<DownloadItem> downloads)
+    {
+        var items = DownloadSets.Lines(downloads);
+        int active = items.Count(i => i.Status == "active");
+        return active > 0 ? $"{active} active" : $"{items.Length}";
+    }
+
     async Task RefreshDownloadsCardAsync()
     {
         // #218: views may recover a stale descriptor once (bounded by the client's recovery counter).
@@ -324,12 +331,14 @@ internal sealed partial class PerformancePanel
         }
         string sched = await GetScheduleBadgeAsync();
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
-        downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
+        // The totals count each file that TorBox fetches; the list tells which belong together (TORR-10).
+        if (!downloadsCardRead || total == 0) downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
         downloadsCardRead = true;
         if (downloadsCardText.Text == CardStopped) downloadsCardText.Text = CardWaiting; // it runs again; the line comes with the list
         var list = total == 0 ? null : await DownloadsClientInstance.ListAllPagedAsync();
         if (total > 0 && list is not { Complete: true }) return; // #747: no list is not "Idle"; the line stays as last read
         var items = list?.Items ?? [];
+        if (items.Count > 0) downloadsCardValue.Text = CardValue(items);
         string line = total > 0 && items.Count == 0 ? "Idle" : DownloadsLine(items);
         var asks = await DownloadsClientInstance.CaptchasForUserAsync();
         if (asks != null || downloadsCardText.Text is CardWaiting or CardStopped)
@@ -427,8 +436,7 @@ internal sealed partial class PerformancePanel
         ShowDownloadRows();
 
         ShowDownloadsAllow();
-        int active = items.Count(i => i.Status == "active");
-        downloadsCardValue.Text = active > 0 ? $"{active} active" : $"{items.Count}";
+        downloadsCardValue.Text = CardValue(items);
         downloadsCardRead = true;
         string line = DownloadsLine(items);
         ShowDownloadsCardText(string.IsNullOrEmpty(schedBadge) ? line : $"{line} · {schedBadge}", items.Any(i => i.ModuleNote == DownloadsClient.CaptchaNote), items.Any(i => i.Status == "error"));
@@ -545,6 +553,21 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
+    /// How many downloads these rows are: a torrent's own files go with it, and what TorBox fetches of one is one.
+    static int CountRows(DownloadRow[] rows)
+    {
+        var counted = new HashSet<string>(StringComparer.Ordinal);
+        int count = 0;
+        foreach (var row in rows.OrderBy(r => r.Node?.Depth ?? 0))
+        {
+            if (row.IsPart && counted.Contains(row.Engine.Gid)) continue;
+            bool fresh = false;
+            foreach (var i in row.IsPart ? row.Node.Members : row.Downloads) fresh |= counted.Add(i.Gid);
+            if (fresh) count++;
+        }
+        return count;
+    }
+
     internal async Task DownloadsRemoveSelectedAsync(bool deleteFiles, bool skipConfirm = false)
     {
         var sel = SelectedDownloadRows();
@@ -552,7 +575,7 @@ internal sealed partial class PerformancePanel
         var (whole, files) = SelectedTargets();
         if (!skipConfirm && (deleteFiles || whole.Concat(files).Any(i => i.Status is "active" or "waiting" or "paused")))
         {
-            string target = sel.Length == 1 ? $"\"{sel[0].Item.Name}\"" : whole.Length == 0 ? $"{files.Length} files" : $"{whole.Length + files.Length} downloads";
+            string target = sel.Length == 1 ? $"\"{sel[0].Item.Name}\"" : whole.Length == 0 ? $"{files.Length} files" : $"{CountRows(sel)} downloads";
             string q = deleteFiles ? $"Remove {target} and delete files?" : $"Remove {target}?";
             string d = deleteFiles ? "The downloaded files and their control files will be deleted." : "Active downloads will be stopped and removed from the list.";
             if (PromptDialog.Choose(Window.GetWindow(this), q, d, "Remove", "Cancel") != 0) return;
@@ -716,6 +739,7 @@ internal sealed partial class PerformancePanel
     internal DownloadsAtOnce AtOnceForVerification => downloadsAtOnce;
     internal FrameworkElement DownloadsPageForVerification => downloadsPage;
     internal static string[] QueueKeysForVerification => [.. QueueKeys.Values];
+    internal int SelectedCountForVerification => CountRows(SelectedDownloadRows());
     internal string DownloadsCardShownForVerification => downloadsCardValue.Text + " / " + downloadsCardText.Text;
     internal Task RefreshDownloadsCardForVerificationAsync() => RefreshDownloadsCardAsync();
     internal string DownloadsMessageForVerification => downloadsActionStatus.Text;

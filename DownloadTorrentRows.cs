@@ -80,6 +80,9 @@ internal static class DownloadSets
         }
     }
 
+    /// One item for each row, for whatever counts or names downloads.
+    internal static DownloadItem[] Lines(IEnumerable<DownloadItem> items) => [.. Rows(items.ToArray()).Select(r => r.Item)];
+
     internal static JsonArray Listed(DownloadItem[] members) => new([.. members.Select(m => (JsonNode)new JsonObject
     {
         ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,

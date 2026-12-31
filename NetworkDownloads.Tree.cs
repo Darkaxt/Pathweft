@@ -242,7 +242,7 @@ internal static class DownloadTree
 // DL-05, DL-06, DL-23..DL-26, TORR-04: one row in the Network > Downloads list, updated in place by Gid. A file of a torrent has gid#N, a folder and a TorBox torrent a key of their own.
 public sealed class DownloadRow : INotifyPropertyChanged
 {
-    public string Gid { get; init; }
+    public string Gid { get; internal set; }
     string name, sourceText = "", sourceTip, folder, sizeText, progressText, downSpeedText, upSpeedText, etaText, statusText;
     Thickness indent;
     Visibility arrow = Visibility.Collapsed;
@@ -511,10 +511,31 @@ internal sealed partial class PerformancePanel
         if (files.Length == 0) return;
         try
         {
-            var (_, refused, _) = await DownloadsClientInstance.ChangeFilesAsync([.. files.Select(f => f.Gid)], action, delete, priority);
+            string[] selected = [.. SelectedDownloadRows().Select(r => r.Gid)];
+            var (_, refused, moved) = await DownloadsClientInstance.ChangeFilesAsync([.. files.Select(f => f.Gid)], action, delete, priority);
+            if (moved.Count > 0) FollowMoved(moved, selected);
             errors.AddRange(refused.Select(e => files.Length > 1 && files.FirstOrDefault(f => f.Gid == e.Key)?.Name is { } name ? name + ": " + e.Value : e.Value));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(ex.Message); }
+    }
+
+    /// A torrent that had ended goes on under another id. Its lines take that, so what is selected, open and shown in Details stays.
+    void FollowMoved(Dictionary<string, string> moved, string[] selected)
+    {
+        string Now(string key)
+        {
+            int end = key?.IndexOfAny(['#', '/']) ?? -1;
+            return key != null && moved.TryGetValue(end < 0 ? key : key[..end], out string to) ? to + (end < 0 ? "" : key[end..]) : key;
+        }
+        var there = downloadsRows.Select(r => r.Gid).ToHashSet(StringComparer.Ordinal);
+        foreach (var row in downloadsRows)
+            if (Now(row.Gid) is var now && there.Add(now)) row.Gid = now;
+        foreach (string key in downloadsOpen.Where(k => Now(k) != k).ToArray()) { downloadsOpen.Remove(key); downloadsOpen.Add(Now(key)); }
+        (detailsSelectedGid, detailsFilesGid, detailsOptionsGid) = (Now(detailsSelectedGid), Now(detailsFilesGid), Now(detailsOptionsGid));
+        // The list was read again before the answer came: the new lines are there already.
+        if (downloadsList.SelectedItems.Count > 0) return;
+        var wanted = selected.Select(Now).ToHashSet(StringComparer.Ordinal);
+        foreach (var row in downloadsRows.Where(r => wanted.Contains(r.Gid))) downloadsList.SelectedItems.Add(row);
     }
 
     async Task ClearSelectedFilesAsync()
