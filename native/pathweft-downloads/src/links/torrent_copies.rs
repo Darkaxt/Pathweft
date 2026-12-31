@@ -98,23 +98,28 @@ impl Kept {
 impl Links {
     pub(super) async fn torrent_loop(self: Arc<Self>, mut events: DownloadEventStream, mut shutdown: watch::Receiver<bool>) {
         self.retry_copies();
-        self.read_all_files().await;
         let copies = tokio::spawn(Arc::clone(&self).copy_loop(shutdown.clone()));
-        loop {
-            tokio::select! {
-                stop = shutdown.changed() => if stop.is_err() || *shutdown.borrow() { break },
-                event = events.recv() => match event {
+        let follow = async {
+            self.read_all_files().await;
+            loop {
+                match events.recv().await {
                     Ok(DownloadNotification::FileComplete { gid, file_index }) => self.file_complete(&gid, file_index + 1).await,
                     Ok(DownloadNotification::MetadataResolved(e)) => {
                         if let [one] = e.download_gids[..] {
                             self.torrent_moved(&e.metadata_gid.to_hex_string(), &one.to_hex_string());
+                            self.place_files(&one.to_hex_string()).await;
                         }
                     }
                     Ok(_) => {}
                     Err(RecvError::Lagged(_)) => self.read_all_files().await,
                     Err(RecvError::Closed) => break,
-                },
+                }
             }
+        };
+        // Whatever it waits for: the engine may be gone by now.
+        tokio::select! {
+            _ = follow => {}
+            _ = async { while !*shutdown.borrow_and_update() { if shutdown.changed().await.is_err() { break } } } => {}
         }
         self.torrents.stop.store(true, SeqCst);
         let _ = copies.await;
@@ -185,11 +190,15 @@ impl Links {
         let rows = loop {
             match self.everything().await {
                 Ok(rows) => break rows,
-                Err(_) if self.torrents.stop.load(SeqCst) => return,
                 Err(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
             }
         };
+        self.settle_kept(|s| s.arrived(&rows));
         rows.iter().filter(|d| d["infoHash"].is_string()).for_each(|d| self.files_complete(d, None));
+        let open: Vec<String> = self.store().torrents.iter().filter(|t| !t.requests.is_empty()).map(|t| t.gid.clone()).collect();
+        for gid in open {
+            self.place_files(&gid).await;
+        }
         self.torrents.copies.notify_one();
     }
 
@@ -243,7 +252,7 @@ impl Links {
     }
 
     /// Written beside its place under a name nobody has, then given its own: what has that name is whole.
-    fn make_copy(&self, gid: &str, copy: &Copy, unfinished: &Path) -> Result<(), String> {
+    pub(super) fn make_copy(&self, gid: &str, copy: &Copy, unfinished: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("The copy to {} failed: {e}", copy.path.display());
         if !is_none(&copy.unfinished) {
             let _ = std::fs::remove_file(&copy.unfinished);

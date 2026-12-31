@@ -48,6 +48,10 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
     if d["followedBy"].as_array().is_some_and(|f| !f.is_empty()) || d["belongsTo"].is_string() {
         return None;
     }
+    // A file whose bytes did not get to its own place is not there, whatever the torrent says.
+    if d["pathweftFiles"]["selected"].as_array().is_some_and(|all| all.iter().any(|f| f["delivered"] == false)) {
+        return None;
+    }
     let (folder, file) = folder_and_name(d)?;
     let torrent_name = d["bittorrent"]["info"]["name"].as_str().filter(|n| !n.is_empty());
     if torrent && torrent_name.is_none() || file.starts_with("[METADATA]") {

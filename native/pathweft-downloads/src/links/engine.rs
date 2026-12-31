@@ -238,7 +238,8 @@ impl Links {
     pub(super) async fn resume_row(&self, id: &str, whole: bool) -> Result<(String, bool), String> {
         const GONE: &str = "It is no longer in the list as it was; look at the list again";
         if let Some(f) = FileId::parse(id) {
-            return self.pause_files(&f.gid, &[f.index], false).await.map(|()| (id.into(), false));
+            let gid = self.pause_or_go_on(&f.gid, &[f.index], false).await?;
+            return Ok((FileId { gid, ..f }.to_string(), false));
         }
         if id.starts_with("job-") {
             return if self.pause(Some(id), false)? > 0 { Ok((id.into(), false)) } else { Err(GONE.into()) };
