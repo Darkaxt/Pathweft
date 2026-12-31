@@ -136,6 +136,7 @@ impl Engine {
             "aria2.getOption" => {
                 let mut o = json!(self.options);
                 o["select-file"] = json!(self.select.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
+                o["pause-metadata"] = json!(self.choose.to_string());
                 ok(o)
             }
             "aria2.changeOption" => {

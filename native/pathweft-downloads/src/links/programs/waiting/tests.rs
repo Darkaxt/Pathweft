@@ -147,7 +147,7 @@ async fn engine(rows: &[(&str, Torrent)]) -> (Arc<Links>, PathBuf, Shared) {
                 e.said.push(format!("files {gid}"));
                 ok(all)
             }
-            "aria2.getOption" => ok(json!({ "select-file": t.list })),
+            "aria2.getOption" => ok(json!({ "select-file": t.list, "pause-metadata": t.flag.to_string() })),
             "aria2.changeOption" => {
                 let o = &params[2];
                 if let Some(wait) = o["pause-metadata"].as_str() {
