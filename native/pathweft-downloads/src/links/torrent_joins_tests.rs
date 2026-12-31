@@ -309,12 +309,15 @@ async fn a_program_gets_its_files_of_a_torrent_without_names_at_its_places() {
         swarm.seed.allow.send_replace(ALL);
         go_on(&s, &there).await;
         let numbers: Vec<usize> = if whole { vec![1, 2, 3] } else { vec![1, 2] };
-        let files = until("the program has its files", async || {
-            let files = s.links.program_status(&id).await.unwrap()["submission"]["files"].take();
-            let files = files.as_array().unwrap().clone();
-            (files.len() == numbers.len() && files.iter().all(|f| f["state"] == "complete")).then_some(files)
-        })
-        .await;
+        let mut files = Vec::new();
+        for _ in 0..400 {
+            files = s.links.program_status(&id).await.unwrap()["submission"]["files"].as_array().unwrap().clone();
+            if files.len() == numbers.len() && files.iter().all(|f| f["state"] == "complete") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(files.len() == numbers.len() && files.iter().all(|f| f["state"] == "complete"), "named: {named}, whole: {whole}, {files:?}, {:?}, {:?}", rows_of(&s).await, s.links.store().torrents);
         for (n, file) in numbers.iter().zip(&files) {
             let end = format!("second\\Set\\n{n}.bin");
             assert!(file["path"].as_str().is_some_and(|p| p.replace('/', "\\").ends_with(&end)), "named: {named}, whole: {whole}, {file}");

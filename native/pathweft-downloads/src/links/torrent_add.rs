@@ -53,9 +53,17 @@ pub(super) struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     own: bool,
+    /// The files of the download that it came to, none of them for all: they lie where that one wants them, also when its own request is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beside: Option<Vec<usize>>,
 }
 
 impl Request {
+    /// Another request has the file at its place: this one gets a copy.
+    fn copies(&self, index: usize) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.is_empty() || b.contains(&index))
+    }
+
     /// Each chosen file with its place: in the folder that was asked for, or in the one of its own type.
     fn wants(&self, settings: &Settings, f: &Found) -> Vec<Want> {
         let base = Path::new(&settings.dir);
@@ -137,7 +145,7 @@ fn live(d: &Value) -> bool {
 impl Links {
     fn request(&self, plan: &Plan, settings: &Settings, f: &Found, picked: Vec<usize>, name: Option<String>) -> Request {
         let below = plan.dir.is_none().then(|| self.place(&Plan { dir: Some(PathBuf::new()), ..plan.clone() }, settings, f));
-        Request { folder: self.place(plan, settings, f), below, files: picked, name, own: !plan.by_program }
+        Request { folder: self.place(plan, settings, f), below, files: picked, name, own: !plan.by_program, beside: None }
     }
 
     /// The files of a torrent in the list by their names in it; none while its description is not there.
@@ -202,7 +210,9 @@ impl Links {
             let theirs = requests_in(&options, &by_file(options.get(PLACES).and_then(Value::as_str).unwrap_or("")), !self.programs.has_download(&to));
             self.keep_torrent(&to, &hash_in(there), |t| theirs.into_iter().for_each(|r| t.ask(r)))?;
         }
-        self.keep_torrent(gid, &hash_in(there), |t| mine.into_iter().for_each(|r| t.ask(r)))?;
+        let beside = self.asked_for(&to);
+        mine.iter_mut().for_each(|r| r.beside.clone_from(&beside));
+        self.keep_torrent(gid, &hash_in(there), |t| t.requests = mine)?;
         Ok(Vec::new())
     }
 
@@ -345,10 +355,11 @@ impl Links {
         let was = chosen(&d);
         let mut there = was.clone();
         let (mut placed, mut moves) = (set.keys().copied().collect::<BTreeSet<usize>>(), false);
-        let wants: Vec<Want> = requests.iter().flat_map(|r| r.wants(&settings, &f)).filter(|w| was.iter().any(|t| t.index == w.index)).collect();
-        for w in &wants {
+        let all = requests.iter().flat_map(|r| r.wants(&settings, &f).into_iter().map(|w| (r.copies(w.index), w)));
+        let (copies, wants): (Vec<bool>, Vec<Want>) = all.filter(|(_, w)| was.iter().any(|t| t.index == w.index)).unzip();
+        for (w, copy) in wants.iter().zip(copies) {
             let (Some(file), Some(place)) = (there.iter_mut().find(|t| t.index == w.index), &w.place) else { continue };
-            if placed.insert(w.index) && live(&d) && file.state != "complete" && !same_place(&file.place, place) {
+            if !copy && placed.insert(w.index) && live(&d) && file.state != "complete" && !same_place(&file.place, place) {
                 file.place.clone_from(place);
                 set.insert(w.index, place.to_string_lossy().into_owned());
                 moves = true;
