@@ -282,10 +282,9 @@ impl App {
                                 group.note_private();
                             }
                             group.set_option_snapshot(option_snapshot.clone());
-                            // Pathweft PROG-15: a metalink's file that had not begun keeps the name the list gives it.
+                            // Pathweft PROG-15, #915: a metalink's file keeps the name the list gives it, also when it has claimed a path.
                             if let Some(name) = entry.options.get("aria2-rust-output-name")
                                 && !entry.options.contains_key("out")
-                                && !entry.options.contains_key("pathweft-output")
                             {
                                 group.set_output_name(name.clone());
                             }
