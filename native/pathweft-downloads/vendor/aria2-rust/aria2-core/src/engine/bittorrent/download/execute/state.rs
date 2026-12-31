@@ -31,6 +31,8 @@ impl BtDownloadCommand {
         // If a part file is active, copy any newly selected files' bytes out
         // of the part file before integrity checking or resuming. Failed
         // imports record per-file errors without stopping other files.
+        self.group.recover().clear_bt_file_errors();
+        self.bring_moved_files().await;
         if let Some(ref layout) = self.multi_file_layout
             && layout.part_file().is_some()
         {
@@ -107,7 +109,9 @@ impl BtDownloadCommand {
                 .multi_file_layout
                 .as_ref()
                 .is_some_and(|layout| layout.part_file().is_some());
-            let task = if is_v2 || has_part_file {
+            // Files of a download that had ended or that were moved: some may not be there.
+            let some_files = has_part_file || self.group.recover().must_check_files();
+            let task = if is_v2 || some_files {
                 let hashes =
                     take_piece_manager(&mut meta.clone(), num_pieces, piece_length, total_size);
                 let check = StartCheck::new(
@@ -115,7 +119,7 @@ impl BtDownloadCommand {
                     self.multi_file_layout.clone(),
                     self.output_path.clone(),
                 );
-                (self.bt_payload_begun() || has_part_file)
+                (self.bt_payload_begun() || some_files)
                     .then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
             } else if self.multi_file_layout.is_some() {
                 ci_man::multi_file_task(
@@ -268,6 +272,7 @@ impl BtDownloadCommand {
                 .recover()
                 .set_bt_bitfield(Some(verified_bitfield));
         }
+        self.files_are_in_place();
         Ok(IntegrityPreparation {
             payload_exists,
             seed_unverified,

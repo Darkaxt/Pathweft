@@ -8,6 +8,8 @@
 //! - `Vec` for stopped results (RPC `tellStopped` queries)
 
 mod demotion;
+#[cfg(feature = "bittorrent")]
+mod ended_torrent;
 pub mod info_hash_index;
 mod promotion;
 mod reserved;

@@ -288,6 +288,7 @@ impl Command for BtDownloadCommand {
                     &verified_piece_indices,
                 )
                 .await;
+            self.layout_in_use = None;
             self.group.recover().clear_bt_peer_snapshots();
             verified_piece_indices = self.complete_pieces(num_pieces);
             if let Err(error) = piece_result {

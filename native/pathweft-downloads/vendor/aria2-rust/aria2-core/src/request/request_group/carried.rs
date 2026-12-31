@@ -7,6 +7,8 @@ use base64::Engine;
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::RequestGroup;
+use super::one_torrent::Unplaced;
+use crate::request::request_group_man::InfoHashKey;
 use crate::session::session_entry::strip_uri_userinfo;
 use crate::util::rwlock_ext::RwLockRecover;
 
@@ -14,9 +16,11 @@ const STAGES_KEY: &str = "aria2-rust-metalink-stages";
 const WEB_SEEDS_KEY: &str = "aria2-rust-web-seeds";
 const CHANGED_FILES_KEY: &str = "aria2-rust-changed-uris";
 const TOLD_SEEDS_KEY: &str = "aria2-rust-told-web-seeds";
+const UNPLACED_KEY: &str = "aria2-rust-unplaced-files";
+const CHECK_KEY: &str = "aria2-rust-check-files";
 
 /// It goes from a download to its result, to the session, and to the download that replaces it. No caller can set it and no
-/// answer shows it.
+/// answer shows it, but for the parts (`told_stages`).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Carried {
     /// The parts that files of its link list were fetched into and that may still be there.
@@ -30,6 +34,12 @@ pub(super) struct Carried {
     told_seeds: Vec<String>,
     /// See `RequestGroup::list_name`. The session has it as the output name.
     list_name: Option<String>,
+    /// #935: its files that are not at their places, by index from 0.
+    pub(super) unplaced: BTreeMap<usize, Unplaced>,
+    /// See `RequestGroup::check_files_at_start`.
+    pub(super) check_files: bool,
+    /// The hashes of its torrent. The session has them otherwise.
+    pub(super) hashes: Vec<InfoHashKey>,
 }
 
 #[cfg(feature = "bittorrent")]
@@ -55,6 +65,10 @@ fn read<T: DeserializeOwned + Default>(options: &HashMap<String, String>, key: &
 }
 
 impl Carried {
+    pub(super) fn told_stages(&self) -> Vec<String> {
+        self.stages.iter().filter_map(|part| part.to_str()).map(str::to_string).collect()
+    }
+
     /// #915: tells the name of the list as `out`, so that whoever adds the download anew with these settings keeps it.
     pub(super) fn tell_list_name(&self, options: &mut HashMap<String, serde_json::Value>) {
         let given = |value: &serde_json::Value| value.as_str().is_some_and(|name| !name.is_empty());
@@ -93,6 +107,12 @@ impl Carried {
             put(options, CHANGED_FILES_KEY, &files);
             put(options, TOLD_SEEDS_KEY, &clean(&self.told_seeds));
         }
+        if !self.unplaced.is_empty() {
+            put(options, UNPLACED_KEY, &self.unplaced);
+        }
+        if self.check_files {
+            put(options, CHECK_KEY, &true);
+        }
     }
 }
 
@@ -115,6 +135,29 @@ impl RequestGroup {
     #[cfg(feature = "metalink")]
     pub(crate) fn metalink_stages(&self) -> Vec<PathBuf> {
         self.carried.recover().stages.clone()
+    }
+
+    /// #885: the parts by which the service keeps them while the download waits outside the engine.
+    pub fn told_stages(&self) -> Vec<String> {
+        self.carried.recover().told_stages()
+    }
+
+    /// Takes them back. Only what has the name of such a part counts: it is deleted at the end.
+    pub fn take_stages(&self, told: &[String]) {
+        let stages = &mut self.carried.recover_mut().stages;
+        for part in told.iter().map(PathBuf::from) {
+            let is_part = part.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.starts_with('.') && name.contains(".metalink-") && name.ends_with(".part")
+            });
+            if is_part && part.is_absolute() && !stages.contains(&part) {
+                stages.push(part);
+            }
+        }
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub(super) fn has_changed_uris(&self, at: usize) -> bool {
+        self.carried.recover().changed_files.contains_key(&at)
     }
 
     /// #824, #864: keeps these web seeds of its torrent as they were given, without the path of a file.
@@ -219,6 +262,10 @@ impl RequestGroup {
     pub(super) fn carried(&self) -> Carried {
         let mut carried = self.carried.recover().clone();
         carried.list_name = self.list_name();
+        for (index, error) in self.bt_file_errors.recover().iter() {
+            carried.unplaced.entry(*index).or_default().error = Some(error.clone());
+        }
+        carried.hashes = if self.is_torrent() { self.bt_info_hash_keys() } else { Vec::new() };
         #[cfg(feature = "bittorrent")]
         {
             carried.web_seeds = self.web_seeds();
@@ -236,7 +283,11 @@ impl RequestGroup {
         {
             self.set_output_name(name.as_str());
         }
-        *self.carried.recover_mut() = ended.carried().clone();
+        let mut carried = ended.carried().clone();
+        for file in carried.unplaced.values_mut() {
+            file.error = None;
+        }
+        *self.carried.recover_mut() = carried;
     }
 
     pub(crate) fn save_carried(&self, options: &mut HashMap<String, String>) {
@@ -249,6 +300,10 @@ impl RequestGroup {
         carried.stages = read(options, STAGES_KEY);
         carried.changed_files = read(options, CHANGED_FILES_KEY);
         carried.told_seeds = read(options, TOLD_SEEDS_KEY);
+        carried.unplaced = read(options, UNPLACED_KEY);
+        carried.check_files = read(options, CHECK_KEY);
+        let errors = carried.unplaced.iter_mut().filter_map(|(at, file)| Some((*at, file.error.take()?)));
+        self.bt_file_errors.recover_mut().extend(errors);
         drop(carried);
         #[cfg(feature = "bittorrent")]
         self.note_web_seeds(&read::<Vec<String>>(options, WEB_SEEDS_KEY));

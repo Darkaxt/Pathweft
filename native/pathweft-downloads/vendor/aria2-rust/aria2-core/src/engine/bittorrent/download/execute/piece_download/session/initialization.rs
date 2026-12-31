@@ -178,7 +178,7 @@ impl<'a> PieceDownloadSession<'a> {
         // aria2_original uses RarestPieceSelector as the base BitTorrent
         // selector. `bt-prioritize-piece` is an additive wrapper around it,
         // not a replacement for the torrent-wide selection strategy.
-        let (allowed_pieces, initial_priorities, initial_chosen_files, selection_seam_ctx) = {
+        let (allowed_pieces, initial_priorities, initial_chosen_files) = {
             let group = command.group.recover();
             let state = super::live_selection::ActiveSelectionState::from_group(&group);
             let ctx = group.get_download_context();
@@ -203,7 +203,7 @@ impl<'a> PieceDownloadSession<'a> {
             } else {
                 None
             };
-            (allowed, prios, state.chosen_files, ctx)
+            (allowed, prios, state.chosen_files)
         };
         if let Some(allowed_pieces) = allowed_pieces {
             info!(
@@ -451,7 +451,6 @@ impl<'a> PieceDownloadSession<'a> {
         > = Box::new(
             crate::engine::bittorrent::piece::file_selection_seam::MultiFileLayoutSelectionSeam::new(
                 command.multi_file_layout.clone(),
-                selection_seam_ctx,
                 command.open_file_budget.clone(),
             ),
         );
@@ -464,6 +463,7 @@ impl<'a> PieceDownloadSession<'a> {
                 for idx in 0..layout.num_files() {
                     if let Some(info) = layout.get_file_info(idx)
                         && layout.is_file_selected(idx)
+                        && layout.is_file_healthy(idx)
                         && (info.length == 0
                             || layout.file_completed_bytes(idx, &bf) == info.length)
                     {

@@ -7,7 +7,7 @@ use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 
 use super::hash_verification::verify_piece_hash_async;
 use crate::checksum::check_integrity::man::CheckIntegrityTask;
-use crate::engine::bittorrent::piece::PieceManager;
+use crate::engine::bittorrent::piece::{PieceManager, PieceVerification};
 use crate::engine::bittorrent::piece::downloader::read_piece_range_from_files;
 use crate::engine::bittorrent::torrent::file_layout::MultiFileLayout;
 use crate::error::{Aria2Error, Result};
@@ -50,6 +50,36 @@ pub(super) fn take_piece_manager(
     }
 }
 
+/// The bytes of a piece that its hash is made of, with the padding between files.
+fn piece_space(hashes: &PieceManager, layout: &MultiFileLayout, index: u32) -> u32 {
+    let nominal = u64::from(hashes.piece_length());
+    let expected = hashes.expected_piece_verification(index);
+    // A piece of a v2 torrent is of one file.
+    let space = if matches!(expected, Some(PieceVerification::V2 { .. })) {
+        layout.content_bytes_in_piece(index)
+    } else {
+        let start = u64::from(index) * nominal;
+        layout.piece_space_size().saturating_sub(start).min(nominal)
+    };
+    space as u32
+}
+
+/// #937: whether what is on the disk for this piece now is the piece.
+pub(super) async fn piece_is_right(
+    hashes: &PieceManager,
+    layout: &MultiFileLayout,
+    index: u32,
+) -> Result<bool> {
+    let Some(expected) = hashes.expected_piece_verification(index) else {
+        return Ok(true);
+    };
+    let length = piece_space(hashes, layout, index);
+    match read_piece_range_from_files(layout, index, 0, length).await {
+        Some(data) => Ok(verify_piece_hash_async(Some(expected), data).await?.0),
+        None => Ok(false),
+    }
+}
+
 /// Reads the pieces from the files and checks them one after the other.
 pub(super) struct StartCheck {
     hashes: PieceManager,
@@ -86,18 +116,7 @@ impl StartCheck {
             let length = length.min(u64::from(nominal)) as usize;
             return (length, vec![(self.path.clone(), start, 0, length)]);
         };
-        let pure_v2 = !matches!(
-            self.hashes.expected_piece_verification(index),
-            Some(crate::engine::bittorrent::piece::PieceVerification::Hybrid { .. })
-        );
-        let length = if pure_v2 {
-            layout.content_bytes_in_piece(index)
-        } else {
-            layout
-                .piece_space_size()
-                .saturating_sub(start)
-                .min(u64::from(nominal))
-        } as u32;
+        let length = piece_space(&self.hashes, layout, index);
         let mut parts = Vec::new();
         let mut at = 0;
         while at < length {

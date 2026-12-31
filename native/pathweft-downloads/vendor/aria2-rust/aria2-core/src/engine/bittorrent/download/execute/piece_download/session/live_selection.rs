@@ -10,6 +10,7 @@ use crate::engine::bittorrent::piece::selector::{
     BtPieceSelector, allowed_piece_indices_with_pause, piece_priorities_from_files,
 };
 use crate::engine::work_scheduler::{WorkLease, WorkScheduler};
+use crate::engine::bittorrent::torrent::file_layout::{FileInfo, MultiFileLayout};
 use crate::error::Result;
 use crate::request::request_group::file_selection::{
     FilePriority, parse_file_priorities, parse_index_list,
@@ -97,6 +98,57 @@ impl PieceDownloadSession<'_> {
         if before.selection != now.selection {
             self.apply_live_selection_update(queues, being_fetched)
                 .await?;
+            // Everything is written by this loop, so nothing is under way by the old layout.
+            self.command.group.recover().layout_has(now.selection);
+        }
+        Ok(())
+    }
+
+    /// #937: what is there of a file goes with it to its new place.
+    async fn bring_file(&self, index: usize, target: Option<&std::path::Path>) {
+        if let Some(layout) = &self.command.multi_file_layout
+            && let (Some(from), Some(to)) = (layout.file_absolute_path(index), target)
+        {
+            let bits = self
+                .completed_bitfield
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            super::super::super::moved_files::bring_along(layout, index, from, to.into(), &bits)
+                .await;
+        }
+    }
+
+    /// Hashes the pieces of a file that has just been put at its place. Those that are not right there are fetched again.
+    async fn reopen_wrong_pieces(&mut self, layout: &MultiFileLayout, file: &FileInfo) -> Result<()> {
+        if file.length == 0 {
+            return Ok(());
+        }
+        for piece in file.start_piece..=file.end_piece {
+            if !self.piece_picker.is_completed(piece)
+                || super::super::super::start_check::piece_is_right(
+                    &self.piece_manager,
+                    layout,
+                    piece,
+                )
+                .await?
+            {
+                continue;
+            }
+            if let Some(byte) = self
+                .completed_bitfield
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(piece as usize / 8)
+            {
+                *byte &= !(0x80 >> (piece % 8));
+            }
+            self.piece_picker.mark_incomplete(piece);
+            let left = self.command.completed_bytes;
+            self.command.completed_bytes = left.saturating_sub(layout.content_bytes_in_piece(piece));
+            self.command.progress.set_completed_length(self.command.completed_bytes);
+            // The saved state may still have the piece if this ends before the next save.
+            self.command.group.recover().check_files_at_start();
         }
         Ok(())
     }
@@ -108,11 +160,12 @@ impl PieceDownloadSession<'_> {
         queues: PieceQueues<'_>,
         being_fetched: &[usize],
     ) -> Result<()> {
-        let (state, context) = {
+        let (state, context, unplaced) = {
             let group = self.command.group.recover();
             (
                 ActiveSelectionState::from_group(&group),
                 group.get_download_context(),
+                group.unplaced_files(),
             )
         };
         let Some(context) = context else {
@@ -139,40 +192,27 @@ impl PieceDownloadSession<'_> {
                             .as_deref()
                             .is_some_and(|p| !p.is_empty() && cur != std::path::Path::new(p))
                     });
-            if now_chosen && (!was_chosen || place_changed) {
+            if now_chosen && (!was_chosen || place_changed || unplaced.contains_key(&idx)) {
                 let target_path = effective_path
                     .as_deref()
                     .filter(|p| !p.is_empty())
                     .map(std::path::Path::new);
+                self.bring_file(idx, target_path).await;
                 self.selection_seam
                     .make_file_wanted(idx, target_path)
                     .await?;
                 if let Some(ref layout) = self.command.multi_file_layout
                     && let Some(info) = layout.get_file_info(idx)
                 {
-                    // Ensure pieces marked complete actually have their bytes on disk
-                    // after part-file import; if not, clear and reopen them so they
-                    // are fetched instead of reporting an incomplete file as done.
-                    if info.length > 0 {
-                        for p in info.start_piece..=info.end_piece {
-                            if self.piece_picker.is_completed(p)
-                                && !layout.piece_bytes_available(p).await
-                            {
-                                {
-                                    let mut bf = self
-                                        .completed_bitfield
-                                        .write()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    if let Some(byte) = bf.get_mut(p as usize / 8) {
-                                        *byte &= !(1 << (7 - (p % 8)));
-                                    }
-                                }
-                                self.piece_picker.mark_incomplete(p);
-                            }
+                    let layout = layout.clone();
+                    let info = info.clone();
+                    if layout.is_file_healthy(idx) {
+                        self.reopen_wrong_pieces(&layout, &info).await?;
+                        if let Some(path) = layout.file_absolute_path(idx) {
+                            self.command.group.recover().file_is_placed(idx, &path);
                         }
                     }
-                    if !was_chosen
-                        && layout.is_file_healthy(idx)
+                    if layout.is_file_healthy(idx)
                         && !self.emitted_complete_files.contains(&idx)
                     {
                         let bf = self

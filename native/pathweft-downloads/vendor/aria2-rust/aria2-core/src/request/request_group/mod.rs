@@ -23,6 +23,7 @@ mod file_lifecycle;
 mod lifecycle_ops;
 mod metadata_info;
 mod metadata_ops;
+mod one_torrent;
 mod options_ops;
 mod progress_ops;
 mod result_ops;
@@ -53,6 +54,7 @@ pub use group::RequestGroup;
 pub use group_id::GroupId;
 pub use halt_reason::{DownloadControlFlags, HaltReason};
 pub use metadata_info::MetadataInfo;
+pub(crate) use one_torrent::LayoutInUse;
 pub(crate) use options::HttpProxyOptions;
 pub use options::{
     DEFAULT_DISK_CACHE_BYTES, DownloadOptions, FollowMode, HttpAdaptiveOptions,

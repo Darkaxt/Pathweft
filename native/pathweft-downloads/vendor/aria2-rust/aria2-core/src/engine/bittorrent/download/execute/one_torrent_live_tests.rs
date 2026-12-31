@@ -545,3 +545,93 @@ async fn http_address_to_held_torrent_downloads_and_joins_with_followed_by() {
 
     server_task.abort();
 }
+
+/// #947: a file is let go while a write of a piece it shares is still waiting. Once the change is settled the file can be deleted.
+#[tokio::test]
+async fn nothing_writes_a_file_that_left_once_the_change_is_settled() {
+    const PIECE: usize = 16384;
+    let data = (0..2 * PIECE).map(|n| (n * 7 + n / 251) as u8).collect::<Vec<_>>();
+    let (first, second) = data.split_at(20_000);
+    let torrent = |tracker: &str| {
+        let mut torrent = format!(
+            "d8:announce{}:{tracker}4:infod5:filesld6:lengthi{}e4:pathl5:a.bineed6:lengthi{}e4:pathl5:b.bineee4:name4:pack12:piece lengthi{PIECE}e6:pieces40:",
+            tracker.len(),
+            first.len(),
+            second.len()
+        )
+        .into_bytes();
+        data.chunks(PIECE).for_each(|piece| torrent.extend_from_slice(&Sha1::digest(piece)));
+        torrent.extend_from_slice(b"ee");
+        torrent
+    };
+    let hash = TorrentMeta::parse(&torrent("http://127.0.0.1:1/a")).unwrap().info_hash.bytes;
+    let stats = TestPeerStats::new(false);
+    let pieces = data.chunks(PIECE).map(<[u8]>::to_vec).collect();
+    let (peer, peer_task) = spawn_test_peer(hash, pieces, Arc::clone(&stats)).await;
+    let (tracker, _, _, tracker_task) = spawn_simple_http_tracker(Some(peer)).await;
+    let torrent = torrent(&tracker);
+
+    let dir = tempfile::tempdir().unwrap();
+    let man = Arc::new(RequestGroupMan::new());
+    let gid = own_gid();
+    let options = DownloadOptions {
+        dir: Some(dir.path().to_string_lossy().into_owned()),
+        select_file: Some("1,2".into()),
+        enable_dht: false,
+        enable_dht6: false,
+        enable_peer_exchange: false,
+        bt_enable_lpd: false,
+        enable_public_trackers: false,
+        seed_time: Some(0.0),
+        ..Default::default()
+    };
+    man.add_group_with_gid(gid, vec!["bt://one".into()], options.clone()).unwrap();
+    let group = man.find_group(gid).unwrap();
+    group.recover_mut().set_bt_metadata_data(torrent.clone());
+    let mut command = BtDownloadCommand::new_with_group(
+        Arc::clone(&group),
+        &torrent,
+        &options,
+        options.dir.as_deref(),
+    )
+    .unwrap();
+    let budget = crate::filesystem::open_file_budget::OpenFileBudget::new(4);
+    command.set_open_file_budget(Arc::clone(&budget));
+
+    // The peer answers no request before this is let go.
+    let requests = stats.piece_requests.lock().await;
+    let download = tokio::spawn(async move { command.execute().await });
+    let settled = || group.recover().is_selection_settled();
+    let soon = async |what: &str, done: &dyn Fn() -> bool| {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("waited in vain for {what}");
+    };
+    soon("the peer", &|| stats.accept_count.load(Ordering::SeqCst) > 0).await;
+    let files = budget.reserve_up_to(4).await;
+    assert_eq!(files.permits(), 4);
+    drop(requests);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(settled());
+    let changes = HashMap::from([("select-file".to_string(), serde_json::json!("1"))]);
+    man.change_group_options(&gid.to_hex_string(), changes).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!settled(), "a write by the old layout still waits");
+
+    drop(files);
+    soon("the change", &settled).await;
+    let left = dir.path().join("pack/b.bin");
+    if left.exists() {
+        std::fs::remove_file(&left).unwrap();
+    }
+    let ended = tokio::time::timeout(Duration::from_secs(20), download).await;
+    ended.expect("no end").unwrap().unwrap();
+    assert!(!left.exists(), "it came back");
+    assert!(std::fs::read(dir.path().join("pack/a.bin")).unwrap() == first);
+    peer_task.abort();
+    tracker_task.abort();
+}

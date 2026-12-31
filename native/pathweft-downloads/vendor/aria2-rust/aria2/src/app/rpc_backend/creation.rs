@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(feature = "bittorrent")]
+use aria2_core::engine::download_event_hooks::{DownloadEventHooks, MetadataResolvedEvent};
 use aria2_core::engine::engine_command::EngineCommand;
 use aria2_core::request::request_group::{DownloadOptions, DownloadResult, GroupId, RequestGroup};
 use aria2_core::request::request_group_man::{IncomingTorrentJoin, RequestGroupMan};
@@ -29,6 +31,7 @@ impl CoreRpcBackend {
         torrent_data: Option<Vec<u8>>,
         additional_web_seeds: &[String],
         in_place_of: Option<&DownloadResult>,
+        stages: &[String],
     ) -> Result<String, BackendError> {
         let group = Self::prepare_group(
             gid,
@@ -39,6 +42,7 @@ impl CoreRpcBackend {
             additional_web_seeds,
             in_place_of,
         )?;
+        group.recover().take_stages(stages);
         self.group_man
             .add_prepared_group(Arc::clone(&group))
             .map_err(|error| Self::execution(format!("Failed to add group: {error}")))?;
@@ -117,8 +121,9 @@ impl CoreRpcBackend {
             joined: outcome.joined,
             added: outcome.added,
             present: outcome.present,
+            replaced: outcome.replaced.map(|gid| gid.to_hex_string()),
         };
-        if !outcome.joined {
+        if outcome.started && !outcome.joined {
             answer.added = group
                 .recover()
                 .get_download_context()
@@ -131,7 +136,14 @@ impl CoreRpcBackend {
                         .collect()
                 });
             answer.present = answer.added.as_ref().map(|_| Vec::new());
+        }
+        if outcome.started {
             self.send(EngineCommand::AddDownload { group })?;
+            if let Some(old) = outcome.replaced {
+                // The service moves what it keeps of the files by this.
+                DownloadEventHooks::shared()
+                    .notify_metadata_resolved(MetadataResolvedEvent::new(old, vec![outcome.gid]));
+            }
             if let Some(position) = position {
                 self.change_position(&gid, position as i32, PositionMode::SetFromStart)?;
             }
@@ -141,7 +153,7 @@ impl CoreRpcBackend {
         } else {
             BackendResponse::Gid(gid.clone())
         };
-        Ok(if outcome.joined {
+        Ok(if !outcome.started {
             BackendResult::response(response)
         } else {
             BackendResult::with_events(response, vec![BackendEvent::DownloadStart(gid)])
@@ -226,6 +238,7 @@ impl CoreRpcBackend {
             .remove("pathweft-reuse-metadata")
             .and_then(|v| v.as_str().map(str::to_string));
         let chosen = self.chosen_gid(options.remove("gid"))?;
+        let stages = Self::given_stages(options.remove("pathweft-stages"))?;
         #[cfg(feature = "bittorrent")]
         if reuse_from.is_none() {
             Self::choose_as_the_link(&uris, &mut options);
@@ -267,6 +280,8 @@ impl CoreRpcBackend {
                     reused_meta.as_deref(),
                     &extra_web_seeds,
                 )?;
+                incoming.replaces = reuse_from.is_some();
+                incoming.keeps_id = chosen.is_some();
                 incoming.is_private |= uris
                     .iter()
                     .any(|uri| aria2_protocol::bittorrent::magnet::is_marked_private(uri));
@@ -290,6 +305,7 @@ impl CoreRpcBackend {
             None,
             &[],
             ended.as_ref(),
+            &stages,
         )?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;
@@ -300,6 +316,7 @@ impl CoreRpcBackend {
                 joined: false,
                 added: None,
                 present: None,
+                replaced: None,
             })
         } else {
             BackendResponse::Gid(gid_hex.clone())
@@ -308,6 +325,13 @@ impl CoreRpcBackend {
             response,
             vec![BackendEvent::DownloadStart(gid_hex)],
         ))
+    }
+
+    /// Pathweft (#885): the parts that `pathweftStages` told of the download that this one goes on for.
+    fn given_stages(given: Option<serde_json::Value>) -> Result<Vec<String>, BackendError> {
+        given.map_or_else(|| Ok(Vec::new()), serde_json::from_value).map_err(|_| {
+            Self::invalid("The option pathweft-stages takes a list of paths")
+        })
     }
 
     /// Pathweft #733: a magnet that names its files (`so=`, BEP 53) starts with these and waits for no choice. One that is given beside the link wins.

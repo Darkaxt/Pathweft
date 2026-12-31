@@ -130,6 +130,9 @@ pub struct RequestGroup {
     /// The addresses its running requests use (Pathweft PROG-20).
     pub(super) server_uses: Arc<super::ServerUses>,
 
+    /// See `is_selection_settled`.
+    pub(super) layout_state: Arc<super::one_torrent::LayoutState>,
+
     /// Changes when the group's URI sources are edited at runtime.
     pub(crate) uri_generation: Arc<AtomicU64>,
     /// Dedicated wake-up for schedulers waiting for source URI changes.
@@ -378,6 +381,7 @@ impl RequestGroup {
             server_uses: Arc::default(),
             uri_generation: Arc::new(AtomicU64::new(0)),
             uri_notify: Arc::new(Notify::new()),
+            layout_state: Arc::default(),
             bt_selection_generation: Arc::new(AtomicU64::new(0)),
             bt_selection_notify: Arc::new(Notify::new()),
             bt_extra_trackers: std::sync::RwLock::new(Vec::new()),
@@ -459,13 +463,6 @@ impl RequestGroup {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&file_index)
             .cloned()
-    }
-
-    pub fn clear_bt_file_errors(&self) {
-        self.bt_file_errors
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
     }
 
     #[cfg(feature = "bittorrent")]

@@ -337,22 +337,25 @@ pub(super) fn build_files_summary_with_bitfield(
                 if include_selected {
                     let one_based = index + 1;
                     let effective = file.effective_path();
+                    let completed_length = completed_length_for_file(
+                        completion.as_ref(),
+                        completed,
+                        file.offset(),
+                        file.length(),
+                    );
                     selected_buf.push(PathweftSelectedFile {
                         index: one_based,
                         name: file.original_name().to_string(),
                         path: resolve_entry_path(group, resolved_ref, index, &effective),
                         length: file.length(),
-                        completed_length: completed_length_for_file(
-                            completion.as_ref(),
-                            completed,
-                            file.offset(),
-                            file.length(),
-                        ),
+                        completed_length,
                         paused: paused_files.contains(&one_based),
                         priority: file_priorities
                             .get(&one_based)
                             .map(|p| p.as_str().to_string()),
                         error: group.bt_file_error(index),
+                        delivered: completed_length >= file.length()
+                            && group.is_file_delivered(index),
                     });
                 }
             }
@@ -378,6 +381,7 @@ pub(super) fn build_files_summary_with_bitfield(
             selected_count,
             first,
             selected,
+            settled: group.is_selection_settled(),
         };
     }
 
@@ -392,6 +396,7 @@ pub(super) fn build_files_summary_with_bitfield(
             uris: group.uris().iter().cloned().map(UriEntry::new).collect(),
         }),
         selected: None,
+        settled: true,
     }
 }
 
@@ -416,7 +421,8 @@ pub(super) fn build_files_summary_from_result(
                 completed_length: file.completed_length,
                 paused: false,
                 priority: None,
-                error: None,
+                error: result.file_error(file.index).map(str::to_string),
+                delivered: result.is_file_delivered(file),
             });
         }
     }
@@ -443,6 +449,7 @@ pub(super) fn build_files_summary_from_result(
         selected_count,
         first,
         selected,
+        settled: true,
     }
 }
 
