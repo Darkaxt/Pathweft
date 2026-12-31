@@ -126,6 +126,22 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
     s.end().await;
 }
 
+/// The one torrent of the saved session once more, as an earlier version could leave it: `select` of it in `folder`, running or as the first.
+fn second_saved(dir: &Scratch, second_gid: &str, select: &str, folder: &Path, runs: bool) {
+    let session = dir.0.join("session.txt");
+    let saved = std::fs::read_to_string(&session).unwrap();
+    let second: Vec<String> = saved.lines().filter(|l| !runs || !l.to_ascii_lowercase().starts_with(" pause=")).map(|l| match l.trim().split_once('=') {
+        Some(("GID", _)) => format!(" GID={second_gid}"),
+        Some(("select-file", _)) => format!(" select-file={select}"),
+        Some(("dir", _)) => format!(" dir={}", folder.to_string_lossy()),
+        Some(("STATUS", _)) if runs => " STATUS=waiting".into(),
+        _ => l.into(),
+    }).collect();
+    let second = second.join("\n");
+    assert!(second.contains(&format!(" select-file={select}")) && second.contains(second_gid) && second.contains(" dir="), "{saved}");
+    std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
+}
+
 /// TORR-11: two downloads of one torrent in the saved list of an earlier version, file 1 paused and file 3 running in the folder `second`.
 /// The first is paused, so the list of the engine has the second first.
 async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
@@ -144,20 +160,7 @@ async fn two_saved_of(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &st
     // That version kept nothing beside the engine's list.
     let _ = std::fs::remove_file(dir.0.join("links.json"));
 
-    let session = dir.0.join("session.txt");
-    let saved = std::fs::read_to_string(&session).unwrap();
-    let folder = dir.out().join("second");
-    let second: Vec<String> = saved.lines().filter(|l| !l.to_ascii_lowercase().starts_with(" pause=")).map(|l| match l.trim().split_once('=') {
-        Some(("GID", _)) => format!(" GID={running}"),
-        Some(("select-file", _)) => format!(" select-file={select}"),
-        Some(("dir", _)) => format!(" dir={}", folder.to_string_lossy()),
-        Some(("STATUS", _)) => " STATUS=waiting".into(),
-        _ => l.into(),
-    }).collect();
-    let second = second.join("\n");
-    assert!(second.contains(&format!(" select-file={select}")) && second.contains(&running) && second.contains(" dir="), "{saved}");
-    std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
-
+    second_saved(dir, &running, select, &dir.out().join("second"), true);
     let s = start(dir).await;
     until("the second runs", async || s.rpc.tell_active().await.ok()?.iter().any(|d| d["gid"] == running.as_str()).then_some(())).await;
     (s, paused, running)
