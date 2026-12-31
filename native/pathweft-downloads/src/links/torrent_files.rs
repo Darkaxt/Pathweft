@@ -350,6 +350,52 @@ impl Links {
         }).map(|_| ())
     }
 
+    /// An earlier version kept nothing of whose files these are. What no submission has is the owner's; that is written down once, before
+    /// anybody can join one of them: every add reads the list first.
+    pub(super) async fn know_owners(&self, all: &[Value]) -> Result<(), String> {
+        if self.store().owners_known {
+            return Ok(());
+        }
+        let mut his: Vec<(String, String, Option<BTreeSet<usize>>)> = Vec::new();
+        for d in all.iter().filter(|d| d["pathweftChoose"] != "true" && !d["pathweftMark"].is_string() && !d["belongsTo"].is_string()) {
+            let (Some(gid), Some(hash)) = (d["gid"].as_str(), d["infoHash"].as_str().filter(|h| !h.is_empty())) else { continue };
+            if self.programs.has_download(gid) {
+                continue;
+            }
+            let files = if d["bittorrent"]["info"].is_object() {
+                Some(chosen(d).iter().map(|f| f.index).collect())
+            } else {
+                // Its files have no names yet; without a choice he takes all.
+                let options = self.rpc.get_option(gid).await.map_err(|_| "The engine did not answer")?;
+                Some(listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""))).filter(|files| !files.is_empty())
+            };
+            his.push((gid.into(), hash.into(), files));
+        }
+        let mut s = self.store();
+        if s.owners_known {
+            return Ok(());
+        }
+        let before = s.torrents.clone();
+        for (gid, hash, files) in his {
+            let t = s.torrent_mut(&gid, &hash);
+            if t.whole || t.listed || !t.own.is_empty() {
+                continue;
+            }
+            match files {
+                Some(files) => t.own = files,
+                None => t.whole = true,
+            }
+        }
+        s.torrents.retain(|t| !t.is_empty());
+        s.owners_known = true;
+        if let Err(e) = self.write(&mut s) {
+            tracing::warn!("{e}");
+            (s.torrents, s.owners_known) = (before, false);
+            return Err(UNSAVED.into());
+        }
+        Ok(())
+    }
+
     async fn set_for(&self, gid: &str) -> Result<Set, String> {
         let options = self.rpc.get_option(gid).await.map_err(|_| "The engine did not answer")?;
         let text = |name: &str| options.get(name).and_then(Value::as_str).unwrap_or("").to_string();

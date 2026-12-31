@@ -183,6 +183,11 @@ type Of = Vec<(usize, usize, Item)>;
 type Done = HashMap<usize, Result<(), String>>;
 
 impl Programs {
+    /// A submission has this download, or had it.
+    pub(in crate::links) fn has_download(&self, gid: &str) -> bool {
+        self.book().submissions.iter().flat_map(|s| &s.items).any(|i| gid_of(&i.id) == gid)
+    }
+
     /// A file that waits for the choice of others is fetched to another place now: they get it at `place`, where it was meant to go.
     pub(in crate::links) fn place_apart(&self, id: &str, place: &Path) {
         let mut b = self.book();

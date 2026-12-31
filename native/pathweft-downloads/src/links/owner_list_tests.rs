@@ -125,7 +125,7 @@ async fn a_list_that_just_joined_a_programs_torrent_keeps_its_file() {
     s.end().await;
 }
 
-/// An earlier version saved the numbers of the list, and kept nothing beside it.
+/// An earlier version kept nothing beside the list of the engine, where a torrent of a link list is one as any other.
 #[tokio::test]
 async fn a_list_that_an_earlier_version_saved_is_the_owners() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
@@ -133,20 +133,36 @@ async fn a_list_that_an_earlier_version_saved_is_the_owners() {
     give_list(&s, &swarm).await;
     let gid = row_with(&s, &[2]).await;
     s.end().await;
-    let session = dir.0.join("session.txt");
+    let (session, links) = (dir.0.join("session.txt"), dir.0.join("links.json"));
     let saved = std::fs::read_to_string(&session).unwrap();
-    assert!(saved.contains(" select-file=2"), "{saved}");
-    let new = ["aria2-rust-choice-in-torrent=", "pathweft-listed=", "pathweft-file-places="];
-    let old: Vec<String> = saved.lines().filter(|l| !new.iter().any(|n| l.trim().starts_with(n))).map(|l| l.replace(" select-file=2", " select-file=3")).collect();
-    std::fs::write(&session, old.join("\n") + "\n").unwrap();
-    println!("{saved}");
+    std::fs::write(&session, saved.lines().filter(|l| !l.starts_with(" pathweft-listed=")).map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    std::fs::write(&links, "{}").unwrap();
 
     let s = start(&dir).await;
-    s.links.settle_kept(|store| store.torrents.clear());
     assert_eq!(row_with(&s, &[2]).await, gid);
     let (same, other) = joined(&s, &swarm, &gid).await;
     swarm.seed.allow.send_replace(ALL);
     his_stays(&s, &swarm, &gid, &same, &other).await;
+    s.end().await;
+}
+
+/// The same of a program's torrent, which has only the mark: that one goes with its program.
+#[tokio::test]
+async fn a_programs_torrent_that_an_earlier_version_saved_stays_the_programs() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let id = submit(&s, "p1", "set.torrent", swarm.torrent.clone(), 2).await;
+    row_with(&s, &[2]).await;
+    s.end().await;
+    std::fs::write(dir.0.join("links.json"), "{}").unwrap();
+
+    let s = start(&dir).await;
+    let gid = row_with(&s, &[2]).await;
+    assert!(own(&s, &gid).await.is_empty());
+    swarm.seed.allow.send_replace(ALL);
+    file(&s, &id, |f| f["state"] == "complete").await;
+    s.links.program_change(&id, "delete", &[]).await.unwrap();
+    assert!(!s.out.join("p1/Set/n2.bin").exists());
     s.end().await;
 }
 

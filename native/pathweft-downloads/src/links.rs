@@ -343,6 +343,9 @@ struct Store {
     /// What the engine does not know of the files of torrents (torrent_files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     torrents: Vec<torrent_files::Kept>,
+    /// The torrents that an earlier version left have their owner written down (#966).
+    #[serde(default)]
+    owners_known: bool,
     /// Torrents that were asked of TorBox more than once, and which of its files belong together (torbox/same.rs).
     #[serde(default, skip_serializing_if = "torbox::Kept::is_empty")]
     through: torbox::Kept,
@@ -434,7 +437,7 @@ impl Links {
                 tracing::warn!("links.json was damaged and is set aside");
                 Store::default()
             }),
-            None => Store::default(),
+            None => Store { owners_known: !downloads_dir.join("session.txt").exists(), ..Default::default() },
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
         let mut migrated = store.migrate_failure_episodes();
@@ -830,6 +833,7 @@ impl Links {
             // Not written down it is before anything is done with that torrent.
             let _ = self.keep_listed(d);
         }
+        self.know_owners(&all).await?;
         Ok(all)
     }
 }
