@@ -159,7 +159,7 @@ async fn only_what_the_engine_proves_to_be_its_own_is_deleted() {
         } else {
             l.file_change(&["t#1".into(), "t#2".into()], "remove", true, "").await.unwrap().to_string()
         };
-        assert!(told.contains("another file lies there now") && told.contains("1.bin"), "{by_program} {last}: {told}");
+        assert!(told.contains("not proven to be this download's own file") && told.contains("1.bin"), "{by_program} {last}: {told}");
         assert!(there(&dir, 1) && !there(&dir, 2), "{by_program} {last}");
         let _ = std::fs::remove_dir_all(&dir);
     }

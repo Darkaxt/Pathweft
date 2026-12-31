@@ -1,6 +1,6 @@
 //! Files that leave a torrent, and with them the disk when nothing writes to them any more and nobody else has them.
 
-use super::evidence::{Evidence, Stamp};
+use super::evidence::{Evidence, OTHER, Stamp, delete_only};
 use super::*;
 use std::sync::atomic::Ordering::SeqCst;
 use tokio::sync::MutexGuard;
@@ -111,6 +111,8 @@ impl Links {
         let Ok(places) = self.places_of_others(gid).await else { return Err(stay(&files, UNREAD)) };
         let (kept, free): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.iter().copied().partition(|f| places.contains(&key_of(&f.place.to_string_lossy())));
         let now = self.store().id_now(gid);
+        // The look comes before the engine's answer, and only what it saw is deleted.
+        let looks: Vec<_> = free.iter().map(|f| Stamp::of(&f.place)).collect();
         let claimed = match self.claimed_now(&now).await {
             Ok(claimed) => claimed,
             Err(why) => return Err(stay(&files, why)),
@@ -120,13 +122,12 @@ impl Links {
         if !kept.is_empty() {
             errors.push(stay(&kept, "another download has it"));
         }
-        for f in free {
-            let gone = match proof.allows(f, claimed.as_ref()) {
-                Ok(Some(ours)) => delete_file(&f.place, &f.name, Some(ours)).await,
-                Ok(None) => delete_file(&f.place, &f.name, None).await,
-                Err(why) => Err(stay(&[f], why)),
+        for (f, there) in free.into_iter().zip(looks) {
+            let gone = match proof.allows(f, there, claimed.as_ref()) {
+                Ok(ours) => delete_file(&f.place, &f.name, ours).await,
+                Err(why) => Err(why.into()),
             };
-            errors.extend(gone.err());
+            errors.extend(gone.err().map(|why| stay(&[f], &why)));
         }
         if errors.is_empty() { Ok(again) } else { Err(errors.join(" ")) }
     }
@@ -218,23 +219,13 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
     t.let_go(files);
 }
 
-/// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment. `ours`: only this
-/// file goes; None when nothing lay there.
+/// Off the disk, with the folders of the torrent that are empty then. `ours`: only this file goes; None when nothing lay there. Otherwise the
+/// reason why it stays.
 async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<(), String> {
-    let mut tries = 0;
-    loop {
-        match Stamp::of(place) {
-            Ok(None) => break,
-            Ok(there) if there != ours => return Err(format!("It is off the list, but {} was not deleted, because another file lies there now", place.display())),
-            _ => {}
-        }
-        match std::fs::remove_file(place) {
-            Ok(()) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-            Err(e) if tries >= 50 => return Err(format!("It is off the list, but {} could not be deleted: {e}", place.display())),
-            Err(_) => tries += 1,
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    match ours {
+        Some(ours) => delete_only(place, &ours).await?,
+        None if !matches!(Stamp::of(place), Ok(None)) => return Err(OTHER.into()),
+        None => {}
     }
     let inside = key_of(name);
     if inside.contains('\\') && key_of(&place.to_string_lossy()).ends_with(&format!("\\{inside}")) {
