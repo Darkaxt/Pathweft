@@ -252,7 +252,7 @@ impl Links {
     }
 
     /// Written beside its place under a name nobody has, then given its own: what has that name is whole.
-    fn make_copy(&self, gid: &str, copy: &Copy, unfinished: &Path) -> Result<(), String> {
+    pub(super) fn make_copy(&self, gid: &str, copy: &Copy, unfinished: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("The copy to {} failed: {e}", copy.path.display());
         if !is_none(&copy.unfinished) {
             let _ = std::fs::remove_file(&copy.unfinished);
