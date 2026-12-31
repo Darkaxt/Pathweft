@@ -210,3 +210,51 @@ async fn a_torrent_of_one_zip_stays_with_torbox() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// An account that does not have the torrent yet: `createtorrent` adds it, and the next `mylist` returns it ready as one pack.
+struct FreshAccount {
+    hash: String,
+    created: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Web for FreshAccount {
+    async fn send(&self, req: Req) -> Result<Resp, String> {
+        let data = if req.url.contains("torrents/createtorrent") {
+            self.created.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            json!({ "torrent_id": 7, "hash": self.hash })
+        } else if req.url.contains("torrents/mylist") && self.created.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            json!([{ "id": 7, "hash": self.hash, "name": "Set", "size": 12, "download_present": true, "download_finished": true,
+                "files": [{ "id": 0, "name": "Set.zip", "short_name": "Set.zip", "size": 4 }] }])
+        } else {
+            json!([])
+        };
+        Ok(Resp { status: 200, body: json!({ "success": true, "data": data }).to_string().into_bytes(), ..Default::default() })
+    }
+    fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+    fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+    fn cookie_header(&self, _url: &str) -> Option<String> { None }
+    fn user_agent(&self, _url: &str) -> String { String::new() }
+}
+
+#[tokio::test]
+async fn a_fresh_torbox_pack_after_create_takes_the_same_way() {
+    let (l, dir, given) = links(HASH, "Set", &["Set.zip"]).await;
+    let account = Arc::new(FreshAccount { hash: HASH.into(), created: std::sync::atomic::AtomicUsize::new(0) });
+    l.set_test_torbox_account(TorBox::new(Arc::clone(&account) as Arc<dyn Web>, "key".into()), "both");
+    let folder = dir.join("fresh");
+    let id = submit(&l, "p1", &folder, magnet(""), &[], true, true).await;
+    l.send_to_torbox().await;
+    assert_eq!(account.created.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let before = l.program_status(&id).await.unwrap();
+    assert_eq!((&before["submission"]["files"][0]["state"], &before["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
+    l.ask_torbox().await;
+    let given = given.lock().unwrap().clone();
+    let [(url, options)] = given.as_slice() else { panic!("{given:?}") };
+    assert_eq!((url.as_str(), &options["pause-metadata"], dir_of(options)), (MAGNET, &json!("true"), folder));
+    assert_eq!(from_torbox(&l), Vec::<String>::new());
+    let after = l.program_status(&id).await.unwrap();
+    let file = &after["submission"]["files"][0];
+    assert_eq!((&file["torbox"], &file["download"]), (&json!(false), &json!("g9")), "{after}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
