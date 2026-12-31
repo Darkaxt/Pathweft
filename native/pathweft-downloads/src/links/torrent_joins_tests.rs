@@ -188,32 +188,35 @@ async fn a_hidden_file_that_a_program_waits_for_keeps_the_download() {
     s.end().await;
 }
 
-/// A magnet of files 1 and 2 for the folder `second` that failed before its description came, and beside it a paused one of file 1, which
-/// knows its files or, with a magnet too, does not.
-async fn unnamed_failed(s: &Service, swarm: &Swarm, named: bool, places: &str) -> (String, String) {
-    let add = async |method: &str, what: Value, folder: &str, more: Value| {
-        let mut options = json!({ "dir": s.out.join(folder).to_string_lossy() });
-        options.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        let params = if method == "aria2.addUri" { vec![what, options] } else { vec![what, json!([]), options] };
-        let added = s.rpc.call_checked(method, params).await.unwrap();
-        added["gid"].as_str().or(added.as_str()).unwrap_or_else(|| panic!("{added}")).to_string()
-    };
-    let mut second = json!({ "select-file": "1,2", "bt-stop-timeout": "2" });
-    if !places.is_empty() {
-        second["pathweft-file-places"] = json!(places);
-    }
-    let failed = add("aria2.addUri", json!([swarm.magnet]), "second", second).await;
-    s.ended("error", 1).await;
-    let first = json!({ "select-file": "1", "pause": "true" });
+/// The saved list of an earlier version: a paused download of file 1, which knows its files or, as a magnet, does not, and a magnet of files
+/// 1 and 2 for the folder `second`, which fails before its description comes.
+async fn unnamed_failed(dir: &Scratch, swarm: &Swarm, named: bool, places: &str) -> (Service, String, String) {
+    let s = start(dir).await;
     let there = if named {
-        use base64::Engine;
-        add("pathweft.addTorrent", json!(base64::engine::general_purpose::STANDARD.encode(&swarm.torrent)), "", first).await
+        let gid = give(&s, swarm, &[1], "").await.gid;
+        s.rpc.call_checked("aria2.pause", vec![json!(gid)]).await.unwrap();
+        states(&s, &gid, &[(1, "paused")]).await;
+        gid
     } else {
-        add("aria2.addUri", json!([swarm.magnet]), "", first).await
+        let options = json!({ "dir": s.out.to_string_lossy(), "select-file": "1", "pause": "true" });
+        s.rpc.call_checked("aria2.addUri", vec![json!([swarm.magnet]), options]).await.unwrap().as_str().unwrap().to_string()
     };
-    assert_ne!(there, failed);
-    assert_eq!(rows_of(s).await.len(), 2);
-    (there, failed)
+    s.end().await;
+    let _ = std::fs::remove_file(dir.0.join("links.json"));
+    let failed = format!("{:016x}", u64::from_str_radix(&there, 16).unwrap() + 1);
+    let session = dir.0.join("session.txt");
+    let saved = std::fs::read_to_string(&session).unwrap();
+    assert!(saved.contains(&there), "{saved}");
+    let mut second = format!("{}\n GID={failed}\n dir={}\n select-file=1,2\n bt-stop-timeout=2\n", swarm.magnet, dir.out().join("second").to_string_lossy());
+    if !places.is_empty() {
+        second.push_str(&format!(" pathweft-file-places={places}\n"));
+    }
+    std::fs::write(&session, format!("{saved}\n{second}")).unwrap();
+    let s = start(dir).await;
+    let ended = s.ended("error", 1).await;
+    assert!(ended[0]["gid"] == failed.as_str() && !ended[0]["bittorrent"]["info"].is_object(), "{ended:?}");
+    assert_eq!(rows_of(&s).await.len(), 2);
+    (s, there, failed)
 }
 
 /// #972: the failed one never had its description, the other one has.
@@ -221,10 +224,9 @@ async fn unnamed_failed(s: &Service, swarm: &Swarm, named: bool, places: &str) -
 async fn files_without_names_come_to_the_folder_they_were_asked_for() {
     for numbered in [false, true] {
         let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
-        let s = start(&dir).await;
-        let third = s.out.join("third").join("other.bin");
+        let third = dir.out().join("third").join("other.bin");
         let places = if numbered { format!("2={}", third.display()) } else { String::new() };
-        let (there, failed) = unnamed_failed(&s, &swarm, true, &places).await;
+        let (s, there, failed) = unnamed_failed(&dir, &swarm, true, &places).await;
         s.links.resume(&failed).await.unwrap();
         joined(&s).await;
         swarm.seed.allow.send_replace(ALL);
@@ -245,8 +247,7 @@ async fn files_without_names_come_to_the_folder_they_were_asked_for() {
 #[tokio::test]
 async fn files_that_nobody_can_name_yet_find_their_folders_later() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
-    let s = start(&dir).await;
-    let (there, failed) = unnamed_failed(&s, &swarm, false, "").await;
+    let (s, there, failed) = unnamed_failed(&dir, &swarm, false, "").await;
     s.links.resume(&failed).await.unwrap();
     joined(&s).await;
     swarm.seed.have.send_replace(Vec::new());
