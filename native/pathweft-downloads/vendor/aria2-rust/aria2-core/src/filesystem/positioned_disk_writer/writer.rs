@@ -6,6 +6,7 @@ use tracing::debug;
 
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::disk_writer::SeekableDiskWriter;
+use crate::filesystem::own_files::{OwnFile, open_for_writing};
 
 #[cfg(unix)]
 #[cfg(unix)]
@@ -27,7 +28,7 @@ use super::platform_io::write_all_at;
 /// a Tokio worker thread.
 pub struct PositionedDiskWriter {
     /// `std::fs::File` is wrapped in `Option` to support lazy opening.
-    file: Option<Arc<std::fs::File>>,
+    file: Option<Arc<OwnFile>>,
     path: PathBuf,
     total_size: Option<u64>,
 }
@@ -59,7 +60,7 @@ impl PositionedDiskWriter {
             crate::filesystem::disk_io_pool::shared()
                 .run(
                     move || {
-                        advise_drop_cache(file.as_ref(), offset, data_length);
+                        advise_drop_cache(&file, offset, data_length);
                         Ok(())
                     },
                     "drop disk cache hint",
@@ -92,14 +93,14 @@ impl PositionedDiskWriter {
         Ok(())
     }
 
-    fn file_handle(&self) -> Result<Arc<std::fs::File>> {
+    fn file_handle(&self) -> Result<Arc<OwnFile>> {
         self.file.as_ref().cloned().ok_or_else(|| {
             Aria2Error::Io("file not open after ensure_open - invariant violated".into())
         })
     }
 
     #[cfg(unix)]
-    pub(crate) fn shared_file(&self) -> Option<Arc<std::fs::File>> {
+    pub(crate) fn shared_file(&self) -> Option<Arc<OwnFile>> {
         self.file.as_ref().cloned()
     }
 
@@ -111,7 +112,7 @@ impl PositionedDiskWriter {
         let file = self.file_handle()?;
         crate::filesystem::disk_io_pool::shared()
             .run(
-                move || write_all_at(file.as_ref(), data.as_ref(), offset),
+                move || write_all_at(&file, data.as_ref(), offset),
                 context,
             )
             .await
@@ -138,7 +139,7 @@ impl PositionedDiskWriter {
             .run(
                 move || {
                     let mut data = vec![0u8; length];
-                    let read = super::platform_io::read_exact_at(file.as_ref(), &mut data, offset)?;
+                    let read = super::platform_io::read_exact_at(&file, &mut data, offset)?;
                     Ok((data, read))
                 },
                 context,
@@ -218,7 +219,7 @@ impl PositionedDiskWriter {
     }
 }
 
-fn open_file(path: &Path, total_size: Option<u64>) -> Result<std::fs::File> {
+fn open_file(path: &Path, total_size: Option<u64>) -> Result<OwnFile> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && !parent.exists()
@@ -228,13 +229,10 @@ fn open_file(path: &Path, total_size: Option<u64>) -> Result<std::fs::File> {
         debug!("Created parent directories for {:?}", path);
     }
 
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .read(true)
-        .open(path)
-        .map_err(|e| Aria2Error::FileOpen(format!("path {}: {e}", path.display())))?;
+    let file = open_for_writing(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Aria2Error::FileAlreadyExists(path.display().to_string()),
+        _ => Aria2Error::FileOpen(format!("path {}: {e}", path.display())),
+    })?;
     debug!("Opened file for positioned I/O: {:?}", path);
 
     // Preserve existing data on resume. Apply the expected size only to a new

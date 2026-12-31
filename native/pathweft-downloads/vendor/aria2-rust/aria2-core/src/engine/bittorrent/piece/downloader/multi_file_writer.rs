@@ -511,7 +511,10 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                     let mut writer = PositionedDiskWriter::new(&file_path, None);
                     if let Err(error) = writer.open().await {
                         let msg = format!("open failed: {error}");
-                        layout.set_file_error(cw.file_idx, msg.clone());
+                        // #971: another file has come there. The download puts its own elsewhere, so that one has no error.
+                        if !matches!(error, Aria2Error::FileAlreadyExists(_)) {
+                            layout.set_file_error(cw.file_idx, msg.clone());
+                        }
                         failed_writes.push((cw.file_idx, cw.piece_offset, cw.data.clone()));
                         if first_file_error.is_none() {
                             first_file_error = Some(msg);

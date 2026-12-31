@@ -62,7 +62,6 @@ pub use options::{
     option_value_to_string,
 };
 #[cfg(feature = "bittorrent")]
-pub(crate) use own_places::Ownership;
 pub use progress::AtomicProgress;
 pub use result_code::DownloadResultCode;
 pub(crate) use server_use::ServerUses;

@@ -14,6 +14,7 @@ pub mod multi_disk_adaptor;
 pub mod multi_file_allocation_iterator;
 #[cfg(feature = "bittorrent")]
 pub(crate) mod open_file_budget;
+pub(crate) mod own_files;
 pub mod positioned_disk_writer;
 pub mod resume_helper;
 #[cfg(all(windows, feature = "bittorrent"))]

@@ -1,13 +1,15 @@
 //! Pathweft (#937): a file of a torrent that gets another place while some of it is there. Its checked pieces go along, and what
 //! is at the new place counts only once it has been hashed.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::torrent::file_layout::{FileInfo, MultiFileLayout};
 use crate::error::{Aria2Error, Result};
 use crate::filesystem::control_file::ControlFile;
+use crate::filesystem::own_files::open_for_writing;
+use crate::filesystem::positioned_disk_writer::platform_io::write_all_at;
 use crate::util::rwlock_ext::RwLockRecover;
 
 pub(super) fn has_piece(bits: &[u8], piece: u32) -> bool {
@@ -41,21 +43,19 @@ fn copy_ranges(from: &Path, to: &Path, ranges: &[(u64, u64)]) -> std::io::Result
         std::fs::create_dir_all(parent)?;
     }
     let mut source = std::fs::File::open(from)?;
-    let mut target =
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(to)?;
+    let target = open_for_writing(to)?;
     let mut buffer = vec![0; 1 << 20];
     for &(start, end) in ranges {
         source.seek(SeekFrom::Start(start))?;
-        target.seek(SeekFrom::Start(start))?;
-        let mut left = end - start;
-        while left > 0 {
-            let some = buffer.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let mut at = start;
+        while at < end {
+            let some = buffer.len().min(usize::try_from(end - at).unwrap_or(usize::MAX));
             let count = source.read(&mut buffer[..some])?;
             if count == 0 {
                 break;
             }
-            target.write_all(&buffer[..count])?;
-            left -= count as u64;
+            write_all_at(&target, &buffer[..count], at).map_err(std::io::Error::other)?;
+            at += count as u64;
         }
     }
     target.sync_all()
@@ -99,7 +99,7 @@ impl BtDownloadCommand {
                 // Until it is chosen and its place is settled the source stays noted (#981).
                 let is_settled = |to: &PathBuf| {
                     (layout.is_file_selected(index) || layout.part_file().is_none())
-                        && self.group.recover().is_own_place(index, to)
+                        && self.group.recover().is_settled_at(index, to)
                 };
                 let to = layout.file_absolute_path(index).filter(is_settled);
                 if let (Some(from), Some(to)) = (file.from, to) {
@@ -111,13 +111,13 @@ impl BtDownloadCommand {
             && from != self.output_path
             && self.is_in_place(0, &self.output_path)
         {
-            self.bring_single_file(from, &bits).await;
+            self.bring_single_file(from, &self.output_path, &bits).await;
         }
         self.check_integrity |= self.group.recover().must_check_files();
     }
 
     /// #974: the file of a torrent with one file.
-    async fn bring_single_file(&self, from: PathBuf, bits: &[u8]) {
+    pub(super) async fn bring_single_file(&self, from: PathBuf, to: &Path, bits: &[u8]) {
         let (piece_length, length) = {
             let group = self.group.recover();
             group.check_files_at_start();
@@ -139,7 +139,7 @@ impl BtDownloadCommand {
         let control = ControlFile::control_path_for(&from);
         if !self.adopted_files.contains(&0) {
             let ranges = checked_ranges(&file, piece_length, bits);
-            bring_ranges(0, from, self.output_path.clone(), ranges).await;
+            bring_ranges(0, from, to.into(), ranges).await;
         }
         // The state goes on beside the new place. The old one would tell a later download that this file is its own.
         let hash = self.group.recover().get_bt_info_hash_hex().unwrap_or_default();
@@ -181,7 +181,7 @@ impl BtDownloadCommand {
 
     /// It lies whole at this place, or the place is its own.
     fn is_in_place(&self, index: usize, path: &Path) -> bool {
-        self.adopted_files.contains(&index) || self.group.recover().is_own_place(index, path)
+        self.adopted_files.contains(&index) || self.group.recover().is_settled_at(index, path)
     }
 
     /// The start has put every chosen file at its place, but for those with an error.

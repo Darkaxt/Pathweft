@@ -3,145 +3,55 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use super::{DownloadResult, RequestGroup};
+use crate::filesystem::own_files::{Mark, OwnFiles, key_of};
 use crate::util::rwlock_ext::RwLockRecover;
 
 const PLACES: &str = "pathweft-file-places";
-
-/// What is kept of a place. Only whether two are the same is ever asked, and a torrent can have many thousand files.
-fn key_of(path: &Path) -> u64 {
-    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
-/// How long after a save a download can have written to a file before the next save tells of it.
-const SAVE_INTERVAL: u64 = 60_000_000_000;
-
-fn since_1970(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64)
-}
-
-/// Which file it was, and what it looked like, when its download last had it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Seen {
-    /// Volume and number. A new file of the same name gets the creation time of the old one from Windows, but not its number.
-    id: Option<(u32, u32, u32)>,
-    length: u64,
-    written: u64,
-    made: u64,
-}
-
-impl Seen {
-    fn of(path: &Path) -> Option<Self> {
-        let mut look = std::fs::OpenOptions::new();
-        look.read(true);
-        // Only its attributes: to open it for reading would wait for a program that holds it.
-        #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::access_mode(&mut look, 0x80);
-        let open = look.open(path).ok()?;
-        let file = open.metadata().ok().filter(|file| file.is_file())?;
-        #[cfg(all(windows, feature = "bittorrent"))]
-        let id = crate::filesystem::sparse_file::FileState::of(&open).ok().map(|state| state.id());
-        #[cfg(not(all(windows, feature = "bittorrent")))]
-        let id = None;
-        Some(Self {
-            id: id.filter(|(_, high, low)| (*high, *low) != (0, 0)),
-            length: file.len(),
-            written: file.modified().map_or(0, since_1970),
-            made: file.created().map_or(0, since_1970),
-        })
-    }
-
-    fn is_same_file(&self, other: &Self) -> bool {
-        match (self.id, other.id) {
-            (Some(one), Some(two)) => one == two,
-            _ => self.made == other.made,
-        }
-    }
-
-    /// Nobody has touched it since.
-    fn is_unchanged(&self, now: &Self) -> bool {
-        self.is_same_file(now) && (self.length, self.written) == (now.length, now.written)
-    }
-}
 
 fn no(value: &bool) -> bool {
     !value
 }
 
-/// The place that a file of a torrent has taken.
+/// The place that a file of a torrent has taken. Alone it is a reservation: what the download wrote is told by `OwnFiles`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct OwnPlace {
     at: u64,
     /// The whole file lay there already: this download did not write it.
     #[serde(default, skip_serializing_if = "no")]
     found: bool,
+    /// That file, so that it is not read again at every start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adopted: Option<Mark>,
     /// Where it was to go, when another file there gave it this name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<String>,
-    /// The running download writes to it. Another process never takes that over.
+    /// The download that runs has settled that its file goes there.
     #[serde(skip)]
-    held: bool,
-    /// An earlier version wrote it and kept no evidence: once, its content tells.
-    #[serde(default, skip_serializing_if = "no")]
-    old: bool,
-    /// The file as the download last had it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seen: Option<Seen>,
-    /// When the list was saved while the download still wrote. None: `seen` is from the end of its writing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    saved: Option<u64>,
+    settled: bool,
 }
 
 impl OwnPlace {
+    fn new(path: &Path) -> Self {
+        Self { at: key_of(path), ..Self::default() }
+    }
+
     fn is_at(&self, path: &Path) -> bool {
         self.at == key_of(path)
     }
 
-    /// By evidence of the file itself.
-    fn is_ours(&self, path: &Path) -> bool {
-        if !self.is_at(path) {
-            return false;
-        }
-        if self.held {
-            return self.is_not_replaced(path);
-        }
-        let (Some(seen), Some(now)) = (&self.seen, Seen::of(path)) else { return false };
-        seen.is_unchanged(&now)
-            || self.saved.is_some_and(|saved| {
-                seen.id.is_some() && seen.id == now.id && now.written <= saved.saturating_add(SAVE_INTERVAL)
-            })
+    /// The download wrote what lies there.
+    fn is_written(&self, own: &OwnFiles, path: &Path) -> bool {
+        self.is_at(path) && !self.found && own.is_own(path)
     }
 
-    /// A held file whose number is known still has it.
-    fn is_not_replaced(&self, path: &Path) -> bool {
-        match (&self.seen, Seen::of(path)) {
-            (Some(seen), Some(now)) => seen.is_same_file(&now),
-            _ => true,
-        }
+    fn is_adopted(&self, path: &Path) -> bool {
+        self.is_at(path) && self.found && self.adopted.is_some() && self.adopted == Mark::at(path)
     }
-
-    /// Takes down how the held file looks.
-    fn look(&mut self, path: &Path) {
-        if self.is_not_replaced(path) {
-            self.seen = Seen::of(path);
-        }
-    }
-}
-
-/// Whether what lies at a place is the file of this download.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ownership {
-    Own,
-    /// An earlier version wrote it: only its content tells.
-    Unproven,
-    Foreign,
 }
 
 /// The place these lines give the file `number`, from 1.
@@ -164,16 +74,20 @@ impl RequestGroup {
         self.carried.recover().own_places.is_some()
     }
 
-    /// `there`: the files at the places of a download that an earlier version began. That one kept no list of them. `proven`: its
-    /// state speaks for this very file.
-    pub(crate) fn know_own_places(&self, there: impl Iterator<Item = (usize, PathBuf)>, proven: bool) {
-        let place = |path: PathBuf| OwnPlace { at: key_of(&path), old: !proven, held: proven, ..OwnPlace::default() };
-        let places = there.map(|(index, path)| (index, place(path))).collect();
+    pub(crate) fn own_files(&self) -> Arc<OwnFiles> {
+        Arc::clone(&self.carried.recover().own_files)
+    }
+
+    /// `there`: the files at the places of a download that an earlier version began. That one kept no list of them.
+    pub(crate) fn know_own_places(&self, there: impl Iterator<Item = (usize, PathBuf)>) {
+        let places = there.map(|(index, path)| (index, OwnPlace::new(&path))).collect();
         self.carried.recover_mut().own_places.get_or_insert(places);
     }
 
     fn of_place<T>(&self, index: usize, ask: impl FnOnce(&OwnPlace) -> T) -> Option<T> {
-        self.carried.recover().own_places.as_ref()?.get(&index).map(ask)
+        // The disk can take long: nobody waits for the list meanwhile.
+        let place = self.carried.recover().own_places.as_ref()?.get(&index).cloned();
+        place.as_ref().map(ask)
     }
 
     /// The file has taken this place. Whether it still lies there is another question.
@@ -181,19 +95,15 @@ impl RequestGroup {
         self.of_place(index, |place| place.is_at(path)).unwrap_or(false)
     }
 
+    /// What lies at the place is the file of this download: as its writer left it, or as it was found whole. Any doubt says no.
     pub(crate) fn is_own_place(&self, index: usize, path: &Path) -> bool {
-        self.ownership(index, path) == Ownership::Own
+        let own = self.own_files();
+        self.of_place(index, |place| place.is_written(&own, path) || place.is_adopted(path)).unwrap_or(false)
     }
 
-    /// Before the download takes the file into its hands, or deletes it.
-    pub(crate) fn ownership(&self, index: usize, path: &Path) -> Ownership {
-        let look = |place: &OwnPlace| match place {
-            _ if !place.is_at(path) => Ownership::Foreign,
-            _ if place.held || place.is_ours(path) => Ownership::Own,
-            _ if place.old => Ownership::Unproven,
-            _ => Ownership::Foreign,
-        };
-        self.of_place(index, look).unwrap_or(Ownership::Foreign)
+    /// The file goes to this place, also while nothing is there yet.
+    pub(crate) fn is_settled_at(&self, index: usize, path: &Path) -> bool {
+        self.of_place(index, |place| place.is_at(path) && place.settled).unwrap_or(false)
     }
 
     /// The whole file lay there before this download.
@@ -201,58 +111,16 @@ impl RequestGroup {
         self.of_place(index, |place| place.found).unwrap_or(false)
     }
 
-    /// The download writes to it from now on.
-    pub(crate) fn hold_place(&self, index: usize) {
+    pub(crate) fn settle_place(&self, index: usize) {
         if let Some(place) = self.carried.recover_mut().own_places.as_mut().and_then(|all| all.get_mut(&index)) {
-            (place.held, place.old, place.saved) = (true, false, None);
+            place.settled = true;
         }
     }
 
-    /// The program ended without a word, and the file was written to after the list had been saved.
-    pub(crate) fn was_cut_off(&self, index: usize, path: &Path) -> bool {
-        let differs = |place: &OwnPlace| {
-            place.saved.is_some() && !matches!((&place.seen, Seen::of(path)), (Some(seen), Some(now)) if seen.is_unchanged(&now))
-        };
-        self.of_place(index, differs).unwrap_or(false)
-    }
-
-    /// The path of each file that is held.
-    fn held_paths(&self) -> Vec<(usize, PathBuf)> {
-        let Some(context) = self.get_download_context() else { return Vec::new() };
-        let carried = self.carried.recover();
-        let held = carried.own_places.iter().flatten().filter(|(_, place)| place.held);
-        let path = |(index, place): (&usize, &OwnPlace)| {
-            let told = context.get_file_entries().get(*index).map(|file| PathBuf::from(file.effective_path()));
-            let from = carried.unplaced.get(index).and_then(|file| file.from.clone());
-            told.into_iter().chain(from).find(|path| place.is_at(path)).map(|path| (*index, path))
-        };
-        held.filter_map(path).collect()
-    }
-
-    /// Before the list is saved while the download writes.
-    pub(super) fn look_at_held_places(&self) {
-        let saved = since_1970(SystemTime::now());
-        for (index, path) in self.held_paths() {
-            // The disk can take long: nobody waits for the list meanwhile.
-            let Some(mut place) = self.of_place(index, OwnPlace::clone) else { continue };
-            place.look(&path);
-            if let Some(now) = self.carried.recover_mut().own_places.as_mut().and_then(|all| all.get_mut(&index))
-                && now.held
-                && now.at == place.at
-            {
-                (now.seen, now.saved) = (place.seen, Some(saved));
-            }
-        }
-    }
-
-    /// The last command has ended, also when it had no time to say so.
-    pub(super) fn release_places(&self) {
-        for (index, path) in self.held_paths() {
-            self.rest_place(index, &path);
-        }
-        for place in self.carried.recover_mut().own_places.iter_mut().flat_map(|all| all.values_mut()) {
-            place.held = false;
-        }
+    /// A writer found another file at the place of this one: the running torrent settles it again.
+    pub(crate) fn place_is_taken(&self, index: usize) {
+        self.carried.recover_mut().unplaced.entry(index).or_default();
+        self.notify_bt_selection_changed();
     }
 
     /// What lies at `path` has turned out to be another file.
@@ -264,29 +132,20 @@ impl RequestGroup {
         }
     }
 
-    /// Nothing writes to the file at `path` any more.
-    pub(crate) fn rest_place(&self, index: usize, path: &Path) {
-        if let Some(place) = self.carried.recover_mut().own_places.as_mut().and_then(|all| all.get_mut(&index))
-            && place.held
-            && place.is_at(path)
-        {
-            place.look(path);
-            (place.held, place.saved) = (false, None);
-        }
-    }
-
     /// These files are not chosen any more.
     pub(super) fn leave_files(&self, files: impl Iterator<Item = usize>) {
         files.for_each(|index| self.forget_told(index));
     }
 
-    /// The files, from 1, that this download wrote and that nobody has replaced or changed since. It looks at the disk.
+    /// The files, from 1, that this download wrote and that nobody has replaced or changed since. It looks at the disk. What was
+    /// only reserved or was there whole is never among them.
     pub fn claimed_files(&self) -> Vec<usize> {
         let Some(context) = self.get_download_context().filter(|_| self.is_torrent()) else { return Vec::new() };
         let files = context.get_file_entries().iter().enumerate();
+        let own = self.own_files();
         let ours = files.filter(|(index, file)| {
             let path = file.effective_path();
-            self.of_place(*index, |place| !place.found && place.is_ours(Path::new(&path))).unwrap_or(false)
+            self.of_place(*index, |place| place.is_written(&own, Path::new(&path))).unwrap_or(false)
         });
         ours.map(|(index, _)| index + 1).collect()
     }
@@ -335,6 +194,7 @@ impl RequestGroup {
     /// places follows. `own`: nobody else has anything there. `found`: the whole file was there.
     pub(crate) fn file_is_at(&mut self, index: usize, asked: &Path, real: &Path, own: bool, found: bool) {
         {
+            let adopted = if own && found { Mark::at(real) } else { None };
             let mut carried = self.carried.recover_mut();
             carried.refused.remove(&index);
             if own {
@@ -343,8 +203,7 @@ impl RequestGroup {
                 // The name that was asked for first counts, when that file has gone too.
                 let first = before.asked.clone().filter(|_| before.is_at(asked));
                 let asked = first.or_else(|| (asked != real).then(|| asked.to_string_lossy().into_owned()));
-                let found = found || before.is_at(real) && before.found;
-                places.insert(index, OwnPlace { at: key_of(real), found, asked, held: true, ..OwnPlace::default() });
+                places.insert(index, OwnPlace { found, adopted, asked, settled: true, ..OwnPlace::new(real) });
             }
         }
         if asked == real {
@@ -488,7 +347,7 @@ impl DownloadResult {
         let Some(places) = &self.carried().own_places else { return Vec::new() };
         let ours = self.files.iter().filter(|file| {
             let place = file.index.checked_sub(1).and_then(|index| places.get(&index));
-            place.is_some_and(|place| !place.held && !place.found && place.is_ours(Path::new(&file.path)))
+            place.is_some_and(|place| place.is_written(&self.carried().own_files, Path::new(&file.path)))
         });
         ours.map(|file| file.index).collect()
     }
@@ -508,16 +367,15 @@ impl DownloadResult {
     /// The places of a download that goes on after this one. Until then anything can come to lie there.
     pub(super) fn places_left(&self) -> Option<std::collections::BTreeMap<usize, OwnPlace>> {
         let mut places = self.carried().own_places.clone().or_else(|| self.written_places())?;
-        places.values_mut().for_each(|place| place.held = false);
+        places.values_mut().for_each(|place| place.settled = false);
         Some(places)
     }
 
     /// The files an earlier version has written at their places.
     fn written_places(&self) -> Option<std::collections::BTreeMap<usize, OwnPlace>> {
         let written = self.files.iter().filter(|file| file.selected && self.is_file_claimed(file));
-        let place = |path: &str| OwnPlace { at: key_of(Path::new(path)), old: true, ..OwnPlace::default() };
         let places: std::collections::BTreeMap<usize, OwnPlace> =
-            written.filter_map(|file| Some((file.index.checked_sub(1)?, place(&file.path)))).collect();
+            written.filter_map(|file| Some((file.index.checked_sub(1)?, OwnPlace::new(Path::new(&file.path))))).collect();
         (!places.is_empty()).then_some(places)
     }
 }

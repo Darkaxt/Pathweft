@@ -244,17 +244,11 @@ impl Job {
         if FileState::of(&writer)? != *read {
             return Ok(false);
         }
-        let own = self.group.recover().is_own_place(file.entry, &file.path);
+        // #971: the file stays as its writer left it.
+        crate::filesystem::own_files::freeze(&writer);
         sparse_file::mark(writer.as_raw_handle())?;
         for range in &file.free {
             sparse_file::release(&writer, range)?;
-        }
-        drop(writer);
-        // That was this download: the file is still its own.
-        let group = self.group.recover();
-        if own && !group.is_own_place(file.entry, &file.path) {
-            group.hold_place(file.entry);
-            group.rest_place(file.entry, &file.path);
         }
         Ok(true)
     }

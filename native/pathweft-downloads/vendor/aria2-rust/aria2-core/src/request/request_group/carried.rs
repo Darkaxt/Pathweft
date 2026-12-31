@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use base64::Engine;
 use serde::{Serialize, de::DeserializeOwned};
@@ -9,6 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::RequestGroup;
 use super::one_torrent::Unplaced;
 use super::own_places::OwnPlace;
+use crate::filesystem::own_files::OwnFiles;
 use crate::request::request_group_man::InfoHashKey;
 use crate::session::session_entry::strip_uri_userinfo;
 use crate::util::rwlock_ext::RwLockRecover;
@@ -19,6 +21,7 @@ const CHANGED_FILES_KEY: &str = "aria2-rust-changed-uris";
 const TOLD_SEEDS_KEY: &str = "aria2-rust-told-web-seeds";
 const UNPLACED_KEY: &str = "aria2-rust-unplaced-files";
 const OWN_PLACES_KEY: &str = "aria2-rust-own-places";
+const OWN_FILES_KEY: &str = "aria2-rust-own-files";
 const TOLD_FILES_KEY: &str = "aria2-rust-told-files";
 const CHECK_KEY: &str = "aria2-rust-check-files";
 
@@ -41,6 +44,8 @@ pub(super) struct Carried {
     pub(super) unplaced: BTreeMap<usize, Unplaced>,
     /// #971: the place each file has taken on the disk, by index from 0. None when an earlier version began it.
     pub(super) own_places: Option<BTreeMap<usize, OwnPlace>>,
+    /// #971: what the writers left of each file they wrote. The result and a download in its place share it.
+    pub(super) own_files: Arc<OwnFiles>,
     /// #985: the files that were told to be complete, by index from 0. None when an earlier version began it.
     pub(super) told: Option<BTreeSet<usize>>,
     /// The files whose place is another file's. The next start looks again.
@@ -121,6 +126,10 @@ impl Carried {
         }
         if let Some(places) = &self.own_places {
             put(options, OWN_PLACES_KEY, places);
+        }
+        let marks = self.own_files.marks();
+        if !marks.is_empty() {
+            put(options, OWN_FILES_KEY, &marks);
         }
         if let Some(told) = &self.told {
             put(options, TOLD_FILES_KEY, told);
@@ -309,7 +318,6 @@ impl RequestGroup {
     }
 
     pub(crate) fn save_carried(&self, options: &mut HashMap<String, String>) {
-        self.look_at_held_places();
         self.carried().save(options);
     }
 
@@ -321,6 +329,7 @@ impl RequestGroup {
         carried.told_seeds = read(options, TOLD_SEEDS_KEY);
         carried.unplaced = read(options, UNPLACED_KEY);
         carried.own_places = read(options, OWN_PLACES_KEY);
+        carried.own_files = Arc::new(OwnFiles::with_marks(read(options, OWN_FILES_KEY)));
         carried.told = read(options, TOLD_FILES_KEY);
         carried.check_files = read(options, CHECK_KEY);
         let errors = carried.unplaced.iter_mut().filter_map(|(at, file)| Some((*at, file.error.take()?)));

@@ -102,10 +102,20 @@ fn same_start(place: &Path) -> Vec<u8> {
     bytes
 }
 
+/// The same file, written to by somebody else, who then puts its write time back.
+fn edited(place: &Path) -> Vec<u8> {
+    let mut bytes = read(place);
+    bytes[SECOND - 1] = 7;
+    let time = std::fs::metadata(place).unwrap().modified().unwrap();
+    std::fs::write(place, &bytes).unwrap();
+    std::fs::File::options().write(true).open(place).unwrap().set_modified(time).unwrap();
+    bytes
+}
+
 /// #971: chosen again live, and after the program ended while it was written.
 #[tokio::test]
 async fn right_pieces_do_not_make_a_file_ours() {
-    for active in [false, true] {
+    for (active, same_start) in [(false, same_start as fn(&Path) -> _), (true, same_start), (false, edited), (true, edited)] {
         let (mut host, swarm, gid) = part_of_the_second(&[]).await;
         let place = host.file("two.bin");
         let there;
@@ -127,6 +137,23 @@ async fn right_pieces_do_not_make_a_file_ours() {
     }
 }
 
+/// #971: between two batches, while the torrent runs. Its own file goes on under a number.
+#[tokio::test]
+async fn a_file_that_is_replaced_while_it_is_fetched_stays() {
+    for (name, change) in [("replaced", same_start as fn(&Path) -> _), ("edited", edited)] {
+        let (host, swarm, gid) = part_of_the_second(&[]).await;
+        let place = host.file("two.bin");
+        let there = change(&place);
+        swarm.seed.allow.send_replace(ALL);
+        host.all_done().await;
+        assert!(read(&place) == there, "{name}: the other file has changed");
+        assert_eq!(host.place_of(&gid, 2).await, host.file("two.1.bin"), "{name}");
+        assert!(read(&host.file("two.1.bin")) == real(&swarm.seed, &EVEN, 2), "{name}");
+        assert!(read(&host.file("one.bin")) == real(&swarm.seed, &EVEN, 1), "{name}");
+        host.stop().await;
+    }
+}
+
 /// The program ended while it wrote: the list was saved before, and nobody has touched the file since.
 #[tokio::test]
 async fn a_file_goes_on_after_an_end_without_a_word() {
@@ -143,15 +170,21 @@ async fn a_file_goes_on_after_an_end_without_a_word() {
 /// #982: the same for the clean-up.
 #[tokio::test]
 async fn the_clean_up_leaves_a_file_with_right_pieces() {
-    let (host, swarm, gid) = part_of_the_second(&[("bt-remove-unselected-file", "true")]).await;
-    host.change(&gid, json!({ "select-file": "1" })).await;
-    host.settled(&gid).await;
-    let place = host.file("two.bin");
-    let there = same_start(&place);
-    swarm.seed.allow.send_replace(ALL);
-    host.all_done().await;
-    assert!(read(&place) == there);
-    host.stop().await;
+    // Also when it came while the file was chosen, before anything was saved.
+    for before in [false, true] {
+        let (host, swarm, gid) = part_of_the_second(&[("bt-remove-unselected-file", "true")]).await;
+        let place = host.file("two.bin");
+        let mut there = if before { same_start(&place) } else { Vec::new() };
+        host.change(&gid, json!({ "select-file": "1" })).await;
+        host.settled(&gid).await;
+        if !before {
+            there = same_start(&place);
+        }
+        swarm.seed.allow.send_replace(ALL);
+        host.all_done().await;
+        assert!(read(&place) == there, "before: {before}");
+        host.stop().await;
+    }
 }
 
 /// #996: asked by name, the engine looks at the disk whose files these are.
@@ -177,9 +210,7 @@ async fn only_files_that_nobody_touched_are_claimed() {
             if replace {
                 same_start(&place);
             } else {
-                let mut bytes = read(&place);
-                bytes[0] ^= 1;
-                std::fs::write(&place, bytes).unwrap();
+                edited(&place);
             }
             assert!(!claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: touched");
             host.stop().await;
@@ -207,7 +238,7 @@ async fn a_numbered_file_that_is_chosen_again_keeps_its_number() {
     host.stop().await;
 }
 
-/// The state beside the torrent tells of the first file only. That one goes on; the second name is somebody else's.
+/// Nothing but the state beside the torrent is left: no file there is ours, but the right pieces are used.
 #[tokio::test]
 async fn a_state_without_a_list_of_places_speaks_for_no_other_file() {
     let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 5).await);
@@ -222,16 +253,16 @@ async fn a_state_without_a_list_of_places_speaks_for_no_other_file() {
     swarm.seed.allow.send_replace(ALL);
     host.all_done().await;
     assert!(read(&host.file("two.bin")) == foreign);
-    assert_eq!(host.left("downloads"), names(&["set/one.bin", "set/two.1.bin", "set/two.bin"]));
-    assert!(read(&host.file("one.bin")) == real(&swarm.seed, &EVEN, 1));
+    assert_eq!(host.left("downloads"), names(&["set/one.1.bin", "set/one.bin", "set/two.1.bin", "set/two.bin"]));
+    assert!(read(&host.file("one.1.bin")) == real(&swarm.seed, &EVEN, 1));
     assert_eq!(host.place_of(&gid, 2).await, host.file("two.1.bin"));
     assert!(again(&swarm) <= 1, "fetched again");
     host.stop().await;
 }
 
-/// An older version ended before any piece of the file was whole. Its blocks are in the state beside the torrent, and nothing else is in it.
+/// An older version ended before any piece of the file was whole. Only its blocks are in the state beside the torrent.
 #[tokio::test]
-async fn a_file_with_blocks_only_keeps_its_name() {
+async fn a_file_with_blocks_only_stays() {
     for foreign in [false, true] {
         let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 3).await);
         // One piece only, so that no other one is begun.
@@ -261,10 +292,10 @@ async fn a_file_with_blocks_only_keeps_its_name() {
         }
         assert!(host.live().is_empty(), "foreign: {foreign}, {} sent, {}", sent(&swarm.seed), host.files_of(&gid).await);
         host.all_done().await;
-        let real_place = if foreign { host.file("two.1.bin") } else { place.clone() };
+        let real_place = host.file("two.1.bin");
         assert_eq!(host.place_of(&gid, 2).await, real_place);
         assert!(read(&real_place) == real(&swarm.seed, &EVEN, 2));
-        assert!(!foreign || read(&place) == there, "the other file has changed");
+        assert!(read(&place) == there, "the other file has changed");
         host.stop().await;
     }
 }

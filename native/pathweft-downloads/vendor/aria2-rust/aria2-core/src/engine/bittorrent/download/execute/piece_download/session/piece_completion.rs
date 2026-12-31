@@ -157,6 +157,9 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
                     && layout.file_completed_bytes(file_index, &bf) == info.length
                     && self.session.command.group.recover().note_told(file_index)
                 {
+                    if let Some(path) = layout.file_absolute_path(file_index) {
+                        self.session.command.finish_file(path).await;
+                    }
                     crate::engine::download_event_hooks::DownloadEventHooks::shared()
                         .fire_file_complete(gid_hex.clone(), file_index);
                 }
@@ -200,7 +203,9 @@ impl PieceDownloadSession<'_> {
             piece_index,
             progress_index: piece_index as usize,
         };
-        match commit_work_result(&mut committer, data).await {
+        let committed = commit_work_result(&mut committer, data).await;
+        self.command.settle_taken_places();
+        match committed {
             Ok(WorkCommitOutcome::Committed) => Ok(PieceCommitOutcome::Committed),
             Ok(WorkCommitOutcome::Rejected) => {
                 if let Some(ref layout) = self.command.multi_file_layout

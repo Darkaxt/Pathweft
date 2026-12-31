@@ -69,12 +69,7 @@ impl super::RequestGroup {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
-                Ok(_) => {
-                    if current == 1 {
-                        self.release_places();
-                    }
-                    return current;
-                }
+                Ok(_) => return current,
                 Err(observed) => current = observed,
             }
         }
