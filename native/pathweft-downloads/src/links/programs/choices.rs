@@ -222,7 +222,7 @@ impl Links {
     /// DL-24, PROG-19: which files of a download are fetched, by its id, as Details and a change of the list choose them. Every submission that
     /// has the download says the same afterwards. `start`: it only waited for this.
     #[cfg(test)]
-    async fn choose_files(&self, gid: &str, files: &[usize], start: bool) -> Result<(), String> {
+    pub(in crate::links) async fn choose_files(&self, gid: &str, files: &[usize], start: bool) -> Result<(), String> {
         self.choose_files_if(gid, files, start, None).await
     }
 
