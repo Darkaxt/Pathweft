@@ -222,7 +222,7 @@ impl BtDownloadCommand {
                     });
                 }
                 _ if overwrite => {
-                    return Ok(match std::fs::remove_file(asked) {
+                    return Ok(match self.group.recover().own_files().make_room(asked) {
                         Ok(()) => Ok(own(asked.clone())),
                         Err(error) => {
                             places.release(*index, asked);

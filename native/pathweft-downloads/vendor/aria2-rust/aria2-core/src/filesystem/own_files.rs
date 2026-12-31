@@ -7,6 +7,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::ops::Deref;
 use std::path::Path;
+#[cfg(windows)]
+use std::sync::TryLockError;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -267,9 +269,18 @@ impl OwnFiles {
 
     /// Somebody has allowed to write into the file that is there.
     pub(crate) fn accept(&self, path: &Path) -> io::Result<()> {
+        let entry = self.entry(key_of(path));
+        let _handle = lock(&entry.handle);
         let mark = Mark::of(&alone(OpenOptions::new().read(true).write(true)).open(path)?)?;
-        *lock(&self.entry(key_of(path)).mark) = Some(mark);
+        *lock(&entry.mark) = Some(mark);
         Ok(())
+    }
+
+    /// Somebody has allowed to replace the file that is there.
+    pub(crate) fn make_room(&self, path: &Path) -> io::Result<()> {
+        let entry = self.entry(key_of(path));
+        let _handle = lock(&entry.handle);
+        std::fs::remove_file(path)
     }
 
     /// The file is complete: it gets the time of this moment.
@@ -374,6 +385,21 @@ pub(crate) fn open_for_writing(path: &Path) -> io::Result<OwnFile> {
             Ok(OwnFile { file: Some(Arc::new(file)), entry: None })
         }
     }
+}
+
+/// `work` has the file to itself for a moment (#1007): a writer of the torrent that comes meanwhile waits instead of failing. It does not
+/// itself wait for one that is just opening the file, as that can take long.
+#[cfg(windows)]
+pub(crate) fn while_nobody_opens<T>(path: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let own = lock(&GUARDED).get(&key_of(path)).cloned();
+    let entry = own.map(|own| own.entry(key_of(path)));
+    let _handle = match entry.as_ref().map(|entry| entry.handle.try_lock()) {
+        Some(Err(TryLockError::WouldBlock)) => return Err(ErrorKind::ResourceBusy.into()),
+        Some(Err(TryLockError::Poisoned(handle))) => Some(handle.into_inner()),
+        Some(Ok(handle)) => Some(handle),
+        None => None,
+    };
+    work()
 }
 
 #[cfg(all(test, windows))]
