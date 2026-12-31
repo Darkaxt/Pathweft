@@ -241,7 +241,8 @@ internal static partial class DownloadsVerification
             if (!closed) w.Close();
         }
         DownloadChangeWindow.ShownForVerification = null;
-        DownloadItem Row(string status, long speed = 0) => new("g" + status, "x", status, 0, 0, speed, 0, "", [], "", "", false, "");
+        int made = 0; // each row is a download of its own
+        DownloadItem Row(string status, long speed = 0) => new("g" + ++made, "x", status, 0, 0, speed, 0, "", [], "", "", false, "");
         check(PerformancePanel.DownloadsLine([Row("error"), Row("error"), Row("waiting")]) == "2 failed · 1 waiting" && PerformancePanel.DownloadsLine([Row("complete")]) == "Idle" && PerformancePanel.DownloadsLine([]) == "No downloads"
             && PerformancePanel.DownloadsLine([Row("active", 2048), Row("error"), Row("waiting")]) is var busy && busy.EndsWith("/s · 1 failed"), "DL-13 the card says what failed and what waits instead of Idle");
     }
