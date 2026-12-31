@@ -613,6 +613,7 @@ async fn a_file_is_deleted_only_after_the_last_write_of_it() {
             answer(json!("OK"))
         }
         "aria2.getOption" => answer(json!({})),
+        "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => answer(json!([])),
         _ => answer(json!("OK")),
     })
     .await;
