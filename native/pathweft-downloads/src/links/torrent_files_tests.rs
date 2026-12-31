@@ -107,7 +107,8 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
         let added = s.links.add(vec![(0, Some(f))], Plan { dir: Some(s.out.clone()), start: "now".into(), ..Default::default() }).await;
         assert!(added.errors.is_empty() && added.torrents.len() == 1, "{added:?}");
         let view = s.links.view(Vec::new(), Vec::new()).await.unwrap();
-        assert_eq!(rows_of(&s).await.len(), 1, "it failed for want of a peer, and goes on in one row");
+        let rows = rows_of(&s).await;
+        assert_eq!(rows.len(), 1, "it failed for want of a peer, and goes on in one row: {so} {rows:?}");
         let of = &view["torrents"][&added.torrents[0].gid];
         told.push((of["own"].clone(), of["whole"].clone()));
     }

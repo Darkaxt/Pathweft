@@ -174,19 +174,20 @@ impl Links {
         // One that failed before its description came goes on in the new one, with what it was to fetch.
         let failed = failed.as_ref().map(id).filter(|_| rows.is_empty() && ended.is_none());
         if let Some(old) = &failed {
-            let options = self.rpc.get_option(old).await.map_err(CallError::Rejected)?;
-            let mut select = listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""));
-            if whole || select.is_empty() {
-                o.remove(SELECT);
-            } else {
-                select.extend(new.wants.iter().chain(&new.unnamed).map(|w| w.index));
-                o.insert(SELECT.into(), json!(list(select)));
-            }
+            match self.select_with(old, &new).await.map_err(CallError::Rejected)? {
+                Some(select) => o.insert(SELECT.into(), json!(select)),
+                None => o.remove(SELECT),
+            };
         }
         let added = match self.ask(f, &o).await {
             Ok(mut added) => {
                 if let Some(old) = failed.filter(|old| *old != added.gid) {
                     (added.joined, added.replaced) = (true, Some(old));
+                } else if !added.joined && !gid.is_empty() && gid != added.gid && added.replaced.is_none() {
+                    // It was still there when it was looked for, and failed or finished before the engine had this one.
+                    let select = self.select_with(&gid, &new).await.ok().flatten().unwrap_or_default();
+                    let _ = self.rpc.call_checked("aria2.changeOption", vec![json!(added.gid), json!({ SELECT: select })]).await;
+                    (added.joined, added.replaced) = (true, Some(gid.clone()));
                 }
                 added
             }
@@ -224,6 +225,18 @@ impl Links {
         self.place_files_now(&added.gid).await;
         self.torrents.copies.notify_one();
         Ok(added)
+    }
+
+    /// The choice of a download together with a new one; None for all files.
+    async fn select_with(&self, old: &str, new: &New) -> Result<Option<String>, String> {
+        let options = self.rpc.get_option(old).await?;
+        let mut select = listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""));
+        let more: Vec<usize> = new.wants.iter().chain(&new.unnamed).map(|w| w.index).collect();
+        if select.is_empty() || more.is_empty() {
+            return Ok(None);
+        }
+        select.extend(more);
+        Ok(Some(list(select)))
     }
 
     /// The torrent is in the list and has ended: that download has the new files too then (TORR-12).
@@ -322,7 +335,8 @@ impl Links {
         let s = self.store();
         // One that goes on under another id already is on its way out of the list.
         let ended = ended.into_iter().filter(|d| matches!(d["status"].as_str(), Some("complete" | "error")) && !s.replaced.contains(d["gid"].as_str().unwrap_or("")));
-        let (mut files, mut none): (Vec<Value>, Vec<Value>) = ended.partition(|d| !chosen(d).is_empty());
+        // One without its description has a stand-in for its files.
+        let (mut files, mut none): (Vec<Value>, Vec<Value>) = ended.partition(|d| d["bittorrent"]["info"]["name"].is_string() && chosen(d).iter().any(|f| f.length > 0 && !f.place.to_string_lossy().contains("[METADATA]")));
         none.retain(|d| d["status"] == "error");
         Ok((rows, files.pop(), none.pop()))
     }
