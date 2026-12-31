@@ -104,3 +104,36 @@ fn a_name_is_taken_only_when_it_is_free_and_nobody_else_writes_meanwhile() {
     drop(other);
     assert!(own.open(&path).is_ok());
 }
+
+/// #1007: each of them would find the file closed to it.
+#[test]
+fn whoever_needs_a_file_waits_while_somebody_has_it_for_a_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    let own = Arc::new(OwnFiles::default());
+    write(&own, &path, 0, b"one").unwrap();
+    own.guard(&path);
+    type Step = fn(&OwnFiles, &Path) -> io::Result<()>;
+    let steps: [Step; 3] =
+        [|_, path| open_for_writing(path).map(drop), |own, path| own.accept(path), |own, path| own.make_room(path)];
+    for step in steps {
+        std::thread::scope(|scope| {
+            let (has_it, wait) = std::sync::mpsc::channel();
+            let (own, path) = (&own, &path);
+            let other = scope.spawn(move || {
+                wait.recv().unwrap();
+                step(own, path)
+            });
+            while_nobody_opens(path, || {
+                let _file = alone(OpenOptions::new().read(true).write(true)).open(path)?;
+                has_it.send(()).unwrap();
+                a_moment();
+                Ok(())
+            })
+            .unwrap();
+            other.join().unwrap().unwrap();
+        });
+    }
+    assert!(!path.exists());
+    own.unguard(&path);
+}

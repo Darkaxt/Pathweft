@@ -1,22 +1,27 @@
 //! Files of a torrent that nobody chose take only the space of what was written to them (#855).
 //!
-//! Versions before 1.1.297 reserved the full size of every file. That space is given back without changing a byte: only
-//! ranges that were read as zeros are released, and only in a file that
+//! Versions before 1.1.297 reserved the full size of every file. That space is given back without changing a byte: a
+//! block is read as zeros and released through one handle that lets nobody else write (#1007), and only in a file that
 //! - belongs to a torrent whose own control file was there when it started,
 //! - is not chosen, has exactly the length it has in the torrent and is a plain file under one name,
 //! - waits for no piece that it shares with a chosen file,
 //! - has no control file of its own and is used by no other running download,
 //! - holds nothing but zeros outside the pieces that are checked, begun or chosen,
-//! - was not written since it was read, and that nobody has open to write.
+//! - is still the file that was read, and that nobody has open to write.
 //!
-//! Each such file is read once, up to its first other byte, by one thread with the lowest priority for the disk. A file
-//! that was given back is sparse, so the next start does not read it again.
+//! What is free is told at the start. A piece in it that was checked, begun or chosen since then is safe: with another byte
+//! than zero in the block it ends the work on this file, and a block of zeros reads the same after it was released.
+//!
+//! Each such file is read by one thread with the lowest priority for the disk: once up to its first other byte, so that
+//! nothing is released of a file with data, and again block by block. A file that was given back is sparse, so the next
+//! start does not read it again.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock, Weak, mpsc};
 
 use windows_sys::Win32::Storage::FileSystem::{
@@ -30,14 +35,15 @@ use crate::engine::active_output_registry::{OutputPathReservation, global_regist
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::piece::selector::allowed_piece_indices;
 use crate::filesystem::control_file::ControlFile;
-use crate::filesystem::own_files::Mark;
+use crate::filesystem::own_files;
 use crate::filesystem::sparse_file::{self, FileState};
 use crate::request::request_group::{DownloadStatus, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
 
 /// NTFS gives back space in parts of this size.
 const LEAST: u64 = 64 * 1024;
-const READ_AT_ONCE: u64 = 1024 * 1024;
+/// Others wait no longer than for a block of this size.
+const AT_ONCE: u64 = 1024 * 1024;
 
 struct ReservedFile {
     /// Its place in the list of files of the download.
@@ -46,6 +52,35 @@ struct ReservedFile {
     length: u64,
     /// What no checked, begun or chosen piece covers.
     free: Vec<Range<u64>>,
+}
+
+impl ReservedFile {
+    /// They end at multiples of their size: space is given back only for whole parts of the file.
+    fn blocks(&self) -> impl Iterator<Item = Range<u64>> + '_ {
+        self.free.iter().flat_map(|range| {
+            let mut from = range.start;
+            std::iter::from_fn(move || {
+                let block = from..range.end.min((from / AT_ONCE + 1) * AT_ONCE);
+                from = block.end;
+                (!block.is_empty()).then_some(block)
+            })
+        })
+    }
+}
+
+/// A file that was read as zeros.
+struct Zeros {
+    /// Volume and number.
+    id: (u32, u32, u32),
+    reader: File,
+    buffer: Vec<u8>,
+}
+
+fn holds_zeros(file: &mut File, block: &Range<u64>, buffer: &mut [u8]) -> io::Result<bool> {
+    let part = &mut buffer[..(block.end - block.start) as usize];
+    file.seek(SeekFrom::Start(block.start))?;
+    file.read_exact(part)?;
+    Ok(part.iter().all(|&byte| byte == 0))
 }
 
 struct Job {
@@ -71,9 +106,21 @@ static QUEUE: LazyLock<Option<mpsc::Sender<Job>>> = LazyLock::new(|| {
 });
 
 static RELEASING: Mutex<()> = Mutex::new(());
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 /// While this is held no file is being given back: a run that starts does not find one closed to it.
 pub(super) fn nothing_is_released() -> MutexGuard<'static, ()> {
+    WAITING.fetch_add(1, Ordering::SeqCst);
+    let alone = RELEASING.lock().unwrap_or_else(PoisonError::into_inner);
+    WAITING.fetch_sub(1, Ordering::SeqCst);
+    alone
+}
+
+/// The lock is not fair: without this a start could wait for all blocks of a file instead of one.
+fn after_those_who_wait() -> MutexGuard<'static, ()> {
+    while WAITING.load(Ordering::SeqCst) > 0 {
+        std::thread::yield_now();
+    }
     RELEASING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -158,8 +205,8 @@ impl BtDownloadCommand {
 impl Job {
     fn give_back(&self) {
         for file in &self.files {
-            let released = self.unused(file).and_then(|state| match state {
-                Some(state) => self.release(file, &state),
+            let released = self.unused(file).and_then(|zeros| match zeros {
+                Some(mut zeros) => self.release(file, &mut zeros),
                 None => Ok(false),
             });
             match released {
@@ -170,7 +217,7 @@ impl Job {
                 Ok(false) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    tracing::debug!(path = %file.path.display(), %error, "Left a file that is not chosen as it is");
+                    tracing::debug!(path = %file.path.display(), %error, "Gave back no more of a file that is not chosen");
                 }
             }
         }
@@ -192,8 +239,8 @@ impl Job {
         })
     }
 
-    /// The state of a file that holds only zeros where nothing was checked, begun or chosen.
-    fn unused(&self, file: &ReservedFile) -> io::Result<Option<(FileState, Mark)>> {
+    /// A file that holds only zeros where nothing was checked, begun or chosen.
+    fn unused(&self, file: &ReservedFile) -> io::Result<Option<Zeros>> {
         if !self.applies_to(file) || ControlFile::control_path_for(&file.path).exists() {
             return Ok(None);
         }
@@ -201,29 +248,44 @@ impl Job {
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN)
             .open(&file.path)?;
-        // Before the first read: whoever writes from now on moves the change time, also when he puts the write time back (#1007).
-        let state = (FileState::of(&reader)?, Mark::of(&reader)?);
-        if !state.0.is_plain(file.length) || !sparse_file::is_supported(&reader) {
+        let state = FileState::of(&reader)?;
+        if !state.is_plain(file.length) || !sparse_file::is_supported(&reader) {
             return Ok(None);
         }
-        let mut buffer = vec![0; READ_AT_ONCE as usize];
-        for range in &file.free {
-            reader.seek(SeekFrom::Start(range.start))?;
-            let mut left = range.end - range.start;
-            while left > 0 {
-                let part = &mut buffer[..left.min(READ_AT_ONCE) as usize];
-                reader.read_exact(part)?;
-                if part.iter().any(|&byte| byte != 0) || !self.applies_to(file) {
-                    return Ok(None);
-                }
-                left -= part.len() as u64;
+        let mut buffer = vec![0; AT_ONCE as usize];
+        for block in file.blocks() {
+            if !holds_zeros(&mut reader, &block, &mut buffer)? || !self.applies_to(file) {
+                return Ok(None);
             }
         }
-        Ok(Some(state))
+        Ok(Some(Zeros {
+            id: state.id(),
+            reader,
+            buffer,
+        }))
     }
 
-    fn release(&self, file: &ReservedFile, read: &(FileState, Mark)) -> io::Result<bool> {
-        let _alone = nothing_is_released();
+    /// False when it stopped before the end.
+    fn release(&self, file: &ReservedFile, zeros: &mut Zeros) -> io::Result<bool> {
+        for block in file.blocks() {
+            if !self.release_block(file, zeros, &block)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn release_block(
+        &self,
+        file: &ReservedFile,
+        zeros: &mut Zeros,
+        block: &Range<u64>,
+    ) -> io::Result<bool> {
+        // Whoever waits for the lock does not wait for the drive as well: after this the block is in memory.
+        if !holds_zeros(&mut zeros.reader, block, &mut zeros.buffer)? {
+            return Ok(false);
+        }
+        let _alone = after_those_who_wait();
         if !self.applies_to(file) {
             return Ok(false);
         }
@@ -236,23 +298,28 @@ impl Job {
                 Err(_) => return Ok(false),
             }
         };
-        // It opens only if nobody has the file open to write, and nobody can until it is closed.
-        let writer: File = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&file.path)?;
-        if (FileState::of(&writer)?, Mark::of(&writer)?) != *read {
-            return Ok(false);
-        }
-        // #971: the file stays as its writer left it.
-        crate::filesystem::own_files::freeze(&writer);
-        sparse_file::mark(writer.as_raw_handle())?;
-        for range in &file.free {
-            sparse_file::release(&writer, range)?;
-        }
-        Ok(true)
+        own_files::while_nobody_opens(&file.path, || {
+            // It opens only if nobody has the file open to write, and nobody can until it is closed.
+            let mut writer: File = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&file.path)?;
+            let state = FileState::of(&writer)?;
+            if state.id() != zeros.id || !state.is_plain_or_sparse(file.length) {
+                return Ok(false);
+            }
+            // #971: the file stays as its writer left it.
+            own_files::freeze(&writer);
+            // #1007: no time tells of what the engine itself wrote since the file was read, only the bytes do.
+            if !holds_zeros(&mut writer, block, &mut zeros.buffer)? {
+                return Ok(false);
+            }
+            sparse_file::mark(writer.as_raw_handle())?;
+            sparse_file::release(&writer, block)?;
+            Ok(true)
+        })
     }
 }
 
@@ -261,9 +328,11 @@ mod tests {
     use super::*;
     use crate::download::{DownloadContext, file_entry::FileEntry};
     use crate::request::request_group::{DownloadOptions, GroupId};
+    use crate::filesystem::own_files::{Mark, OwnFiles, open_for_writing};
     use std::io::Write;
+    use std::os::windows::fs::FileExt;
 
-    const LENGTH: u64 = 4 * LEAST;
+    const LENGTH: u64 = 2 * AT_ONCE + LEAST;
 
     /// A running download with one file that is not chosen and holds only zeros.
     fn reserved(dir: &Path) -> (Job, Arc<OutputPathReservation>) {
@@ -306,9 +375,9 @@ mod tests {
     fn a_file_that_is_chosen_meanwhile_stays() {
         let dir = tempfile::tempdir().unwrap();
         let (job, _run) = reserved(dir.path());
-        let state = job.unused(&job.files[0]).unwrap().unwrap();
+        let mut zeros = job.unused(&job.files[0]).unwrap().unwrap();
         choose(&job, true);
-        assert!(!job.release(&job.files[0], &state).unwrap());
+        assert!(!job.release(&job.files[0], &mut zeros).unwrap());
         job.give_back();
         assert!(!is_sparse(&job));
         choose(&job, false);
@@ -320,8 +389,7 @@ mod tests {
     fn a_file_that_was_written_meanwhile_stays() {
         let dir = tempfile::tempdir().unwrap();
         let (job, _run) = reserved(dir.path());
-        let state = job.unused(&job.files[0]).unwrap().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut zeros = job.unused(&job.files[0]).unwrap().unwrap();
         let open = || {
             OpenOptions::new()
                 .write(true)
@@ -329,10 +397,12 @@ mod tests {
                 .unwrap()
         };
         let mut other = open();
+        let block = job.files[0].blocks().next().unwrap();
+        let released = job.release_block(&job.files[0], &mut zeros, &block);
+        assert!(released.is_err(), "it is open");
         other.write_all(b"x").unwrap();
-        assert!(job.release(&job.files[0], &state).is_err(), "it is open");
         drop(other);
-        assert!(!job.release(&job.files[0], &state).unwrap());
+        assert!(!job.release(&job.files[0], &mut zeros).unwrap());
         assert_eq!(std::fs::read(&job.files[0].path).unwrap()[0], b'x');
 
         // Zeros again, but another program has it open.
@@ -345,22 +415,120 @@ mod tests {
         assert!(is_sparse(&job));
     }
 
+    /// #1007: the engine's own writer leaves both times of the file as they were.
+    #[test]
+    fn a_piece_that_the_engine_wrote_meanwhile_stays() {
+        for blocks_before in [0, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let (job, run) = reserved(dir.path());
+            let own = Arc::new(OwnFiles::default());
+            let Ok(run) = Arc::try_unwrap(run) else {
+                panic!("nobody else has it")
+            };
+            let run = Arc::new(run.guarded_by(Arc::clone(&own)));
+            let job = Job {
+                run: Arc::downgrade(&run),
+                ..job
+            };
+            let file = &job.files[0];
+            own.accept(&file.path).unwrap();
+            let mark = Mark::at(&file.path).unwrap();
+            let mut zeros = job.unused(file).unwrap().unwrap();
+            for block in file.blocks().take(blocks_before) {
+                assert!(job.release_block(file, &mut zeros, &block).unwrap());
+            }
+
+            choose(&job, true);
+            let writer = open_for_writing(&file.path).unwrap();
+            let piece = [7; 5000];
+            writer.seek_write(&piece, AT_ONCE + LEAST).unwrap();
+            drop(writer);
+            choose(&job, false);
+            assert_eq!(Mark::at(&file.path), Some(mark), "no time tells of it");
+
+            let released = file
+                .blocks()
+                .skip(blocks_before)
+                .try_fold(true, |all, block| {
+                    Ok::<_, io::Error>(all && job.release_block(file, &mut zeros, &block)?)
+                });
+            assert!(!released.unwrap());
+            assert!(!job.release(file, &mut zeros).unwrap());
+            let mut expected = vec![0; LENGTH as usize];
+            expected[(AT_ONCE + LEAST) as usize..][..piece.len()].copy_from_slice(&piece);
+            assert!(std::fs::read(&file.path).unwrap() == expected);
+            assert!(own.is_own(&file.path));
+        }
+    }
+
     /// #1007
     #[test]
-    fn a_file_that_was_written_with_its_write_time_put_back_stays() {
+    fn the_writer_opens_a_file_that_is_being_given_back() {
         let dir = tempfile::tempdir().unwrap();
-        let (job, _run) = reserved(dir.path());
+        let (job, run) = reserved(dir.path());
+        let own = Arc::new(OwnFiles::default());
+        let Ok(run) = Arc::try_unwrap(run) else {
+            panic!("nobody else has it")
+        };
+        let run = Arc::new(run.guarded_by(Arc::clone(&own)));
+        let job = Job {
+            run: Arc::downgrade(&run),
+            ..job
+        };
+        let path = job.files[0].path.clone();
+        own.accept(&path).unwrap();
+        let mut zeros = job.unused(&job.files[0]).unwrap().unwrap();
+        let opened = std::thread::spawn(move || {
+            for _ in 0..500 {
+                open_for_writing(&path).map(drop)?;
+                std::thread::yield_now();
+            }
+            io::Result::Ok(())
+        });
+        let mut blocks = 0;
+        while !opened.is_finished() || blocks == 0 {
+            for block in job.files[0].blocks() {
+                // It fails while the writer has the file.
+                blocks += usize::from(
+                    job.release_block(&job.files[0], &mut zeros, &block)
+                        .unwrap_or(false),
+                );
+            }
+        }
+        opened.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_file_of_zeros_is_given_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut job, _run) = reserved(dir.path());
+        // As with pieces that do not begin where a block does.
+        job.files[0].free = vec![5..AT_ONCE + 5, AT_ONCE + LEAST + 5..LENGTH];
+        let blocks = job.files[0].blocks().collect::<Vec<_>>();
+        assert_eq!(
+            blocks,
+            [
+                5..AT_ONCE,
+                AT_ONCE..AT_ONCE + 5,
+                AT_ONCE + LEAST + 5..2 * AT_ONCE,
+                2 * AT_ONCE..LENGTH
+            ]
+        );
+        job.files[0].free = std::iter::once(0..LENGTH).collect();
+        job.give_back();
         let path = &job.files[0].path;
-        let state = job.unused(&job.files[0]).unwrap().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let time = std::fs::metadata(path).unwrap().modified().unwrap();
-        let mut other = OpenOptions::new().write(true).open(path).unwrap();
-        other.write_all(b"theirs").unwrap();
-        other.set_modified(time).unwrap();
-        drop(other);
-        let there = std::fs::read(path).unwrap();
-        assert!(!job.release(&job.files[0], &state).unwrap());
-        assert!(std::fs::read(path).unwrap() == there && there.starts_with(b"theirs"));
+        assert!(std::fs::read(path).unwrap() == vec![0; LENGTH as usize]);
+        assert_eq!(taken(path), 0);
+    }
+
+    fn taken(path: &Path) -> u64 {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+        let name = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let mut high = 0;
+        // SAFETY: the name ends with 0 and `high` outlives the call.
+        let low = unsafe { GetCompressedFileSizeW(name.as_ptr(), &mut high) };
+        u64::from(high) << 32 | u64::from(low)
     }
 
     #[test]

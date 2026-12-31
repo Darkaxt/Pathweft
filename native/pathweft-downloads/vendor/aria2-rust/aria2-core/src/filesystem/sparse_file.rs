@@ -72,11 +72,10 @@ pub(crate) fn is_supported(file: &File) -> bool {
     known != 0 && flags & FILE_SUPPORTS_SPARSE_FILES != 0
 }
 
-/// Which file it is, and when it was last written.
-#[derive(Debug, PartialEq, Eq)]
+/// Which file it is, and what is special about it.
+#[derive(Debug)]
 pub(crate) struct FileState {
     id: (u32, u32, u32),
-    written: (u32, u32),
     length: u64,
     attributes: u32,
     links: u32,
@@ -100,10 +99,6 @@ impl FileState {
                 info.nFileIndexHigh,
                 info.nFileIndexLow,
             ),
-            written: (
-                info.ftLastWriteTime.dwHighDateTime,
-                info.ftLastWriteTime.dwLowDateTime,
-            ),
             length: u64::from(info.nFileSizeHigh) << 32 | u64::from(info.nFileSizeLow),
             attributes: info.dwFileAttributes,
             links: info.nNumberOfLinks,
@@ -112,12 +107,16 @@ impl FileState {
 
     /// As a reservation leaves it: of this length, under one name, with nothing special about it.
     pub(crate) fn is_plain(&self, length: u64) -> bool {
+        self.is_plain_or_sparse(length) && self.attributes & FILE_ATTRIBUTE_SPARSE_FILE == 0
+    }
+
+    /// The same, or a part of it was given back already.
+    pub(crate) fn is_plain_or_sparse(&self, length: u64) -> bool {
         const SPECIAL: u32 = FILE_ATTRIBUTE_COMPRESSED
             | FILE_ATTRIBUTE_DIRECTORY
             | FILE_ATTRIBUTE_ENCRYPTED
             | FILE_ATTRIBUTE_READONLY
-            | FILE_ATTRIBUTE_REPARSE_POINT
-            | FILE_ATTRIBUTE_SPARSE_FILE;
+            | FILE_ATTRIBUTE_REPARSE_POINT;
         self.length == length && self.links == 1 && self.attributes & SPECIAL == 0
     }
 }
