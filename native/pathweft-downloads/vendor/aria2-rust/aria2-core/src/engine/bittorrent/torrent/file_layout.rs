@@ -319,6 +319,7 @@ impl MultiFileLayout {
         Ok(())
     }
 
+    /// With a part file, a folder that cannot be made is the error of the files in it only (#975).
     pub(crate) async fn create_directories_durable(&self) -> Result<(), String> {
         let only_selected = self.part_file.is_some();
         let live = self
@@ -330,15 +331,16 @@ impl MultiFileLayout {
             if only_selected && !file.selected {
                 continue;
             }
-            if let Some(parent) = file.absolute_path.parent() {
-                crate::filesystem::durability::create_directories(parent)
-                    .await
-                    .map_err(|error| {
-                        format!(
-                            "Failed to durably create directory {:?} for file[{}] {:?}: {}",
-                            parent, i, file.path, error
-                        )
-                    })?;
+            if let Some(parent) = file.absolute_path.parent()
+                && let Err(error) = crate::filesystem::durability::create_directories(parent).await
+            {
+                if !only_selected {
+                    return Err(format!(
+                        "Failed to durably create directory {:?} for file[{}] {:?}: {}",
+                        parent, i, file.path, error
+                    ));
+                }
+                self.set_file_error(i, format!("mkdir failed: {error}"));
             }
         }
         Ok(())
@@ -838,6 +840,12 @@ impl MultiFileLayout {
         self.set_file_absolute_path_live(file_index, path)?;
         self.set_file_selected_live(file_index, true)?;
         self.clear_file_error(file_index);
+        if self.part_file.is_some()
+            && let Some(folder) = self.file_absolute_path(file_index).as_deref().and_then(Path::parent)
+        {
+            let made = crate::filesystem::durability::create_directories(folder).await;
+            made.map_err(|error| format!("mkdir failed: {error}"))?;
+        }
         self.copy_file_from_part_file(file_index, budget).await
     }
 

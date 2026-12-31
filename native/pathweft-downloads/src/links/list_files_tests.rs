@@ -181,7 +181,9 @@ async fn a_program_gets_its_file_when_the_folder_of_another_is_gone() {
         let ids = [submit(&s, "p1", "set.torrent", swarm.torrent.clone(), 1).await, submit(&s, "p2", "set.torrent", swarm.torrent.clone(), 3).await];
         let gid = file(&s, &ids[1], |f| f["state"] == "downloading").await["download"].as_str().unwrap().to_string();
         assert_eq!(only_row(&s).await, (gid.clone(), vec![1, 3]));
-        s.rpc.call("aria2.forcePause", vec![json!(gid)]).await.unwrap();
+        s.rpc.call("aria2.pause", vec![json!(gid)]).await.unwrap();
+        s.end().await;
+        let s = start(&dir).await;
         until("the pause", async || (rows_of(&s).await[0]["status"] == "paused").then_some(())).await;
         let folder = s.out.join(["p1", "p2"][bad]);
         if folder.exists() {

@@ -39,6 +39,7 @@ async fn failed_only(host: &Host, swarm: &Swarm, gid: &str, bad: &[usize], when:
 
 /// The folders can be made again, and the same request comes once more.
 async fn mended(host: &Host, swarm: &Swarm, gid: &str, bad: &[usize]) {
+    let before = swarm.seed.again.load(Ordering::SeqCst);
     for &number in bad {
         std::fs::remove_file(place(host, number).1).unwrap();
     }
@@ -49,7 +50,7 @@ async fn mended(host: &Host, swarm: &Swarm, gid: &str, bad: &[usize]) {
     for number in [1, 3] {
         assert!(read(&place(host, number).0) == real(&swarm.seed, &FOUR, number), "file {number}");
     }
-    assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0, "fetched twice");
+    assert_eq!(swarm.seed.again.load(Ordering::SeqCst), before, "mended {bad:?}: fetched twice");
 }
 
 #[tokio::test]
@@ -61,6 +62,10 @@ async fn a_folder_that_cannot_be_made_fails_only_its_file() {
         failed_only(&host, &swarm, &gid, &[bad], "start").await;
         host = Host::start_in(host.stop().await).await;
         failed_only(&host, &swarm, &gid, &[bad], "restart").await;
+        if bad == 1 {
+            // There is no saved progress, so the files were checked.
+            assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0, "fetched twice");
+        }
         mended(&host, &swarm, &gid, &[bad]).await;
         host.stop().await;
     }
@@ -79,12 +84,12 @@ async fn when_no_folder_can_be_made_nothing_is_fetched() {
     host.stop().await;
 }
 
-/// The second request comes while the first one runs or is paused, and then its folder or that of the first is gone.
+/// The second request comes while the first one runs, or is paused and goes on after a restart.
 #[tokio::test]
 async fn a_request_goes_on_when_the_folder_of_another_is_gone() {
     for (paused, bad) in [(false, 3), (true, 3), (true, 1)] {
         let when = format!("paused: {paused}, bad: {bad}");
-        let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 0).await);
+        let (mut host, swarm) = (Host::start().await, torrent_of(&FOUR, 0).await);
         let gid = host.add_torrent(&swarm.torrent, host.options("1")).await.gid;
         within("the start", || host.status(&gid) == Some(DownloadStatus::Active)).await;
         within("the peer", || swarm.seed.met.load(Ordering::SeqCst) == 1).await;
@@ -92,16 +97,21 @@ async fn a_request_goes_on_when_the_folder_of_another_is_gone() {
             host.call(BackendRequest::Pause { gid: gid.clone() }).await;
             within("the pause", || host.status(&gid) == Some(DownloadStatus::Paused)).await;
         }
-        let folder = place(&host, bad).1;
-        if folder.exists() {
-            std::fs::remove_dir_all(&folder).unwrap();
-        }
-        std::fs::write(&folder, "in the way").unwrap();
         let mut options = apart(&host);
         options["select-file"] = json!("3");
+        let folder = place(&host, bad).1;
+        if !paused {
+            std::fs::write(&folder, "in the way").unwrap();
+        }
         let second = host.add_uri(&swarm.magnet, options).await;
         assert_eq!((second.joined, &second.gid), (true, &gid), "{when}");
         if paused {
+            host = Host::start_in(host.stop().await).await;
+            within("the pause", || host.status(&gid) == Some(DownloadStatus::Paused)).await;
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
+            std::fs::write(&folder, "in the way").unwrap();
             host.call(BackendRequest::Unpause { gid: gid.clone() }).await;
         }
         swarm.seed.allow.send_replace(ALL);
@@ -127,6 +137,9 @@ async fn without_the_torrents_folder_it_can_be_saved_paused_and_restarted() {
     assert_eq!(host.status(&gid), Some(DownloadStatus::Active));
     host.call(BackendRequest::Pause { gid: gid.clone() }).await;
     within("the pause", || host.status(&gid) == Some(DownloadStatus::Paused)).await;
+    // An error would come with the end of the run.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(host.status(&gid), Some(DownloadStatus::Paused));
     host.call(BackendRequest::Unpause { gid: gid.clone() }).await;
     within("the peer", || swarm.seed.met.load(Ordering::SeqCst) == 2).await;
     drop(group);
@@ -135,6 +148,7 @@ async fn without_the_torrents_folder_it_can_be_saved_paused_and_restarted() {
     within("the peer", || swarm.seed.met.load(Ordering::SeqCst) == 3).await;
     swarm.seed.allow.send_replace(ALL);
     failed_only(&host, &swarm, &gid, &[1], "restart").await;
+    assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0, "fetched twice");
     mended(&host, &swarm, &gid, &[1]).await;
     host.stop().await;
 }

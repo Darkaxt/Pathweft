@@ -25,13 +25,22 @@ impl BtDownloadCommand {
         u64,
         u32,
     )> {
+        self.group.recover().clear_bt_file_errors();
+        let fails_by_file = self
+            .multi_file_layout
+            .as_ref()
+            .is_some_and(|layout| layout.part_file().is_some());
         if let Some(parent) = self.output_path.parent()
             && !parent.exists()
+            && let Err(error) = std::fs::create_dir_all(parent)
+            // Its files may all have places elsewhere (#975).
+            && !fails_by_file
         {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                Aria2Error::Fatal(FatalError::Config(format!("mkdir failed: {}", e)))
-            })?;
+            return Err(Aria2Error::Fatal(FatalError::Config(format!(
+                "mkdir failed: {error}"
+            ))));
         }
+        self.check_files_without_checkpoint();
 
         if let Some(ref layout) = self.multi_file_layout {
             layout.create_directories_durable().await.map_err(|e| {
@@ -60,6 +69,18 @@ impl BtDownloadCommand {
         let total_size = meta.total_size();
         let num_pieces = meta.num_pieces() as u32;
         Ok((meta, piece_length, total_size, num_pieces))
+    }
+
+    /// The checkpoint lies beside the torrent's own folder. Where that cannot be made, a start knows what is there only from
+    /// the files (#975).
+    pub(super) fn check_files_without_checkpoint(&self) {
+        if self.multi_file_layout.is_some()
+            && let Some(parent) = self.output_path.parent()
+            && !parent.as_os_str().is_empty()
+            && !parent.is_dir()
+        {
+            self.group.recover().check_files_at_start();
+        }
     }
 
     pub(super) fn integrity_files(

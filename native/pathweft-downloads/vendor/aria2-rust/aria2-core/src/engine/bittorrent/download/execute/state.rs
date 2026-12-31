@@ -31,7 +31,6 @@ impl BtDownloadCommand {
         // If a part file is active, copy any newly selected files' bytes out
         // of the part file before integrity checking or resuming. Failed
         // imports record per-file errors without stopping other files.
-        self.group.recover().clear_bt_file_errors();
         self.bring_moved_files().await;
         if let Some(ref layout) = self.multi_file_layout
             && layout.part_file().is_some()
@@ -282,6 +281,8 @@ impl BtDownloadCommand {
                 .set_bt_bitfield(Some(verified_bitfield));
         }
         self.files_are_in_place();
+        // For the next start.
+        self.check_files_without_checkpoint();
         Ok(IntegrityPreparation {
             payload_exists,
             seed_unverified,

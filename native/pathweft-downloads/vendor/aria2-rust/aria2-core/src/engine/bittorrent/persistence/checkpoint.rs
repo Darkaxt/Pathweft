@@ -18,6 +18,8 @@ pub(crate) struct BtCheckpoint {
     num_pieces: usize,
     info_hash: [u8; 20],
     was_there: bool,
+    /// Whether the folder it lies in was there at the start.
+    has_folder: bool,
 }
 
 impl BtCheckpoint {
@@ -100,6 +102,7 @@ impl BtCheckpoint {
             num_pieces,
             info_hash,
             was_there,
+            has_folder: has_folder(output_path),
         };
         if checkpoint.control_file.is_none() {
             checkpoint.control_file = Some(
@@ -195,7 +198,13 @@ impl BtCheckpoint {
         next.set_bitfield(bitfield.to_vec());
         next.set_in_flight_pieces(in_flight_pieces.to_vec());
         next.update_completed_length(completed_length.min(self.total_length));
-        next.save().await?;
+        if let Err(error) = next.save().await {
+            // It never had a place. The files elsewhere go on, and the next start checks them (#975).
+            if self.has_folder || has_folder(&self.path) {
+                return Err(error);
+            }
+            tracing::warn!(%error, "The BitTorrent checkpoint has no folder");
+        }
         *control_file = next;
         Ok(())
     }
@@ -244,6 +253,11 @@ fn valid_trailing_bits(bitfield: &[u8], num_pieces: usize) -> bool {
         || bitfield
             .last()
             .is_some_and(|byte| byte & ((1u8 << unused_bits) - 1) == 0)
+}
+
+fn has_folder(path: &Path) -> bool {
+    path.parent()
+        .is_none_or(|folder| folder.as_os_str().is_empty() || folder.is_dir())
 }
 
 async fn remove_stale(path: &Path) {
