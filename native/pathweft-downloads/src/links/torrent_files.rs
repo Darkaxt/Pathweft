@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::Notify;
 
-mod evidence;
+pub(in crate::links) mod evidence;
 mod let_go;
 
 pub(super) const SELECT: &str = "select-file";
@@ -750,8 +750,8 @@ impl Links {
     }
 
     /// The download goes, also from the results.
-    /// `proof`: of the files that are deleted then, looked up once more after the last write, before the engine forgets them (#996).
-    async fn take_away(&self, gid: &str, mut proof: Option<(&[&TorrentFile], &mut evidence::Evidence)>) -> Result<(), String> {
+    /// `proof`: whose the files are that are deleted then, asked once more after the last write, before the engine forgets them (#996).
+    async fn take_away(&self, gid: &str, mut proof: Option<&mut evidence::Evidence>) -> Result<(), String> {
         let _reservation = self.reserve_replacement(gid).ok_or("It is being added again this moment; try again")?;
         if self.rpc.remove_download_result(gid).await.is_ok() {
             return Ok(());
@@ -763,14 +763,14 @@ impl Links {
         // The engine takes a moment to stop it.
         for n in 0..50 {
             let ended = match &mut proof {
-                Some((files, proof)) if n < 49 => {
+                Some(proof) if n < 49 => {
                     let ended = match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {
                         Ok(d) => !live(&d) && d["pathweftFiles"]["settled"] != false,
                         Err(CallError::Rejected(e)) if not_there(&e) => break,
                         Err(_) => false,
                     };
                     if ended {
-                        **proof = self.evidence(gid, files).await;
+                        **proof = self.evidence(gid).await;
                     }
                     ended
                 }
@@ -799,7 +799,7 @@ impl Links {
     }
 
     /// `pathweft.fileChange`: one change for several files, of any torrents. `remove` takes the id of a torrent too, for all of it (#1003); the
-    /// answer then names what was `deleted`, and what was `kept` with the reason.
+    /// answer then names what was `deleted`, what was `kept` with the reason, and in `files` what came of each file by its number.
     pub async fn file_change(&self, ids: &[String], action: &str, delete: bool, priority: &str) -> Result<Value, String> {
         if !matches!(action, "pause" | "resume" | "remove" | "clear" | "priority") {
             return Err("Unknown action".into());
@@ -840,12 +840,19 @@ impl Links {
                 Err(e) => errors.extend(ids.map(|id| (id, json!(e)))),
             }
         }
-        let (mut deleted, mut kept) = (Vec::new(), Vec::new());
+        let (mut deleted, mut kept, mut each) = (Vec::new(), Vec::new(), Vec::new());
         for gid in &whole {
             let now = self.store().moved.get(*gid).map_or_else(|| gid.to_string(), |(to, _)| to.clone());
             match self.let_go_whole(&now, delete).await {
                 Ok(gone) => {
                     changed.push(gid.to_string());
+                    each.extend(gone.files.iter().map(|(number, (path, off))| {
+                        let mut file = json!({ "number": number, "deleted": off, "path": path });
+                        if let Some((_, why)) = gone.kept.iter().find(|(p, _)| !off && p == path) {
+                            file["reason"] = json!(why);
+                        }
+                        file
+                    }));
                     deleted.extend(gone.deleted);
                     kept.extend(gone.kept.into_iter().map(|(path, reason)| json!({ "path": path, "reason": reason })));
                 }
@@ -854,7 +861,7 @@ impl Links {
         }
         let mut told = json!({ "changed": changed, "errors": errors, "moved": moved });
         if !whole.is_empty() {
-            (told["deleted"], told["kept"]) = (json!(deleted), json!(kept));
+            (told["deleted"], told["kept"], told["files"]) = (json!(deleted), json!(kept), json!(each));
         }
         Ok(told)
     }

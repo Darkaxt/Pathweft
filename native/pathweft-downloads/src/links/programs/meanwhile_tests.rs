@@ -182,6 +182,8 @@ async fn a_whole_torrent_deletes_its_own_files_and_names_the_others() {
         assert_eq!(gone(&told, "kept"), [format!("{foreign}.bin")]);
         assert!(told["kept"][0]["reason"].as_str().unwrap().contains("not proven"), "{told}");
         let own: Vec<usize> = files.iter().copied().filter(|n| *n != foreign).collect();
+        let each: Vec<(usize, bool, bool)> = told["files"].as_array().unwrap().iter().map(|f| (f["number"].as_u64().unwrap() as usize, f["deleted"] == true, f["reason"].is_string())).collect();
+        assert_eq!(each, files.iter().map(|n| (*n, *n != foreign, *n == foreign)).collect::<Vec<_>>(), "{told}");
         assert_eq!(gone(&told, "deleted"), own.iter().map(|n| format!("{n}.bin")).collect::<Vec<_>>());
         assert!(files.iter().all(|n| there(&dir, *n) == (*n == foreign)) && !e.lock().unwrap().there);
         let _ = std::fs::remove_dir_all(&dir);
@@ -196,6 +198,52 @@ async fn a_whole_torrent_deletes_its_own_files_and_names_the_others() {
     assert!(there(&dir, 1) && !there(&dir, 2) && !e.lock().unwrap().there && gone(&told, "deleted") == ["2.bin"], "{told}");
     assert!(l.file_change(&["t".into()], "pause", false, "").await.unwrap()["errors"]["t"].is_string());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #1011: a submission is cancelled with its files, as the app does it: one of them stays, and stays complete also in what is saved.
+#[tokio::test]
+async fn a_submission_keeps_the_file_that_stayed_and_lets_the_deleted_one_go() {
+    let (l, dir, e, rpc) = links().await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    write(&dir, &[1, 2]);
+    { let mut e = e.lock().unwrap(); e.done.extend([1, 2]); e.foreign.insert(1); }
+    assert_eq!(states(&l, &a).await, all(&[(1, "complete"), (2, "complete")]));
+    let answer = l.file_change(&["t".into()], "remove", true, "").await.unwrap();
+    let of = |off: bool| -> Vec<usize> { answer["files"].as_array().unwrap().iter().filter(|f| f["deleted"] == off).map(|f| f["number"].as_u64().unwrap() as usize).collect() };
+    assert_eq!((of(true), of(false)), (vec![2], vec![1]), "{answer}");
+    l.program_deleted(&a, &of(true), true).await.unwrap();
+    l.program_deleted(&a, &of(false), false).await.unwrap();
+    for l in [Arc::clone(&l), again(&rpc, &dir)] {
+        let v = l.program_status(&a).await.unwrap();
+        assert_eq!(told(&v), all(&[(1, "complete"), (2, "cancelled")]), "{v}");
+        let files = &v["submission"]["files"];
+        assert!(files[0]["error"].as_str().unwrap_or("").is_empty() && files[1]["error"] == "Its files were deleted", "{v}");
+    }
+    assert!(there(&dir, 1) && !there(&dir, 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #996: the engine settles at another name after the row was read, and an unrelated file stays at the old place.
+#[tokio::test]
+async fn a_file_that_gets_its_name_after_the_list_was_read_is_deleted_there() {
+    // With others left, as the last one, and with the whole torrent: then the engine has forgotten the row before the file goes.
+    for (chosen, asked) in [(&[2, 3][..], "t#2"), (&[2][..], "t#2"), (&[2, 3][..], "t")] {
+        let (l, dir, e, _) = links().await;
+        owner_adds(&l, &dir, chosen).await;
+        write(&dir, chosen);
+        let (old, new) = (dir.join("Set").join("2.bin"), dir.join("Set").join("2.1.bin"));
+        std::fs::write(&old, "of somebody else").unwrap();
+        std::fs::write(&new, [2; SIZE as usize]).unwrap();
+        let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        e.lock().unwrap().settles.insert(2, (text(&new), text(&old)));
+        let told = l.file_change(&[asked.into()], "remove", true, "").await.unwrap();
+        assert_eq!((&told["changed"], &told["errors"]), (&json!([asked]), &json!({})), "{told}");
+        assert!(std::fs::read(&old).unwrap() == b"of somebody else" && !new.exists(), "{chosen:?} {told}");
+        assert!(!told.to_string().contains(r"\\2.bin"), "{told}");
+        assert_eq!(there(&dir, 3), asked == "t#2" && chosen.contains(&3));
+        assert_eq!(e.lock().unwrap().there, asked == "t#2" && chosen.contains(&3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test]

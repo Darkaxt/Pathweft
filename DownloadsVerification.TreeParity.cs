@@ -147,6 +147,64 @@ internal static partial class DownloadsVerification
             finally { me.Remove(); }
         }
         finally { window.Close(); }
+        await CheckMixedDeleteAsync(Path.Combine(dir, "mixed"), check);
+    }
+
+    /// #1011: a program cancels its submission with the files; of its torrent one file was there before and stays. The numbers of the
+    /// submission are not those of the torrent.
+    static async Task CheckMixedDeleteAsync(string dir, Action<bool, string> check)
+    {
+        Directory.CreateDirectory(dir);
+        const string gid = "00000000000000e1";
+        string At(string name) => Path.Combine(dir, "Set", name);
+        var calls = new List<string>();
+        var states = new Dictionary<int, (string State, string Error)> { [1] = ("complete", null), [2] = ("complete", null) };
+        var client = new DownloadsClient(dir);
+        var me = new ProgramCaller(client, dir);
+        object Answer() => new
+        {
+            submission = new { id = "s1", program = me.Id, name = "Lister", folder = dir, files = states.Select(s => new { number = s.Key, name = s.Key == 1 ? "c.bin" : "a.bin", source = "s", state = s.Value.State, error = s.Value.Error, size = 10, done = 10, path = At(s.Key == 1 ? "c.bin" : "a.bin") }).ToArray() },
+            errors = Array.Empty<object>(),
+        };
+        client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method == "aria2.tellStatus"
+            ? Json(new { gid, status = "complete", dir, infoHash = TreeHash, bittorrent = new { info = new { name = "Set" } }, totalLength = "20", completedLength = "20" }) : Json(Array.Empty<object>()));
+        client.RpcWriteOverrideForVerification = (method, args) => { calls.Add(method); return Task.FromResult<JsonElement?>(Json("OK")); };
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            var sent = Json(args ?? new { });
+            switch (method)
+            {
+                case "pathweft.programDownloads":
+                    return Task.FromResult(Json(new { downloads = new[] { new { number = 1, id = gid, whole = true, shared = false, with = Array.Empty<int>(), file = 3 }, new { number = 2, id = gid, whole = true, shared = false, with = Array.Empty<int>(), file = 1 } }, own = new[] { gid }, shared = Array.Empty<string>() }));
+                case "pathweft.fileChange":
+                    calls.Add("remove " + sent.GetProperty("ids")[0].GetString());
+                    return Task.FromResult(Json(new
+                    {
+                        changed = new[] { gid }, errors = new { }, moved = new { }, deleted = new[] { At("c.bin"), At("c.bin") + ".aria2" }, kept = new[] { new { path = At("a.bin"), reason = "it is not proven to be this download's own file" } },
+                        files = new object[] { new { number = 1, deleted = false, path = At("a.bin"), reason = "it is not proven to be this download's own file" }, new { number = 3, deleted = true, path = At("c.bin") } },
+                    }));
+                case "pathweft.programDeleted":
+                    int[] of = [.. sent.GetProperty("files").EnumerateArray().Select(n => n.GetInt32())];
+                    bool kept = sent.GetProperty("kept").GetBoolean();
+                    calls.Add($"{(kept ? "kept" : "deleted")} {string.Join("+", of)}");
+                    if (!kept) foreach (int n in of) states[n] = ("cancelled", "Its files were deleted");
+                    break;
+                case "pathweft.jobs": return Task.FromResult(Json(new { jobs = Array.Empty<object>(), notes = new { }, torrents = new { } }));
+            }
+            return Task.FromResult(Json(Answer()));
+        };
+        client.ServiceProcessRunningForVerification = true;
+        client.Enabled = true;
+        try
+        {
+            me.Rights(r => r with { All = true });
+            me.Apply();
+            var said = await me.Ask("cancel", new() { ["submission"] = "s1", ["delete_files"] = true });
+            string told = string.Join(", ", calls), files = string.Join(", ", (said.Say["submission"]?["files"] as JsonArray ?? []).Select(f => $"{f["number"]} {f["state"]} {f["error"]}".TrimEnd()));
+            check(said.Fine && told == $"remove {gid}, deleted 1, kept 2" && files == "1 cancelled Its files were deleted, 2 complete" && said.List("deleted").Count == 2 && said.List("kept") is [{ } stays] && (string)stays["path"] == At("a.bin"),
+                $"PROG-19 a submission cancelled with its files tells the one that stayed as kept and still complete, and only the other as deleted (#1011): {told}; {files}; {said.Text}");
+        }
+        finally { me.Remove(); }
     }
 }
 #endif

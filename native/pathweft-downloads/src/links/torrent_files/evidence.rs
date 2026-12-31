@@ -1,5 +1,5 @@
 //! Which files on the disk are a torrent's own, asked right before they are deleted (#996). The `claimed` of a list is not proof: the file
-//! can have been replaced since.
+//! can have been replaced since, or have got another name. The proof is the mark that the engine's writer left.
 
 use super::*;
 use std::collections::HashMap;
@@ -55,15 +55,11 @@ impl Stamp {
     pub(super) fn id(&self) -> Option<(u32, u64)> {
         self.id
     }
-
-    fn is_same_file(&self, other: &Self) -> bool {
-        self.id == other.id && (self.id.is_some() || self.created == other.created)
-    }
 }
 
-/// Deletes the file that was looked at, through the handle that shows it is still that one; nobody can write or replace it meanwhile. The
-/// engine may hold it for another moment. Otherwise the reason why it stays.
-pub(super) async fn delete_only(place: &Path, ours: &Stamp) -> Result<(), String> {
+/// Deletes the file when the handle that deletes it shows that it is `ours`; nobody can write or replace it meanwhile. The engine may hold
+/// it for another moment. False: nothing lies there. Otherwise the reason why it stays.
+pub(super) async fn delete_only(place: &Path, ours: impl Fn(&Stamp) -> bool) -> Result<bool, String> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -73,15 +69,15 @@ pub(super) async fn delete_only(place: &Path, ours: &Stamp) -> Result<(), String
     let file = loop {
         match std::fs::File::options().access_mode(DELETE | FILE_READ_ATTRIBUTES).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(place) {
             Ok(file) => break file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) if tries >= 50 => return Err(format!("it could not be opened to delete it ({e})")),
             Err(_) => tries += 1,
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     match Stamp::of_open(&file) {
-        Ok((there, 1)) if there == *ours => {}
-        Ok((there, _)) if there == *ours => return Err("it has another name on the disk too".into()),
+        Ok((there, 1)) if ours(&there) => {}
+        Ok((there, _)) if ours(&there) => return Err("it has another name on the disk too".into()),
         Ok(_) => return Err(OTHER.into()),
         Err(_) => return Err("it cannot be looked at".into()),
     }
@@ -90,47 +86,68 @@ pub(super) async fn delete_only(place: &Path, ours: &Stamp) -> Result<(), String
     if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) } == 0 {
         return Err(format!("it could not be deleted ({})", std::io::Error::last_os_error()));
     }
-    Ok(())
+    Ok(true)
 }
 
-/// What the engine said of the files of a download, and what lay at their places then.
-#[derive(Default)]
-pub(in crate::links) struct Evidence(HashMap<usize, (bool, Option<Stamp>)>);
+/// A file that the engine wrote: where it has it now, and how its writer left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Proven {
+    pub place: PathBuf,
+    pub id: (u32, u64),
+    written: i64,
+    changed: i64,
+}
+
+impl Proven {
+    /// An entry of `pathweftClaimed`, with its index. The numbers alone, as an earlier engine gave them, prove nothing.
+    fn read(told: &Value) -> Option<(usize, Self)> {
+        let text = |name: &str| told[name].as_str().filter(|t| !t.is_empty());
+        let mut id = text("id")?.split('-');
+        let (volume, high, low) = (id.next()?.parse().ok()?, id.next()?.parse::<u32>().ok()?, id.next()?.parse::<u32>().ok()?);
+        let index = usize::try_from(told["index"].as_u64()?).ok().filter(|n| *n > 0 && id.next().is_none())?;
+        let id = (volume, (u64::from(high) << 32) | u64::from(low));
+        Some((index, Self { place: PathBuf::from(text("path")?.replace('/', "\\")), id, written: text("written")?.parse().ok()?, changed: text("changed")?.parse().ok()? }))
+    }
+
+    pub(super) fn is(&self, there: &Stamp) -> bool {
+        there.id == Some(self.id) && i64::try_from(there.written) == Ok(self.written) && there.changed == self.changed
+    }
+}
+
+/// What the engine said of the files of a download, by their numbers. A list that was read before says only where they were: they can have
+/// got another name since (#996).
+#[derive(Debug, Default)]
+pub(in crate::links) struct Evidence(HashMap<usize, Proven>);
 
 impl Evidence {
-    /// The file that may be deleted there. `there`: the look at its place. `now`: what the engine says of its number after that look and the
-    /// last write; None when it has forgotten the download. Ok(None): nothing lies there.
-    pub(super) fn allows(&self, f: &TorrentFile, there: std::io::Result<Option<Stamp>>, now: Option<&BTreeSet<usize>>) -> Result<Option<Stamp>, &'static str> {
-        let Some(there) = there.map_err(|_| "it cannot be looked at")? else { return Ok(None) };
-        let claimed = now.is_some_and(|all| all.contains(&f.index));
-        let ours = match self.0.get(&f.index) {
-            // Not written since it is the proven one. One that was still written to is proven by the engine once more.
-            Some((true, Some(was))) => there == *was || claimed && there.is_same_file(was),
-            // It was made since.
-            Some((_, None)) => claimed,
-            Some((false, Some(_))) | None => return Err(UNPROVEN),
-        };
-        if ours { Ok(Some(there)) } else { Err(OTHER) }
+    pub(super) fn of(&self, index: usize) -> Option<&Proven> {
+        self.0.get(&index)
     }
 }
 
 impl Links {
-    /// The numbers of the files that are this download's own at this moment. None when the engine has forgotten it.
-    pub(super) async fn claimed_now(&self, gid: &str) -> Result<Option<BTreeSet<usize>>, &'static str> {
+    /// The files that are this download's own at this moment. None when the engine has forgotten it.
+    pub(super) async fn claimed_now(&self, gid: &str) -> Result<Option<Evidence>, &'static str> {
+        const UNSAID: &str = "the engine did not say whether it is still its own file";
         match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["pathweftClaimed"])]).await {
-            Ok(d) => Ok(Some(d["pathweftClaimed"].as_array().into_iter().flatten().filter_map(|n| usize::try_from(n.as_u64()?).ok()).collect())),
+            Ok(d) => Ok(Some(Evidence(d["pathweftClaimed"].as_array().ok_or(UNSAID)?.iter().filter_map(Proven::read).collect()))),
             Err(CallError::Rejected(e)) if not_there(&e) => Ok(None),
-            Err(_) => Err("the engine did not say whether it is still its own file"),
+            Err(_) => Err(UNSAID),
         }
     }
 
     /// Before the engine lets the files go: afterwards it may know nothing of them any more. An answer that is lost proves nothing.
-    pub(in crate::links) async fn evidence(&self, gid: &str, files: &[&TorrentFile]) -> Evidence {
-        // The look comes first: what is put there after it is not what it saw.
-        let there: Vec<(usize, Option<Stamp>)> = files.iter().filter_map(|f| Some((f.index, Stamp::of(&f.place).ok()?))).collect();
-        let Ok(Some(claimed)) = self.claimed_now(gid).await else { return Evidence::default() };
-        Evidence(there.into_iter().map(|(n, stamp)| (n, (claimed.contains(&n), stamp))).collect())
+    pub(in crate::links) async fn evidence(&self, gid: &str) -> Evidence {
+        self.claimed_now(gid).await.ok().flatten().unwrap_or_default()
     }
+}
+
+/// What the engine says of a file that it left as it is now; nothing when there is none.
+#[cfg(test)]
+pub(in crate::links) fn claim_of(index: usize, place: &Path) -> Option<Value> {
+    let there = Stamp::of(place).unwrap()?;
+    let (volume, number) = there.id.unwrap();
+    Some(json!({ "index": index, "path": place, "id": format!("{volume}-{}-{}", number >> 32, number as u32), "written": there.written.to_string(), "changed": there.changed.to_string() }))
 }
 
 #[cfg(test)]
@@ -138,66 +155,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_file_that_was_proven_may_go() {
-        let dir = std::env::temp_dir().join(format!("pathweft-proof-{}", rand::random::<u64>()));
-        std::fs::create_dir(&dir).unwrap();
-        let place = dir.join("1.bin");
-        let f = TorrentFile { index: 1, place: place.clone(), ..Default::default() };
-        let (ours, none) = (BTreeSet::from([1]), BTreeSet::new());
-        let allows = |proof: &Evidence, now| proof.allows(&f, Stamp::of(&place), now);
-        let seen = |claimed| Evidence(HashMap::from([(1, (claimed, Stamp::of(&place).unwrap()))]));
-        std::fs::write(&place, "ours").unwrap();
-        let (proof, foreign) = (seen(true), seen(false));
-        assert!(allows(&proof, None).unwrap().is_some(), "the engine has forgotten it, and nobody wrote to it");
-        assert!(allows(&foreign, Some(&ours)) == Err(UNPROVEN) && allows(&Evidence::default(), Some(&ours)) == Err(UNPROVEN));
-        // The last write came after the look.
-        std::fs::write(&place, "ours, whole").unwrap();
-        assert!(allows(&proof, Some(&ours)).unwrap().is_some());
-        assert!(allows(&proof, None).is_err() && allows(&proof, Some(&none)).is_err());
-        // Somebody writes the same number of bytes and puts the write time back.
-        let proof = seen(true);
-        let before = std::fs::metadata(&place).unwrap().modified().unwrap();
-        std::fs::write(&place, "another one").unwrap();
-        std::fs::File::options().write(true).open(&place).unwrap().set_modified(before).unwrap();
-        assert_eq!(allows(&proof, None), Err(OTHER));
-        // Another file with the name, the size and the times of ours.
-        let proof = seen(true);
-        let times = std::fs::metadata(&place).unwrap();
-        let other = dir.join("other");
-        std::fs::write(&other, "not of ours").unwrap();
-        {
-            use std::os::windows::fs::FileTimesExt;
-            let times = std::fs::FileTimes::new().set_modified(times.modified().unwrap()).set_created(times.created().unwrap());
-            std::fs::File::options().write(true).open(&other).unwrap().set_times(times).unwrap();
+    fn an_entry_is_read_whole_or_not_at_all() {
+        let whole = json!({ "index": 2, "path": "D:/x/n2.1.bin", "id": "7-1-5", "written": "-3", "changed": "9" });
+        let (index, p) = Proven::read(&whole).unwrap();
+        assert_eq!((index, p), (2, Proven { place: r"D:\x\n2.1.bin".into(), id: (7, (1 << 32) + 5), written: -3, changed: 9 }));
+        for (name, wrong) in [("index", json!(0)), ("path", json!("")), ("id", json!("7-5")), ("id", json!("7-1-5-2")), ("written", Value::Null), ("changed", json!(9))] {
+            let mut told = whole.clone();
+            told[name] = wrong;
+            assert_eq!(Proven::read(&told), None, "{told}");
         }
-        std::fs::rename(&other, &place).unwrap();
-        assert!(allows(&proof, None).is_err() && allows(&proof, Some(&ours)).is_err());
-        std::fs::remove_file(&place).unwrap();
-        assert_eq!(allows(&proof, None), Ok(None));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(Proven::read(&json!(2)), None, "the shape of before");
     }
 
+    /// Whatever somebody else does to the file, also with its write time put back, it is no longer the one the engine left.
     #[tokio::test]
     async fn a_file_goes_only_through_a_handle_that_shows_it_is_the_one() {
         let dir = std::env::temp_dir().join(format!("pathweft-handle-{}", rand::random::<u64>()));
         std::fs::create_dir(&dir).unwrap();
         let place = dir.join("1.bin");
-        let look = || Stamp::of(&place).unwrap().unwrap();
+        let left = || Proven::read(&claim_of(1, &place).unwrap()).unwrap().1;
         std::fs::write(&place, "ours").unwrap();
-        let ours = look();
+        let ours = left();
         // Somebody may still write to it: the last look is not possible.
         let writer = std::fs::File::options().append(true).open(&place).unwrap();
-        assert!(delete_only(&place, &ours).await.unwrap_err().contains("could not be opened"));
+        assert!(delete_only(&place, |f| ours.is(f)).await.unwrap_err().contains("could not be opened"));
         drop(writer);
-        std::fs::remove_file(&place).unwrap();
+        let before = std::fs::metadata(&place).unwrap().modified().unwrap();
         std::fs::write(&place, "else").unwrap();
-        assert_eq!(delete_only(&place, &ours).await, Err(OTHER.to_string()));
+        std::fs::File::options().write(true).open(&place).unwrap().set_modified(before).unwrap();
+        assert_eq!(delete_only(&place, |f| ours.is(f)).await, Err(OTHER.to_string()), "written to");
+        std::fs::remove_file(&place).unwrap();
+        std::fs::write(&place, "ours").unwrap();
+        assert_eq!(delete_only(&place, |f| ours.is(f)).await, Err(OTHER.to_string()), "replaced");
         std::fs::hard_link(&place, dir.join("2.bin")).unwrap();
-        assert!(delete_only(&place, &look()).await.unwrap_err().contains("another name"));
-        assert_eq!(std::fs::read(&place).unwrap(), b"else");
+        let linked = left();
+        assert!(delete_only(&place, |f| linked.is(f)).await.unwrap_err().contains("another name"));
+        assert_eq!(std::fs::read(&place).unwrap(), b"ours");
         std::fs::remove_file(dir.join("2.bin")).unwrap();
-        delete_only(&place, &look()).await.unwrap();
-        assert!(!place.exists());
+        let ours = left();
+        assert_eq!(delete_only(&place, |f| ours.is(f)).await, Ok(true));
+        assert_eq!(delete_only(&place, |f| ours.is(f)).await, Ok(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

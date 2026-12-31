@@ -448,9 +448,41 @@ async fn a_whole_torrent_takes_only_its_own_files_off_the_disk() {
         kept.sort();
         assert_eq!(kept, if count == 3 { vec![place(1), place(2)] } else { vec![place(1)] }, "{told}");
         assert!(place(1).exists() && place(2).exists() == (count == 3) && !place(3).exists(), "{told}");
+        let each: Vec<(usize, bool)> = told["files"].as_array().unwrap().iter().map(|f| (f["number"].as_u64().unwrap() as usize, f["deleted"] == true)).collect();
+        assert_eq!(each, if count == 3 { vec![(1, false), (2, false), (3, true)] } else { vec![(1, false)] }, "{told}");
         assert!(rows_of(&s).await.is_empty());
         s.end().await;
     }
+}
+
+/// #1008: two rows of one torrent in one folder, which an earlier version left. The other one goes on from what the engine kept there.
+#[tokio::test]
+async fn what_another_row_of_the_torrent_goes_on_from_stays() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 1).await);
+    let s = start(&dir).await;
+    let paused = give(&s, &swarm, &[1], "").await.gid;
+    until("it has a piece", async || (s.rpc.tell_status(&paused).await.ok()?["completedLength"] == BLOCK.to_string()).then_some(())).await;
+    s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
+    states(&s, &paused, &[(1, "paused")]).await;
+    s.end().await;
+    let other = format!("{:016x}", u64::from_str_radix(&paused, 16).unwrap() + 1);
+    second_saved(&dir, &other, "3", &dir.out(), false);
+
+    let s = start(&dir).await;
+    until("both are there", async || (rows_of(&s).await.len() == 2).then_some(())).await;
+    let control = s.out.join("Set.aria2");
+    let before = std::fs::read(&control).unwrap();
+    let told = s.links.file_change(&[other.clone()], "remove", true, "").await.unwrap();
+    assert_eq!((&told["changed"], &told["errors"]), (&json!([other]), &json!({})), "{told}");
+    assert!(std::fs::read(&control).unwrap() == before, "{told}");
+    let kept = &told["kept"][0];
+    assert!(kept["path"].as_str().is_some_and(|p| Path::new(p) == control) && kept["reason"].as_str().unwrap().contains("another download of the same torrent"), "{told}");
+    swarm.seed.allow.send_replace(ALL);
+    s.links.resume(&paused).await.unwrap();
+    states(&s, &paused, &[(1, "complete")]).await;
+    assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    assert_eq!(swarm.seed.again.load(SeqCst), 0, "it did not go on from what was there");
+    s.end().await;
 }
 
 /// An unfinished one leaves no file: not its file, and not what the engine kept to go on with.
@@ -462,6 +494,8 @@ async fn an_unfinished_torrent_leaves_no_file_behind() {
     until("something was written", async || std::fs::read_dir(s.out.join("Set")).is_ok_and(|mut d| d.next().is_some()).then_some(())).await;
     let told = s.links.file_change(&[gid], "remove", true, "").await.unwrap();
     assert_eq!((&told["errors"], &told["kept"]), (&json!({}), &json!([])), "{told}");
+    // The file beside them is told as deleted, and is no file of the torrent.
+    assert!(told["files"].as_array().unwrap().iter().map(|f| (&f["number"], &f["deleted"])).eq([(&json!(1), &json!(true)), (&json!(2), &json!(true)), (&json!(3), &json!(true))]), "{told}");
     let left: Vec<_> = [s.out.clone(), s.out.join("Set")].iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
     assert!(left.is_empty(), "{left:?} {told}");
     s.end().await;

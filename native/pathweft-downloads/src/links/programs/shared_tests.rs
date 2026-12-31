@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::links::replacement::tests::{mock_rpc, test_links};
+use crate::links::torrent_files::evidence::claim_of;
 use aria2_protocol::bittorrent::magnet::files_in_link;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +50,8 @@ struct Engine {
     refuses: bool,
     /// The files that got another name because of one that was there: their paths, and the places that were asked for.
     renamed: BTreeMap<usize, (String, String)>,
+    /// The same, but these get their names only when it is asked whose the files are: the row that was read before has the old places.
+    settles: BTreeMap<usize, (String, String)>,
     /// Further rows that have ended.
     ended: Vec<Value>,
     options: BTreeMap<String, String>,
@@ -81,7 +84,9 @@ impl Engine {
 
     fn row(&self, full: bool) -> Value {
         let mut d = json!({ "gid": "t", "status": self.status, "dir": self.dir, "infoHash": hash(), "totalLength": if self.known { "160" } else { "0" }, "completedLength": "0" });
-        d["pathweftClaimed"] = json!((1..=FILES).filter(|n| !self.unclaimed && !self.foreign.contains(n)).collect::<Vec<_>>());
+        let place = |n: usize| PathBuf::from(self.file(n)["path"].as_str().unwrap().replace('/', "\\"));
+        let own = (1..=FILES).filter(|n| !self.unclaimed && !self.foreign.contains(n));
+        d["pathweftClaimed"] = own.filter_map(|n| claim_of(n, &place(n))).collect();
         if !self.mark.is_empty() {
             d["pathweftMark"] = json!(self.mark);
         }
@@ -154,7 +159,12 @@ impl Engine {
             "aria2.tellStopped" if params[1] == 0 => ok((self.there && self.status == "complete").then(|| self.row(false)).into_iter().chain(self.ended.iter().cloned()).collect()),
             "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
             "aria2.tellStatus" if self.silent && params[2].to_string().contains("pathweftClaimed") => json!({}),
-            "aria2.tellStatus" if self.there && params[1] == "t" => ok(self.row(true)),
+            "aria2.tellStatus" if self.there && params[1] == "t" => {
+                if params[2].to_string().contains("pathweftClaimed") {
+                    self.renamed.append(&mut self.settles);
+                }
+                ok(self.row(true))
+            }
             "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID is not found" } }),
             "aria2.getFiles" => ok(self.row(true)["files"].clone()),
             "aria2.getOption" => {

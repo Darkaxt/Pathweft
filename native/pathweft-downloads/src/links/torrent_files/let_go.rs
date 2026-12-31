@@ -1,7 +1,9 @@
 //! Files that leave a torrent, and with them the disk when nothing writes to them any more and nobody else has them.
 
-use super::evidence::{Evidence, OTHER, Stamp, UNPROVEN, delete_only};
+use super::evidence::{Evidence, Stamp, UNPROVEN, delete_only};
 use super::*;
+use crate::links::Work;
+use crate::links::torrent_add::same_place;
 use aria2_core::filesystem::control_file::ControlFile;
 use std::sync::atomic::Ordering::SeqCst;
 use tokio::sync::MutexGuard;
@@ -10,6 +12,7 @@ use tokio::sync::MutexGuard;
 const LAST_WRITE: Duration = Duration::from_secs(30);
 const UNREAD: &str = "the engine did not say whether it was chosen again";
 const SHARED: &str = "another download has it";
+const GOES_ON: &str = "another download of the same torrent can go on from it";
 
 /// What became of files that leave with their data.
 #[derive(Default)]
@@ -19,11 +22,18 @@ pub(in crate::links) struct Gone {
     pub deleted: Vec<PathBuf>,
     /// Still on the disk, with the reason.
     pub kept: Vec<(PathBuf, String)>,
+    /// Of each file of the torrent by its number: where it was, and whether it is off the disk (#1011).
+    pub files: BTreeMap<usize, (PathBuf, bool)>,
 }
 
 impl Gone {
     fn stay(&mut self, files: &[&TorrentFile], why: &str) {
-        self.kept.extend(files.iter().map(|f| (f.place.clone(), why.to_string())));
+        files.iter().for_each(|f| self.stays(f.index, &f.place, why));
+    }
+
+    fn stays(&mut self, index: usize, place: &Path, why: &str) {
+        self.files.insert(index, (place.into(), false));
+        self.kept.push((place.into(), why.to_string()));
     }
 
     /// In one text, when a file stays.
@@ -96,9 +106,9 @@ impl Links {
         // Out of his sight, but a program still waits for it.
         let waited = |n: usize| there.iter().any(|f| f.index == n && f.state != "complete") && self.programs.waits_for(gid, n);
         let last = left.iter().all(|n| hidden(*n) && !waited(*n));
-        let mut proof = if delete_from_disk { self.evidence(gid, &theirs).await } else { Evidence::default() };
+        let mut proof = if delete_from_disk { self.evidence(gid).await } else { Evidence::default() };
         if last {
-            self.take_away(gid, delete_from_disk.then_some((theirs.as_slice(), &mut proof))).await?;
+            self.take_away(gid, delete_from_disk.then_some(&mut proof)).await?;
             self.keep_torrent(gid, hash(&d), |t| {
                 t.let_go(files);
                 (t.whole, t.listed, t.own, t.cleared, t.gone) = Default::default();
@@ -117,18 +127,19 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         let mut gone = Gone::default();
+        let all = if whole { theirs.clone() } else { Vec::new() };
         if delete_from_disk {
             let unknown: Vec<&TorrentFile> = theirs.iter().copied().filter(|f| !f.claimed).collect();
-            let (all, alone) = (theirs.clone(), there.len() == 1);
-            gone = self.delete_when_certain(gid, theirs, &proof, last, whole, turn).await;
+            gone = self.delete_when_certain(gid, theirs, &proof, last, whole.then_some(&d), turn).await;
             // A write that did not end may still make such a file.
             if let Err(why) = placed {
-                let unnamed: Vec<&TorrentFile> = unknown.into_iter().filter(|f| gone.kept.iter().all(|(p, _)| *p != f.place)).collect();
+                let unnamed: Vec<&TorrentFile> = unknown.into_iter().filter(|f| !gone.files.contains_key(&f.index)).collect();
                 gone.stay(&unnamed, why);
             }
-            if whole && last && gone.again.is_empty() && gone.kept.iter().all(|(_, why)| why != SHARED) {
-                delete_control(&d, all.first().filter(|_| alone).map(|f| f.place.as_path()), &mut gone).await;
-            }
+        }
+        for f in all.into_iter().filter(|f| !gone.again.contains(&f.index)) {
+            // None of these was named: nothing lay there, or nothing was to be deleted.
+            gone.files.entry(f.index).or_insert_with(|| (f.place.clone(), delete_from_disk));
         }
         Ok((went, gone))
     }
@@ -148,72 +159,92 @@ impl Links {
 
     /// Deletes files that a torrent has let go, once nothing writes to them any more. Gives those that were chosen again meanwhile and stay.
     pub(in crate::links) async fn delete_when_written(&self, gid: &str, files: Vec<&TorrentFile>, proof: &Evidence, turn: MutexGuard<'_, ()>) -> Result<Vec<usize>, String> {
-        self.delete_when_certain(gid, files, proof, false, false, turn).await.said()
+        self.delete_when_certain(gid, files, proof, false, None, turn).await.said()
     }
 
     /// Nothing is deleted on an answer that is lost or says neither. `taken`: the download was taken away with its last file. `whole`: the
-    /// owner removed all of it.
-    async fn delete_when_certain(&self, gid: &str, files: Vec<&TorrentFile>, proof: &Evidence, taken: bool, whole: bool, turn: MutexGuard<'_, ()>) -> Gone {
+    /// row, when the owner removed all of it.
+    async fn delete_when_certain(&self, gid: &str, files: Vec<&TorrentFile>, proof: &Evidence, taken: bool, whole: Option<&Value>, turn: MutexGuard<'_, ()>) -> Gone {
         let mut gone = Gone::default();
         // What lies at the place of the others is not of this download (#971). It is named when the list showed it as the download's.
-        let (mut files, others): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.into_iter().partition(|f| f.claimed);
-        let shown: Vec<&TorrentFile> = others.into_iter().filter(|f| (whole || f.state == "complete") && !matches!(Stamp::of(&f.place), Ok(None))).collect();
+        let (mut files, others): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.into_iter().partition(|f| f.claimed || proof.of(f.index).is_some());
+        let shown: Vec<&TorrentFile> = others.into_iter().filter(|f| (whole.is_some() || f.state == "complete") && !matches!(Stamp::of(&f.place), Ok(None))).collect();
         gone.stay(&shown, UNPROVEN);
-        if files.is_empty() {
+        let control = whole.filter(|_| taken);
+        if files.is_empty() && control.is_none() {
             return gone;
         }
         // Other torrents need not wait for this one's disk.
         drop(turn);
         let written = self.settled(gid, taken).await;
         let _turn = self.torrents.turn.lock().await;
-        gone.again = match self.still_chosen(gid).await {
+        let certain = match self.still_chosen(gid).await {
             // Chosen again meanwhile, it stays.
-            Ok(again) => files.iter().map(|f| f.index).filter(|n| again.contains(n)).collect(),
-            Err(why) => {
-                gone.stay(&files, written.err().unwrap_or(why));
-                return gone;
+            Ok(again) => {
+                gone.again = files.iter().map(|f| f.index).filter(|n| again.contains(n)).collect();
+                files.retain(|f| !again.contains(&f.index));
+                written
             }
+            Err(why) => Err(written.err().unwrap_or(why)),
         };
-        files.retain(|f| !gone.again.contains(&f.index));
-        if files.is_empty() {
-            return gone;
+        match certain {
+            Ok(()) if files.is_empty() => {}
+            Ok(()) => self.delete_proven(gid, &files, proof, whole.is_some(), &mut gone).await,
+            Err(why) => gone.stay(&files, why),
         }
-        if let Err(why) = written {
-            gone.stay(&files, why);
-            return gone;
-        }
-        let Ok(places) = self.places_of_others(gid).await else {
-            gone.stay(&files, UNREAD);
-            return gone;
-        };
-        // Under another path it can be the same file.
-        let ids: BTreeSet<(u32, u64)> = if whole { places.iter().filter_map(|p| Stamp::of(Path::new(p)).ok()??.id()).collect() } else { BTreeSet::new() };
-        let (kept, free): (Vec<&TorrentFile>, Vec<&TorrentFile>) = files.iter().copied().partition(|f| places.contains(&key_of(&f.place.to_string_lossy())));
-        let now = self.store().id_now(gid);
-        // The look comes before the engine's answer, and only what it saw is deleted.
-        let looks: Vec<_> = free.iter().map(|f| Stamp::of(&f.place)).collect();
-        let claimed = match self.claimed_now(&now).await {
-            Ok(claimed) => claimed,
-            Err(why) => {
-                gone.stay(&files, why);
-                return gone;
-            }
-        };
-        // One that stays keeps no other one on the disk.
-        gone.stay(&kept, SHARED);
-        for (f, there) in free.into_iter().zip(looks) {
-            let done = match proof.allows(f, there, claimed.as_ref()) {
-                Ok(Some(ours)) if ours.id().is_some_and(|id| ids.contains(&id)) => Err(SHARED.into()),
-                Ok(ours) => delete_file(&f.place, &f.name, ours).await.map(|()| ours.is_some()),
-                Err(why) => Err(why.into()),
-            };
-            match done {
-                Ok(true) => gone.deleted.push(f.place.clone()),
-                Ok(false) => {}
-                Err(why) => gone.stay(&[f], &why),
-            }
+        // In the same turn: until its end nobody adds the torrent again.
+        if let Some(d) = control {
+            self.delete_control(d, certain, &mut gone).await;
         }
         gone
+    }
+
+    /// Only what the engine names, where it has it now. What lies where the list had shown the file is not touched. The caller has the turn.
+    async fn delete_proven(&self, gid: &str, files: &[&TorrentFile], proof: &Evidence, whole: bool, gone: &mut Gone) {
+        let Ok(places) = self.places_of_others(gid).await else {
+            return gone.stay(files, UNREAD);
+        };
+        let now = self.store().id_now(gid);
+        let last = match self.claimed_now(&now).await {
+            Ok(last) => last.unwrap_or_default(),
+            Err(why) => return gone.stay(files, why),
+        };
+        // It may name no file any more that it has let go. The answer before is as good: the mark has to fit what lies there now.
+        let found = |f: &TorrentFile| last.of(f.index).or_else(|| proof.of(f.index));
+        // Under another path it can be the same file.
+        let ids: BTreeSet<(u32, u64)> = if whole || files.iter().any(|f| found(f).is_some_and(|p| !same_place(&p.place, &f.place))) {
+            places.iter().filter_map(|p| Stamp::of(Path::new(p)).ok()??.id()).collect()
+        } else {
+            BTreeSet::new()
+        };
+        for f in files.iter().copied() {
+            let Some(ours) = found(f) else {
+                match Stamp::of(&f.place) {
+                    Ok(None) => {
+                        clear_folders(&f.place, &f.name);
+                        gone.files.insert(f.index, (f.place.clone(), true));
+                    }
+                    _ => gone.stay(&[f], UNPROVEN),
+                }
+                continue;
+            };
+            // One that stays keeps no other one on the disk.
+            let done = if places.contains(&key_of(&ours.place.to_string_lossy())) || ids.contains(&ours.id) {
+                Err(SHARED.to_string())
+            } else if ours.place.parent().zip(f.place.parent()).is_none_or(|(now, then)| !same_place(now, then)) {
+                Err("it lies in another folder now than the list said".into())
+            } else {
+                delete_only(&ours.place, |there| ours.is(there)).await
+            };
+            match done {
+                Ok(there) => {
+                    clear_folders(&ours.place, &f.name);
+                    gone.files.insert(f.index, (ours.place.clone(), true));
+                    gone.deleted.extend(there.then(|| ours.place.clone()));
+                }
+                Err(why) => gone.stays(f.index, &ours.place, &why),
+            }
+        }
     }
 
     /// What the download has chosen now, under the id it has now; nothing when it is gone or waits for a choice.
@@ -293,22 +324,61 @@ impl Links {
     }
 }
 
-/// The file beside them from which the engine would have gone on; only the one that names this torrent. `alone`: its only file.
-async fn delete_control(d: &Value, alone: Option<&Path>, gone: &mut Gone) {
-    let top = d["dir"].as_str().zip(d["bittorrent"]["info"]["name"].as_str()).map(|(dir, name)| Path::new(&dir.replace('/', "\\")).join(name));
-    let places: BTreeSet<PathBuf> = top.iter().map(PathBuf::as_path).chain(alone).map(ControlFile::control_path_for).collect();
-    for place in places {
-        // The look comes before what it says.
-        let Ok(Some(there)) = Stamp::of(&place) else { continue };
-        let Ok(Some(control)) = ControlFile::load(&place).await else { continue };
-        let named = control.torrent_info_hash().map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        if named.is_none_or(|h| !h.eq_ignore_ascii_case(hash(d))) {
-            continue;
+/// Where the engine keeps from what it goes on with this row: beside the torrent's folder, or beside its only file. None when the row does
+/// not say it yet.
+fn controls_of(d: &Value) -> Option<BTreeSet<PathBuf>> {
+    let (dir, name) = d["dir"].as_str().zip(d["bittorrent"]["info"]["name"].as_str())?;
+    let top = Path::new(&dir.replace('/', "\\")).join(name);
+    let files = chosen(d);
+    let alone = if let [f] = files.as_slice() { Some(f.place.clone()) } else { None };
+    Some([Some(top), alone].into_iter().flatten().map(|p| ControlFile::control_path_for(&p)).collect())
+}
+
+impl Links {
+    /// What the engine kept beside the files to go on with, when it names this torrent and no other row of it can use it (#1008). The caller
+    /// has the turn. `certain`: whether nothing writes to it any more.
+    async fn delete_control(&self, d: &Value, certain: Result<(), &'static str>, gone: &mut Gone) {
+        let mut places = controls_of(d).unwrap_or_default();
+        if chosen(d).len() == 1 {
+            // Its only file can have got another name since that row was read.
+            places.extend(gone.deleted.iter().chain(gone.kept.iter().map(|(p, _)| p)).map(|p| ControlFile::control_path_for(p)));
         }
-        match delete_only(&place, &there).await {
-            Ok(()) => gone.deleted.push(place),
-            Err(why) => gone.kept.push((place, why)),
+        for place in places {
+            // The look comes before what it says.
+            let Ok(Some(there)) = Stamp::of(&place) else { continue };
+            let Ok(Some(control)) = ControlFile::load(&place).await else { continue };
+            let named = control.torrent_info_hash().map(|h| h.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            if named.is_none_or(|h| !h.eq_ignore_ascii_case(hash(d))) {
+                continue;
+            }
+            let free = match certain {
+                Ok(()) => self.nobody_goes_on_from(d, &place).await,
+                Err(why) => Err(why),
+            };
+            let done = match free {
+                Ok(()) => delete_only(&place, |now| *now == there).await,
+                Err(why) => Err(why.into()),
+            };
+            match done {
+                Ok(there) => gone.deleted.extend(there.then_some(place)),
+                Err(why) => gone.kept.push((place, why)),
+            }
         }
+    }
+
+    /// An earlier version left several rows of one torrent, and each can lie in the same folder (TORR-11). Otherwise why it is not free.
+    async fn nobody_goes_on_from(&self, d: &Value, control: &Path) -> Result<(), &'static str> {
+        let all = self.everything().await.map_err(|_| "the engine did not say whether another download goes on from it")?;
+        let same = |h: &str| h.eq_ignore_ascii_case(hash(d));
+        // The row that just went can still be told for a moment, as removed.
+        let row = |o: &Value| same(hash(o)) && !(o["status"] == "removed" && o["gid"] == d["gid"]) && controls_of(o).is_none_or(|c| c.iter().any(|p| same_place(p, control)));
+        let s = self.store();
+        // One that is being added is in no list until the engine has it.
+        let added = s.torrents.iter().any(|t| same(&t.hash) && (t.gid.is_empty() || s.moving.iter().any(|(old, m)| *old == t.gid || m.to == t.gid)));
+        let unknown = s.moving.iter().any(|(old, m)| !all.iter().any(|o| o["gid"] == old.as_str() || o["gid"] == m.to.as_str()));
+        let folder = Path::new(d["dir"].as_str().unwrap_or(""));
+        let job = s.jobs.iter().any(|j| matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && same(&j.hash) && same_place(&j.dir, folder));
+        if added || unknown || job || all.iter().any(row) { Err(GOES_ON) } else { Ok(()) }
     }
 }
 
@@ -320,14 +390,8 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
     t.let_go(files);
 }
 
-/// Off the disk, with the folders of the torrent that are empty then. `ours`: only this file goes; None when nothing lay there. Otherwise the
-/// reason why it stays.
-async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<(), String> {
-    match ours {
-        Some(ours) => delete_only(place, &ours).await?,
-        None if !matches!(Stamp::of(place), Ok(None)) => return Err(OTHER.into()),
-        None => {}
-    }
+/// The folders of the torrent that are empty once this file is gone.
+fn clear_folders(place: &Path, name: &str) {
     let inside = key_of(name);
     if inside.contains('\\') && key_of(&place.to_string_lossy()).ends_with(&format!("\\{inside}")) {
         let folders = place.ancestors().skip(1).take(inside.matches('\\').count());
@@ -337,5 +401,4 @@ async fn delete_file(place: &Path, name: &str, ours: Option<Stamp>) -> Result<()
             }
         }
     }
-    Ok(())
 }
