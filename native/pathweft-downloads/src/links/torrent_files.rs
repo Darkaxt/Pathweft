@@ -188,6 +188,8 @@ pub(super) struct Torrents {
     /// There may be copies to make.
     pub(super) copies: Notify,
     pub(super) stop: AtomicBool,
+    /// Downloads that got requests without names and may know the names by now.
+    pub(super) unplaced: std::sync::Mutex<Vec<String>>,
 }
 
 impl Store {
@@ -218,6 +220,8 @@ impl Store {
     pub(super) fn torrent_joins(&mut self, old: &str, new: &str, had: &[Want], there: &[TorrentFile]) {
         let hidden = |n: usize| self.torrent(new).is_some_and(|t| t.hides(n));
         let shown: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !hidden(*n)).collect();
+        // Asked for by name now.
+        self.torrents.iter_mut().filter(|t| t.gid == old).for_each(|t| t.requests.clear());
         self.torrent_goes_on(old, new);
         let t = self.torrent_mut(new, "");
         t.show(shown.into_iter());
@@ -479,21 +483,19 @@ impl Links {
     /// The files that the failed download `gid` wants and shows, each at its place, before it joins `there`.
     pub(super) async fn wanted_by(&self, gid: &str, there: &Value, options: &Map<String, Value>, places: &BTreeMap<usize, String>) -> Result<Vec<Want>, String> {
         let d = self.torrent_row(gid).await?;
-        let mut files: Vec<(usize, PathBuf)> = if d["bittorrent"]["info"].is_object() {
-            chosen(&d).into_iter().map(|f| (f.index, f.place)).collect()
+        let mut wants: Vec<Want> = if d["bittorrent"]["info"].is_object() {
+            chosen(&d).into_iter().map(|f| Want { index: f.index, place: Some(f.place), own: false }).collect()
         } else {
-            // Its description never came: the other one knows the names of those that both want.
-            let select = listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""));
-            let dir = Path::new(options.get("dir").and_then(Value::as_str).or(d["dir"].as_str()).unwrap_or(""));
-            let both = chosen(there).into_iter().filter(|f| there["bittorrent"]["info"].is_object() && (select.is_empty() || select.contains(&f.index)));
-            both.map(|f| (f.index, places.get(&f.index).map_or_else(|| dir.join(&f.name), PathBuf::from))).collect()
+            self.wanted_unnamed(gid, there, options, places).await?
         };
         let s = self.store();
         let kept = s.torrent(gid);
-        files.retain(|(n, _)| !kept.is_some_and(|t| t.hides(*n)));
-        // One that no program asked for is the owner's.
-        let own = |n: usize| kept.is_some_and(|t| t.owns(n)) || !self.programs.claims(gid, n);
-        Ok(files.into_iter().map(|(index, place)| Want { index, place: Some(place), own: own(index) }).collect())
+        wants.retain(|w| !kept.is_some_and(|t| t.hides(w.index)));
+        for w in &mut wants {
+            // One that no program asked for is the owner's.
+            w.own |= kept.is_some_and(|t| t.owns(w.index)) || !self.programs.claims(gid, w.index);
+        }
+        Ok(wants)
     }
 
     /// The files of a download, also of one that has finished and left the engine: those of `had` then. None when nobody can say it now.

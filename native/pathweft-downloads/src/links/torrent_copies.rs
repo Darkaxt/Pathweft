@@ -210,6 +210,10 @@ impl Links {
 
     async fn copy_loop(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         loop {
+            let unplaced = std::mem::take(&mut *self.torrents.unplaced.lock().unwrap_or_else(|e| e.into_inner()));
+            for gid in unplaced {
+                self.place_files(&gid).await;
+            }
             self.make_copies().await;
             tokio::select! {
                 stop = shutdown.changed() => if stop.is_err() || *shutdown.borrow() { return },

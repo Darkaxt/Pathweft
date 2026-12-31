@@ -4,7 +4,7 @@
 use super::*;
 use crate::links::Placed;
 use crate::links::torbox::ALONE;
-use crate::links::torrent_files::{TorrentFile, delete_file};
+use crate::links::torrent_files::TorrentFile;
 
 const COPYING: &str = "It is being copied to its folder";
 const GONE: &str = "It is no longer in the list as it was; ask for the state";
@@ -323,7 +323,6 @@ impl Links {
     /// Only files that nobody else wants leave the download: no other submission, and not the owner, who chose them himself.
     async fn let_go_part(&self, id: &str, gid: &str, files: &Of, delete: bool) -> Result<(), String> {
         let numbers: Vec<usize> = files.iter().map(|(_, n, _)| *n).collect();
-        let copies = if delete { self.copies_alone(id, gid, files).await? } else { Vec::new() };
         let free = match self.let_go_numbers(id, gid, &numbers, delete).await {
             Ok(free) => free,
             Err(e) => {
@@ -337,39 +336,15 @@ impl Links {
                 return Err(e);
             }
         };
-        let deleted = self.delete_copies(gid, &copies).await;
         let mut b = self.programs.book();
         for (at, n, _) in files {
             b.mark(id, *at, |i| {
                 i.state = State::Cancelled;
                 i.error.clear();
-                if delete && deleted.is_ok() && (free.contains(n) || copies.iter().any(|(index, ..)| index == n)) {
+                if delete && free.contains(n) {
                     (i.error, i.done) = ("Its files were deleted".into(), 0);
                 }
             });
-        }
-        deleted
-    }
-
-    /// The copies that were made for this submission alone: the number of the file, the place that was asked for, where it lies and its
-    /// name in the torrent.
-    async fn copies_alone(&self, id: &str, gid: &str, files: &Of) -> Result<Vec<(usize, PathBuf, PathBuf, String)>, String> {
-        let there = self.torrent_files(gid).await?;
-        let s = self.store();
-        let b = self.programs.book();
-        let mut all = Vec::new();
-        for (_, n, i) in files.iter().filter(|(.., i)| !i.at.is_empty() && !b.place_of_others(i, id)) {
-            let Some(f) = there.iter().find(|f| f.index == *n && i.elsewhere(&f.place.to_string_lossy())) else { continue };
-            let copy = s.torrent(gid).and_then(|t| t.copies.iter().find(|c| c.made && !c.own && c.is(*n, Path::new(&i.at))));
-            all.extend(copy.filter(|c| !same_place(&c.place().to_string_lossy(), &f.place.to_string_lossy())).map(|c| (*n, c.path.clone(), c.place().to_path_buf(), f.name.clone())));
-        }
-        Ok(all)
-    }
-
-    async fn delete_copies(&self, gid: &str, copies: &[(usize, PathBuf, PathBuf, String)]) -> Result<(), String> {
-        for (index, asked, place, name) in copies {
-            delete_file(place, name).await?;
-            self.keep_torrent(gid, "", |t| t.copies.retain(|c| c.own || !c.is(*index, asked)))?;
         }
         Ok(())
     }

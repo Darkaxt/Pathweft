@@ -2,7 +2,7 @@
 
 use super::mirrors::{folder_and_name, site_name};
 use super::retry::size_again;
-use super::torrent_add::same_place;
+use super::torrent_add::{hash_in, same_place};
 use super::torrent_files::{PLACES, SELECT, TorrentFile, Want, as_lines, by_file, list};
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
@@ -164,7 +164,7 @@ impl Links {
     /// The torrent will join another download of it (TORR-12), perhaps in another folder: its files stay where they were to be. Tells
     /// which it wants, and where. What it has hidden is not asked for again.
     async fn keep_places(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) -> Result<Vec<Want>, String> {
-        let Some(there) = self.held(d["infoHash"].as_str().unwrap_or("")).await?.filter(|there| there["gid"] != gid) else { return Ok(Vec::new()) };
+        let Some(there) = self.held(&hash_in(d)).await?.filter(|there| there["gid"] != gid) else { return Ok(Vec::new()) };
         let mut places = by_file(options.get(PLACES).and_then(Value::as_str).unwrap_or(""));
         let had = self.wanted_by(gid, &there, options, &places).await?;
         for w in &had {
@@ -331,6 +331,9 @@ impl Links {
         };
         if self.change_id(&mut self.store(), gid, to, change).is_err() {
             return;
+        }
+        if self.store().torrent(to).is_some_and(|t| !t.requests.is_empty()) {
+            self.torrents.unplaced.lock().unwrap_or_else(|e| e.into_inner()).push(to.into());
         }
         self.torrents.copies.notify_one();
         self.share_owned();

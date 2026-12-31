@@ -4,13 +4,16 @@ use super::*;
 
 /// `first` is paused in the service's folder; `select` failed in the folder `second`, where a folder stood in the place of file `bad`.
 async fn second_failed(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str, bad: usize) -> (Service, String, String) {
-    let (s, paused, failed) = two_saved_of(dir, swarm, first, select).await;
+    second_failed_with(dir, swarm, first, select, bad, |_, _| ()).await
+}
+
+async fn second_failed_with(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str, bad: usize, with: impl FnOnce(&Service, &str)) -> (Service, String, String) {
+    let (s, paused, failed) = two_saved_of(dir, swarm, first, select, with).await;
     let place = dir.out().join(format!("second/Set/n{bad}.bin"));
     std::fs::create_dir_all(&place).unwrap();
     swarm.seed.allow.send_replace(ALL);
     s.ended("error", 1).await;
     std::fs::remove_dir(&place).unwrap();
-    s.links.keep_torrent(&paused, &swarm.hash, |t| t.own.extend(first)).unwrap();
     (s, paused, failed)
 }
 
@@ -76,12 +79,12 @@ async fn both_places_survive_a_lost_answer_and_a_restart() {
     s.end().await;
 }
 
-/// #972: a program had the second one. It gets the copy, and deletes nothing else.
+/// #972: a program had the second one. It gets the copy, and what it deletes stays with the owner's.
 #[tokio::test]
 async fn a_program_follows_its_file_to_the_copy() {
     let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
-    let (s, paused, failed) = second_failed(&dir, &swarm, &[1, 2], "1", 1).await;
-    let id = s.links.programs.with_file(&format!("{failed}#1"));
+    let mut id = String::new();
+    let (s, paused, failed) = second_failed_with(&dir, &swarm, &[1, 2], "1", 1, |s, second| id = s.links.programs.with_file(&format!("{second}#1"))).await;
     s.links.resume(&failed).await.unwrap();
     joined(&s).await;
     go_on(&s, &paused).await;
@@ -97,35 +100,44 @@ async fn a_program_follows_its_file_to_the_copy() {
     assert!(file["path"].as_str().is_some_and(|p| p.replace('/', "\\").ends_with("second\\Set\\n1.bin")), "{file}");
     let answer = s.links.program_change(&id, "delete", &[]).await.unwrap();
     assert_eq!(answer["errors"], json!([]), "{answer}");
-    assert!(!copy.exists() && s.out.join("Set/n1.bin").exists() && s.out.join("Set/n2.bin").exists());
-    assert!(s.links.store().torrent(&paused).unwrap().copies.is_empty());
+    assert_eq!(answer["submission"]["files"][0]["state"], "cancelled", "{answer}");
+    // The torrent has others: the program is told that its file is kept.
+    assert!(copy.exists() && s.out.join("Set/n1.bin").exists() && s.out.join("Set/n2.bin").exists());
+    assert_eq!(s.links.torrent_files(&paused).await.unwrap().len(), 2);
     s.end().await;
 }
 
-/// #973: file 1 was cleared from the ended one, or let go, and still runs in the other.
-#[tokio::test]
-async fn what_the_ended_one_hides_goes_on_in_the_other() {
-    for clear in [true, false] {
-        let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
-        let (s, paused, failed) = second_failed(&dir, &swarm, &[1], "1,2", 2).await;
-        if clear {
-            s.links.clear_files(&failed, &[1]).await.unwrap();
-        } else {
-            s.links.let_go_files(&failed, &[1], false).await.unwrap();
-        }
-        s.links.resume(&failed).await.unwrap();
-        joined(&s).await;
-        let hidden = |n: usize| s.links.store().torrent(&paused).is_some_and(|t| t.cleared.contains(&n) || t.gone.contains(&n));
-        assert!(!hidden(1) && !hidden(2), "clear: {clear}");
-        s.links.let_go_files(&paused, &[2], false).await.unwrap();
-        let left: Vec<usize> = s.links.torrent_files(&paused).await.unwrap_or_default().iter().map(|f| f.index).collect();
-        assert_eq!(left, [1], "clear: {clear}");
-        go_on(&s, &paused).await;
-        states(&s, &paused, &[(1, "complete")]).await;
-        assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
-        assert!(s.links.store().torrent(&paused).unwrap().copies.is_empty(), "nobody wants it in the other folder");
-        s.end().await;
+/// #973: file 1 is hidden on the ended one, and still runs in the other.
+async fn hidden_on_the_ended(clear: bool) {
+    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+    let (s, paused, failed) = second_failed(&dir, &swarm, &[1], "1,2", 2).await;
+    if clear {
+        s.links.clear_files(&failed, &[1]).await.unwrap();
+    } else {
+        s.links.let_go_files(&failed, &[1], false).await.unwrap();
     }
+    s.links.resume(&failed).await.unwrap();
+    joined(&s).await;
+    let hidden = |n: usize| s.links.store().torrent(&paused).is_some_and(|t| t.cleared.contains(&n) || t.gone.contains(&n));
+    assert!(!hidden(1) && !hidden(2));
+    s.links.let_go_files(&paused, &[2], false).await.unwrap();
+    let left: Vec<usize> = s.links.torrent_files(&paused).await.unwrap_or_default().iter().map(|f| f.index).collect();
+    assert_eq!(left, [1]);
+    go_on(&s, &paused).await;
+    states(&s, &paused, &[(1, "complete")]).await;
+    assert!(std::fs::read(s.out.join("Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    assert!(s.links.store().torrent(&paused).unwrap().copies.is_empty(), "nobody wants it in the other folder");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn what_was_cleared_from_the_ended_one_goes_on_in_the_other() {
+    hidden_on_the_ended(true).await;
+}
+
+#[tokio::test]
+async fn what_the_ended_one_let_go_goes_on_in_the_other() {
+    hidden_on_the_ended(false).await;
 }
 
 /// #973, the other way round: the one that goes on has cleared file 1, and the failed one still wants it.
@@ -142,5 +154,129 @@ async fn what_the_other_one_hides_comes_back_when_the_failed_one_wants_it() {
     let cleared = s.links.store().torrent(&paused).unwrap().cleared.clone();
     assert!(cleared.is_empty(), "{cleared:?}");
     all_there(&s, &swarm, &paused, &[(1, ""), (1, "second")]).await;
+    s.end().await;
+}
+
+/// #973: the one that goes on let file 1 go after an end, and does not fetch it.
+#[tokio::test]
+async fn what_the_other_one_let_go_is_fetched_for_the_failed_one() {
+    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+    let (s, paused, failed) = second_failed(&dir, &swarm, &[2], "1", 1).await;
+    s.links.keep_torrent(&paused, &swarm.hash, |t| t.gone.extend([1])).unwrap();
+    s.links.resume(&failed).await.unwrap();
+    joined(&s).await;
+    go_on(&s, &paused).await;
+    states(&s, &paused, &[(1, "complete"), (2, "complete")]).await;
+    assert!(std::fs::read(s.out.join("second/Set/n1.bin")).unwrap() == bytes_of(&swarm, 1, LENGTH));
+    s.end().await;
+}
+
+/// #973: file 2 is out of his sight, and a program still waits for it.
+#[tokio::test]
+async fn a_hidden_file_that_a_program_waits_for_keeps_the_download() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let gid = give(&s, &swarm, &[1, 2], "").await.gid;
+    let id = s.links.programs.with_file(&format!("{gid}#2"));
+    s.links.keep_torrent(&gid, &swarm.hash, |t| t.cleared.extend([2])).unwrap();
+    s.links.let_go_files(&gid, &[1], false).await.unwrap();
+    let left: Vec<usize> = s.links.torrent_files(&gid).await.unwrap().iter().map(|f| f.index).collect();
+    assert_eq!(left, [2]);
+    swarm.seed.allow.send_replace(ALL);
+    until("the program has it", async || (s.links.program_status(&id).await.unwrap()["submission"]["files"][0]["state"] == "complete").then_some(())).await;
+    assert!(std::fs::read(s.out.join("Set/n2.bin")).unwrap() == bytes_of(&swarm, 2, LENGTH));
+    s.end().await;
+}
+
+/// A magnet of files 1 and 2 for the folder `second` that failed before its description came, and beside it a paused one of file 1, which
+/// knows its files or, with a magnet too, does not.
+async fn unnamed_failed(s: &Service, swarm: &Swarm, named: bool, places: &str) -> (String, String) {
+    let add = async |method: &str, what: Value, folder: &str, more: Value| {
+        let mut options = json!({ "dir": s.out.join(folder).to_string_lossy() });
+        options.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let params = if method == "aria2.addUri" { vec![what, options] } else { vec![what, json!([]), options] };
+        let added = s.rpc.call_checked(method, params).await.unwrap();
+        added["gid"].as_str().or(added.as_str()).unwrap_or_else(|| panic!("{added}")).to_string()
+    };
+    let mut second = json!({ "select-file": "1,2", "bt-stop-timeout": "2" });
+    if !places.is_empty() {
+        second["pathweft-file-places"] = json!(places);
+    }
+    let failed = add("aria2.addUri", json!([swarm.magnet]), "second", second).await;
+    s.ended("error", 1).await;
+    let first = json!({ "select-file": "1", "pause": "true" });
+    let there = if named {
+        use base64::Engine;
+        add("pathweft.addTorrent", json!(base64::engine::general_purpose::STANDARD.encode(&swarm.torrent)), "", first).await
+    } else {
+        add("aria2.addUri", json!([swarm.magnet]), "", first).await
+    };
+    assert_ne!(there, failed);
+    assert_eq!(rows_of(s).await.len(), 2);
+    (there, failed)
+}
+
+/// #972: the failed one never had its description, the other one has.
+#[tokio::test]
+async fn files_without_names_come_to_the_folder_they_were_asked_for() {
+    for numbered in [false, true] {
+        let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+        let s = start(&dir).await;
+        let third = s.out.join("third").join("other.bin");
+        let places = if numbered { format!("2={}", third.display()) } else { String::new() };
+        let (there, failed) = unnamed_failed(&s, &swarm, true, &places).await;
+        s.links.resume(&failed).await.unwrap();
+        joined(&s).await;
+        swarm.seed.allow.send_replace(ALL);
+        go_on(&s, &there).await;
+        states(&s, &there, &[(1, "complete"), (2, "complete")]).await;
+        if numbered {
+            all_there(&s, &swarm, &there, &[(1, ""), (1, "second")]).await;
+            assert!(std::fs::read(&third).unwrap() == bytes_of(&swarm, 2, LENGTH));
+        } else {
+            all_there(&s, &swarm, &there, &[(1, ""), (1, "second"), (2, "second")]).await;
+        }
+        assert!(!s.out.join("Set/n2.bin").exists(), "numbered: {numbered}");
+        s.end().await;
+    }
+}
+
+/// #972: neither has it.
+#[tokio::test]
+async fn files_that_nobody_can_name_yet_find_their_folders_later() {
+    let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
+    let s = start(&dir).await;
+    let (there, failed) = unnamed_failed(&s, &swarm, false, "").await;
+    s.links.resume(&failed).await.unwrap();
+    joined(&s).await;
+    swarm.seed.have.send_replace(Vec::new());
+    swarm.seed.allow.send_replace(ALL);
+    go_on(&s, &there).await;
+    let gid = until("the folders are taken over", async || s.links.store().torrents.iter().find(|t| t.requests.is_empty()).map(|t| t.gid.clone())).await;
+    swarm.seed.have.send_replace((0..6).collect());
+    states(&s, &gid, &[(1, "complete"), (2, "complete")]).await;
+    all_there(&s, &swarm, &gid, &[(1, ""), (1, "second"), (2, "second")]).await;
+    assert!(!s.out.join("Set/n2.bin").exists());
+    s.end().await;
+}
+
+/// #972: the add never arrived, and its time is over.
+#[tokio::test]
+async fn a_join_that_never_came_can_be_tried_again() {
+    let (dir, swarm) = (Scratch::new(), set_of(4, LENGTH, 0).await);
+    let (s, paused, failed) = second_failed(&dir, &swarm, &[1], "1,3", 1).await;
+    {
+        let had = [1, 3].map(|n| Want { index: n, place: Some(s.out.join(format!("second/Set/n{n}.bin"))), own: true });
+        let mut store = s.links.store();
+        store.joins.insert(failed.clone(), had.into());
+        store.moving.insert(failed.clone(), crate::links::Moving { to: paused.clone(), since: 1, row: None });
+    }
+    until("it is given up", async || { let s = s.links.store(); (s.moving.is_empty() && s.joins.is_empty()).then_some(()) }).await;
+    assert_eq!((s.rpc.tell_status(&failed).await.unwrap()["status"].clone(), rows_of(&s).await.len()), (json!("error"), 2));
+    s.links.resume(&failed).await.unwrap();
+    joined(&s).await;
+    go_on(&s, &paused).await;
+    states(&s, &paused, &[(1, "complete"), (3, "complete")]).await;
+    all_there(&s, &swarm, &paused, &[(1, ""), (1, "second"), (3, "second")]).await;
     s.end().await;
 }

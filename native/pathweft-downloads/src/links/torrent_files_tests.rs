@@ -128,21 +128,21 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
 /// TORR-11: two downloads of one torrent in the saved list of an earlier version, file 1 paused and file 3 running in the folder `second`.
 /// The first is paused, so the list of the engine has the second first.
 async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
-    two_saved_of(dir, swarm, &[1], "3").await
+    two_saved_of(dir, swarm, &[1], "3", |_, _| ()).await
 }
 
-/// The same with these files in each.
-async fn two_saved_of(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str) -> (Service, String, String) {
-    let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
+/// The same with these files in each. `with`: what else that version knew of the second.
+async fn two_saved_of(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str, with: impl FnOnce(&Service, &str)) -> (Service, String, String) {
     let s = start(dir).await;
     let paused = give(&s, swarm, first, "").await.gid;
     s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
     states(&s, &paused, &first.iter().map(|n| (*n, "paused")).collect::<Vec<_>>()).await;
-    // That version kept nothing beside the engine's list.
-    s.links.keep_torrent(&paused, &hash, |t| *t = Default::default()).unwrap();
-    s.end().await;
-
     let running = format!("{:016x}", u64::from_str_radix(&paused, 16).unwrap() + 1);
+    with(&s, &running);
+    s.end().await;
+    // That version kept nothing beside the engine's list.
+    let _ = std::fs::remove_file(dir.0.join("links.json"));
+
     let session = dir.0.join("session.txt");
     let saved = std::fs::read_to_string(&session).unwrap();
     let folder = dir.out().join("second");
