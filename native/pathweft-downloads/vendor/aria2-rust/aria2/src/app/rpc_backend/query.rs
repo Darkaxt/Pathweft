@@ -2,11 +2,11 @@ use std::sync::{Arc, RwLock};
 
 #[cfg(feature = "bittorrent")]
 use aria2_core::download::download_context::{BtFileMode, ContextAttributeType, TorrentAttribute};
-use aria2_core::request::request_group::{DownloadStatus, RequestGroup};
+use aria2_core::request::request_group::{ClaimedFile, DownloadStatus, RequestGroup};
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{
     BackendError, BackendReadSnapshot, BackendResponse, BackendResult, BittorrentInfo,
-    BittorrentMetaInfo, GlobalStat, StatusFileMode, StatusInfo,
+    BittorrentMetaInfo, GlobalStat, PathweftClaimedFile, StatusFileMode, StatusInfo,
 };
 
 use super::CoreRpcBackend;
@@ -30,9 +30,8 @@ fn encode_bitfield_hex(bytes: &[u8]) -> String {
     encoded
 }
 
-impl CoreRpcBackend {
-    fn claimed(files: Vec<aria2_core::request::request_group::ClaimedFile>) -> Vec<aria2_rpc::types::PathweftClaimedFile> {
-    let told = |file: aria2_core::request::request_group::ClaimedFile| aria2_rpc::types::PathweftClaimedFile {
+fn claimed(files: Vec<ClaimedFile>) -> Vec<PathweftClaimedFile> {
+    let told = |file: ClaimedFile| PathweftClaimedFile {
         index: file.index,
         path: file.path,
         id: file.id,
@@ -42,7 +41,8 @@ impl CoreRpcBackend {
     files.into_iter().map(told).collect()
 }
 
-#[cfg(test)]
+impl CoreRpcBackend {
+    #[cfg(test)]
     pub(super) fn status_from_group(group: &RequestGroup, gid: &str) -> StatusInfo {
         Self::status_from_group_mode(group, gid, StatusFileMode::full())
     }
