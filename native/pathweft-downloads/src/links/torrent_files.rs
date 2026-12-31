@@ -153,6 +153,9 @@ impl Kept {
         self.gone.extend(other.gone);
         self.own.extend(other.own);
         other.requests.into_iter().for_each(|r| self.ask(r));
+        if self.whole {
+            self.own.clear();
+        }
         for c in other.copies {
             if !self.copies.iter().any(|have| have.is(c.index, &c.path)) {
                 self.copies.push(c);
@@ -270,7 +273,7 @@ pub(super) fn hash(d: &Value) -> &str {
 }
 
 /// `1,3-5` as numbers.
-fn listed(list: &str) -> BTreeSet<usize> {
+pub(super) fn listed(list: &str) -> BTreeSet<usize> {
     let mut all = BTreeSet::new();
     for part in list.split(',') {
         let (from, to) = part.split_once('-').unwrap_or((part, part));

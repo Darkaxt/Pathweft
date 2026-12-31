@@ -2,7 +2,7 @@
 //! already joined.
 
 use super::add::{Added, Plan};
-use super::torrent_files::{Kept, LOST, PLACES, TorrentFile, Want, as_lines, by_file, chosen, hash as hash_of, places};
+use super::torrent_files::{Kept, LOST, PLACES, SELECT, TorrentFile, Want, as_lines, by_file, chosen, hash as hash_of, list, listed, places};
 use super::{Links, key_of};
 use crate::folders::resolve_dir;
 use crate::resolver::{Found, Kind, LinkFile, magnet_hash, text};
@@ -141,7 +141,7 @@ impl Links {
         let named = o.remove("out");
         let out = named.as_ref().and_then(Value::as_str).map(text::safe_name).filter(|n| !n.is_empty());
         let settings = plan.settings.clone().unwrap_or_else(|| self.settings());
-        let (rows, ended) = self.rows_of_torrent(&hash).await.map_err(CallError::Rejected)?;
+        let (rows, ended, failed) = self.rows_of_torrent(&hash).await.map_err(CallError::Rejected)?;
         // What he picked counts, else the files that the magnet itself names (`so=`).
         let picked = if picked.is_empty() && f.kind == Kind::Magnet { files_in_link(&f.url).unwrap_or_default() } else { picked.to_vec() };
         let whole = picked.is_empty();
@@ -171,8 +171,25 @@ impl Links {
         let unnamed: Vec<Want> = if wants.is_empty() { request.files.iter().map(|n| Want { index: *n, place: None, own: request.own }).collect() } else { Vec::new() };
         let new = New { request: (wants.is_empty() && !waits_for_choice).then_some(request), wants, unnamed, whole: whole && !plan.by_program };
         let before = self.keep_torrent(&gid, &hash, |t| new.keep(t, &files)).map_err(CallError::Rejected)?;
+        // One that failed before its description came goes on in the new one, with what it was to fetch.
+        let failed = failed.as_ref().map(id).filter(|_| rows.is_empty() && ended.is_none());
+        if let Some(old) = &failed {
+            let options = self.rpc.get_option(old).await.map_err(CallError::Rejected)?;
+            let mut select = listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""));
+            if whole || select.is_empty() {
+                o.remove(SELECT);
+            } else {
+                select.extend(new.wants.iter().chain(&new.unnamed).map(|w| w.index));
+                o.insert(SELECT.into(), json!(list(select)));
+            }
+        }
         let added = match self.ask(f, &o).await {
-            Ok(added) => added,
+            Ok(mut added) => {
+                if let Some(old) = failed.filter(|old| *old != added.gid) {
+                    (added.joined, added.replaced) = (true, Some(old));
+                }
+                added
+            }
             Err(e) => {
                 // One that may have arrived finds what was kept by its hash.
                 if matches!(e, CallError::Rejected(_)) {
@@ -184,6 +201,9 @@ impl Links {
         if let Some(old) = added.replaced.as_ref().filter(|old| **old != added.gid) {
             let mut s = self.store();
             let _ = self.change_id(&mut s, old, &added.gid, |s| { s.torrent_goes_on(old, &added.gid); Ok(()) });
+        }
+        if let Some(old) = &added.replaced {
+            let _ = self.rpc.remove_download_result(old).await; // the engine may have done it
         }
         // The engine took another one than the one that was there a moment ago.
         if !gid.is_empty() && gid != added.gid && added.replaced.as_ref() != Some(&gid) {
@@ -291,18 +311,20 @@ impl Links {
         Ok(self.rows_of_torrent(hash).await?.0.into_iter().next())
     }
 
-    /// The downloads of this torrent that have not ended, and the last one with files that has.
-    async fn rows_of_torrent(&self, hash: &str) -> Result<(Vec<Value>, Option<Value>), String> {
+    /// The downloads of this torrent that have not ended, the last one with files that has, and the last that failed before it had any.
+    async fn rows_of_torrent(&self, hash: &str) -> Result<(Vec<Value>, Option<Value>, Option<Value>), String> {
         if hash.is_empty() {
             return Ok(Default::default());
         }
         let mut all = self.everything().await.map_err(|_| "The engine did not answer")?;
         all.retain(|d| d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(hash)));
-        let (rows, mut ended): (Vec<Value>, Vec<Value>) = all.into_iter().partition(live);
+        let (rows, ended): (Vec<Value>, Vec<Value>) = all.into_iter().partition(live);
         let s = self.store();
         // One that goes on under another id already is on its way out of the list.
-        ended.retain(|d| matches!(d["status"].as_str(), Some("complete" | "error")) && !chosen(d).is_empty() && !s.replaced.contains(d["gid"].as_str().unwrap_or("")));
-        Ok((rows, ended.pop()))
+        let ended = ended.into_iter().filter(|d| matches!(d["status"].as_str(), Some("complete" | "error")) && !s.replaced.contains(d["gid"].as_str().unwrap_or("")));
+        let (mut files, mut none): (Vec<Value>, Vec<Value>) = ended.partition(|d| !chosen(d).is_empty());
+        none.retain(|d| d["status"] == "error");
+        Ok((rows, files.pop(), none.pop()))
     }
 
     async fn held_as(&self, gid: &str) -> Option<Value> {

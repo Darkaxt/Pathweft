@@ -107,6 +107,7 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
         let added = s.links.add(vec![(0, Some(f))], Plan { dir: Some(s.out.clone()), start: "now".into(), ..Default::default() }).await;
         assert!(added.errors.is_empty() && added.torrents.len() == 1, "{added:?}");
         let view = s.links.view(Vec::new(), Vec::new()).await.unwrap();
+        assert_eq!(rows_of(&s).await.len(), 1, "it failed for want of a peer, and goes on in one row");
         let of = &view["torrents"][&added.torrents[0].gid];
         told.push((of["own"].clone(), of["whole"].clone()));
     }
@@ -186,7 +187,7 @@ async fn one_of_many_stays_paused_over_a_restart_while_the_others_run() {
     let gid = give(&s, &swarm, &[], "").await.gid;
     let seventh = FileId { gid: gid.clone(), index: 7 }.to_string();
     let answer = s.links.file_change(std::slice::from_ref(&seventh), "pause", false, "").await.unwrap();
-    assert_eq!(answer, json!({ "changed": [seventh], "errors": {} }));
+    assert_eq!(answer, json!({ "changed": [seventh], "errors": {}, "moved": {} }));
     s.end().await;
 
     let s = start(&dir).await;
@@ -258,8 +259,11 @@ async fn a_drive_that_is_gone_fails_its_copy_and_nothing_else() {
     assert!(s.links.store().torrents.iter().all(|t| t.copies.is_empty()), "its own place is no copy");
     s.links.want_files(&gid, &[place(gone.join("n1.bin")), place(s.out.join("c/n1.bin"))]).await.unwrap();
     swarm.seed.allow.send_replace(ALL);
-    let files = until("the copy failed", async || s.links.torrent_files(&gid).await.ok().filter(|f| !f[0].error.is_empty())).await;
-    assert_eq!((files[0].state, files[1].error.as_str()), ("complete", ""));
+    until("the copy failed", async || s.links.copies_of(&gid, 1).iter().any(|c| c.error.is_some()).then_some(())).await;
+    // It is the error of that place, not of the file or of the other place.
+    let files = s.links.torrent_files(&gid).await.unwrap();
+    assert_eq!((files[0].state, files[0].error.as_str(), files[1].error.as_str()), ("complete", "", ""));
+    assert_eq!(s.links.copies_of(&gid, 1).iter().filter(|c| c.error.is_some()).count(), 1);
     until("the other copy is made", async || s.out.join("c/n1.bin").exists().then_some(())).await;
     s.ended("complete", 1).await;
     s.end().await;
