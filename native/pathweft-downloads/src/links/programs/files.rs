@@ -189,6 +189,8 @@ impl Programs {
         for i in b.submissions.iter_mut().flat_map(|s| &mut s.items).filter(|i| i.id == id && i.at.is_empty()) {
             i.at = place.to_string_lossy().into_owned();
         }
+        drop(b);
+        let _ = self.save();
     }
 }
 

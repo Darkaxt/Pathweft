@@ -365,9 +365,6 @@ impl Links {
             None => change(&mut s),
         }
         drop(s);
-        if !moved.is_empty() {
-            let _ = self.programs.save();
-        }
         his.iter().for_each(|id| self.programs.share(id));
         self.hand_copies();
         if let Work::Torrent { path } = &job.work {
