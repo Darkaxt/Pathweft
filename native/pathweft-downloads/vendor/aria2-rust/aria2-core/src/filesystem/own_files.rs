@@ -55,7 +55,7 @@ impl Mark {
     }
 
     #[cfg(windows)]
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -72,7 +72,7 @@ impl Mark {
     }
 
     #[cfg(not(windows))]
-    fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         let written = file.metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH);
         let written = written.map_or(0, |since| since.as_nanos() as i64);
         Ok(Self { id: (0, 0, 0), written, changed: 0 })

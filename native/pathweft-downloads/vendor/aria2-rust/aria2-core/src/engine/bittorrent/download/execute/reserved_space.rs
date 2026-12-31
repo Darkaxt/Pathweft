@@ -30,6 +30,7 @@ use crate::engine::active_output_registry::{OutputPathReservation, global_regist
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
 use crate::engine::bittorrent::piece::selector::allowed_piece_indices;
 use crate::filesystem::control_file::ControlFile;
+use crate::filesystem::own_files::Mark;
 use crate::filesystem::sparse_file::{self, FileState};
 use crate::request::request_group::{DownloadStatus, RequestGroup};
 use crate::util::rwlock_ext::RwLockRecover;
@@ -192,7 +193,7 @@ impl Job {
     }
 
     /// The state of a file that holds only zeros where nothing was checked, begun or chosen.
-    fn unused(&self, file: &ReservedFile) -> io::Result<Option<FileState>> {
+    fn unused(&self, file: &ReservedFile) -> io::Result<Option<(FileState, Mark)>> {
         if !self.applies_to(file) || ControlFile::control_path_for(&file.path).exists() {
             return Ok(None);
         }
@@ -200,8 +201,9 @@ impl Job {
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN)
             .open(&file.path)?;
-        let state = FileState::of(&reader)?;
-        if !state.is_plain(file.length) || !sparse_file::is_supported(&reader) {
+        // Before the first read: whoever writes from now on moves the change time, also when he puts the write time back (#1007).
+        let state = (FileState::of(&reader)?, Mark::of(&reader)?);
+        if !state.0.is_plain(file.length) || !sparse_file::is_supported(&reader) {
             return Ok(None);
         }
         let mut buffer = vec![0; READ_AT_ONCE as usize];
@@ -220,7 +222,7 @@ impl Job {
         Ok(Some(state))
     }
 
-    fn release(&self, file: &ReservedFile, read: &FileState) -> io::Result<bool> {
+    fn release(&self, file: &ReservedFile, read: &(FileState, Mark)) -> io::Result<bool> {
         let _alone = nothing_is_released();
         if !self.applies_to(file) {
             return Ok(false);
@@ -241,7 +243,7 @@ impl Job {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&file.path)?;
-        if FileState::of(&writer)? != *read {
+        if (FileState::of(&writer)?, Mark::of(&writer)?) != *read {
             return Ok(false);
         }
         // #971: the file stays as its writer left it.
@@ -341,6 +343,24 @@ mod tests {
         drop(other);
         job.give_back();
         assert!(is_sparse(&job));
+    }
+
+    /// #1007
+    #[test]
+    fn a_file_that_was_written_with_its_write_time_put_back_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (job, _run) = reserved(dir.path());
+        let path = &job.files[0].path;
+        let state = job.unused(&job.files[0]).unwrap().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let time = std::fs::metadata(path).unwrap().modified().unwrap();
+        let mut other = OpenOptions::new().write(true).open(path).unwrap();
+        other.write_all(b"theirs").unwrap();
+        other.set_modified(time).unwrap();
+        drop(other);
+        let there = std::fs::read(path).unwrap();
+        assert!(!job.release(&job.files[0], &state).unwrap());
+        assert!(std::fs::read(path).unwrap() == there && there.starts_with(b"theirs"));
     }
 
     #[test]
