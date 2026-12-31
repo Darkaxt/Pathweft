@@ -361,16 +361,22 @@ async fn a_file_that_was_never_there_takes_no_other_one_along() {
     s.end().await;
 }
 
-/// #985: both files lie in one piece, so the second is whole out of the part file as soon as it is chosen.
+/// #985: both files lie in one piece, and the ended torrent keeps no part of the second: with it the first is fetched and written again.
 #[tokio::test]
-async fn a_file_that_is_whole_as_its_torrent_starts_is_noted_once() {
+async fn a_file_that_is_written_again_for_its_neighbour_is_noted_once() {
     let (dir, swarm) = (Scratch::new(), set_of(2, 5000, ALL).await);
     let s = start(&dir).await;
     let gid = give(&s, &swarm, &[1], "").await.gid;
     states(&s, &gid, &[(1, "complete")]).await;
     until("the first is noted", async || (finished(&s).len() == 1).then_some(())).await;
+    let written = || std::fs::metadata(s.out.join("Set/n1.bin")).unwrap().modified().unwrap();
+    let (before, noted) = (written(), s.links.finished(0)["finished"][0].clone());
+    // The history counts in whole seconds.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let left: Vec<_> = std::fs::read_dir(&s.out).unwrap().flatten().map(|f| f.file_name()).collect();
     let now = s.links.want_files(&gid, &[Want { index: 2, place: None, own: true }]).await.unwrap().gid;
     states(&s, &now, &[(1, "complete"), (2, "complete")]).await;
+    eprintln!("TRACE old {gid} new {now} first written {before:?} noted {noted} left {left:?} written after {:?} later by {:?}", written(), written().duration_since(before));
     // Some rounds more, for what comes late or twice.
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(finished(&s), [1, 2].map(|index| FileId { gid: now.clone(), index }.to_string()));
