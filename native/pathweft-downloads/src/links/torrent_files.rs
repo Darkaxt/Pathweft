@@ -117,9 +117,27 @@ impl Kept {
                 self.own.insert(w.index);
             }
             let (Some(place), Some(file)) = (&w.place, there.iter().find(|f| f.index == w.index)) else { continue };
-            let path = key_of(&place.to_string_lossy());
-            if key_of(&file.place.to_string_lossy()) != path && !self.copies.iter().any(|c| c.index == w.index && key_of(&c.path.to_string_lossy()) == path) {
-                self.copies.push(Copy::new(w.index, place.clone(), file));
+            if let Some(c) = self.copies.iter_mut().find(|c| c.is(w.index, place)) {
+                c.own |= w.own;
+                // Asked for again: one that failed is tried again, and one that is off the disk made anew.
+                c.error.clear();
+                c.made &= c.place().exists();
+            } else if key_of(&file.place.to_string_lossy()) != key_of(&place.to_string_lossy()) {
+                self.copies.push(Copy::new(w.index, place.clone(), file, w.own));
+            }
+        }
+    }
+
+    fn take_in(&mut self, other: Self) {
+        self.whole |= other.whole;
+        self.cleared.retain(|n| !other.own.contains(n));
+        self.gone.retain(|n| !other.own.contains(n));
+        self.cleared.extend(other.cleared);
+        self.gone.extend(other.gone);
+        self.own.extend(other.own);
+        for c in other.copies {
+            if !self.copies.iter().any(|have| have.is(c.index, &c.path)) {
+                self.copies.push(c);
             }
         }
     }
@@ -141,13 +159,30 @@ pub(super) struct Torrents {
 }
 
 impl Store {
-    /// By its hash, as a magnet gets another id with its description; by its id while no hash is known.
-    pub(super) fn torrent(&self, gid: &str, hash: &str) -> Option<&Kept> {
-        self.torrents.iter().find(|t| !hash.is_empty() && t.hash.eq_ignore_ascii_case(hash)).or_else(|| self.torrents.iter().find(|t| !gid.is_empty() && t.gid == gid))
+    /// By its id: an earlier version may have left several downloads of one torrent, each with files of its own (TORR-11).
+    pub(super) fn torrent(&self, gid: &str) -> Option<&Kept> {
+        self.torrents.iter().find(|t| !gid.is_empty() && t.gid == gid)
+    }
+
+    /// What was kept while the engine was asked to add a torrent belongs to this download.
+    pub(super) fn adopt(&mut self, gid: &str, hash: &str) {
+        while let Some(at) = self.torrents.iter().position(|t| t.gid.is_empty() && !hash.is_empty() && t.hash.eq_ignore_ascii_case(hash)) {
+            let new = self.torrents.remove(at);
+            self.torrent_mut(gid, hash).take_in(new);
+        }
+    }
+
+    /// `old` goes on as `new`.
+    pub(super) fn torrent_goes_on(&mut self, old: &str, new: &str) {
+        if let Some(at) = self.torrents.iter().position(|t| old != new && !old.is_empty() && t.gid == old) {
+            let was = self.torrents.remove(at);
+            let hash = was.hash.clone();
+            self.torrent_mut(new, &hash).take_in(was);
+        }
     }
 
     fn torrent_mut(&mut self, gid: &str, hash: &str) -> &mut Kept {
-        let at = self.torrents.iter().position(|t| !hash.is_empty() && t.hash.eq_ignore_ascii_case(hash)).or_else(|| self.torrents.iter().position(|t| !gid.is_empty() && t.gid == gid));
+        let at = self.torrents.iter().position(|t| t.gid == gid && (!gid.is_empty() || t.hash.eq_ignore_ascii_case(hash)));
         let at = at.unwrap_or_else(|| {
             self.torrents.push(Kept::default());
             self.torrents.len() - 1
@@ -167,7 +202,7 @@ impl Store {
         self.torrents.iter().filter(|t| !t.gid.is_empty() && !t.is_empty()).map(|t| {
             let (mut copies, mut errors) = (BTreeMap::<String, Vec<&Path>>::new(), BTreeMap::new());
             for c in &t.copies {
-                copies.entry(c.index.to_string()).or_default().push(&c.path);
+                copies.entry(c.index.to_string()).or_default().push(c.place());
                 if !c.error.is_empty() {
                     errors.insert(c.index.to_string(), &c.error);
                 }
@@ -309,13 +344,10 @@ impl Links {
         let d = self.torrent_row(gid).await?;
         let mut files = chosen(&d);
         let s = self.store();
-        if let Some(kept) = s.torrent(gid, hash(&d)) {
+        if let Some(kept) = s.torrent(gid) {
             files.retain(|f| !kept.gone.contains(&f.index));
             for f in &mut files {
                 f.own = kept.owns(f.index);
-                if let Some(c) = kept.copies.iter().find(|c| c.index == f.index && !c.error.is_empty()) {
-                    f.error = c.error.clone();
-                }
             }
         }
         Ok(files)
@@ -392,7 +424,7 @@ impl Links {
         let _reservation = self.reserve_replacement(gid).ok_or("It is being added again this moment; try again")?;
         let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
         let row = self.torrent_row(gid).await?;
-        let gone = self.store().torrent(gid, hash(&row)).map(|t| t.gone.clone()).unwrap_or_default();
+        let gone = self.store().torrent(gid).map(|t| t.gone.clone()).unwrap_or_default();
         let there: Vec<TorrentFile> = chosen(&row).into_iter().filter(|f| !gone.contains(&f.index)).collect();
         let (present, added): (Vec<&Want>, Vec<&Want>) = files.iter().partition(|w| there.iter().any(|f| f.index == w.index && f.state == "complete" && f.place.exists()));
         let before = self.keep_torrent(gid, hash(&row), |t| t.want(files, &there))?;
@@ -484,7 +516,7 @@ impl Links {
         if theirs.is_empty() {
             return Ok(());
         }
-        let hidden = |n: usize| self.store().torrent(gid, hash(&d)).is_some_and(|t| t.hides(n));
+        let hidden = |n: usize| self.store().torrent(gid).is_some_and(|t| t.hides(n));
         let left: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !files.contains(n)).collect();
         if left.iter().all(|n| hidden(*n)) {
             self.take_away(gid).await?;
@@ -515,7 +547,7 @@ impl Links {
 
     /// Files that were let go after the end are not fetched when the torrent starts again.
     pub(super) fn without_gone(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) {
-        let gone = self.store().torrent(gid, hash(d)).map(|t| t.gone.clone()).unwrap_or_default();
+        let gone = self.store().torrent(gid).map(|t| t.gone.clone()).unwrap_or_default();
         if gone.is_empty() {
             return;
         }
@@ -544,7 +576,7 @@ impl Links {
             return Err("Only a finished file can be cleared".into());
         }
         self.keep_torrent(gid, hash(&d), |t| t.cleared.extend(there.iter().map(|f| f.index).filter(|n| files.contains(n))))?;
-        if !live(&d) && self.store().torrent(gid, hash(&d)).is_some_and(|t| there.iter().all(|f| t.hides(f.index))) {
+        if !live(&d) && self.store().torrent(gid).is_some_and(|t| there.iter().all(|f| t.hides(f.index))) {
             self.take_away(gid).await?;
             self.keep_torrent(gid, hash(&d), |t| (t.whole, t.own, t.cleared, t.gone) = Default::default())?;
             let _ = self.rpc.save_session().await;

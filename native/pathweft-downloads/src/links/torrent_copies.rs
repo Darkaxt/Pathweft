@@ -2,7 +2,7 @@
 //! engine runs in this process and tells it at once; after a start, or when its events were too many, the states are read once.
 
 use super::torrent_files::{FileId, Kept, TorrentFile, chosen};
-use super::{Links, now};
+use super::{Links, Store, key_of, now};
 use crate::rpc_client::CallError;
 use aria2_core::engine::bittorrent::torrent::part_file::PartFile;
 use aria2_core::engine::download_event_hooks::{DownloadEventHooks, DownloadEventStream, DownloadNotification};
@@ -18,14 +18,24 @@ use tokio::sync::watch;
 
 /// The engine's part files, in the service's own folder: what a piece brings of files nobody chose.
 pub const PARTS: &str = "parts";
-/// A copy has this ending until it is whole.
+/// A copy has a name of its own with this ending until it is whole.
 const UNFINISHED: &str = ".pathweft-copy";
 
 /// Another place for a file that the engine writes only once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Copy {
     pub index: usize,
+    /// The place that was asked for.
     pub path: PathBuf,
+    /// Where it lies: under a name beside that one when another file has it.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub at: PathBuf,
+    /// The file it is written into, so that one of an interrupted run is known as ours.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub unfinished: PathBuf,
+    /// The owner himself asked for this place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     /// Where the engine has it: the copy is made also when the download is off the list by then.
     #[serde(default)]
     pub from: PathBuf,
@@ -38,9 +48,32 @@ pub(super) struct Copy {
     pub error: String,
 }
 
+fn is_none(p: &Path) -> bool {
+    p.as_os_str().is_empty()
+}
+
+/// A further place of a file, for the programs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // read by the programs
+pub(super) struct Placed {
+    pub asked: PathBuf,
+    /// Where it lies, once it is there.
+    pub path: Option<PathBuf>,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
 impl Copy {
-    pub(super) fn new(index: usize, path: PathBuf, file: &TorrentFile) -> Self {
-        Self { index, path, from: file.place.clone(), ready: file.state == "complete", ..Default::default() }
+    pub(super) fn new(index: usize, path: PathBuf, file: &TorrentFile, own: bool) -> Self {
+        Self { index, path, own, from: file.place.clone(), ready: file.state == "complete", ..Default::default() }
+    }
+
+    pub(super) fn place(&self) -> &Path {
+        if is_none(&self.at) { &self.path } else { &self.at }
+    }
+
+    pub(super) fn is(&self, index: usize, asked: &Path) -> bool {
+        self.index == index && key_of(&self.path.to_string_lossy()) == key_of(&asked.to_string_lossy())
     }
 
     fn open(&self) -> bool {
@@ -97,8 +130,10 @@ impl Links {
             return;
         }
         let mut s = self.store();
-        let Some(t) = s.torrents.iter_mut().find(|t| t.gid == old) else { return };
-        t.gid = new.into();
+        if s.torrent(old).is_none() {
+            return;
+        }
+        s.torrent_goes_on(old, new);
         if let Err(e) = self.write(&mut s) {
             tracing::warn!("{e}");
         }
@@ -134,7 +169,7 @@ impl Links {
             self.finished.flush();
         }
         let hash = d["infoHash"].as_str().unwrap_or("");
-        let waits = self.store().torrent(gid, hash).is_some_and(|t| t.copies.iter().any(|c| !c.ready));
+        let waits = self.store().torrent(gid).is_some_and(|t| t.copies.iter().any(|c| !c.ready));
         if waits {
             let mut news = false;
             // Not written it is ready all the same: the next start reads the state again.
@@ -178,23 +213,82 @@ impl Links {
         loop {
             let next = self.store().torrents.iter().find_map(|t| t.copies.iter().find(|c| c.open()).map(|c| (t.gid.clone(), t.hash.clone(), c.clone())));
             let Some((gid, hash, copy)) = next else { return };
-            let (links, one) = (Arc::clone(self), copy.clone());
-            let done = tokio::task::spawn_blocking(move || copy_file(&one.from, &one.path, &|| links.torrents.stop.load(SeqCst))).await.unwrap_or_else(|e| Err(e.to_string()));
-            if self.torrents.stop.load(SeqCst) && done.is_err() {
-                return; // made at the next start
-            }
+            let folder = copy.path.parent().unwrap_or(&copy.path);
+            let unfinished = folder.join(format!(".{}{UNFINISHED}", hex::encode(rand::random::<[u8; 8]>())));
+            // Written down first: one that a stop leaves behind is known as ours at the next start.
             let kept = self.keep_torrent(&gid, &hash, |t| {
-                if let Some(c) = t.copies.iter_mut().find(|c| c.index == copy.index && c.path == copy.path) {
-                    match &done {
-                        Ok(at) => (c.made, c.path) = (true, at.clone()),
-                        Err(e) => c.error.clone_from(e),
-                    }
+                if let Some(c) = t.copies.iter_mut().find(|c| c.is(copy.index, &copy.path)) {
+                    c.unfinished.clone_from(&unfinished);
                 }
             });
             if kept.is_err() {
                 return; // it is looked at again with the next file or start
             }
+            let (links, one, of) = (Arc::clone(self), copy.clone(), gid.clone());
+            let done = tokio::task::spawn_blocking(move || links.make_copy(&of, &one, &unfinished)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let Err(error) = done else { continue };
+            if self.torrents.stop.load(SeqCst) {
+                return; // made at the next start
+            }
+            let gid = self.store().id_now(&gid);
+            let kept = self.keep_torrent(&gid, &hash, |t| {
+                if let Some(c) = t.copies.iter_mut().find(|c| c.is(copy.index, &copy.path)) {
+                    c.error = error;
+                }
+            });
+            if kept.is_err() {
+                return;
+            }
         }
+    }
+
+    /// Written beside its place under a name nobody has, then given its own: what has that name is whole.
+    fn make_copy(&self, gid: &str, copy: &Copy, unfinished: &Path) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("The copy to {} failed: {e}", copy.path.display());
+        if !is_none(&copy.unfinished) {
+            let _ = std::fs::remove_file(&copy.unfinished);
+        }
+        std::fs::create_dir_all(copy.path.parent().ok_or("The place for the copy is no file")?).map_err(failed)?;
+        if same(&copy.from, &copy.path) {
+            return self.publish(gid, copy, || Ok(copy.path.clone())).map_err(failed);
+        }
+        let mut target = std::fs::File::options().write(true).create_new(true).open(unfinished).map_err(failed)?;
+        let written = write_copy(&copy.from, &mut target, &|| self.torrents.stop.load(SeqCst));
+        drop(target);
+        let named = written.and_then(|()| self.publish(gid, copy, || name_new(unfinished, &copy.path)));
+        // Gone already when it has its name; still there when it failed or nobody wants it any more.
+        let _ = std::fs::remove_file(unfinished);
+        named.map_err(failed)
+    }
+
+    /// Under the lock of the list: a place that is withdrawn is either gone from it by now, or withdrawn after its copy was made.
+    fn publish(&self, gid: &str, copy: &Copy, name: impl FnOnce() -> std::io::Result<PathBuf>) -> std::io::Result<()> {
+        let mut s = self.store();
+        let now = s.id_now(gid);
+        let Some(c) = s.torrents.iter_mut().filter(|t| t.gid == gid || t.gid == now).flat_map(|t| &mut t.copies).find(|c| c.is(copy.index, &copy.path)) else { return Ok(()) };
+        c.at = name()?;
+        c.made = true;
+        c.unfinished = PathBuf::new();
+        if let Err(e) = self.write(&mut s) {
+            tracing::warn!("{e}");
+        }
+        Ok(())
+    }
+
+    /// The further places of a file, beside the one where the engine has it.
+    #[allow(dead_code)] // read by the programs
+    pub(super) fn copies_of(&self, gid: &str, index: usize) -> Vec<Placed> {
+        let s = self.store();
+        let gid = s.id_now(gid);
+        let copies = s.torrent(&gid).into_iter().flat_map(|t| &t.copies).filter(|c| c.index == index);
+        copies.map(|c| Placed { asked: c.path.clone(), path: c.made.then(|| c.place().into()), done: c.made, error: Some(c.error.clone()).filter(|e| !e.is_empty()) }).collect()
+    }
+
+    /// No program wants the copy at this place any more. One that the owner asked for himself stays, and so does what lies there already.
+    #[allow(dead_code)] // called by the programs
+    pub(super) fn withdraw_place(&self, gid: &str, index: usize, asked: &Path) -> Result<(), String> {
+        let gid = self.store().id_now(gid);
+        self.keep_torrent(&gid, "", |t| t.copies.retain(|c| c.own || !c.is(index, asked))).map(|_| ())
     }
 
     /// What is kept of torrents that are off the list goes, but not a copy that is still to be made.
@@ -207,13 +301,9 @@ impl Links {
         let mut s = self.store();
         let before = s.torrents.clone();
         let moving: HashSet<String> = s.in_moves().cloned().collect();
-        s.torrents.retain_mut(|t| {
-            let row = all.iter().find(|d| !t.hash.is_empty() && d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(&t.hash)) || d["gid"] == t.gid.as_str());
-            // An add whose answer was lost arrived all the same.
-            if let Some(gid) = row.and_then(|d| d["gid"].as_str()).filter(|_| t.gid.is_empty()) {
-                t.gid = gid.into();
-            }
-            row.is_some() || moving.contains(&t.gid) || t.copies.iter().any(Copy::open)
+        s.arrived(&all);
+        s.torrents.retain(|t| {
+            all.iter().any(|d| d["gid"] == t.gid.as_str()) || moving.contains(&t.gid) || t.copies.iter().any(Copy::open)
         });
         if s.torrents != before && let Err(e) = self.write(&mut s) {
             tracing::warn!("{e}");
@@ -257,43 +347,62 @@ fn same(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `name`, or `name (2)` when another file has it.
-fn free(folder: &Path, name: &str) -> PathBuf {
-    let (stem, ext) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
-    let named = |n: u32| folder.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") });
-    (1..).map(named).find(|p| !p.exists()).unwrap_or_else(|| folder.join(name))
+fn write_copy(from: &Path, target: &mut std::fs::File, stop: &dyn Fn() -> bool) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut part = vec![0; 1 << 20];
+    loop {
+        if stop() {
+            return Err(std::io::Error::other("the service stops"));
+        }
+        let n = source.read(&mut part)?;
+        if n == 0 {
+            return target.sync_all();
+        }
+        target.write_all(&part[..n])?;
+    }
 }
 
-/// Beside its place under another name, then under its own: what has the name is whole. Gives the path it has; another file is never written over.
-pub(super) fn copy_file(from: &Path, to: &Path, stop: &dyn Fn() -> bool) -> Result<PathBuf, String> {
-    let failed = |e: std::io::Error| format!("The copy to {} failed: {e}", to.display());
-    let (Some(folder), Some(name)) = (to.parent(), to.file_name().and_then(|n| n.to_str())) else { return Err("The place for the copy is no file".into()) };
-    std::fs::create_dir_all(folder).map_err(failed)?;
-    let unfinished = folder.join(format!("{name}{UNFINISHED}"));
-    if same(from, to) {
-        let _ = std::fs::remove_file(&unfinished);
-        return Ok(to.into());
-    }
-    let written = (|| {
-        let (mut source, mut target) = (std::fs::File::open(from)?, std::fs::File::create(&unfinished)?);
-        let mut part = vec![0; 1 << 20];
-        loop {
-            if stop() {
-                return Err(std::io::Error::other("the service stops"));
-            }
-            let n = source.read(&mut part)?;
-            if n == 0 {
-                return target.sync_all();
-            }
-            target.write_all(&part[..n])?;
+/// Gives the file the name `to`, or `name (2)` when another one has it. Never over another file, also not over one that came this moment.
+fn name_new(file: &Path, to: &Path) -> std::io::Result<PathBuf> {
+    let (Some(folder), Some(name)) = (to.parent(), to.file_name().and_then(|n| n.to_str())) else { return Err(std::io::ErrorKind::InvalidInput.into()) };
+    let (stem, ext) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let mut n = 1;
+    loop {
+        let at = if n == 1 { to.to_path_buf() } else { folder.join(format!("{stem} ({n}){ext}")) };
+        match rename_new(file, &at) {
+            Ok(()) => return Ok(at),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
         }
-    })();
-    let named = written.and_then(|()| {
-        let at = free(folder, name);
-        std::fs::rename(&unfinished, &at).map(|()| at)
-    });
-    named.map_err(|e| {
-        let _ = std::fs::remove_file(&unfinished);
-        failed(e)
-    })
+    }
+}
+
+/// `std::fs::rename` would write over a file that has the name.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| std::path::absolute(p).map(|p| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>());
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: both end with a zero and live until the call returns.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Adds whose answer was lost arrived all the same. With several downloads of that torrent nobody can say which one it was.
+    fn arrived(&mut self, all: &[Value]) {
+        let open: Vec<String> = self.torrents.iter().filter(|t| t.gid.is_empty()).map(|t| t.hash.clone()).collect();
+        for hash in open {
+            let mut rows = all.iter().filter(|d| d["infoHash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(&hash)));
+            if let (Some(gid), None) = (rows.next().and_then(|d| d["gid"].as_str()), rows.next()) {
+                self.adopt(gid, &hash);
+            }
+        }
+    }
+
+    /// The id that a download has now.
+    pub(super) fn id_now(&self, gid: &str) -> String {
+        self.moved.get(gid).map_or_else(|| gid.to_string(), |(to, _)| to.clone())
+    }
 }
