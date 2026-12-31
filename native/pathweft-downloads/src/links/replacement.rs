@@ -2,6 +2,7 @@
 
 use super::mirrors::{folder_and_name, site_name};
 use super::retry::size_again;
+use super::torrent_files::{PLACES, as_lines, by_file};
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
 use crate::modules::preserved_download_options;
@@ -154,7 +155,24 @@ impl Links {
 
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
     pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
-        self.move_with(gid, self.row_of(gid, d, uris, options), uris, options).await
+        let mut options = options.clone();
+        self.keep_places(gid, d, &mut options).await;
+        self.move_with(gid, self.row_of(gid, d, uris, &options), uris, &options).await
+    }
+
+    /// The torrent will join another download of it (TORR-12), perhaps in another folder: its files stay where they were to be.
+    async fn keep_places(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) {
+        if !matches!(self.held(d["infoHash"].as_str().unwrap_or("")).await, Ok(Some(there)) if there["gid"] != gid) {
+            return;
+        }
+        let mut places = by_file(options.get(PLACES).and_then(Value::as_str).unwrap_or(""));
+        for f in d["files"].as_array().into_iter().flatten().filter(|f| f["selected"] == "true") {
+            let (index, path) = (f["index"].as_str().and_then(|n| n.parse().ok()), f["path"].as_str().unwrap_or(""));
+            if let Some(index) = index && !path.is_empty() && !path.contains("[METADATA]") {
+                places.entry(index).or_insert_with(|| path.into());
+            }
+        }
+        options.insert(PLACES.into(), json!(as_lines(&places)));
     }
 
     async fn move_with(&self, gid: &str, row: Option<Row>, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
@@ -683,7 +701,7 @@ impl Store {
             }
             self.downloads.insert(new.to_string(), h);
         }
-        self.torrents.iter_mut().filter(|t| t.gid == old).for_each(|t| t.gid = new.to_string());
+        self.torrent_goes_on(old, new);
         self.note_moved(old, new);
         true
     }

@@ -34,6 +34,8 @@ struct Engine {
     done: BTreeSet<usize>,
     /// Their bytes came, and could not be written to their places.
     undelivered: BTreeSet<usize>,
+    /// A write to its drive does not end.
+    stuck: bool,
     options: BTreeMap<String, String>,
     adds: usize,
     /// The next add arrives and its answer is lost, or it does not even arrive.
@@ -64,7 +66,7 @@ impl Engine {
         }
         if self.known {
             d["bittorrent"] = json!({ "mode": "multi", "info": { "name": "Set" } });
-            d["pathweftFiles"] = json!({ "count": FILES, "selectedCount": self.select.len(), "first": self.file(1) });
+            d["pathweftFiles"] = json!({ "count": FILES, "selectedCount": self.select.len(), "first": self.file(1), "settled": !self.stuck });
             if self.choose {
                 d["pathweftChoose"] = json!("true");
             } else {
@@ -406,6 +408,34 @@ async fn what_the_last_one_lets_go_does_not_come_back_with_a_later_choice() {
     let v = l.program_take(&a, &[("s".into(), vec![6])]).await.unwrap();
     assert_eq!((&v["errors"], told(&v), select(&e)), (&json!([]), all(&[(6, "downloading")]), vec![6]));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #947: the drive went away. The file is off the list, stays on the disk, and the program is told; with others in the torrent, and as the last
+/// one before a choice.
+#[tokio::test]
+async fn a_program_is_told_when_the_drive_does_not_let_a_file_be_deleted() {
+    let one = async |choose: bool| {
+        let (l, dir, e, _) = links().await;
+        submit(&l, "p1", &dir, torrent(), if choose { &[] } else { &[1] }, |p| p.choose = choose).await;
+        let b = id(&submit(&l, "p2", &dir, torrent(), &[5], |_| ()).await);
+        l.follow_programs().await;
+        let file = dir.join("Set/5.bin");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, [1; SIZE as usize]).unwrap();
+        e.lock().unwrap().stuck = true;
+        let going = tokio::spawn({ let (l, b) = (Arc::clone(&l), b.clone()); async move { l.program_change(&b, "delete", &[]).await } });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!going.is_finished(), "it did not wait for the write");
+        // Nobody else waits for that drive.
+        drop(tokio::time::timeout(Duration::from_secs(5), l.torrents.turn.lock()).await.expect("it keeps the torrents' turn"));
+        let v = tokio::time::timeout(Duration::from_secs(60), going).await.expect("it waits for ever").unwrap().unwrap();
+        let error = v["errors"][0]["message"].as_str().unwrap_or("").to_string();
+        assert!(error.contains("5.bin") && error.contains("not deleted"), "{v}");
+        assert_eq!(told(&v), all(&[(5, "cancelled")]), "{v}");
+        assert!(file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    };
+    tokio::join!(one(false), one(true));
 }
 
 #[tokio::test]

@@ -202,7 +202,9 @@ internal static partial class McpTools
                         if (gone.Error != null) errors.Add($"{m.Gid}: {gone.Error}");
                         if (gone.Removed) changed.Add(m.Gid);
                     }
-                    else changed.Add(action == "pause" ? await McpDownloadsClient.PauseAsync(m.Gid, ct) ?? throw new IOException(McpDownloadsClient.LastError ?? "The service did not answer.") : await McpDownloadsClient.ResumeAsync(m.Gid, ct) ?? m.Gid);
+                    else if (action == "resume") changed.Add(await McpDownloadsClient.ResumeAsync(m.Gid, ct) ?? m.Gid); // a failed one gets a new id
+                    else if (await McpDownloadsClient.PauseAsync(m.Gid, ct) == null) throw new IOException(McpDownloadsClient.LastError ?? "The service did not answer.");
+                    else changed.Add(m.Gid);
                 }
                 catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, new { id, changed, errors }); }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException) { errors.Add($"{m.Gid}: {ex.Message}"); }

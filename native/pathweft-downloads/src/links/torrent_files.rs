@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{MutexGuard, Notify};
 
 pub(super) const SELECT: &str = "select-file";
 pub(super) const PLACES: &str = "pathweft-file-places";
@@ -20,6 +20,8 @@ pub(super) const PRIORITY: &str = "pathweft-file-priority";
 const KEYS: &[&str] = &["gid", "status", "infoHash", "seeder", "dir", "bittorrent", "errorMessage", "pathweftChoose", "pathweftFiles", "stopping"];
 const GONE: &str = "It is no longer in the list as it was; look at the list again";
 pub(super) const LOST: &str = "The engine's answer was lost; look at the list";
+/// A write that takes longer is not waited for: a drive that sleeps is back by then, one that was unplugged never is.
+const LAST_WRITE: Duration = Duration::from_secs(30);
 const UNSAVED: &str = "The list of downloads could not be saved, so nothing was changed";
 
 /// One file of a torrent, `<gid>#<index>`; the index counts from 1, as in select-file.
@@ -574,7 +576,7 @@ impl Links {
 
     /// Takes files out of the choice, the last one with the download.
     pub(super) async fn let_go_files(&self, gid: &str, files: &[usize], delete_from_disk: bool) -> Result<(), String> {
-        let _turn = self.torrents.turn.lock().await;
+        let turn = self.torrents.turn.lock().await;
         let d = self.torrent_row(gid).await?;
         let there = chosen(&d);
         let theirs: Vec<&TorrentFile> = there.iter().filter(|f| files.contains(&f.index)).collect();
@@ -583,7 +585,8 @@ impl Links {
         }
         let hidden = |n: usize| self.store().torrent(gid).is_some_and(|t| t.hides(n));
         let left: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !files.contains(n)).collect();
-        if left.iter().all(|n| hidden(*n)) {
+        let last = left.iter().all(|n| hidden(*n));
+        if last {
             self.take_away(gid).await?;
             self.keep_torrent(gid, hash(&d), |t| {
                 t.let_go(files);
@@ -603,7 +606,9 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         if delete_from_disk {
-            self.settled(gid).await;
+            if !last && live(&d) {
+                return self.delete_when_written(gid, theirs, turn).await;
+            }
             for f in theirs {
                 delete_file(&f.place, &f.name).await?;
             }
@@ -611,17 +616,47 @@ impl Links {
         Ok(())
     }
 
+    /// Deletes files that a torrent has let go, once nothing writes to them any more.
+    pub(super) async fn delete_when_written(&self, gid: &str, mut files: Vec<&TorrentFile>, turn: MutexGuard<'_, ()>) -> Result<(), String> {
+        // Other torrents need not wait for this one's disk.
+        drop(turn);
+        let settled = self.settled(gid).await;
+        let _turn = self.torrents.turn.lock().await;
+        let now = self.store().moved.get(gid).map_or_else(|| gid.to_string(), |(to, _)| to.clone());
+        // Chosen again meanwhile, it stays. While the choice is open none is chosen.
+        let again = match self.torrent_row(&now).await {
+            Ok(d) if d["pathweftChoose"] != "true" => self.torrent_files(&now).await.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        files.retain(|f| !again.iter().any(|a| a.index == f.index));
+        if !settled && !files.is_empty() {
+            let places: Vec<String> = files.iter().map(|f| f.place.display().to_string()).collect();
+            return Err(format!("It is off the list, but its drive does not answer, so it was not deleted: {}", places.join(", ")));
+        }
+        for f in files {
+            delete_file(&f.place, &f.name).await?;
+        }
+        Ok(())
+    }
+
     /// A write that began before a file was let go would make it again. The engine says when there is none left.
-    pub(super) async fn settled(&self, gid: &str) {
-        let mut lost = 0;
+    /// False when one did not end in time.
+    async fn settled(&self, gid: &str) -> bool {
+        let (mut lost, since) = (0, tokio::time::Instant::now());
         while lost < 3 && !self.torrents.stop.load(SeqCst) {
             match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["status", "pathweftFiles"])]).await {
-                Ok(d) if live(&d) && d["pathweftFiles"]["settled"] == false => lost = 0,
+                Ok(d) if live(&d) && d["pathweftFiles"]["settled"] == false => {
+                    if since.elapsed() >= LAST_WRITE {
+                        return false;
+                    }
+                    lost = 0;
+                }
                 Err(CallError::Uncertain(_)) => lost += 1,
-                _ => return,
+                _ => return true,
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        true
     }
 
     /// Files that were let go after the end are not fetched when the torrent starts again.

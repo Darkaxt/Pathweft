@@ -4,7 +4,7 @@
 use super::*;
 use crate::links::Placed;
 use crate::links::torbox::ALONE;
-use crate::links::torrent_files::{TorrentFile, delete_file};
+use crate::links::torrent_files::TorrentFile;
 
 const COPYING: &str = "It is being copied to its folder";
 const GONE: &str = "It is no longer in the list as it was; ask for the state";
@@ -284,7 +284,19 @@ impl Links {
     /// Only files that nobody else wants leave the download: no other submission, and not the owner, who chose them himself.
     async fn let_go_part(&self, id: &str, gid: &str, files: &Of, delete: bool) -> Result<(), String> {
         let numbers: Vec<usize> = files.iter().map(|(_, n, _)| *n).collect();
-        let free = self.let_go_numbers(id, gid, &numbers, delete).await?;
+        let free = match self.let_go_numbers(id, gid, &numbers, delete).await {
+            Ok(free) => free,
+            Err(e) => {
+                // What left the download all the same was only not deleted, and says so.
+                if let Ok(there) = self.torrent_files(gid).await {
+                    let mut b = self.programs.book();
+                    for (at, ..) in files.iter().filter(|(_, n, _)| !there.iter().any(|f| f.index == *n)) {
+                        b.mark(id, *at, |i| (i.state, i.error) = (State::Cancelled, e.clone()));
+                    }
+                }
+                return Err(e);
+            }
+        };
         let mut b = self.programs.book();
         for (at, n, _) in files {
             b.mark(id, *at, |i| {
@@ -352,6 +364,7 @@ impl Links {
     /// The last files of a torrent go, and somebody still has to choose from it: it waits for that choice again, without them. None of them
     /// starts with a Resume, and what is chosen next does not come on top of them.
     async fn back_to_the_choice(&self, gid: &str, files: &[TorrentFile], delete: bool) -> Result<(), String> {
+        let turn = self.torrents.turn.lock().await;
         let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
         let live = matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"));
         if live {
@@ -369,13 +382,7 @@ impl Links {
             }
         })?;
         let _ = self.rpc.save_session().await;
-        if delete {
-            self.settled(gid).await;
-            for f in files {
-                delete_file(&f.place, &f.name).await?;
-            }
-        }
-        Ok(())
+        if delete { self.delete_when_written(gid, files.iter().collect(), turn).await } else { Ok(()) }
     }
 
     /// After files of a shared download were asked for: they run although another submission paused them, or they wait when this one is paused
