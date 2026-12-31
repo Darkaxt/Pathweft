@@ -50,7 +50,7 @@ impl super::RequestGroup {
         Arc::clone(&self.uri_notify)
     }
 
-    fn notify_uri_changed(&self) {
+    pub(super) fn notify_uri_changed(&self) {
         self.uri_generation
             .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.uri_notify.notify_waiters();
