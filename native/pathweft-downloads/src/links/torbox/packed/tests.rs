@@ -36,9 +36,21 @@ impl Web for Account {
 type Given = Arc<Mutex<Vec<(String, Value)>>>;
 
 async fn links(hash: &str, name: &'static str, files: &[&'static str]) -> (Arc<Links>, PathBuf, Given) {
+    let (l, dir, given) = packed_engine(false).await;
+    l.set_test_torbox_account(TorBox::new(Arc::new(Account { hash: hash.into(), name, files: files.to_vec() }), "key".into()), "both");
+    (l, dir, given)
+}
+
+/// The fresh handoff also checks that the program adopts the held engine row.
+async fn packed_engine(show_held_magnet: bool) -> (Arc<Links>, PathBuf, Given) {
     let given = Given::default();
     let kept = Arc::clone(&given);
+    let released = Mutex::new(false);
     let (l, dir) = test_links(mock_rpc(move |method, params| {
+        let row = || kept.lock().unwrap().last().map(|(_, options)| json!({
+            "gid": "g9", "status": if *released.lock().unwrap() { "waiting" } else { "paused" },
+            "dir": options["dir"], "pathweftMark": options["pathweft-mark"],
+        }));
         let result = match method {
             "aria2.addUri" | "aria2.addTorrent" | "pathweft.addUri" | "pathweft.addTorrent" => {
                 let options = params.as_array().unwrap().iter().find(|p| p.is_object()).cloned().unwrap_or_default();
@@ -47,11 +59,18 @@ async fn links(hash: &str, name: &'static str, files: &[&'static str]) -> (Arc<L
                 if method.starts_with("aria2") { json!("g9") } else { json!({ "gid": "g9", "joined": false }) }
             }
             "aria2.getGlobalOption" => json!({}),
+            "aria2.tellWaiting" if show_held_magnet && params[1] == 0 => json!(row().into_iter().collect::<Vec<_>>()),
+            "aria2.tellStatus" if show_held_magnet && params[1] == "g9" => row().expect("status of the added magnet"),
+            "aria2.unpauseChosen" if show_held_magnet && params[1] == "g9" => {
+                // The magnet has not fetched the metadata yet, so the engine lets it run.
+                *released.lock().unwrap() = true;
+                json!({ "gid": "g9", "left": false })
+            }
+            "aria2.saveSession" => json!("OK"),
             _ => json!([]),
         };
         json!({ "jsonrpc": "2.0", "id": "pathweft", "result": result })
     }).await);
-    l.set_test_torbox_account(TorBox::new(Arc::new(Account { hash: hash.into(), name, files: files.to_vec() }), "key".into()), "both");
     (l, dir, given)
 }
 
@@ -239,7 +258,7 @@ impl Web for FreshAccount {
 
 #[tokio::test]
 async fn a_fresh_torbox_pack_after_create_takes_the_same_way() {
-    let (l, dir, given) = links(HASH, "Set", &["Set.zip"]).await;
+    let (l, dir, given) = packed_engine(true).await;
     let account = Arc::new(FreshAccount { hash: HASH.into(), created: std::sync::atomic::AtomicUsize::new(0) });
     l.set_test_torbox_account(TorBox::new(Arc::clone(&account) as Arc<dyn Web>, "key".into()), "both");
     let folder = dir.join("fresh");
@@ -251,8 +270,9 @@ async fn a_fresh_torbox_pack_after_create_takes_the_same_way() {
     l.ask_torbox().await;
     let given = given.lock().unwrap().clone();
     let [(url, options)] = given.as_slice() else { panic!("{given:?}") };
-    assert_eq!((url.as_str(), &options["pause-metadata"], dir_of(options)), (MAGNET, &json!("true"), folder));
+    assert_eq!((url.as_str(), &options["pause"], &options["pause-metadata"], dir_of(options)), (MAGNET, &json!("true"), &json!("true"), folder));
     assert_eq!(from_torbox(&l), Vec::<String>::new());
+    assert!(l.store().jobs.is_empty(), "the engine took over the TorBox job");
     let after = l.program_status(&id).await.unwrap();
     let file = &after["submission"]["files"][0];
     assert_eq!((&file["torbox"], &file["download"]), (&json!(false), &json!("g9")), "{after}");
