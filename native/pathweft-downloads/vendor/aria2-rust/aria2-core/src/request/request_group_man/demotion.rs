@@ -349,6 +349,11 @@ impl super::RequestGroupMan {
         group: &Arc<std::sync::RwLock<RequestGroup>>,
     ) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
         let g = group.recover();
+        // Pathweft (#733): the description of a torrent in a link list is for the download that waits for it. As a torrent of its own it
+        // brought all files. Its options do not say so: those of the add are laid over them.
+        if g.belongs_to_gid().is_some() {
+            return Vec::new();
+        }
 
         // Extract download info while context is still available.
         let info = extract_download_info(&g);

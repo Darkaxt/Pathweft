@@ -365,9 +365,7 @@ impl RequestGroupMan {
                 let own_numbers = false;
                 let parent_select = parent_select.as_ref().filter(|_| !own_numbers);
                 let parent_places = parent_places.as_ref().filter(|_| !own_numbers);
-                // Its own choice, made by the names in the list, stays.
-                let takes_choice = !own_numbers && (parent_select.is_some() || is_torrent);
-                if takes_choice {
+                if parent_select.is_some() || is_torrent {
                     changes.insert(
                         "select-file".to_string(),
                         serde_json::Value::String(parent_select.cloned().unwrap_or_default()),
@@ -393,12 +391,10 @@ impl RequestGroupMan {
                 }
                 if !changes.is_empty() {
                     let _ = cg.apply_runtime_options(changes);
-                    if takes_choice {
+                    if parent_select.is_some() || is_torrent {
                         let _ = cg.apply_select_file_to_context(parent_select.map(String::as_str));
                     }
-                    if !own_numbers {
-                        let _ = cg.apply_file_places_to_context(parent_places.map(String::as_str));
-                    }
+                    let _ = cg.apply_file_places_to_context(parent_places.map(String::as_str));
                 }
                 if !parent_extra_trackers.is_empty() {
                     cg.append_bt_trackers(&parent_extra_trackers);
