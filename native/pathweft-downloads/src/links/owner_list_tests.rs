@@ -139,6 +139,7 @@ async fn a_list_that_an_earlier_version_saved_is_the_owners() {
     let new = ["aria2-rust-choice-in-torrent=", "pathweft-listed=", "pathweft-file-places="];
     let old: Vec<String> = saved.lines().filter(|l| !new.iter().any(|n| l.trim().starts_with(n))).map(|l| l.replace(" select-file=2", " select-file=3")).collect();
     std::fs::write(&session, old.join("\n") + "\n").unwrap();
+    println!("{saved}");
 
     let s = start(&dir).await;
     s.links.settle_kept(|store| store.torrents.clear());
