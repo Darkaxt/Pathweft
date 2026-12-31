@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
 
-use super::info_hash_index::{IncomingTorrentJoin, info_hash_from_hex, places_of_added};
+use super::info_hash_index::{IncomingTorrentJoin, info_hash_from_hex, info_hashes_from_magnet, places_of_added};
 use super::{InfoHashKey, RequestGroupMan};
 use crate::error::{Aria2Error, Result};
 use crate::request::request_group::file_selection::{
@@ -35,7 +35,15 @@ fn is_of(result: &DownloadResult, keys: &[InfoHashKey]) -> bool {
     matches!(result.status, DownloadStatus::Complete | DownloadStatus::Error(_))
         && result.followed_by.is_empty()
         && (result.info_hash_keys().iter().any(|key| keys.contains(key))
-            || info_hash_from_hex(&result.info_hash).is_some_and(|key| keys.contains(&key)))
+            || info_hash_from_hex(&result.info_hash).is_some_and(|key| keys.contains(&key))
+            || is_magnet_of(result, keys))
+}
+
+/// A magnet that failed before its description came is told without a hash; its address has it.
+fn is_magnet_of(result: &DownloadResult, keys: &[InfoHashKey]) -> bool {
+    let uris = result.files.iter().flat_map(|file| &file.uris);
+    uris.filter_map(|uri| aria2_protocol::bittorrent::magnet::MagnetLink::parse(&uri.uri).ok())
+        .any(|magnet| info_hashes_from_magnet(&magnet).iter().any(|key| keys.contains(key)))
 }
 
 fn choice(ended: &DownloadResult, incoming: &IncomingTorrentJoin) -> Result<Choice> {

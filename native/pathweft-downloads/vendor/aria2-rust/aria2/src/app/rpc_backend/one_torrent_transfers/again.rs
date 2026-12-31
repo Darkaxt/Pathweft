@@ -154,3 +154,27 @@ async fn places_named_before_the_description_is_there_are_used() {
         host.stop().await;
     }
 }
+
+/// It failed before anybody knew its files, so only its address tells which torrent it is.
+#[tokio::test]
+async fn a_magnet_that_failed_without_a_description_goes_on_in_its_row() {
+    let (host, swarm) = (Host::start().await, torrent_of(&FOUR, 0).await);
+    let first = host.add_uri(&swarm.magnet, host.options("1")).await;
+    within("the peer", || swarm.seed.met.load(Ordering::SeqCst) > 0).await;
+    let group = host.app.request_man.group_by_hex(&first.gid).unwrap();
+    group.recover().mark_error("nobody has it".to_string());
+    drop(group);
+    within("the failure", || host.live().is_empty()).await;
+    let result = host.app.request_man.find_stopped_result(&first.gid).unwrap();
+    assert!(matches!(result.status, DownloadStatus::Error(_)), "{:?}", result.status);
+    assert!(result.files.iter().all(|file| file.name.is_empty()));
+
+    swarm.seed.allow.send_replace(ALL);
+    let again = host.add_torrent(&swarm.torrent, host.options("3")).await;
+    assert_eq!((again.joined, &again.gid), (true, &first.gid));
+    host.all_done().await;
+    assert_eq!(rows(&host), [first.gid.clone()]);
+    assert!(read(&host.file("one")) == real(&swarm.seed, &FOUR, 1));
+    assert!(read(&host.file("three")) == real(&swarm.seed, &FOUR, 3));
+    host.stop().await;
+}
