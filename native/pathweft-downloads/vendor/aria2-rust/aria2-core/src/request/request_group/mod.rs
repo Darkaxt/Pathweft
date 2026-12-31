@@ -51,6 +51,7 @@ pub use dependency::BtDependencyResolution;
 pub use dependency::{BtDependency, BtFileMapping};
 pub use dependency::{CompletionDependency, Dependency, NoDependency};
 pub use download_result::{DownloadResult, FileEntry, UriEntry};
+pub use own_places::ClaimedFile;
 pub use group::RequestGroup;
 pub use group_id::GroupId;
 pub use halt_reason::{DownloadControlFlags, HaltReason};

@@ -69,7 +69,7 @@ impl CoreRpcBackend {
             info.pathweft_stages = Some(group.told_stages());
         }
         if file_mode.include_claimed {
-            info.pathweft_claimed = Some(group.claimed_files());
+            info.pathweft_claimed = Some(claimed(group.claimed_files()));
         }
         if file_mode.include_summary {
             info.pathweft_files = Some(build_files_summary_with_bitfield(
@@ -216,7 +216,7 @@ impl CoreRpcBackend {
             info.pathweft_stages = Some(result.told_stages());
         }
         if file_mode.include_claimed {
-            info.pathweft_claimed = Some(result.claimed_files());
+            info.pathweft_claimed = Some(claimed(result.claimed_files()));
         }
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
@@ -540,3 +540,14 @@ mod tests;
 #[cfg(test)]
 #[path = "query/extra_tests.rs"]
 mod extra_tests;
+
+fn claimed(files: Vec<aria2_core::request::request_group::ClaimedFile>) -> Vec<aria2_rpc::types::PathweftClaimedFile> {
+    let told = |file: aria2_core::request::request_group::ClaimedFile| aria2_rpc::types::PathweftClaimedFile {
+        index: file.index,
+        path: file.path,
+        id: file.id,
+        written: file.written,
+        changed: file.changed,
+    };
+    files.into_iter().map(told).collect()
+}

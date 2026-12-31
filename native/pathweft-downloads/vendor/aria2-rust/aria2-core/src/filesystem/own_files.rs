@@ -195,7 +195,12 @@ impl OwnFiles {
 
     /// Whether the file at this place is the one that was written, and nobody has touched it since.
     pub(crate) fn is_own(&self, path: &Path) -> bool {
-        self.known(path).is_some_and(|mark| Mark::at(path) == Some(mark))
+        self.own_mark(path).is_some()
+    }
+
+    /// The same, with the evidence that was compared.
+    pub(crate) fn own_mark(&self, path: &Path) -> Option<Mark> {
+        self.known(path).filter(|mark| Mark::at(path) == Some(*mark))
     }
 
     /// `marks`: from the state beside the torrent, which can be newer than the session, or be left without one. True when the file is
