@@ -366,7 +366,6 @@ fn download_result_to_entry_parts(result: &DownloadResult) -> Option<SessionPart
     }
     if let Some(name) = result.output_name()
         && !options.contains_key("out")
-        && !options.contains_key("pathweft-output")
     {
         options.insert("aria2-rust-output-name".to_string(), name.to_string());
     }

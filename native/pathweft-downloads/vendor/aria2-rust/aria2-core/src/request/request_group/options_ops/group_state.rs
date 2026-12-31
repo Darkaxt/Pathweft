@@ -79,10 +79,11 @@ impl super::super::RequestGroup {
         });
         options.extend(self.pending_options());
         self.tell_own_trackers_only(&mut options);
+        self.carried().tell_list_name(&mut options);
         options
     }
 
-    fn is_torrent(&self) -> bool {
+    pub(in crate::request::request_group) fn is_torrent(&self) -> bool {
         self.info_hash_hex().or_else(|| self.get_bt_info_hash_hex()).is_some()
     }
 
