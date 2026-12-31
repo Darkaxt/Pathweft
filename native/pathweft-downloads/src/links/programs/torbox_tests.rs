@@ -21,7 +21,7 @@ async fn plain_torbox_split_updates_submission_and_controls() {
     let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
     let orig_job = l.store().jobs[0].clone();
     assert!(orig_job.asked.is_some());
-    l.split(&orig_job, Section::Webdl, &entry(7, vec![tb_file(1, "file.bin", 100)]));
+    l.split(&orig_job, Section::Webdl, &entry(7, vec![tb_file(1, "file.bin", 100)])).await;
     let new_id = l.store().jobs[0].id.clone();
     assert_ne!(new_id, orig_job.id);
     let paused = l.program_change(&sub_id, "pause", &[]).await.unwrap();
@@ -47,7 +47,7 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     let added = Arc::clone(&l).program_add(o, vec![Some(f.clone())], true, None).await.unwrap();
     let sub1 = added["submission"]["id"].as_str().unwrap().to_string();
     let orig1 = l.store().jobs[0].clone();
-    l.split(&orig1, Section::Webdl, &entry(7, vec![tb_file(1, "after.bin", 100)]));
+    l.split(&orig1, Section::Webdl, &entry(7, vec![tb_file(1, "after.bin", 100)])).await;
     // Reopen Links on the same folder after finished registration + real split.
     let reopen = || Links::new(rpc.clone(), Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap())), Arc::new(std::sync::RwLock::new(crate::settings::Settings::default())), Default::default(), &dir, Default::default()).unwrap();
     let reopened1 = reopen();
@@ -66,10 +66,10 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     plan.asked.insert(0, super::super::Asked { mark: lists::mark(&sub2, 0), upload: false, choose: false });
     l.add(vec![(0, Some(f))], plan).await;
     let orig2 = l.store().jobs.iter().find(|j| j.asked.as_ref().is_some_and(|a| a.mark == lists::mark(&sub2, 0))).unwrap().clone();
-    l.split(&orig2, Section::Webdl, &entry(9, vec![tb_file(1, "mid.bin", 200)]));
+    l.split(&orig2, Section::Webdl, &entry(9, vec![tb_file(1, "mid.bin", 200)])).await;
     // Both follow_programs() and another submission's split must leave s.parted intact while adding.is_some().
     l.follow_programs().await;
-    l.split(&orig_other, Section::Webdl, &entry(10, vec![tb_file(1, "other.bin", 50)]));
+    l.split(&orig_other, Section::Webdl, &entry(10, vec![tb_file(1, "other.bin", 50)])).await;
     assert!(!l.store().parted.is_empty());
     // Restart on the same folder without ever calling program_added.
     let reopened2 = reopen();
@@ -110,7 +110,7 @@ async fn plain_torbox_split_into_two_files() {
     let added = Arc::clone(&l).program_add(o, vec![Some(f)], true, None).await.unwrap();
     let sub_id = added["submission"]["id"].as_str().unwrap().to_string();
     let orig_job = l.store().jobs[0].clone();
-    l.split(&orig_job, Section::Webdl, &entry(8, vec![tb_file(1, "a.bin", 10), tb_file(2, "b.bin", 20)]));
+    l.split(&orig_job, Section::Webdl, &entry(8, vec![tb_file(1, "a.bin", 10), tb_file(2, "b.bin", 20)])).await;
     let st = l.program_status(&sub_id).await.unwrap();
     let files = st["submission"]["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);

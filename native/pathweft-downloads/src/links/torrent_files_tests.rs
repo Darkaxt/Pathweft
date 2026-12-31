@@ -15,6 +15,8 @@ mod lists;
 mod disk;
 #[path = "torrent_joins_tests.rs"]
 mod joins;
+#[path = "torrent_pack_tests.rs"]
+mod pack;
 
 /// `Set` with files of so many bytes, each named `N.bin`.
 async fn set_of(count: usize, length: usize, allow: usize) -> Swarm {

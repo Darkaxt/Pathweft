@@ -1,6 +1,6 @@
 //! The whole engine with a peer, a tracker and web servers on this PC, for the test programs of this folder.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -257,7 +257,7 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>, calls: bool) {
 
     let mut allow = seed.allow.subscribe();
     let mut queue = VecDeque::<(u32, u32, u32)>::new();
-    let mut description_asked = false;
+    let mut description_asked = BTreeSet::new();
     let mut pace = tokio::time::interval(seed.pace);
     pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -279,7 +279,11 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>, calls: bool) {
                         let taken_back = (number(1), number(5), number(9));
                         queue.retain(|block| *block != taken_back);
                     }
-                    Some(20) if frame[1] == 3 => description_asked = true,
+                    Some(20) if frame[1] == 3 => {
+                        let asked = String::from_utf8_lossy(&frame[2..]).into_owned();
+                        let part = asked.split_once("5:piecei").and_then(|(_, n)| n.split('e').next()?.parse::<u32>().ok());
+                        description_asked.insert(part.unwrap_or(0));
+                    }
                     _ => {}
                 }
             }
@@ -303,13 +307,19 @@ async fn serve(mut stream: TcpStream, seed: Arc<Seed>, calls: bool) {
                 told = now;
             }
         }
-        if description_asked && *allow.borrow() > 0 {
-            description_asked = false;
-            seed.described.fetch_add(1, Ordering::SeqCst);
+        // A long description goes in parts of 16 KiB.
+        while *allow.borrow() > 0
+            && let Some(piece) = description_asked.pop_first()
+        {
+            if piece == 0 {
+                seed.described.fetch_add(1, Ordering::SeqCst);
+            }
+            let at = piece as usize * BLOCK;
+            let Some(part) = seed.info.get(at..seed.info.len().min(at + BLOCK)) else { continue };
             let payload = UtMetadataMessage::Data {
-                piece: 0,
+                piece,
                 total_size: seed.info.len() as u32,
-                data: seed.info.clone(),
+                data: part.to_vec(),
             }
             .to_payload();
             out.extend(serialize(&BtMessage::Extended { ext_id: 1, payload }));

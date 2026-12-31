@@ -4,6 +4,7 @@ use super::engine::merge_plan_options;
 use super::programs::Stands;
 use super::*;
 
+pub(super) mod packed;
 mod same;
 pub(super) use same::{Kept, hash_of};
 
@@ -113,7 +114,11 @@ impl Links {
             self.edit(&job.id, |j| if j.step != Step::Failed { j.after = now() + if a.upload { 3 } else { 60 }; j.note = format!("Waiting for TorBox: {}", e.message); });
             return;
         }
-        // Without TorBox the add goes the ordinary way (DL-14), with what was set and chosen for it.
+        self.without_torbox(job, e.message).await;
+    }
+
+    /// Without TorBox the add goes the ordinary way (DL-14), with what was set and chosen for it. `message`: why, for a link that has no other way.
+    async fn without_torbox(&self, job: &Job, message: String) {
         let mut o = options(&job.dir, job.plain);
         merge_plan_options(&mut o, &job.options, Vec::new(), false);
         if let Work::Torrent { path } = &job.work {
@@ -136,7 +141,7 @@ impl Links {
                 let own = Url::parse(link).ok().and_then(|u| host_for(&u));
                 self.edit(&job.id, |j| match own {
                     Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone(), key: key.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note.clear(); }
-                    None => j.fail(e.message),
+                    None => j.fail(message),
                 });
                 return;
             }
@@ -232,7 +237,7 @@ impl Links {
                 if let Some(error) = &e.error {
                     self.refused_by_torbox(&job, error).await;
                 } else if e.ready && !e.files.is_empty() {
-                    self.split(&job, section, e);
+                    self.split(&job, section, e).await;
                 } else {
                     self.edit(&job.id, |j| {
                         j.remote = Some(e.id);
@@ -249,10 +254,15 @@ impl Links {
         }
     }
 
-    /// What is ready becomes one job per file, for everybody who waited for it.
-    pub(super) fn split(&self, job: &Job, section: Section, e: &Entry) {
+    /// What is ready becomes one job per file, for everybody who waited for it. Whose files are not in it has them fetched here (#1016).
+    pub(super) async fn split(&self, job: &Job, section: Section, e: &Entry) {
+        let own = if section == Section::Torrents { self.own_files(job, e) } else { None };
         for job in self.ready_jobs(job, e) {
-            self.split_one(&job, section, e);
+            if section == Section::Torrents && packed::lacks_files(&job, e, own.as_deref()) {
+                self.take_pack(&job, e).await;
+            } else {
+                self.split_one(&job, section, e);
+            }
         }
     }
 
