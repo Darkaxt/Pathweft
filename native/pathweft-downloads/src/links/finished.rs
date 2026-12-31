@@ -2,7 +2,7 @@
 
 use super::mirrors::folder_and_name;
 use super::torrent_copies::Look;
-use super::torrent_files::TorrentFile;
+use super::torrent_files::{FileId, TorrentFile};
 use super::{Links, Store, now};
 use crate::modules::write_json_atomic;
 use serde::{Deserialize, Serialize};
@@ -32,11 +32,33 @@ struct Finish {
     /// The place that was asked for, of a file that got another name because of one that was there (#980).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     asked: String,
+    /// When the file of a torrent was last written as it was told, in milliseconds since 1970: later than `time` when it was written
+    /// again for a neighbour. 0 in the list of an earlier version.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    written: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn written(place: &Path) -> Option<u64> {
+    let at = std::fs::metadata(place).and_then(|m| m.modified()).ok()?;
+    u64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+impl Finish {
+    /// What lies there is what was noted: nobody wrote to it since.
+    fn is_still(&self, written: Option<u64>) -> bool {
+        written.is_some_and(|at| at == self.written || at / 1000 <= self.time)
+    }
 }
 
 #[derive(Default)]
 struct State {
     list: Vec<Finish>,
+    /// Complete files whose torrent goes on under another id, by the new id of the file: the old one.
+    handed: HashMap<String, String>,
     /// The complete files of torrents that were looked at in this run, by download: the list does not keep all of a long one.
     seen: HashMap<String, BTreeSet<usize>>,
     /// The engine's counts when its list was last read.
@@ -78,6 +100,7 @@ fn finish(d: &Value, time: u64) -> Option<Finish> {
         gid: d["gid"].as_str()?.into(),
         by_file: torrent && d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1),
         asked: String::new(),
+        written: 0,
     })
 }
 
@@ -139,19 +162,33 @@ impl Finished {
         self.state().seen.retain(|gid, _| there.contains(gid.as_str()));
     }
 
+    /// The torrent `old` is added again as `new`. Its whole files stay finished, also when the engine writes them again: a piece that they
+    /// share with a file that is chosen now is fetched once more, as an ended torrent keeps nothing of the others (#985).
+    pub(super) fn hand_over(&self, old: &str, new: &str, files: &[TorrentFile]) {
+        let mut state = self.state();
+        for f in files.iter().filter(|f| f.state == "complete") {
+            let id = |gid: &str| FileId { gid: gid.into(), index: f.index }.to_string();
+            let (from, at) = (id(old), written(&f.place));
+            if state.list.iter().any(|k| k.gid == from && k.is_still(at)) {
+                state.handed.insert(id(new), from);
+            }
+        }
+    }
+
     /// One complete file of the torrent `set`. The first look after a start brings no news. The engine tells a whole file at each start of its
-    /// torrent, also under a new id: it is news when it was written after it was noted (#985).
+    /// torrent, also under a new id: it is news when it was written after it was noted, unless it was handed over (#985).
     pub(super) fn note_file(&self, id: String, f: &TorrentFile, time: u64, set: &str, look: Look) {
         let (Some(dir), Some(name)) = (f.place.parent(), f.place.file_name().and_then(|n| n.to_str())) else { return };
         let gid = id.split('#').next().unwrap_or("").to_string();
         let news = look != Look::Start;
-        let written = std::fs::metadata(&f.place).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|t| t.as_secs());
+        let at = written(&f.place);
         let mut state = self.state();
+        let handed = state.handed.remove(&id);
         state.seen.entry(gid.clone()).or_default().insert(f.index);
         if state.list.iter().any(|k| k.gid == id) {
             return;
         }
-        let known = |k: &Finish| !news || written.is_some_and(|at| at <= k.time);
+        let known = |k: &Finish| !news || k.is_still(at) || handed.as_ref() == Some(&k.gid);
         // An earlier version listed the torrent as a whole.
         if state.list.iter().any(|k| !k.by_file && (k.gid == gid || k.name == set && !set.is_empty() && dir.starts_with(&k.dir)) && known(k)) {
             return;
@@ -159,11 +196,11 @@ impl Finished {
         let asked = f.asked.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         // Programs find it by the id that it has now.
         if news && let Some(k) = state.list.iter_mut().find(|k| k.gid.contains('#') && k.name == name && k.dir == dir && k.size == f.length && known(k)) {
-            (k.gid, k.asked) = (id, asked);
+            (k.gid, k.asked, k.written) = (id, asked, at.unwrap_or(0));
             state.dirty = true;
             return;
         }
-        state.note(Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked }, !news);
+        state.note(Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked, written: at.unwrap_or(0) }, !news);
     }
 
     pub(super) fn flush(&self) {
@@ -376,6 +413,41 @@ mod tests {
             history.note_file("u#1".into(), &file, 2, "Set", Look::File(1));
         }
         assert_eq!(history.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["t", "u#1"]);
+    }
+
+    /// #985: only the hand-over tells a file that the engine wrote again for its neighbour from one that was fetched anew.
+    #[test]
+    fn a_file_that_is_handed_over_stays_finished_until_somebody_changes_it() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let place = dir.join("1.bin");
+        std::fs::write(&place, "whole").unwrap();
+        let written_at = |secs: u64| std::fs::File::options().write(true).open(&place).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        let history = Finished::open(&dir);
+        let file = TorrentFile { index: 1, place: place.clone(), length: 5, state: "complete", ..Default::default() };
+        let told = |gid: &str, time| history.note_file(format!("{gid}#1"), &file, time, "Set", Look::File(1));
+        let ids = || history.state().list.iter().map(|f| (f.gid.clone(), f.time)).collect::<Vec<_>>();
+        written_at(100);
+        told("a", 100);
+        // Twice: the second time it is already later than its entry.
+        for (old, new, at) in [("a", "b", 200), ("b", "c", 300)] {
+            history.hand_over(old, new, std::slice::from_ref(&file));
+            written_at(at);
+            told(new, at);
+            assert_eq!(ids(), [(format!("{new}#1"), 100)]);
+        }
+        // Changed or gone before the hand-over, it is fetched for its own sake.
+        written_at(400);
+        history.hand_over("c", "d", std::slice::from_ref(&file));
+        written_at(500);
+        told("d", 500);
+        std::fs::remove_file(&place).unwrap();
+        history.hand_over("d", "e", std::slice::from_ref(&file));
+        std::fs::write(&place, "whole").unwrap();
+        written_at(600);
+        told("e", 600);
+        assert_eq!(ids(), [("c#1".into(), 100), ("d#1".into(), 500), ("e#1".into(), 600)]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
