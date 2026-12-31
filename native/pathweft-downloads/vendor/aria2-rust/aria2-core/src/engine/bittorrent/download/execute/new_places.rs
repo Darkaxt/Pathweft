@@ -205,6 +205,9 @@ impl BtDownloadCommand {
                 There::SameLength if self.is_right(file, hashes).await? => {
                     return Ok(Ok(Settled { path: asked.clone(), right: true, own: true }));
                 }
+                _ if self.has_just_come(file, hashes, bits).await? => {
+                    return Ok(Ok(own(asked.clone())));
+                }
                 // Whoever asks for a check of what is there and allows to overwrite it wants it repaired.
                 There::SameLength if overwrite && (self.check_integrity || self.bt_seed_unverified) => {
                     return Ok(Ok(own(asked.clone())));

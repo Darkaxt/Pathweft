@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use super::moved_files::has_piece;
+use super::moved_files::{checked_ranges, has_piece};
 use super::new_places::{NewPlace, halted};
 use super::start_check::{piece_is_right, single_piece_is_right};
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
@@ -13,17 +13,25 @@ use crate::error::Result;
 use crate::request::request_group::Ownership;
 use crate::util::rwlock_ext::RwLockRecover;
 
-/// A file that a download made to its full length and did not write to yet: nobody loses anything with it.
-async fn holds_nothing(path: PathBuf) -> bool {
+/// A file that a download made to its full length and did not write to yet: nobody loses anything with it. `known`: ranges that count
+/// for nothing here.
+async fn holds_nothing(path: PathBuf, known: Vec<(u64, u64)>) -> bool {
     let read = move || -> std::io::Result<bool> {
         let mut file = std::fs::File::open(path)?;
-        let mut buffer = vec![0; 1 << 20];
+        let (mut buffer, mut at) = (vec![0; 1 << 20], 0);
         loop {
-            match file.read(&mut buffer)? {
-                0 => return Ok(true),
-                count if buffer[..count].iter().any(|byte| *byte != 0) => return Ok(false),
-                _ => {}
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                return Ok(true);
             }
+            let end = at + count as u64;
+            for &(from, to) in known.iter().filter(|(from, to)| *from < end && *to > at) {
+                buffer[(from.max(at) - at) as usize..(to.min(end) - at) as usize].fill(0);
+            }
+            if buffer[..count].iter().any(|byte| *byte != 0) {
+                return Ok(false);
+            }
+            at = end;
         }
     };
     matches!(tokio::task::spawn_blocking(read).await, Ok(Ok(true)))
@@ -61,8 +69,45 @@ impl BtDownloadCommand {
         }
         match self.noted_is_right(file, hashes, bits).await? {
             Some(right) => Ok(right),
-            None => Ok(holds_nothing(file.asked.clone()).await),
+            None => Ok(holds_nothing(file.asked.clone(), Vec::new()).await),
         }
+    }
+
+    /// A file that is moved can have come to its new place just before the program ended, without a word of it in the saved list. It is
+    /// this one when it holds the noted pieces and nothing else, or when the state beside a single file speaks for what is in it.
+    pub(super) async fn has_just_come(
+        &self,
+        file: &NewPlace,
+        hashes: Option<&PieceManager>,
+        bits: &[u8],
+    ) -> Result<bool> {
+        let moves = self.group.recover().unplaced_files().get(&file.index).is_some_and(|file| file.from.is_some());
+        if !moves || std::fs::metadata(&file.asked).map_or(true, |there| there.len() > file.length) {
+            return Ok(false);
+        }
+        let layout = self.multi_file_layout.as_ref();
+        if layout.is_none()
+            && let Some(beside) = self.bits_beside(&file.asked, false).await
+            && self.noted_is_right(file, hashes, &beside).await? == Some(true)
+        {
+            return Ok(true);
+        }
+        if self.noted_is_right(file, hashes, bits).await? != Some(true) {
+            return Ok(false);
+        }
+        let ranges = match (layout, hashes) {
+            (Some(layout), _) => layout
+                .get_file_info(file.index)
+                .map(|info| checked_ranges(info, layout.piece_length(), bits))
+                .unwrap_or_default(),
+            (None, Some(hashes)) => {
+                let length = u64::from(hashes.piece_length());
+                let noted = (0..hashes.num_pieces()).filter(|&piece| has_piece(bits, piece));
+                noted.map(|piece| (u64::from(piece) * length, (u64::from(piece) + 1) * length)).collect()
+            }
+            _ => return Ok(false),
+        };
+        Ok(holds_nothing(file.asked.clone(), ranges).await)
     }
 
     /// Whether all pieces that are noted for this file are in it. A piece that it shares counts only when it has none of its own.

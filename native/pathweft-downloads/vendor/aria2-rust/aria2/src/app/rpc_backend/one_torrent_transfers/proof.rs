@@ -177,6 +177,40 @@ async fn a_moved_file_that_is_not_chosen_is_not_made() {
     }
 }
 
+/// The program ended just after the pieces had gone to the new place: the saved list knows only that they were to go.
+#[tokio::test]
+async fn a_move_that_was_cut_off_goes_on_at_its_place() {
+    for more in [false, true] {
+        let (host, swarm, gid) = part_of_the_second(&[]).await;
+        host.pause(&gid).await;
+        let place = host.dir.path().join("other").join("two.bin");
+        host.change(&gid, json!({ "pathweft-file-places": format!("2={}", place.display()) })).await;
+        let dir = host.stop().await;
+        let mut there = vec![0; SECOND];
+        let had = (0..2).map(|n| n * PIECE..(n + 1) * PIECE).filter(|r| swarm.seed.sent.lock().unwrap().iter()
+            .filter(|(piece, _)| *piece as usize == 2 + r.start / PIECE).count() == PIECE / BLOCK);
+        for range in had {
+            there[range.clone()].copy_from_slice(&real(&swarm.seed, &EVEN, 2)[range]);
+        }
+        if more {
+            // Something of another file is in it too.
+            let free = there.iter().rposition(|byte| *byte == 0).unwrap();
+            there[free] = 7;
+        }
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::write(&place, &there).unwrap();
+        let host = Host::start_in(dir).await;
+        host.unpause(&gid).await;
+        swarm.seed.allow.send_replace(ALL);
+        host.all_done().await;
+        let real_place = if more { place.with_file_name("two.1.bin") } else { place.clone() };
+        assert_eq!(host.place_of(&gid, 2).await, real_place);
+        assert!(read(&real_place) == real(&swarm.seed, &EVEN, 2));
+        assert!(!more || read(&place) == there, "the other file has changed");
+        host.stop().await;
+    }
+}
+
 /// #982: with `bt-remove-unselected-file` only what the download wrote goes.
 #[tokio::test]
 async fn the_clean_up_leaves_files_of_others() {
@@ -207,6 +241,9 @@ async fn a_forced_stop_keeps_what_a_paused_torrent_has() {
     let gid = host.add_torrent(&swarm.torrent, host.options("1")).await.gid;
     host.checked(&gid, 1000).await;
     host.pause(&gid).await;
+    let group = host.app.request_man.group_by_hex(&gid).unwrap();
+    within("the end of its command", || group.recover().num_commands() == 0).await;
+    drop(group);
     let part = host.part_file(&swarm);
     assert!(part.exists());
 

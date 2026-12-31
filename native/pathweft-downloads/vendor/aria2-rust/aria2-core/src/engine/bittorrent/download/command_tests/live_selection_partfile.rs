@@ -440,7 +440,8 @@ async fn a_file_chosen_after_the_end_goes_to_its_place() {
     let (torrent2, _, _) = build_three_file_torrent(&tracker2);
     let mut opts2 = base_options(&dl_dir, &part_dir, "2,3");
     opts2.pathweft_file_places = Some(format!("3={}", custom_file3.display()));
-    opts2.check_integrity = true;
+    // Nothing says any more that file 2 is this download's, and the pieces it shares cannot be proven.
+    (opts2.check_integrity, opts2.allow_overwrite) = (true, true);
     let mut cmd2 = BtDownloadCommand::new(
         GroupId::new(8004),
         &torrent2,
