@@ -15,7 +15,13 @@ impl Host {
 
     async fn pause(&self, gid: &str) {
         self.call(BackendRequest::Pause { gid: gid.to_string() }).await;
-        within("the pause", || self.status(gid) == Some(DownloadStatus::Paused)).await;
+        let group = self.app.request_man.group_by_hex(gid).unwrap();
+        // Its command has ended too, or it could still take a place after the list was saved.
+        within("the pause", || {
+            let group = group.recover();
+            group.status() == DownloadStatus::Paused && group.num_commands() == 0
+        })
+        .await;
     }
 
     async fn unpause(&self, gid: &str) {
@@ -124,6 +130,39 @@ async fn a_state_without_a_list_of_places_speaks_for_no_other_file() {
     assert_eq!(host.place_of(&gid, 2).await, host.file("two.1.bin"));
     assert!(again(&swarm) <= 1, "fetched again");
     host.stop().await;
+}
+
+/// An older version ended before any piece of the file was whole. Its blocks are in the state beside the torrent, and nothing else is in it.
+#[tokio::test]
+async fn a_file_with_blocks_only_keeps_its_name() {
+    for foreign in [false, true] {
+        let (host, swarm) = (Host::start().await, torrent_of(&EVEN, 3).await);
+        // One piece only, so that no other one is begun.
+        swarm.seed.have.send_replace(vec![2]);
+        let gid = host.add_torrent(&swarm.torrent, host.options("2")).await.gid;
+        within("three blocks", || sent(&swarm.seed) == 3).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        host.pause(&gid).await;
+        let dir = host.stop().await;
+        std::fs::remove_file(dir.path().join("session.txt")).unwrap();
+        let host = Host::start_in(dir).await;
+        let place = host.file("two.bin");
+        let mut there = std::fs::read(&place).unwrap_or_default();
+        if foreign {
+            there.resize(SECOND, 0);
+            there[SECOND - 1] = 7;
+            std::fs::write(&place, &there).unwrap();
+        }
+        swarm.seed.have.send_replace((0..6).collect());
+        let gid = host.add_torrent(&swarm.torrent, host.options("2")).await.gid;
+        swarm.seed.allow.send_replace(ALL);
+        host.all_done().await;
+        let real_place = if foreign { host.file("two.1.bin") } else { place.clone() };
+        assert_eq!(host.place_of(&gid, 2).await, real_place);
+        assert!(read(&real_place) == real(&swarm.seed, &EVEN, 2));
+        assert!(!foreign || read(&place) == there, "the other file has changed");
+        host.stop().await;
+    }
 }
 
 /// #979: to look at what is there is no permission to write into it.
@@ -241,9 +280,6 @@ async fn a_forced_stop_keeps_what_a_paused_torrent_has() {
     let gid = host.add_torrent(&swarm.torrent, host.options("1")).await.gid;
     host.checked(&gid, 1000).await;
     host.pause(&gid).await;
-    let group = host.app.request_man.group_by_hex(&gid).unwrap();
-    within("the end of its command", || group.recover().num_commands() == 0).await;
-    drop(group);
     let part = host.part_file(&swarm);
     assert!(part.exists());
 

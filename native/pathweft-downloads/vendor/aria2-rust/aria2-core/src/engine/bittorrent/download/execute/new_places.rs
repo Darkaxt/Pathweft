@@ -91,13 +91,16 @@ impl BtDownloadCommand {
 
     /// The pieces in the state of this torrent that lies beside the output. `old`: also of one that names no torrent.
     pub(super) async fn bits_beside(&self, output: &Path, old: bool) -> Option<Vec<u8>> {
+        self.state_beside(output, old).await.map(|control| control.bitfield().to_vec())
+    }
+
+    pub(super) async fn state_beside(&self, output: &Path, old: bool) -> Option<ControlFile> {
         let hash = self.group.recover().get_bt_info_hash_hex().unwrap_or_default();
         let control = ControlFile::load(&ControlFile::control_path_for(output)).await;
-        let control = control.ok().flatten().filter(|control| match control.torrent_info_hash() {
+        control.ok().flatten().filter(|control| match control.torrent_info_hash() {
             Some(own) => hash.to_ascii_lowercase().starts_with(&hex::encode(own)),
             None => old && control.is_torrent_checkpoint(),
-        });
-        control.map(|control| control.bitfield().to_vec())
+        })
     }
 
     /// Before the start touches the disk.

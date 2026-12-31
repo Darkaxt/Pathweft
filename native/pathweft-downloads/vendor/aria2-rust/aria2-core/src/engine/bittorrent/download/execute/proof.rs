@@ -8,6 +8,7 @@ use super::moved_files::{checked_ranges, has_piece};
 use super::new_places::{NewPlace, halted};
 use super::start_check::{piece_is_right, single_piece_is_right};
 use crate::engine::bittorrent::download::command::BtDownloadCommand;
+use crate::engine::bittorrent::peer::message_handler::types::BLOCK_SIZE;
 use crate::engine::bittorrent::piece::PieceManager;
 use crate::error::Result;
 use crate::request::request_group::Ownership;
@@ -69,8 +70,29 @@ impl BtDownloadCommand {
         }
         match self.noted_is_right(file, hashes, bits).await? {
             Some(right) => Ok(right),
-            None => Ok(holds_nothing(file.asked.clone(), Vec::new()).await),
+            None => Ok(holds_nothing(file.asked.clone(), self.begun_ranges(file, hashes).await).await),
         }
+    }
+
+    /// Where the state beside the torrent has blocks of pieces that are not complete. They cannot be checked, but a file that holds
+    /// nothing outside of them is nobody else's.
+    async fn begun_ranges(&self, file: &NewPlace, hashes: Option<&PieceManager>) -> Vec<(u64, u64)> {
+        let state = self.state_beside(&self.output_path, true).await;
+        let (Some(state), Some(hashes)) = (state, hashes) else { return Vec::new() };
+        let nominal = u64::from(hashes.piece_length());
+        let info = self.multi_file_layout.as_ref().and_then(|layout| layout.get_file_info(file.index));
+        let start = info.map_or(0, |info| u64::from(info.start_piece) * nominal + u64::from(info.start_offset_in_piece));
+        let mut ranges = Vec::new();
+        for piece in state.in_flight_pieces() {
+            for block in (0..piece.bitfield.len() as u32 * 8).filter(|&block| has_piece(&piece.bitfield, block)) {
+                let at = u64::from(piece.index) * nominal + u64::from(block) * u64::from(BLOCK_SIZE);
+                let end = (at + u64::from(BLOCK_SIZE)).min(start + file.length);
+                if at.max(start) < end {
+                    ranges.push((at.max(start) - start, end - start));
+                }
+            }
+        }
+        ranges
     }
 
     /// A file that is moved can have come to its new place just before the program ended, without a word of it in the saved list. It is
