@@ -48,7 +48,7 @@ impl std::fmt::Display for FileId {
 }
 
 /// A file that is wanted, where, and whether the owner himself chose it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Want {
     pub index: usize,
     pub place: Option<PathBuf>,
@@ -153,8 +153,11 @@ impl Kept {
         self.whole |= other.whole;
         self.cleared.retain(|n| !other.own.contains(n));
         self.gone.retain(|n| !other.own.contains(n));
-        self.cleared.extend(other.cleared);
-        self.gone.extend(other.gone);
+        // What one side has and shows, the other one does not hide.
+        let shown = |t: &Self, n: usize| t.owns(n) && !t.hides(n);
+        let (cleared, gone): (Vec<usize>, Vec<usize>) = (other.cleared.iter().copied().filter(|n| !shown(self, *n)).collect(), other.gone.iter().copied().filter(|n| !shown(self, *n)).collect());
+        self.cleared.extend(cleared);
+        self.gone.extend(gone);
         self.own.extend(other.own);
         other.requests.into_iter().for_each(|r| self.ask(r));
         if self.whole {
@@ -204,6 +207,24 @@ impl Store {
             let hash = was.hash.clone();
             self.torrent_mut(new, &hash).take_in(was);
         }
+    }
+
+    /// `old` joined the download `new`, whose files are `there`. What one of them wants and shows stays in the list, and a file that both
+    /// have is copied to the place where `old` wanted it (#972, #973).
+    pub(super) fn torrent_joins(&mut self, old: &str, new: &str, had: &[Want], there: &[TorrentFile]) {
+        let hidden = |n: usize| self.torrent(new).is_some_and(|t| t.hides(n));
+        let shown: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !hidden(*n)).collect();
+        self.torrent_goes_on(old, new);
+        let t = self.torrent_mut(new, "");
+        t.show(shown.into_iter());
+        t.want(had, there);
+        if t.whole {
+            t.own.clear();
+        }
+        t.copies.retain(|c| !there.iter().any(|f| c.is(f.index, &f.place)));
+        // Of what is complete by now the engine tells nothing any more.
+        t.complete(&there.iter().filter(|f| f.state == "complete").collect::<Vec<_>>());
+        self.torrents.retain(|t| !t.is_empty());
     }
 
     fn torrent_mut(&mut self, gid: &str, hash: &str) -> &mut Kept {
@@ -387,6 +408,45 @@ impl Links {
             }
         }
         Ok(files)
+    }
+
+    /// The files that the failed download `gid` wants and shows, each at its place, before it joins `there`.
+    pub(super) async fn wanted_by(&self, gid: &str, there: &Value, options: &Map<String, Value>, places: &BTreeMap<usize, String>) -> Result<Vec<Want>, String> {
+        let d = self.torrent_row(gid).await?;
+        let mut files: Vec<(usize, PathBuf)> = if d["bittorrent"]["info"].is_object() {
+            chosen(&d).into_iter().map(|f| (f.index, f.place)).collect()
+        } else {
+            // Its description never came: the other one knows the names of those that both want.
+            let select = listed(options.get(SELECT).and_then(Value::as_str).unwrap_or(""));
+            let dir = Path::new(options.get("dir").and_then(Value::as_str).or(d["dir"].as_str()).unwrap_or(""));
+            let both = chosen(there).into_iter().filter(|f| there["bittorrent"]["info"].is_object() && (select.is_empty() || select.contains(&f.index)));
+            both.map(|f| (f.index, places.get(&f.index).map_or_else(|| dir.join(&f.name), PathBuf::from))).collect()
+        };
+        let s = self.store();
+        let kept = s.torrent(gid);
+        files.retain(|(n, _)| !kept.is_some_and(|t| t.hides(*n)));
+        // One that no program asked for is the owner's.
+        let own = |n: usize| kept.is_some_and(|t| t.owns(n)) || !self.programs.claims(gid, n);
+        Ok(files.into_iter().map(|(index, place)| Want { index, place: Some(place), own: own(index) }).collect())
+    }
+
+    /// The files of a download, also of one that has finished and left the engine: those of `had` then. None when nobody can say it now.
+    pub(super) async fn files_in(&self, gid: &str, had: &[Want]) -> Option<Vec<TorrentFile>> {
+        match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(KEYS)]).await {
+            Ok(d) => Some(chosen(&d)),
+            Err(CallError::Rejected(e)) if not_there(&e) => {
+                let mut files = Vec::new();
+                for w in had {
+                    let of = match self.finished.file(&FileId { gid: gid.into(), index: w.index }.to_string()).ok()? {
+                        None if had.len() == 1 => self.finished.file(gid).ok()?,
+                        of => of,
+                    };
+                    files.extend(of.map(|(place, name, length)| TorrentFile { index: w.index, name, place: place.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false }));
+                }
+                Some(files)
+            }
+            Err(_) => None,
+        }
     }
 
     /// Widens the choice of a torrent. A file that is there keeps its place and gets a new one as a copy.
@@ -587,7 +647,9 @@ impl Links {
         }
         let hidden = |n: usize| self.store().torrent(gid).is_some_and(|t| t.hides(n));
         let left: Vec<usize> = there.iter().map(|f| f.index).filter(|n| !files.contains(n)).collect();
-        let last = left.iter().all(|n| hidden(*n));
+        // Out of his sight, but a program still waits for it.
+        let waited = |n: usize| there.iter().any(|f| f.index == n && f.state != "complete") && self.programs.waits_for(gid, n);
+        let last = left.iter().all(|n| hidden(*n) && !waited(*n));
         if last {
             self.take_away(gid).await?;
             self.keep_torrent(gid, hash(&d), |t| {

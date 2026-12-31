@@ -12,6 +12,8 @@ mod changes;
 mod lists;
 #[path = "torrent_disk_tests.rs"]
 mod disk;
+#[path = "torrent_joins_tests.rs"]
+mod joins;
 
 /// `Set` with files of so many bytes, each named `N.bin`.
 async fn set_of(count: usize, length: usize, allow: usize) -> Swarm {
@@ -126,11 +128,16 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
 /// TORR-11: two downloads of one torrent in the saved list of an earlier version, file 1 paused and file 3 running in the folder `second`.
 /// The first is paused, so the list of the engine has the second first.
 async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
+    two_saved_of(dir, swarm, &[1], "3").await
+}
+
+/// The same with these files in each.
+async fn two_saved_of(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str) -> (Service, String, String) {
     let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
     let s = start(dir).await;
-    let paused = give(&s, swarm, &[1], "").await.gid;
+    let paused = give(&s, swarm, first, "").await.gid;
     s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
-    states(&s, &paused, &[(1, "paused")]).await;
+    states(&s, &paused, &first.iter().map(|n| (*n, "paused")).collect::<Vec<_>>()).await;
     // That version kept nothing beside the engine's list.
     s.links.keep_torrent(&paused, &hash, |t| *t = Default::default()).unwrap();
     s.end().await;
@@ -141,13 +148,13 @@ async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
     let folder = dir.out().join("second");
     let second: Vec<String> = saved.lines().filter(|l| !l.to_ascii_lowercase().starts_with(" pause=")).map(|l| match l.trim().split_once('=') {
         Some(("GID", _)) => format!(" GID={running}"),
-        Some(("select-file", _)) => " select-file=3".into(),
+        Some(("select-file", _)) => format!(" select-file={select}"),
         Some(("dir", _)) => format!(" dir={}", folder.to_string_lossy()),
         Some(("STATUS", _)) => " STATUS=waiting".into(),
         _ => l.into(),
     }).collect();
     let second = second.join("\n");
-    assert!(second.contains(" select-file=3") && second.contains(&running) && second.contains(" dir="), "{saved}");
+    assert!(second.contains(&format!(" select-file={select}")) && second.contains(&running) && second.contains(" dir="), "{saved}");
     std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
 
     let s = start(dir).await;
@@ -329,8 +336,8 @@ async fn pause_all_and_resume_all_leave_a_file_alone_that_was_paused_by_itself()
     s.end().await;
 }
 
-/// Hands each request on to the engine; the answer to the first add is lost.
-async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
+/// Hands each request on to the engine; the answer to the first call of `method` is lost.
+async fn losing(engine: String, method: &'static str) -> (u16, Arc<AtomicU64>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (port, adds) = (listener.local_addr().unwrap().port(), Arc::new(AtomicU64::new(0)));
     let counted = Arc::clone(&adds);
@@ -351,7 +358,7 @@ async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
                         break request[end + 4..].to_vec();
                     }
                 };
-                let is_add = String::from_utf8_lossy(&body).contains("pathweft.addTorrent");
+                let is_add = String::from_utf8_lossy(&body).contains(method);
                 let answer = reqwest::Client::builder().no_proxy().build().unwrap().post(&engine).header("Content-Type", "application/json").body(body).send().await.unwrap();
                 let (status, answer) = (answer.status().as_u16(), answer.bytes().await.unwrap());
                 if is_add && adds.fetch_add(1, SeqCst) == 0 {
@@ -369,7 +376,7 @@ async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
 async fn an_add_whose_answer_was_lost_is_asked_again_and_is_one_download() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let s = start(&dir).await;
-    let (port, adds) = losing(s.rpc.url().to_string()).await;
+    let (port, adds) = losing(s.rpc.url().to_string(), "pathweft.addTorrent").await;
     let (links, other) = test_links(RpcClient::new(port, "s").unwrap());
     let added = give_by(&links, &swarm, &[1, 2], Some(s.out.clone())).await;
     assert!(added.errors.is_empty(), "{added:?}");

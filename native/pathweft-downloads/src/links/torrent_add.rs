@@ -106,7 +106,7 @@ fn of_torrent(d: &Value, hash: &str) -> bool {
     uris.filter_map(|u| MagnetLink::parse(u["uri"].as_str()?).ok()).any(|m| m.info_hash_hex().eq_ignore_ascii_case(hash))
 }
 
-fn same_place(a: &Path, b: &Path) -> bool {
+pub(super) fn same_place(a: &Path, b: &Path) -> bool {
     key_of(&a.to_string_lossy()) == key_of(&b.to_string_lossy())
 }
 

@@ -119,7 +119,8 @@ impl Item {
 
     /// What the download says about this file, and whether all of it is there while the download may still be busy with others.
     pub(super) fn seen_as(&self, has: &Seen) -> (Own, bool) {
-        if self.file == 0 {
+        // A torrent of one file that joined another download is known by its number there.
+        if self.file == 0 && index_of(&self.id).is_none() {
             return (Own { name: has.name.clone(), path: has.path.clone(), size: has.size, done: has.done }, false);
         }
         if self.alone {
