@@ -117,6 +117,7 @@ mod tests {
         let short = StatusFileMode {
             include_files: false,
             include_summary: true,
+            include_stages: false,
         };
         let short_keys = json!(["gid", "pathweftFiles"]);
         for (method, params, expected) in [

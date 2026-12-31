@@ -153,6 +153,8 @@ pub struct BtDownloadCommand {
     /// `--check-integrity`: verify existing data against piece hashes before
     /// downloading (C++ `CheckIntegrityMan`).
     pub(crate) check_integrity: bool,
+    /// While it can write to the files (#947).
+    pub(crate) layout_in_use: Option<crate::request::request_group::LayoutInUse>,
     /// Only perform the piece hash check and terminate without peer discovery.
     pub(crate) hash_check_only: bool,
     /// Allow the BitTorrent completion hook/notification when an existing

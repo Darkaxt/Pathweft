@@ -183,6 +183,7 @@ impl BtDownloadCommand {
     /// torrent dependency. Torrent piece offsets stay unchanged while the
     /// destination files follow the Metalink mapping.
     fn apply_context_paths(&mut self) -> Result<()> {
+        self.layout_in_use = Some(self.group.recover().use_layout());
         let (paths, selected): (Vec<std::path::PathBuf>, Vec<bool>) = self
             .group
             .recover()
@@ -455,6 +456,7 @@ impl BtDownloadCommand {
                 .unwrap_or_else(|| crate::constants::DEFAULT_FILE_ALLOCATION.to_string()),
             secure_falloc: options.secure_falloc,
             check_integrity: options.check_integrity,
+            layout_in_use: None,
             hash_check_only: options.hash_check_only,
             bt_enable_hook_after_hash_check: options.bt_enable_hook_after_hash_check,
             bt_hash_check_seed: options.bt_hash_check_seed,

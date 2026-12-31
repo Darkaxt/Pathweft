@@ -329,6 +329,9 @@ struct Store {
     /// Rows being added again under the id that was chosen for them.
     #[serde(default)]
     moving: BTreeMap<String, Moving>,
+    /// The parts of link lists that waiting jobs own, by the id of the job (#885).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stages: BTreeMap<String, replacement::Stages>,
     /// The ids downloads had a moment ago, with their new ones: a list that was read before the change still has the old one.
     #[serde(skip)]
     moved: HashMap<String, (String, u64)>,

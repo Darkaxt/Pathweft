@@ -132,6 +132,8 @@ impl Links {
     /// The one way the list gets on the disk.
     pub(super) fn write(&self, s: &mut Store) -> Result<(), String> {
         s.split_headers();
+        let Store { jobs, stages, .. } = &mut *s;
+        stages.retain(|id, _| jobs.iter().any(|job| job.id == *id));
         crate::modules::write_json_atomic(&self.dir.join("links.json"), &*s)
     }
 
@@ -364,9 +366,54 @@ impl Links {
         }
     }
 
+    /// Asks the engine for the parts of the row `gid` that a waiting job goes on for, and writes them down with the job (#885): with
+    /// the row the engine forgets them. False while that is not certain.
+    async fn keep_stages(&self, gid: &str) -> bool {
+        let of_row = |s: &Store| s.stages.iter().find(|(_, kept)| kept.from.as_deref() == Some(gid)).map(|(id, _)| id.clone());
+        if of_row(&self.store()).is_none() {
+            return true;
+        }
+        let parts = match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid), json!(["pathweftStages"])]).await {
+            Ok(d) => d["pathweftStages"].as_array().into_iter().flatten().filter_map(|part| part.as_str().map(str::to_string)).collect(),
+            Err(CallError::Rejected(e)) if not_there(&e) => Vec::new(),
+            Err(_) => return false,
+        };
+        let mut s = self.store();
+        let Some(id) = of_row(&s) else { return true };
+        let before = s.stages.clone();
+        if parts.is_empty() {
+            s.stages.remove(&id);
+        } else {
+            s.stages.insert(id, Stages { from: None, parts });
+        }
+        let kept = self.write(&mut s);
+        if let Err(e) = &kept {
+            tracing::warn!("{e}");
+            s.stages = before;
+        }
+        kept.is_ok()
+    }
+
+    /// Gives the parts that a waiting job owns to the row it becomes. False while they are not known.
+    pub(super) async fn give_stages(&self, job: &str, options: &mut Map<String, Value>) -> bool {
+        let from = self.store().stages.get(job).and_then(|kept| kept.from.clone());
+        if let Some(gid) = from
+            && !self.keep_stages(&gid).await
+        {
+            return false;
+        }
+        if let Some(kept) = self.store().stages.get(job) {
+            options.insert("pathweft-stages".into(), json!(kept.parts));
+        }
+        true
+    }
+
     /// Takes the engine's row of a replaced download away. Until that is certain and the session
     /// no longer has it, the row counts for nothing: it is not shown, not tried again and no finished download.
     pub(super) async fn drop_result(&self, gid: &str) {
+        if !self.keep_stages(gid).await {
+            return;
+        }
         let gone = self.rpc.remove_download_result(gid).await.is_ok()
             || matches!(self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await, Err(CallError::Rejected(e)) if not_there(&e));
         if !gone {
@@ -419,7 +466,9 @@ impl Links {
                 if let Some(from) = &from {
                     s.commit_move(from, gid);
                 }
-                s.replace_handed(gid, make)
+                s.replace_handed(gid, make)?;
+                s.stages.insert(id.clone(), Stages { from: Some(gid.to_string()), parts: Vec::new() });
+                Ok(())
             };
             self.change_id(&mut s, from.as_deref().unwrap_or(gid), &id, change)?;
             s.note_moved(gid, &id);
@@ -530,6 +579,16 @@ impl Links {
             CallError::Uncertain(_) => "The engine's answer was lost; it goes on by itself if the add arrived".into(),
         })
     }
+}
+
+/// The parts of a link list that go when the file of a waiting job has ended well.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Stages {
+    /// The row of the engine that still has to be asked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(default)]
+    parts: Vec<String>,
 }
 
 pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &str, mut options: Map<String, Value>, next: Next) -> Job {

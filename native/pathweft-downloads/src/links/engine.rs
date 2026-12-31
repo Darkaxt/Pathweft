@@ -482,7 +482,7 @@ impl Links {
         o.insert("gid".into(), json!(gid));
         job.single_use = o.get("use-head").and_then(Value::as_str) == Some("false");
         self.edit(&job_id, |j| j.single_use = job.single_use);
-        if self.save().is_err() {
+        if !self.give_stages(&job_id, &mut o).await || self.save().is_err() {
             self.edit(&job_id, |j| {
                 j.not_added();
                 j.after = now() + 30;

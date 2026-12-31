@@ -152,6 +152,8 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
             for file_index in layout.files_overlapping_piece(self.piece_index) {
                 if let Some(info) = layout.get_file_info(file_index)
                     && layout.is_file_selected(file_index)
+                    // Its bytes went into the part file, for the sake of a neighbour (#935).
+                    && layout.is_file_healthy(file_index)
                     && !self.session.emitted_complete_files.contains(&file_index)
                     && layout.file_completed_bytes(file_index, &bf) == info.length
                 {

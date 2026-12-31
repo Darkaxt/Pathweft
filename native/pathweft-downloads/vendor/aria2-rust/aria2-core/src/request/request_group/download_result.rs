@@ -443,6 +443,11 @@ impl DownloadResult {
         parsed.into()
     }
 
+    /// See `RequestGroup::told_stages`.
+    pub fn told_stages(&self) -> Vec<String> {
+        self.carried.told_stages()
+    }
+
     /// Return the declared output name captured from the group when it stopped.
     pub fn output_name(&self) -> Option<&str> {
         self.output_name.as_deref()

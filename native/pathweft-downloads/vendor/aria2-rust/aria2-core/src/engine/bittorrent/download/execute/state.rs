@@ -31,6 +31,8 @@ impl BtDownloadCommand {
         // If a part file is active, copy any newly selected files' bytes out
         // of the part file before integrity checking or resuming. Failed
         // imports record per-file errors without stopping other files.
+        self.group.recover().clear_bt_file_errors();
+        self.bring_moved_files().await;
         if let Some(ref layout) = self.multi_file_layout
             && layout.part_file().is_some()
         {
@@ -45,6 +47,7 @@ impl BtDownloadCommand {
             }
         }
 
+        self.find_unwritable_files()?;
         let payload_exists = self.bt_payload_exists();
         let checkpoint =
             crate::engine::bittorrent::persistence::checkpoint::BtCheckpoint::open_checked(
@@ -107,7 +110,9 @@ impl BtDownloadCommand {
                 .multi_file_layout
                 .as_ref()
                 .is_some_and(|layout| layout.part_file().is_some());
-            let task = if is_v2 || has_part_file {
+            // Files of a download that had ended or that were moved: some may not be there.
+            let some_files = has_part_file || self.group.recover().must_check_files();
+            let task = if is_v2 || some_files {
                 let hashes =
                     take_piece_manager(&mut meta.clone(), num_pieces, piece_length, total_size);
                 let check = StartCheck::new(
@@ -115,7 +120,7 @@ impl BtDownloadCommand {
                     self.multi_file_layout.clone(),
                     self.output_path.clone(),
                 );
-                (self.bt_payload_begun() || has_part_file)
+                (self.bt_payload_begun() || some_files)
                     .then(|| Box::new(check) as Box<dyn ci_man::CheckIntegrityTask>)
             } else if self.multi_file_layout.is_some() {
                 ci_man::multi_file_task(
@@ -198,7 +203,15 @@ impl BtDownloadCommand {
                 // normal piece download. The original public contract emits
                 // the BT completion hook at this seam and only continues
                 // into peer/seed setup when bt-hash-check-seed is enabled.
-                if verified_piece_indices.len() == num_pieces as usize && !self.hash_check_only {
+                let file_failed = self
+                    .multi_file_layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.first_selected_file_error().is_some());
+                // The bytes of a file that cannot be written are right in the part file, but it is not there (#935).
+                if verified_piece_indices.len() == num_pieces as usize
+                    && !self.hash_check_only
+                    && !file_failed
+                {
                     self.completed_bytes = total_size;
                     self.progress.set_completed_length(total_size);
                     self.hash_check_completed = true;
@@ -268,6 +281,7 @@ impl BtDownloadCommand {
                 .recover()
                 .set_bt_bitfield(Some(verified_bitfield));
         }
+        self.files_are_in_place();
         Ok(IntegrityPreparation {
             payload_exists,
             seed_unverified,
