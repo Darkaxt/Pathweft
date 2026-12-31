@@ -100,6 +100,86 @@ async fn a_write_that_never_ends_holds_up_no_other_torrent() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// #947: what the engine answers after the first of two files, or both, were let go. `Null`: its answer is lost.
+async fn deleted_after(files: &[usize], stop: bool, tell: impl Fn(u64, Value) -> Value + Send + Sync + 'static, others: Value) -> (bool, Result<(), String>) {
+    let scratch = Scratch::new();
+    let place = scratch.0.join("n1.bin");
+    std::fs::write(&place, b"old").unwrap();
+    let (file, changed, looks) = (place.clone(), AtomicBool::new(false), AtomicU64::new(0));
+    let rpc = mock_rpc(move |method, _| match method {
+        "aria2.tellStatus" if changed.load(SeqCst) => {
+            let mut d = running(&file, json!({}), true);
+            d["pathweftFiles"]["selected"].as_array_mut().unwrap().remove(0);
+            match tell(looks.fetch_add(1, SeqCst), d) {
+                refused if refused.is_string() => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": refused } }),
+                told => answer(told),
+            }
+        }
+        "aria2.tellStatus" => answer(running(&file, json!({}), true)),
+        "aria2.changeOption" | "aria2.removeDownloadResult" => {
+            changed.store(true, SeqCst);
+            answer(json!("OK"))
+        }
+        "aria2.getOption" => answer(json!({})),
+        "aria2.tellActive" => {
+            let mut rows = others.clone();
+            if rows == "same place" {
+                rows = json!([running(&file, json!({}), true)]);
+                rows[0]["gid"] = json!("00cd");
+            }
+            answer(rows)
+        }
+        "aria2.tellWaiting" | "aria2.tellStopped" => answer(json!([])),
+        _ => answer(json!("OK")),
+    })
+    .await;
+    let (links, dir) = test_links(rpc);
+    if stop {
+        let later = Arc::clone(&links);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            later.torrents.stop.store(true, SeqCst);
+        });
+    }
+    let done = tokio::time::timeout(Duration::from_secs(20), links.let_go_files("00ab", files, true)).await.expect("it waits for ever");
+    std::fs::remove_dir_all(dir).unwrap();
+    (!place.exists(), done.map_err(|e| {
+        assert!(e.contains("still on the disk") && e.contains(&place.display().to_string()), "{e}");
+        e
+    }))
+}
+
+fn unsettled(mut d: Value) -> Value {
+    d["pathweftFiles"]["settled"] = json!(false);
+    d
+}
+
+#[tokio::test]
+async fn a_file_is_deleted_only_on_a_certain_answer() {
+    const NOT_THERE: &str = "No such download for GID#00ab";
+    let stays = |what: &str, (deleted, done): (bool, Result<(), String>), why: &str| {
+        let error = done.err().unwrap_or_default();
+        (deleted || !error.contains(why)).then(|| format!("{what}: deleted {deleted}, {error:?}"))
+    };
+    let first: &[usize] = &[1];
+    let mut wrong = Vec::new();
+    wrong.extend(stays("three lost answers", deleted_after(first, false, |n, d| if n < 3 { Value::Null } else { d }, json!([])).await, "still being written"));
+    wrong.extend(stays("a stop", deleted_after(first, true, |_, d| unsettled(d), json!([])).await, "service stopped"));
+    wrong.extend(stays("a lookup that is lost", deleted_after(first, false, |n, d| if n == 0 { d } else { Value::Null }, json!([])).await, "chosen again"));
+    wrong.extend(stays("a lookup that is refused", deleted_after(first, false, |n, d| if n == 0 { d } else { json!("Unauthorized") }, json!([])).await, "chosen again"));
+    wrong.extend(stays("a refusal of another kind", deleted_after(first, false, |_, _| json!("Unauthorized"), json!([])).await, "still being written"));
+    wrong.extend(stays("an unreadable list", deleted_after(first, false, |_, d| d, json!("none")).await, "chosen again"));
+    wrong.extend(stays("another download at its place", deleted_after(first, false, |_, d| d, json!("same place")).await, "another download"));
+    wrong.extend(stays("the last file, answers lost", deleted_after(&[1, 2], false, |_, _| Value::Null, json!([])).await, "still being written"));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    let gone = |done: (bool, Result<(), String>)| assert_eq!(done, (true, Ok(())));
+    gone(deleted_after(first, false, |_, d| d, json!([])).await);
+    gone(deleted_after(first, false, |n, d| if n < 2 { Value::Null } else { d }, json!([])).await);
+    gone(deleted_after(first, false, |n, d| if n < 3 { unsettled(d) } else { d }, json!([])).await);
+    gone(deleted_after(&[1, 2], false, |_, _| json!(NOT_THERE), json!([])).await);
+}
+
 /// #935: two files share a piece, and a folder stands in the place of one.
 #[tokio::test]
 async fn a_file_that_cannot_be_written_is_told_and_comes_after_the_repair() {

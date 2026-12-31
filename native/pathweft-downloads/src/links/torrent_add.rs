@@ -12,7 +12,7 @@ use aria2_protocol::bittorrent::magnet::{MagnetLink, files_in_link};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What came of an add, as the engine tells it: `added` and `present` count from 1, None while the files are not known.
@@ -53,9 +53,17 @@ pub(super) struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     own: bool,
+    /// The files of the download that it came to, none of them for all: they lie where that one wants them, also when its own request is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beside: Option<Vec<usize>>,
 }
 
 impl Request {
+    /// Another request has the file at its place: this one gets a copy.
+    fn copies(&self, index: usize) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.is_empty() || b.contains(&index))
+    }
+
     /// Each chosen file with its place: in the folder that was asked for, or in the one of its own type.
     fn wants(&self, settings: &Settings, f: &Found) -> Vec<Want> {
         let base = Path::new(&settings.dir);
@@ -70,6 +78,22 @@ impl Request {
             Want { index: l.index, place: Some(place), own: self.own }
         }).collect()
     }
+}
+
+/// The same for a download whose request is not kept, as an earlier version left it: `at` are the places it has by number.
+fn requests_in(options: &Map<String, Value>, at: &BTreeMap<usize, String>, own: bool) -> Vec<Request> {
+    let text = |name: &str| options.get(name).and_then(Value::as_str).unwrap_or("");
+    let select = listed(text(SELECT));
+    let numbered = at.iter().filter(|(n, _)| select.is_empty() || select.contains(n));
+    let mut all: Vec<Request> = numbered.filter_map(|(n, place)| {
+        let place = Path::new(place);
+        Some(Request { folder: place.parent()?.into(), files: vec![*n], name: Some(place.file_name()?.to_str()?.into()), own, ..Default::default() })
+    }).collect();
+    let rest: Vec<usize> = select.iter().copied().filter(|n| !at.contains_key(n)).collect();
+    if select.is_empty() || !rest.is_empty() {
+        all.push(Request { folder: text("dir").into(), files: rest, name: Some(text("out").to_string()).filter(|n| !n.is_empty()), own, ..Default::default() });
+    }
+    all
 }
 
 /// What an add wants, for what is kept of its torrent.
@@ -98,15 +122,19 @@ fn id(d: &Value) -> String {
 }
 
 /// A magnet that failed before its description came has its hash in its address only.
-fn of_torrent(d: &Value, hash: &str) -> bool {
+pub(super) fn hash_in(d: &Value) -> String {
     if let Some(has) = d["infoHash"].as_str().filter(|h| !h.is_empty()) {
-        return has.eq_ignore_ascii_case(hash);
+        return has.into();
     }
-    let uris = d["pathweftFiles"]["first"]["uris"].as_array().into_iter().flatten();
-    uris.filter_map(|u| MagnetLink::parse(u["uri"].as_str()?).ok()).any(|m| m.info_hash_hex().eq_ignore_ascii_case(hash))
+    let mut uris = [&d["pathweftFiles"]["first"]["uris"], &d["files"][0]["uris"]].into_iter().filter_map(Value::as_array).flatten();
+    uris.find_map(|u| MagnetLink::parse(u["uri"].as_str()?).ok()).map(|m| m.info_hash_hex()).unwrap_or_default()
 }
 
-fn same_place(a: &Path, b: &Path) -> bool {
+fn of_torrent(d: &Value, hash: &str) -> bool {
+    hash_in(d).eq_ignore_ascii_case(hash)
+}
+
+pub(super) fn same_place(a: &Path, b: &Path) -> bool {
     key_of(&a.to_string_lossy()) == key_of(&b.to_string_lossy())
 }
 
@@ -117,7 +145,7 @@ fn live(d: &Value) -> bool {
 impl Links {
     fn request(&self, plan: &Plan, settings: &Settings, f: &Found, picked: Vec<usize>, name: Option<String>) -> Request {
         let below = plan.dir.is_none().then(|| self.place(&Plan { dir: Some(PathBuf::new()), ..plan.clone() }, settings, f));
-        Request { folder: self.place(plan, settings, f), below, files: picked, name, own: !plan.by_program }
+        Request { folder: self.place(plan, settings, f), below, files: picked, name, own: !plan.by_program, beside: None }
     }
 
     /// The files of a torrent in the list by their names in it; none while its description is not there.
@@ -141,6 +169,58 @@ impl Links {
         let mut f = Found::default();
         (f.name, f.files) = (Some(set.into()), files);
         Some(f).filter(|f| !f.files.is_empty())
+    }
+
+    /// What the failed download `gid` wants, whose description never came, when it joins `there`. When that one has no names either, nothing
+    /// yet: both requests are kept until the names are known, the one of `there` first, so that its files stay where they are.
+    pub(super) async fn wanted_unnamed(&self, gid: &str, there: &Value, options: &Map<String, Value>, at: &BTreeMap<usize, String>) -> Result<Vec<Want>, String> {
+        if options.get("pause-metadata").is_some_and(|p| p == "true") {
+            return Ok(Vec::new());
+        }
+        let to = id(there);
+        let (mut mine, asked) = {
+            let s = self.store();
+            (s.torrent(gid).map(|t| t.requests.clone()).unwrap_or_default(), s.torrent(&to).is_some_and(|t| !t.requests.is_empty()))
+        };
+        let programs = self.programs.has_download(gid);
+        if mine.is_empty() && (!programs || self.programs.is_shared(gid)) {
+            mine = requests_in(options, at, true);
+        }
+        if programs {
+            // They choose theirs themselves once the names are known.
+            mine.retain(|r| r.own);
+            self.keep_torrent(gid, "", |t| t.requests.clone_from(&mine))?;
+            if mine.is_empty() {
+                return Ok(Vec::new());
+            }
+        }
+        if there["bittorrent"]["info"].is_object() {
+            let f = self.named(&to).await.ok_or("The engine did not answer")?;
+            let mut wants: Vec<Want> = Vec::new();
+            for w in mine.iter().flat_map(|r| r.wants(&self.settings(), &f)) {
+                // A place given by number comes before the folder.
+                if !(at.contains_key(&w.index) && wants.iter().any(|has| has.index == w.index)) {
+                    wants.push(w);
+                }
+            }
+            return Ok(wants);
+        }
+        if !asked && there["pathweftChoose"] != "true" {
+            let options: Map<String, Value> = self.rpc.get_option(&to).await.map_err(|_| "The engine did not answer")?.into_iter().collect();
+            let theirs = requests_in(&options, &by_file(options.get(PLACES).and_then(Value::as_str).unwrap_or("")), !self.programs.has_download(&to));
+            self.keep_torrent(&to, &hash_in(there), |t| theirs.into_iter().for_each(|r| t.ask(r)))?;
+        }
+        let beside = self.asked_for(&to);
+        mine.iter_mut().for_each(|r| r.beside.clone_from(&beside));
+        self.keep_torrent(gid, &hash_in(there), |t| t.requests = mine)?;
+        Ok(Vec::new())
+    }
+
+    /// The numbers of the files that are asked for without names, none of them for all. None: nothing is.
+    pub(super) fn asked_for(&self, gid: &str) -> Option<Vec<usize>> {
+        let s = self.store();
+        let requests = &s.torrent(gid).filter(|t| !t.requests.is_empty())?.requests;
+        Some(if requests.iter().any(|r| r.files.is_empty()) { Vec::new() } else { requests.iter().flat_map(|r| r.files.iter().copied()).collect::<BTreeSet<_>>().into_iter().collect() })
     }
 
     /// Adds a torrent or its magnet, or its files to the download that has it. `picked`: the chosen files, none for all.
@@ -275,10 +355,11 @@ impl Links {
         let was = chosen(&d);
         let mut there = was.clone();
         let (mut placed, mut moves) = (set.keys().copied().collect::<BTreeSet<usize>>(), false);
-        let wants: Vec<Want> = requests.iter().flat_map(|r| r.wants(&settings, &f)).filter(|w| was.iter().any(|t| t.index == w.index)).collect();
-        for w in &wants {
+        let all = requests.iter().flat_map(|r| r.wants(&settings, &f).into_iter().map(|w| (r.copies(w.index), w)));
+        let (copies, wants): (Vec<bool>, Vec<Want>) = all.filter(|(_, w)| was.iter().any(|t| t.index == w.index)).unzip();
+        for (w, copy) in wants.iter().zip(copies) {
             let (Some(file), Some(place)) = (there.iter_mut().find(|t| t.index == w.index), &w.place) else { continue };
-            if placed.insert(w.index) && live(&d) && file.state != "complete" && !same_place(&file.place, place) {
+            if !copy && placed.insert(w.index) && live(&d) && file.state != "complete" && !same_place(&file.place, place) {
                 file.place.clone_from(place);
                 set.insert(w.index, place.to_string_lossy().into_owned());
                 moves = true;

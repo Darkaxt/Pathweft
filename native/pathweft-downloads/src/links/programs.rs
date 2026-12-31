@@ -27,7 +27,7 @@ mod waiting;
 use super::torrent_files::{FileId, Want};
 use files::{file_id, gid_of, index_of};
 pub use full::{Go, Routes, Take, gone, shown_name};
-pub(super) use joined::with_files;
+pub(super) use joined::{with_files, without_files};
 pub(super) use routes::Stands;
 pub use waiting::waiting_for_choice;
 

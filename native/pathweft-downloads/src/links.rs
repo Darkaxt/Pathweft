@@ -319,6 +319,12 @@ struct Moving {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Store {
+    /// The files that a failed torrent wants, by its id, while it joins another download of the torrent: both keep their places (#972).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    joins: BTreeMap<String, Vec<torrent_files::Want>>,
+    /// Of these the programs choose their files once the other download knows their names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    later: BTreeMap<String, replacement::Later>,
     #[serde(default)]
     jobs: Vec<Job>,
     #[serde(default)]

@@ -83,7 +83,7 @@ impl Copy {
 
 impl Kept {
     /// These files are complete. True when that is news for a copy.
-    fn complete(&mut self, files: &[&TorrentFile]) -> bool {
+    pub(super) fn complete(&mut self, files: &[&TorrentFile]) -> bool {
         let mut news = false;
         for c in self.copies.iter_mut().filter(|c| !c.ready) {
             if let Some(f) = files.iter().find(|f| f.index == c.index) {
@@ -210,6 +210,10 @@ impl Links {
 
     async fn copy_loop(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         loop {
+            let unplaced = std::mem::take(&mut *self.torrents.unplaced.lock().unwrap_or_else(|e| e.into_inner()));
+            for gid in unplaced {
+                self.place_files(&gid).await;
+            }
             self.make_copies().await;
             tokio::select! {
                 stop = shutdown.changed() => if stop.is_err() || *shutdown.borrow() { return },

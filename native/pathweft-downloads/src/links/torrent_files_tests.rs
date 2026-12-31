@@ -12,6 +12,8 @@ mod changes;
 mod lists;
 #[path = "torrent_disk_tests.rs"]
 mod disk;
+#[path = "torrent_joins_tests.rs"]
+mod joins;
 
 /// `Set` with files of so many bytes, each named `N.bin`.
 async fn set_of(count: usize, length: usize, allow: usize) -> Swarm {
@@ -126,28 +128,33 @@ async fn a_magnet_that_names_its_files_makes_only_these_his() {
 /// TORR-11: two downloads of one torrent in the saved list of an earlier version, file 1 paused and file 3 running in the folder `second`.
 /// The first is paused, so the list of the engine has the second first.
 async fn two_saved(dir: &Scratch, swarm: &Swarm) -> (Service, String, String) {
-    let hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&swarm.torrent).unwrap().info_hash.as_hex();
-    let s = start(dir).await;
-    let paused = give(&s, swarm, &[1], "").await.gid;
-    s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
-    states(&s, &paused, &[(1, "paused")]).await;
-    // That version kept nothing beside the engine's list.
-    s.links.keep_torrent(&paused, &hash, |t| *t = Default::default()).unwrap();
-    s.end().await;
+    two_saved_of(dir, swarm, &[1], "3", |_, _| ()).await
+}
 
+/// The same with these files in each. `with`: what else that version knew of the second.
+async fn two_saved_of(dir: &Scratch, swarm: &Swarm, first: &[usize], select: &str, with: impl FnOnce(&Service, &str)) -> (Service, String, String) {
+    let s = start(dir).await;
+    let paused = give(&s, swarm, first, "").await.gid;
+    s.rpc.call_checked("aria2.pause", vec![json!(paused)]).await.unwrap();
+    states(&s, &paused, &first.iter().map(|n| (*n, "paused")).collect::<Vec<_>>()).await;
     let running = format!("{:016x}", u64::from_str_radix(&paused, 16).unwrap() + 1);
+    with(&s, &running);
+    s.end().await;
+    // That version kept nothing beside the engine's list.
+    let _ = std::fs::remove_file(dir.0.join("links.json"));
+
     let session = dir.0.join("session.txt");
     let saved = std::fs::read_to_string(&session).unwrap();
     let folder = dir.out().join("second");
     let second: Vec<String> = saved.lines().filter(|l| !l.to_ascii_lowercase().starts_with(" pause=")).map(|l| match l.trim().split_once('=') {
         Some(("GID", _)) => format!(" GID={running}"),
-        Some(("select-file", _)) => " select-file=3".into(),
+        Some(("select-file", _)) => format!(" select-file={select}"),
         Some(("dir", _)) => format!(" dir={}", folder.to_string_lossy()),
         Some(("STATUS", _)) => " STATUS=waiting".into(),
         _ => l.into(),
     }).collect();
     let second = second.join("\n");
-    assert!(second.contains(" select-file=3") && second.contains(&running) && second.contains(" dir="), "{saved}");
+    assert!(second.contains(&format!(" select-file={select}")) && second.contains(&running) && second.contains(" dir="), "{saved}");
     std::fs::write(&session, format!("{saved}\n{second}\n")).unwrap();
 
     let s = start(dir).await;
@@ -329,14 +336,19 @@ async fn pause_all_and_resume_all_leave_a_file_alone_that_was_paused_by_itself()
     s.end().await;
 }
 
-/// Hands each request on to the engine; the answer to the first add is lost.
-async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
+/// Hands each request on to the engine; the answer to the first call of `method` is lost.
+async fn losing(engine: String, method: &'static str) -> (u16, Arc<AtomicU64>) {
+    holding(engine, method, None).await
+}
+
+/// The same, or that answer comes when `held` is told.
+async fn holding(engine: String, method: &'static str, held: Option<Arc<tokio::sync::Notify>>) -> (u16, Arc<AtomicU64>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (port, adds) = (listener.local_addr().unwrap().port(), Arc::new(AtomicU64::new(0)));
     let counted = Arc::clone(&adds);
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
-            let (engine, adds) = (engine.clone(), Arc::clone(&counted));
+            let (engine, adds, held) = (engine.clone(), Arc::clone(&counted), held.clone());
             tokio::spawn(async move {
                 let (mut request, mut part) = (Vec::new(), vec![0u8; 16 * KIB]);
                 let body = loop {
@@ -351,11 +363,12 @@ async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
                         break request[end + 4..].to_vec();
                     }
                 };
-                let is_add = String::from_utf8_lossy(&body).contains("pathweft.addTorrent");
+                let is_add = String::from_utf8_lossy(&body).contains(method);
                 let answer = reqwest::Client::builder().no_proxy().build().unwrap().post(&engine).header("Content-Type", "application/json").body(body).send().await.unwrap();
                 let (status, answer) = (answer.status().as_u16(), answer.bytes().await.unwrap());
                 if is_add && adds.fetch_add(1, SeqCst) == 0 {
-                    return;
+                    let Some(held) = held else { return };
+                    held.notified().await;
                 }
                 let _ = stream.write_all(format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len()).as_bytes()).await;
                 let _ = stream.write_all(&answer).await;
@@ -369,7 +382,7 @@ async fn losing(engine: String) -> (u16, Arc<AtomicU64>) {
 async fn an_add_whose_answer_was_lost_is_asked_again_and_is_one_download() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let s = start(&dir).await;
-    let (port, adds) = losing(s.rpc.url().to_string()).await;
+    let (port, adds) = losing(s.rpc.url().to_string(), "pathweft.addTorrent").await;
     let (links, other) = test_links(RpcClient::new(port, "s").unwrap());
     let added = give_by(&links, &swarm, &[1, 2], Some(s.out.clone())).await;
     assert!(added.errors.is_empty(), "{added:?}");
@@ -613,6 +626,7 @@ async fn a_file_is_deleted_only_after_the_last_write_of_it() {
             answer(json!("OK"))
         }
         "aria2.getOption" => answer(json!({})),
+        "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => answer(json!([])),
         _ => answer(json!("OK")),
     })
     .await;
