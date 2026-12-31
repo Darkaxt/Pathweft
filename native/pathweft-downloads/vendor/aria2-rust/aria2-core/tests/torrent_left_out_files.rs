@@ -59,6 +59,32 @@ fn taken(path: &Path) -> usize {
     (high as usize) << 32 | low as usize
 }
 
+/// As the work on it leaves a file when it ends after this many bytes.
+fn give_back_first(path: &Path, bytes: usize) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        FILE_ZERO_DATA_INFORMATION, FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA,
+    };
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let first = FILE_ZERO_DATA_INFORMATION {
+        FileOffset: 0,
+        BeyondFinalZero: bytes as i64,
+    };
+    let size = size_of_val(&first) as u32;
+    for (code, input, size) in [
+        (FSCTL_SET_SPARSE, std::ptr::null(), 0),
+        (FSCTL_SET_ZERO_DATA, (&raw const first).cast(), size),
+    ] {
+        let (none, mut returned) = (std::ptr::null_mut(), 0);
+        // SAFETY: the file is open, and `first` has the size that is told and lives through the call.
+        let done = unsafe {
+            DeviceIoControl(file.as_raw_handle(), code, input, size, none, 0, &mut returned, std::ptr::null_mut())
+        };
+        assert!(done != 0, "{}", std::io::Error::last_os_error());
+    }
+}
+
 fn chosen_only(engine: &Engine) -> DownloadOptions {
     DownloadOptions {
         select_file: Some("2".into()),
@@ -139,6 +165,9 @@ async fn space_that_an_older_version_reserved_is_given_back() {
         std::fs::write(&path, content).unwrap();
         assert!(taken(&path) >= BIG - 1, "{name}");
     }
+    // #1013: the work on this one ended in the middle.
+    give_back_first(&set.join("zeros"), BIG / 2);
+    assert_eq!(taken(&set.join("zeros")), BIG / 2);
     std::fs::write(set.join("row.aria2"), b"of another row").unwrap();
     // One block of its second piece is there and noted in the control file.
     let start = FILES[..6].iter().map(|(_, l)| l).sum::<usize>();
@@ -197,6 +226,7 @@ async fn space_that_an_older_version_reserved_is_given_back() {
     assert!(read("chosen") == real(&swarm, "chosen"));
     assert!(read("before") == before);
     assert!(read("behind") == zeros);
+    assert!(read("zeros") == zeros);
     assert!(read("begun") == begun);
     assert!(read("data") == data);
     assert!(read("row") == zeros);

@@ -13,8 +13,9 @@
 //! than zero in the block it ends the work on this file, and a block of zeros reads the same after it was released.
 //!
 //! Each such file is read by one thread with the lowest priority for the disk: once up to its first other byte, so that
-//! nothing is released of a file with data, and again block by block. A file that was given back is sparse, so the next
-//! start does not read it again.
+//! nothing is released of a file with data, and again block by block. The work can end between two blocks, so the next
+//! start takes up a sparse file with what still takes space in its free ranges (#1013). Where that is nothing that can be
+//! given back, the file is not read.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -54,24 +55,24 @@ struct ReservedFile {
     free: Vec<Range<u64>>,
 }
 
-impl ReservedFile {
-    /// They end at multiples of their size: space is given back only for whole parts of the file.
-    fn blocks(&self) -> impl Iterator<Item = Range<u64>> + '_ {
-        self.free.iter().flat_map(|range| {
-            let mut from = range.start;
-            std::iter::from_fn(move || {
-                let block = from..range.end.min((from / AT_ONCE + 1) * AT_ONCE);
-                from = block.end;
-                (!block.is_empty()).then_some(block)
-            })
+/// They end at multiples of their size: space is given back only for whole parts of the file.
+fn blocks(ranges: &[Range<u64>]) -> impl Iterator<Item = Range<u64>> + '_ {
+    ranges.iter().flat_map(|range| {
+        let mut from = range.start;
+        std::iter::from_fn(move || {
+            let block = from..range.end.min((from / AT_ONCE + 1) * AT_ONCE);
+            from = block.end;
+            (!block.is_empty()).then_some(block)
         })
-    }
+    })
 }
 
 /// A file that was read as zeros.
 struct Zeros {
     /// Volume and number.
     id: (u32, u32, u32),
+    /// What of it can be given back.
+    left: Vec<Range<u64>>,
     reader: File,
     buffer: Vec<u8>,
 }
@@ -206,15 +207,17 @@ impl Job {
     fn give_back(&self) {
         for file in &self.files {
             let released = self.unused(file).and_then(|zeros| match zeros {
-                Some(mut zeros) => self.release(file, &mut zeros),
-                None => Ok(false),
+                Some(mut zeros) => {
+                    let bytes = zeros.left.iter().map(|r| r.end - r.start).sum::<u64>();
+                    Ok(self.release(file, &mut zeros)?.then_some(bytes))
+                }
+                None => Ok(None),
             });
             match released {
-                Ok(true) => {
-                    let bytes = file.free.iter().map(|r| r.end - r.start).sum::<u64>();
+                Ok(Some(bytes)) => {
                     tracing::info!(path = %file.path.display(), bytes, "Gave back the space reserved for a file that is not chosen");
                 }
-                Ok(false) => {}
+                Ok(None) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
                     tracing::debug!(path = %file.path.display(), %error, "Gave back no more of a file that is not chosen");
@@ -249,17 +252,36 @@ impl Job {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN)
             .open(&file.path)?;
         let state = FileState::of(&reader)?;
-        if !state.is_plain(file.length) || !sparse_file::is_supported(&reader) {
+        if !state.is_plain_or_sparse(file.length) || !sparse_file::is_supported(&reader) {
+            return Ok(None);
+        }
+        let (read, left) = if state.is_plain(file.length) {
+            (file.free.clone(), file.free.clone())
+        } else {
+            let mut taken = Vec::new();
+            for range in &file.free {
+                taken.extend(sparse_file::allocated(&reader, range)?);
+            }
+            // Of a smaller part nothing would be given back, at no start.
+            let whole = taken
+                .iter()
+                .map(|r| r.start.next_multiple_of(LEAST)..r.end / LEAST * LEAST)
+                .filter(|r| !r.is_empty())
+                .collect::<Vec<_>>();
+            (taken, whole)
+        };
+        if left.is_empty() {
             return Ok(None);
         }
         let mut buffer = vec![0; AT_ONCE as usize];
-        for block in file.blocks() {
+        for block in blocks(&read) {
             if !holds_zeros(&mut reader, &block, &mut buffer)? || !self.applies_to(file) {
                 return Ok(None);
             }
         }
         Ok(Some(Zeros {
             id: state.id(),
+            left,
             reader,
             buffer,
         }))
@@ -267,7 +289,8 @@ impl Job {
 
     /// False when it stopped before the end.
     fn release(&self, file: &ReservedFile, zeros: &mut Zeros) -> io::Result<bool> {
-        for block in file.blocks() {
+        let left = zeros.left.clone();
+        for block in blocks(&left) {
             if !self.release_block(file, zeros, &block)? {
                 return Ok(false);
             }
@@ -336,9 +359,13 @@ mod tests {
 
     /// A running download with one file that is not chosen and holds only zeros.
     fn reserved(dir: &Path) -> (Job, Arc<OutputPathReservation>) {
+        reserved_with(dir, LENGTH)
+    }
+
+    fn reserved_with(dir: &Path, length: u64) -> (Job, Arc<OutputPathReservation>) {
         let path = dir.join("left-out.bin");
-        std::fs::write(&path, vec![0; LENGTH as usize]).unwrap();
-        let entry = FileEntry::new(path.to_string_lossy().into_owned(), LENGTH, 0, Vec::new());
+        std::fs::write(&path, vec![0; length as usize]).unwrap();
+        let entry = FileEntry::new(path.to_string_lossy().into_owned(), length, 0, Vec::new());
         entry.set_requested_live(false);
         let mut context = DownloadContext::new_default();
         context.set_file_entries(vec![entry]);
@@ -354,8 +381,8 @@ mod tests {
             files: vec![ReservedFile {
                 entry: 0,
                 path,
-                length: LENGTH,
-                free: std::iter::once(0..LENGTH).collect(),
+                length,
+                free: std::iter::once(0..length).collect(),
             }],
         };
         (job, run)
@@ -397,7 +424,7 @@ mod tests {
                 .unwrap()
         };
         let mut other = open();
-        let block = job.files[0].blocks().next().unwrap();
+        let block = blocks(&job.files[0].free).next().unwrap();
         let released = job.release_block(&job.files[0], &mut zeros, &block);
         assert!(released.is_err(), "it is open");
         other.write_all(b"x").unwrap();
@@ -434,7 +461,7 @@ mod tests {
             own.accept(&file.path).unwrap();
             let mark = Mark::at(&file.path).unwrap();
             let mut zeros = job.unused(file).unwrap().unwrap();
-            for block in file.blocks().take(blocks_before) {
+            for block in blocks(&file.free).take(blocks_before) {
                 assert!(job.release_block(file, &mut zeros, &block).unwrap());
             }
 
@@ -446,8 +473,7 @@ mod tests {
             choose(&job, false);
             assert_eq!(Mark::at(&file.path), Some(mark), "no time tells of it");
 
-            let released = file
-                .blocks()
+            let released = blocks(&file.free)
                 .skip(blocks_before)
                 .try_fold(true, |all, block| {
                     Ok::<_, io::Error>(all && job.release_block(file, &mut zeros, &block)?)
@@ -485,17 +511,14 @@ mod tests {
             }
             io::Result::Ok(())
         });
-        let mut blocks = 0;
-        while !opened.is_finished() || blocks == 0 {
-            for block in job.files[0].blocks() {
+        while !opened.is_finished() {
+            for block in blocks(&job.files[0].free) {
                 // It fails while the writer has the file.
-                blocks += usize::from(
-                    job.release_block(&job.files[0], &mut zeros, &block)
-                        .unwrap_or(false),
-                );
+                let _ = job.release_block(&job.files[0], &mut zeros, &block);
             }
         }
         opened.join().unwrap().unwrap();
+        assert!(job.release(&job.files[0], &mut zeros).unwrap());
     }
 
     #[test]
@@ -504,9 +527,8 @@ mod tests {
         let (mut job, _run) = reserved(dir.path());
         // As with pieces that do not begin where a block does.
         job.files[0].free = vec![5..AT_ONCE + 5, AT_ONCE + LEAST + 5..LENGTH];
-        let blocks = job.files[0].blocks().collect::<Vec<_>>();
         assert_eq!(
-            blocks,
+            blocks(&job.files[0].free).collect::<Vec<_>>(),
             [
                 5..AT_ONCE,
                 AT_ONCE..AT_ONCE + 5,
@@ -519,6 +541,95 @@ mod tests {
         let path = &job.files[0].path;
         assert!(std::fs::read(path).unwrap() == vec![0; LENGTH as usize]);
         assert_eq!(taken(path), 0);
+    }
+
+    const LONG: u64 = 32 * AT_ONCE;
+
+    /// The file is chosen as soon as something of it was given back, and the work on it ends there.
+    fn stop_between_two_blocks(job: &Job) {
+        let file = &job.files[0];
+        let mut zeros = job.unused(file).unwrap().unwrap();
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let released = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !ended.load(Ordering::SeqCst) {
+                    // Whoever waits for this lock comes between two blocks.
+                    let _between = nothing_is_released();
+                    if taken(&file.path) < LONG {
+                        return choose(job, true);
+                    }
+                }
+            });
+            let released = job.release(file, &mut zeros);
+            ended.store(true, Ordering::SeqCst);
+            released
+        });
+        assert!(!released.unwrap());
+        assert!((1..LONG).contains(&taken(&file.path)));
+    }
+
+    /// Everything that is read of it fails until the returned file is closed.
+    fn unreadable(path: &Path) -> File {
+        let file = File::open(path).unwrap();
+        file.lock().unwrap();
+        file
+    }
+
+    /// #1013
+    #[test]
+    fn the_next_start_goes_on_where_the_work_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (job, _run) = reserved_with(dir.path(), LONG);
+        let file = &job.files[0];
+        stop_between_two_blocks(&job);
+        choose(&job, false);
+        let closed = unreadable(&file.path);
+        assert!(job.unused(file).is_err(), "it has to be read");
+        drop(closed);
+
+        job.give_back();
+        assert_eq!(taken(&file.path), 0);
+        let closed = unreadable(&file.path);
+        assert!(job.unused(file).unwrap().is_none(), "nothing is read");
+        drop(closed);
+        assert!(std::fs::read(&file.path).unwrap() == vec![0; LONG as usize]);
+    }
+
+    /// #1013
+    #[test]
+    fn a_piece_that_came_after_the_work_ended_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut job, run) = reserved_with(dir.path(), LONG);
+        let own = Arc::new(OwnFiles::default());
+        let Ok(run) = Arc::try_unwrap(run) else {
+            panic!("nobody else has it")
+        };
+        let run = Arc::new(run.guarded_by(Arc::clone(&own)));
+        job.run = Arc::downgrade(&run);
+        let path = job.files[0].path.clone();
+        own.accept(&path).unwrap();
+        stop_between_two_blocks(&job);
+        let at = LONG - AT_ONCE;
+        let piece = [7; LEAST as usize];
+        let writer = open_for_writing(&path).unwrap();
+        writer.seek_write(&piece, at).unwrap();
+        drop(writer);
+        choose(&job, false);
+        let before = taken(&path);
+        let mut expected = vec![0; LONG as usize];
+        expected[at as usize..][..piece.len()].copy_from_slice(&piece);
+
+        // Nobody checked it yet: a file with data in its free part is left alone.
+        job.give_back();
+        assert_eq!(taken(&path), before);
+        assert!(std::fs::read(&path).unwrap() == expected);
+
+        // The next start knows it.
+        job.files[0].free = vec![0..at, at + LEAST..LONG];
+        job.give_back();
+        assert_eq!(taken(&path), LEAST);
+        assert!(std::fs::read(&path).unwrap() == expected);
+        assert!(own.is_own(&path));
     }
 
     fn taken(path: &Path) -> u64 {
