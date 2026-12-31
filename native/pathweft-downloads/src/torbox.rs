@@ -2,6 +2,7 @@
 //! The key goes only to api.torbox.app and is never logged; its links hold a token too, so they are not logged either.
 
 use crate::resolver::hosts::on;
+use crate::resolver::text::safe_name;
 use crate::resolver::web::{Body, Req, Resp, Web};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,6 +65,31 @@ pub struct Entry {
     pub progress: f64,
     pub speed: u64,
     pub files: Vec<File>,
+}
+
+impl Entry {
+    /// TorBox can keep a torrent as one .zip, also when it was asked not to, and gives that as its only file (#1016). `own`: the paths of the
+    /// torrent's files where they are known, which its list has to have then. Otherwise a single .zip is a pack unless the torrent itself is
+    /// called like it. In doubt it is one: the engine always gets the right files.
+    pub fn is_pack(&self, own: Option<&[String]>) -> bool {
+        if let Some(own) = own {
+            let mut there = HashSet::new();
+            for f in &self.files {
+                there.insert(plain(f.folder.iter().chain([&f.name]).map(String::as_str)));
+                // The torrent's own folder may stand before the path.
+                there.insert(plain(f.folder.iter().skip(1).chain([&f.name]).map(String::as_str)));
+            }
+            return !own.iter().all(|path| there.contains(&plain(path.split(['/', '\\']))));
+        }
+        let [only] = self.files.as_slice() else { return false };
+        let name = safe_name(&only.name).to_lowercase();
+        name.ends_with(".zip") && name != safe_name(&self.name).to_lowercase()
+    }
+}
+
+/// A path as it is compared: names as they can be on the disk, without case.
+fn plain<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    parts.map(|p| safe_name(p).to_lowercase()).collect::<Vec<_>>().join("/")
 }
 
 /// What a create answers: the item's number, or none while it waits in TorBox's queue.
