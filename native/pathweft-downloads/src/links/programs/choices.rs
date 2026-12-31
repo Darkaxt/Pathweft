@@ -458,7 +458,8 @@ impl Links {
             let stays = |n: &&str| n.parse().is_ok_and(|n| has_number(had(PAUSED), n) && (had("select-file").is_empty() || has_number(had("select-file"), n)));
             change[PAUSED] = json!(list.split(',').filter(stays).collect::<Vec<_>>().join(","));
         }
-        if !start {
+        // One that runs would stop and start for this.
+        if !start && had("pause-metadata") == "true" {
             change["pause-metadata"] = json!("false");
         }
         let mut answer = self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change.clone()]).await;
