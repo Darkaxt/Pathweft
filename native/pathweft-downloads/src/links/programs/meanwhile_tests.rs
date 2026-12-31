@@ -265,11 +265,23 @@ async fn a_finish_that_no_event_told_is_noted_once_and_told_to_the_programs() {
     l.files_complete(&row, Look::File(1));
     l.files_complete(&row, Look::Round);
     assert_eq!(ids(&l), ["u#1", "u#2"], "the programs find them by the id they have now");
+    // #997: let go and chosen again it goes elsewhere, under the same id. The round finds that too.
+    let place = |n: usize| l.finished.file(&format!("u#{n}")).unwrap().unwrap().0;
+    let old = place(1);
+    let other = dir.join("b/Set/1.bin");
+    write(&dir.join("b"), &[1]);
+    row["pathweftFiles"]["selected"][0]["path"] = json!(other.to_string_lossy());
+    for look in [Look::Round, Look::File(1), Look::Round] {
+        l.files_complete(&row, look);
+        assert_eq!((ids(&l), PathBuf::from(place(1))), (vec!["u#2".into(), "u#1".into()], other.clone()));
+    }
+    row["pathweftFiles"]["selected"][0]["path"] = json!(old);
+    l.files_complete(&row, Look::File(1));
     // Fetched anew it has finished again.
     let file = std::fs::File::options().write(true).open(dir.join("Set/1.bin")).unwrap();
     file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
     row["gid"] = json!("v");
     l.files_complete(&row, Look::File(1));
-    assert_eq!(ids(&l), ["u#1", "u#2", "v#1"]);
+    assert_eq!(ids(&l), ["u#2", "u#1", "v#1"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

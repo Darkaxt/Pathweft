@@ -173,12 +173,15 @@ impl Links {
         let gid = d["gid"].as_str().unwrap_or("");
         let files = chosen(d);
         let files: Vec<&TorrentFile> = files.iter().filter(|f| f.state == "complete" && !matches!(look, Look::File(n) if n != f.index)).collect();
+        if look == Look::Round {
+            self.finished.see_only(gid, &files);
+        }
         if files.is_empty() {
             return;
         }
         if d["pathweftFiles"]["count"].as_u64().is_some_and(|n| n > 1) {
             let set = d["bittorrent"]["info"]["name"].as_str().unwrap_or("");
-            for f in files.iter().filter(|f| look != Look::Round || !self.finished.has_seen(gid, f.index)) {
+            for f in files.iter().filter(|f| look != Look::Round || !self.finished.has_seen(gid, f)) {
                 let id = FileId { gid: gid.into(), index: f.index }.to_string();
                 self.finished.note_file(id, f, now(), set, look);
             }

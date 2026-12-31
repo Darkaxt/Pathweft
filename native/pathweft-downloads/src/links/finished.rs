@@ -7,7 +7,7 @@ use super::{Links, Store, now};
 use crate::modules::write_json_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
@@ -59,8 +59,9 @@ struct State {
     list: Vec<Finish>,
     /// Complete files whose torrent goes on under another id, by the new id of the file: the old one.
     handed: HashMap<String, String>,
-    /// The complete files of torrents that were looked at in this run, by download: the list does not keep all of a long one.
-    seen: HashMap<String, BTreeSet<usize>>,
+    /// The complete files of torrents that were looked at in this run, by download, each with its place: the list does not keep all of a
+    /// long one.
+    seen: HashMap<String, HashMap<usize, PathBuf>>,
     /// The engine's counts when its list was last read.
     counts: String,
     dirty: bool,
@@ -153,9 +154,16 @@ impl Finished {
         self.state().list.iter().find(|f| f.gid == id && !f.asked.is_empty()).map(|f| f.asked.clone())
     }
 
-    /// Whether this file was complete at an earlier look of this run.
-    pub(super) fn has_seen(&self, gid: &str, index: usize) -> bool {
-        self.state().seen.get(gid).is_some_and(|files| files.contains(&index))
+    /// Whether this file was complete at this place at the last look of this run.
+    pub(super) fn has_seen(&self, gid: &str, f: &TorrentFile) -> bool {
+        self.state().seen.get(gid).and_then(|files| files.get(&f.index)).is_some_and(|place| *place == f.place)
+    }
+
+    /// Only these are complete now. One that comes back was fetched anew (#997).
+    pub(super) fn see_only(&self, gid: &str, files: &[&TorrentFile]) {
+        if let Some(seen) = self.state().seen.get_mut(gid) {
+            seen.retain(|n, _| files.iter().any(|f| f.index == *n));
+        }
     }
 
     pub(super) fn forget_seen(&self, there: &HashSet<&str>) {
@@ -184,8 +192,20 @@ impl Finished {
         let at = written(&f.place);
         let mut state = self.state();
         let handed = state.handed.remove(&id);
-        state.seen.entry(gid.clone()).or_default().insert(f.index);
-        if state.list.iter().any(|k| k.gid == id) {
+        state.seen.entry(gid.clone()).or_default().insert(f.index, f.place.clone());
+        let asked = f.asked.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(n) = state.list.iter().position(|k| k.gid == id) {
+            let k = &state.list[n];
+            let moved = k.name != name || k.dir != dir;
+            // Told once more it is no news. In another place, or written anew, it was let go and fetched again (#997).
+            if !moved && (!news || at.is_none() || k.is_still(at)) {
+                return;
+            }
+            let time = if news { time } else { k.time };
+            state.list.remove(n);
+            state.dirty = true;
+            let to = state.list.iter().rposition(|k| k.time <= time).map_or(0, |n| n + 1);
+            state.list.insert(to, Finish { time, name: name.into(), size: f.length, dir: dir.into(), gid: id, by_file: false, asked, written: at.unwrap_or(0) });
             return;
         }
         let known = |k: &Finish| !news || k.is_still(at) || handed.as_ref() == Some(&k.gid);
@@ -193,7 +213,6 @@ impl Finished {
         if state.list.iter().any(|k| !k.by_file && (k.gid == gid || k.name == set && !set.is_empty() && dir.starts_with(&k.dir)) && known(k)) {
             return;
         }
-        let asked = f.asked.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         // Programs find it by the id that it has now.
         if news && let Some(k) = state.list.iter_mut().find(|k| k.gid.contains('#') && k.name == name && k.dir == dir && k.size == f.length && known(k)) {
             (k.gid, k.asked, k.written) = (id, asked, at.unwrap_or(0));
@@ -413,6 +432,36 @@ mod tests {
             history.note_file("u#1".into(), &file, 2, "Set", Look::File(1));
         }
         assert_eq!(history.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["t", "u#1"]);
+    }
+
+    /// #997: the torrent and the number of the file stay the same.
+    #[test]
+    fn a_file_that_is_fetched_again_under_its_id_is_a_new_finish() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let history = Finished::open(&dir);
+        let file = |place: &Path, asked: Option<PathBuf>| TorrentFile { index: 1, place: place.into(), length: 5, state: "complete", asked, ..Default::default() };
+        let put = |place: &Path, secs: u64| {
+            std::fs::write(place, "whole").unwrap();
+            std::fs::File::options().write(true).open(place).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        };
+        let entry = || { let s = history.state(); assert_eq!(s.list.len(), 1); (s.list[0].dir.join(&s.list[0].name), s.list[0].time) };
+        let (a, b) = (dir.join("1.bin"), dir.join("b").join("1.1.bin"));
+        put(&a, 100);
+        for time in [100, 150] {
+            history.note_file("t#1".into(), &file(&a, None), time, "Set", Look::File(1));
+            assert_eq!(entry(), (a.clone(), 100), "told once more it is the same");
+        }
+        put(&b, 200);
+        history.note_file("t#1".into(), &file(&b, Some(dir.join("b").join("1.bin"))), 200, "Set", Look::File(1));
+        assert_eq!((entry(), history.asked("t#1")), ((b.clone(), 200), Some(dir.join("b").join("1.bin").to_string_lossy().into_owned())));
+        // Written anew at its place.
+        put(&b, 300);
+        history.note_file("t#1".into(), &file(&b, None), 300, "Set", Look::Start);
+        assert_eq!(entry(), (b.clone(), 200), "the first look brings no news");
+        history.note_file("t#1".into(), &file(&b, None), 300, "Set", Look::File(1));
+        assert_eq!(entry(), (b, 300));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// #985: only the hand-over tells a file that the engine wrote again for its neighbour from one that was fetched anew.
