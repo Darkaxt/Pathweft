@@ -12,7 +12,7 @@ impl Links {
     /// Takes files out of the choice, the last one with the download.
     pub(in crate::links) async fn let_go_files(&self, gid: &str, files: &[usize], delete_from_disk: bool) -> Result<(), String> {
         let turn = self.torrents.turn.lock().await;
-        let d = self.row_with_places(gid).await?;
+        let (d, placed, turn) = self.row_with_places(gid, turn).await?;
         let there = chosen(&d);
         let theirs: Vec<&TorrentFile> = there.iter().filter(|f| files.contains(&f.index)).collect();
         if theirs.is_empty() {
@@ -43,18 +43,27 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         if delete_from_disk {
-            return self.delete_when_certain(gid, theirs, last, turn).await;
+            let unknown: Vec<&TorrentFile> = theirs.iter().copied().filter(|f| !f.claimed).collect();
+            self.delete_when_certain(gid, theirs, last, turn).await?;
+            // A write that did not end may still make such a file.
+            if let (Err(why), false) = (placed, unknown.is_empty()) {
+                return stay(&unknown, why);
+            }
         }
         Ok(())
     }
 
-    /// The row of a torrent, once a file that has just got a place is there or has another name (#971).
-    async fn row_with_places(&self, gid: &str) -> Result<Value, String> {
+    /// The row of a torrent, once a file that has just got a place is there or has another name (#971), or why that is not known.
+    async fn row_with_places<'a>(&'a self, gid: &str, turn: MutexGuard<'a, ()>) -> Result<(Value, Result<(), &'static str>, MutexGuard<'a, ()>), String> {
         let d = self.torrent_row(gid).await?;
-        if d["status"] != "active" || chosen(&d).iter().all(|f| f.claimed) || self.settled(gid, false).await.is_err() {
-            return Ok(d);
+        if d["status"] != "active" || chosen(&d).iter().all(|f| f.claimed) {
+            return Ok((d, Ok(()), turn));
         }
-        self.torrent_row(gid).await
+        // Other torrents need not wait for this one's disk.
+        drop(turn);
+        let placed = self.settled(gid, false).await;
+        let turn = self.torrents.turn.lock().await;
+        Ok((self.torrent_row(gid).await?, placed, turn))
     }
 
     /// Deletes files that a torrent has let go, once nothing writes to them any more.
@@ -66,6 +75,9 @@ impl Links {
     async fn delete_when_certain(&self, gid: &str, mut files: Vec<&TorrentFile>, taken: bool, turn: MutexGuard<'_, ()>) -> Result<(), String> {
         // What lies at the place of the others is not of this download (#971).
         files.retain(|f| f.claimed);
+        if files.is_empty() {
+            return Ok(());
+        }
         // Other torrents need not wait for this one's disk.
         drop(turn);
         let written = self.settled(gid, taken).await;

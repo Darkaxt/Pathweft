@@ -100,6 +100,56 @@ async fn a_write_that_never_ends_holds_up_no_other_torrent() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// #947, #971: the file has not come to its place yet, and `tell` says how its writes stand after the first look.
+async fn unplaced(tell: impl Fn(Value) -> Value + Send + Sync + 'static) -> (Arc<Links>, PathBuf, Scratch) {
+    let scratch = Scratch::new();
+    let (file, looks) = (scratch.0.join("n1.bin"), AtomicU64::new(0));
+    std::fs::write(&file, b"another").unwrap();
+    let rpc = mock_rpc(move |method, params| match method {
+        "aria2.tellStatus" => {
+            let mut d = running(&file, json!({}), true);
+            if params.to_string().contains("00ab") {
+                d["pathweftFiles"]["selected"][0]["claimed"] = json!(false);
+                if looks.fetch_add(1, SeqCst) > 0 {
+                    d = tell(d);
+                }
+            }
+            answer(d)
+        }
+        "aria2.getOption" => answer(json!({})),
+        "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => answer(json!([])),
+        _ => answer(json!("OK")),
+    })
+    .await;
+    let (links, dir) = test_links(rpc);
+    (links, dir, scratch)
+}
+
+#[tokio::test]
+async fn a_wait_for_the_place_of_a_file_holds_up_no_other_torrent_and_is_told() {
+    let (links, dir, scratch) = unplaced(unsettled).await;
+    let slow = Arc::clone(&links);
+    let going = tokio::spawn(async move { slow.let_go_files("00ab", &[1], true).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let other = tokio::time::timeout(Duration::from_secs(5), links.pause_files("00cd", &[1], true)).await;
+    other.expect("another torrent waits for it").unwrap();
+    assert!(!going.is_finished());
+    links.torrents.stop.store(true, SeqCst);
+    let error = tokio::time::timeout(Duration::from_secs(20), going).await.expect("it waits for ever").unwrap().unwrap_err();
+    assert!(error.contains("n1.bin") && error.contains("not deleted"), "{error}");
+    assert_eq!(std::fs::read(scratch.0.join("n1.bin")).unwrap(), b"another");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Nothing writes any more: what lies there is another's, and there is nothing to delete.
+#[tokio::test]
+async fn a_file_that_never_got_its_place_leaves_nothing_to_delete() {
+    let (links, dir, scratch) = unplaced(|d| d).await;
+    links.let_go_files("00ab", &[1], true).await.unwrap();
+    assert_eq!(std::fs::read(scratch.0.join("n1.bin")).unwrap(), b"another");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// #947: what the engine answers after the first of two files, or both, were let go. `Null`: its answer is lost.
 async fn deleted_after(files: &[usize], stop: bool, tell: impl Fn(u64, Value) -> Value + Send + Sync + 'static, others: Value) -> (bool, Result<(), String>) {
     let scratch = Scratch::new();
