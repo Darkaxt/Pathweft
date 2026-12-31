@@ -131,29 +131,40 @@ impl RequestGroup {
         })
     }
 
-    /// #974: whether the changes give the file of a torrent with one file another place while a command writes it. Its writer cannot
-    /// be moved, so the change waits for a start of its own, and until then the known place is told.
-    /// Gives the place it is written at.
-    pub(crate) fn moves_written_file(
+    /// #974: the chosen files, from 0, that the changes give another place which the command that runs cannot bring them to, each with
+    /// the place it has: the writer of a torrent with one file cannot be moved, and one that only shares looks at no places. Such a
+    /// change waits for a start of its own, and until then the known place is told.
+    pub(crate) fn files_that_need_a_start(
         &self,
         changes: &HashMap<String, serde_json::Value>,
-    ) -> Option<String> {
-        let new = changes
+    ) -> Vec<(usize, String)> {
+        let places = changes
             .get(PLACES)
             .and_then(|value| value.as_str())
-            .and_then(|lines| place_in(lines, 1));
-        let (new, context) = (new?, self.get_download_context()?);
-        if !self.has_one_file(&context) || !self.is_being_written() {
-            return None;
+            .and_then(|lines| crate::config::parse_file_places(lines).ok());
+        let (Some(places), Some(context)) = (places, self.get_download_context()) else {
+            return Vec::new();
+        };
+        let written = self.is_being_written();
+        if !written && self.num_commands() == 0 || written && !self.has_one_file(&context) {
+            return Vec::new();
         }
-        let old = context.get_file_entries().first()?.effective_path();
-        (Path::new(&old) != Path::new(&new)).then_some(old)
+        let files = context.get_file_entries();
+        let moved = places.into_iter().filter_map(|(number, new)| {
+            let index = number.checked_sub(1)?;
+            let file = files.get(index).filter(|file| file.is_requested())?;
+            let old = file.effective_path();
+            (Path::new(&old) != Path::new(&new)).then_some((index, old))
+        });
+        moved.collect()
     }
 
-    /// Pieces can still arrive at `old` until the command has ended.
-    pub(crate) fn single_file_moves(&self, old: String) {
+    /// Pieces can still arrive at the old places until the command has ended.
+    pub(crate) fn files_move_at_start(&self, moved: Vec<(usize, String)>) {
         let mut carried = self.carried.recover_mut();
-        carried.unplaced.entry(0).or_default().from.get_or_insert(old.into());
+        for (index, old) in moved {
+            carried.unplaced.entry(index).or_default().from.get_or_insert(old.into());
+        }
     }
 
     #[cfg(feature = "bittorrent")]

@@ -259,3 +259,29 @@ async fn a_single_file_is_written_where_it_is_told() {
         host.stop().await;
     }
 }
+
+/// One of several files, while the whole torrent is only shared.
+#[tokio::test]
+async fn a_file_of_a_shared_torrent_goes_to_its_new_place() {
+    let (host, swarm) = (Host::start().await, torrent_of(&EVEN, ALL).await);
+    let gid = host.add_torrent(&swarm.torrent, with(&host.options("1,2"), "seed-time", "10")).await.gid;
+    host.checked(&gid, 4 * PIECE).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let place = host.put("two.bin", b"another");
+    host.change(&gid, json!({ "pathweft-file-places": format!("2={}", place.display()) })).await;
+    let beside = place.with_file_name("two.1.bin");
+    let mut told = Value::Null;
+    for _ in 0..1000 {
+        told = host.told(&gid, 2).await;
+        if told["delivered"] == json!(true) && Path::new(told["path"].as_str().unwrap()) == beside {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!((Path::new(told["path"].as_str().unwrap()), &told["delivered"]), (beside.as_path(), &json!(true)), "{told}, {:?}", host.left(""));
+    assert!(read(&beside) == real(&swarm.seed, &EVEN, 2));
+    assert_eq!(read(&place), b"another");
+    assert_eq!(host.place_of(&gid, 1).await, host.file("one.bin"));
+    assert_eq!(swarm.seed.again.load(Ordering::SeqCst), 0);
+    host.stop().await;
+}
