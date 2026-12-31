@@ -322,6 +322,10 @@ pub struct StatusInfo {
     /// The parts that the service keeps for a download that waits outside the engine (#885); only when asked for by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pathweft_stages: Option<Vec<String>>,
+    /// Pathweft #996: the numbers, from 1, of the files that the download wrote and that nobody has replaced or changed since, looked up on
+    /// the disk; only when asked for by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_claimed: Option<Vec<usize>>,
 }
 
 /// Compact summary of a download's files for list queries (`pathweftFiles`).
@@ -456,6 +460,7 @@ impl Default for StatusInfo {
             pathweft_web_seeds: None,
             pathweft_files: None,
             pathweft_stages: None,
+            pathweft_claimed: None,
         }
     }
 }

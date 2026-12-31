@@ -309,6 +309,7 @@ impl RequestGroup {
     }
 
     pub(crate) fn save_carried(&self, options: &mut HashMap<String, String>) {
+        self.look_at_held_places();
         self.carried().save(options);
     }
 

@@ -65,7 +65,7 @@ async fn a_file_that_is_chosen_again_looks_who_lies_at_its_place() {
                 host.pause(&gid).await;
                 let second = with(&host.options("2"), "pause", "true");
                 assert!(host.add_torrent(&swarm.torrent, second).await.joined);
-                host = Host::start_in(host.stop().await).await;
+                host = Host::start_in(host.end().await).await;
                 host.unpause(&gid).await;
             } else {
                 assert!(host.add_torrent(&swarm.torrent, host.options("2")).await.joined);
@@ -85,6 +85,103 @@ async fn a_file_that_is_chosen_again_looks_who_lies_at_its_place() {
                 assert!(again(&swarm) <= 1, "{case}: fetched again");
                 assert_eq!(host.left("downloads"), names(&["set/one.bin", "set/two.bin"]), "{case}");
             }
+            host.stop().await;
+        }
+    }
+}
+
+/// Another version of the file: what was fetched is the same, the rest is not. Nothing but the file itself tells that it is not ours.
+fn same_start(place: &Path) -> Vec<u8> {
+    let mut bytes = read(place);
+    bytes.resize(SECOND, 0);
+    for byte in bytes.iter_mut().filter(|byte| **byte == 0) {
+        *byte = 7;
+    }
+    std::fs::remove_file(place).unwrap();
+    std::fs::write(place, &bytes).unwrap();
+    bytes
+}
+
+/// #971: chosen again live, and after the program ended while it was written.
+#[tokio::test]
+async fn right_pieces_do_not_make_a_file_ours() {
+    for active in [false, true] {
+        let (mut host, swarm, gid) = part_of_the_second(&[]).await;
+        let place = host.file("two.bin");
+        let there;
+        if active {
+            let dir = host.stop().await;
+            there = same_start(&place);
+            host = Host::start_in(dir).await;
+        } else {
+            host.change(&gid, json!({ "select-file": "1" })).await;
+            host.settled(&gid).await;
+            there = same_start(&place);
+            assert!(host.add_torrent(&swarm.torrent, host.options("2")).await.joined);
+        }
+        swarm.seed.allow.send_replace(ALL);
+        host.all_done().await;
+        assert!(read(&place) == there, "active: {active}: the other file has changed");
+        assert!(read(&host.file("two.1.bin")) == real(&swarm.seed, &EVEN, 2), "active: {active}");
+        host.stop().await;
+    }
+}
+
+/// The program ended while it wrote: the list was saved before, and nobody has touched the file since.
+#[tokio::test]
+async fn a_file_goes_on_after_an_end_without_a_word() {
+    let (host, swarm, gid) = part_of_the_second(&[]).await;
+    let host = Host::start_in(host.stop().await).await;
+    swarm.seed.allow.send_replace(ALL);
+    host.all_done().await;
+    assert_eq!(host.place_of(&gid, 2).await, host.file("two.bin"));
+    assert!(read(&host.file("two.bin")) == real(&swarm.seed, &EVEN, 2));
+    assert!(!host.left("downloads").contains("set/two.1.bin"));
+    host.stop().await;
+}
+
+/// #982: the same for the clean-up.
+#[tokio::test]
+async fn the_clean_up_leaves_a_file_with_right_pieces() {
+    let (host, swarm, gid) = part_of_the_second(&[("bt-remove-unselected-file", "true")]).await;
+    host.change(&gid, json!({ "select-file": "1" })).await;
+    host.settled(&gid).await;
+    let place = host.file("two.bin");
+    let there = same_start(&place);
+    swarm.seed.allow.send_replace(ALL);
+    host.all_done().await;
+    assert!(read(&place) == there);
+    host.stop().await;
+}
+
+/// #996: asked by name, the engine looks at the disk whose files these are.
+#[tokio::test]
+async fn only_files_that_nobody_touched_are_claimed() {
+    async fn claimed(host: &Host, gid: &str) -> Value {
+        let request = BackendRequest::TellStatus { gid: gid.to_string(), keys: vec!["pathweftClaimed".to_string()] };
+        host.call(request).await.into_json_value().unwrap()["pathweftClaimed"].clone()
+    }
+    for replace in [false, true] {
+        for ended in [false, true] {
+            let case = format!("replace: {replace}, ended: {ended}");
+            let (host, swarm, gid) = part_of_the_second(&[]).await;
+            assert!(claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: it runs");
+            if ended {
+                swarm.seed.allow.send_replace(ALL);
+                host.all_done().await;
+            } else {
+                host.pause(&gid).await;
+            }
+            assert!(claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: unchanged");
+            let place = host.file("two.bin");
+            if replace {
+                same_start(&place);
+            } else {
+                let mut bytes = read(&place);
+                bytes[0] ^= 1;
+                std::fs::write(&place, bytes).unwrap();
+            }
+            assert!(!claimed(&host, &gid).await.as_array().unwrap().contains(&json!(2)), "{case}: touched");
             host.stop().await;
         }
     }
@@ -204,7 +301,7 @@ async fn a_moved_file_that_is_not_chosen_is_not_made() {
         let places = format!("2={}", place.display());
         host.change(&gid, json!({ "pathweft-file-places": places, "select-file": "1" })).await;
         if restart {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
         }
         host.unpause(&gid).await;
         runs(&host, &gid).await;
@@ -219,40 +316,6 @@ async fn a_moved_file_that_is_not_chosen_is_not_made() {
         assert!(read(&place) == foreign, "restart: {restart}");
         assert!(read(&place.with_file_name("two.1.bin")) == real(&swarm.seed, &EVEN, 2), "restart: {restart}");
         assert!(again(&swarm) <= 1, "restart: {restart}: fetched again");
-        host.stop().await;
-    }
-}
-
-/// The program ended just after the pieces had gone to the new place: the saved list knows only that they were to go.
-#[tokio::test]
-async fn a_move_that_was_cut_off_goes_on_at_its_place() {
-    for more in [false, true] {
-        let (host, swarm, gid) = part_of_the_second(&[]).await;
-        host.pause(&gid).await;
-        let place = host.dir.path().join("other").join("two.bin");
-        host.change(&gid, json!({ "pathweft-file-places": format!("2={}", place.display()) })).await;
-        let dir = host.stop().await;
-        let mut there = vec![0; SECOND];
-        let had = (0..2).map(|n| n * PIECE..(n + 1) * PIECE).filter(|r| swarm.seed.sent.lock().unwrap().iter()
-            .filter(|(piece, _)| *piece as usize == 2 + r.start / PIECE).count() == PIECE / BLOCK);
-        for range in had {
-            there[range.clone()].copy_from_slice(&real(&swarm.seed, &EVEN, 2)[range]);
-        }
-        if more {
-            // Something of another file is in it too.
-            let free = there.iter().rposition(|byte| *byte == 0).unwrap();
-            there[free] = 7;
-        }
-        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
-        std::fs::write(&place, &there).unwrap();
-        let host = Host::start_in(dir).await;
-        host.unpause(&gid).await;
-        swarm.seed.allow.send_replace(ALL);
-        host.all_done().await;
-        let real_place = if more { place.with_file_name("two.1.bin") } else { place.clone() };
-        assert_eq!(host.place_of(&gid, 2).await, real_place);
-        assert!(read(&real_place) == real(&swarm.seed, &EVEN, 2));
-        assert!(!more || read(&place) == there, "the other file has changed");
         host.stop().await;
     }
 }
@@ -333,7 +396,7 @@ async fn a_file_that_is_whole_at_the_start_is_told_once() {
     runs(&host, &gid).await;
     host.checked(&gid, SECOND).await;
     assert_eq!(told_files(&mut events, &gid).await, [2]);
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     runs(&host, &gid).await;
     assert!(told_files(&mut events, &gid).await.is_empty());
     swarm.seed.allow.send_replace(ALL);
@@ -376,7 +439,7 @@ async fn the_place_that_was_asked_for_is_told_until_there_is_a_new_one() {
     }
     assert_eq!(told["askedPath"], asked, "{told}");
     assert!(host.told(&gid, 1).await["askedPath"].is_null());
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     runs(&host, &gid).await;
     assert_eq!(host.told(&gid, 2).await["askedPath"], asked);
     let free = place.with_file_name("free.bin");

@@ -68,6 +68,9 @@ impl CoreRpcBackend {
         if file_mode.include_stages {
             info.pathweft_stages = Some(group.told_stages());
         }
+        if file_mode.include_claimed {
+            info.pathweft_claimed = Some(group.claimed_files());
+        }
         if file_mode.include_summary {
             info.pathweft_files = Some(build_files_summary_with_bitfield(
                 group,
@@ -211,6 +214,9 @@ impl CoreRpcBackend {
         }
         if file_mode.include_stages {
             info.pathweft_stages = Some(result.told_stages());
+        }
+        if file_mode.include_claimed {
+            info.pathweft_claimed = Some(result.claimed_files());
         }
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
@@ -478,6 +484,9 @@ pub(super) fn snapshot_statuses<'a>(
             }
             if !files.include_stages {
                 status.pathweft_stages = None;
+            }
+            if !files.include_claimed {
+                status.pathweft_claimed = None;
             }
             status
         })

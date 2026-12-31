@@ -382,7 +382,7 @@ impl super::RequestGroup {
         let new = changed().filter(|(_, (file, _))| file.is_requested());
         self.note_chosen(new.map(|(index, _)| index));
         let left = changed().filter(|(_, (file, _))| !file.is_requested());
-        self.leave_files(left.map(|(index, (file, _))| (index, file.effective_path())));
+        self.leave_files(left.map(|(index, _)| index));
         Ok(())
     }
 

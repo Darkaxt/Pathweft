@@ -298,7 +298,7 @@ async fn a_torrent_of_which_all_files_get_chosen_goes_on_after_a_restart() {
     within("four blocks", || sent(&swarm.seed) == 4).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(host.progress(&first.gid).await.1, all);
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     swarm.seed.allow.send_replace(ALL);
     host.all_done().await;
     for (n, (name, _)) in FOUR.iter().enumerate() {

@@ -60,7 +60,7 @@ async fn a_folder_that_cannot_be_made_fails_only_its_file() {
         std::fs::write(place(&host, bad).1, "in the way").unwrap();
         let gid = host.add_torrent(&swarm.torrent, apart(&host)).await.gid;
         failed_only(&host, &swarm, &gid, &[bad], "start").await;
-        host = Host::start_in(host.stop().await).await;
+        host = Host::start_in(host.end().await).await;
         failed_only(&host, &swarm, &gid, &[bad], "restart").await;
         if bad == 1 {
             // There is no saved progress, so the files were checked.
@@ -106,7 +106,7 @@ async fn a_request_goes_on_when_the_folder_of_another_is_gone() {
         let second = host.add_uri(&swarm.magnet, options).await;
         assert_eq!((second.joined, &second.gid), (true, &gid), "{when}");
         if paused {
-            host = Host::start_in(host.stop().await).await;
+            host = Host::start_in(host.end().await).await;
             within("the pause", || host.status(&gid) == Some(DownloadStatus::Paused)).await;
             if folder.exists() {
                 std::fs::remove_dir_all(&folder).unwrap();
@@ -144,7 +144,7 @@ async fn without_the_torrents_folder_it_can_be_saved_paused_and_restarted() {
     within("the peer", || swarm.seed.met.load(Ordering::SeqCst) == 2).await;
     drop(group);
 
-    let host = Host::start_in(host.stop().await).await;
+    let host = Host::start_in(host.end().await).await;
     within("the peer", || swarm.seed.met.load(Ordering::SeqCst) == 3).await;
     swarm.seed.allow.send_replace(ALL);
     failed_only(&host, &swarm, &gid, &[1], "restart").await;
