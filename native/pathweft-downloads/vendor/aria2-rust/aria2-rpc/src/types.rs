@@ -17,6 +17,7 @@ pub use session::{
     DhtStatus, GlobalStat, SessionInfo, VersionInfo, create_gid, generate_session_id,
 };
 pub use status::{
+    PathweftClaimedFile,
     BittorrentInfo, BittorrentMetaInfo, DownloadStatus, FileInfo, PathweftFilesSummary,
     PathweftFirstFile, PathweftSelectedFile, StatusInfo,
 };

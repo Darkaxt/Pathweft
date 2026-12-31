@@ -31,7 +31,18 @@ fn encode_bitfield_hex(bytes: &[u8]) -> String {
 }
 
 impl CoreRpcBackend {
-    #[cfg(test)]
+    fn claimed(files: Vec<aria2_core::request::request_group::ClaimedFile>) -> Vec<aria2_rpc::types::PathweftClaimedFile> {
+    let told = |file: aria2_core::request::request_group::ClaimedFile| aria2_rpc::types::PathweftClaimedFile {
+        index: file.index,
+        path: file.path,
+        id: file.id,
+        written: file.written,
+        changed: file.changed,
+    };
+    files.into_iter().map(told).collect()
+}
+
+#[cfg(test)]
     pub(super) fn status_from_group(group: &RequestGroup, gid: &str) -> StatusInfo {
         Self::status_from_group_mode(group, gid, StatusFileMode::full())
     }
@@ -540,14 +551,3 @@ mod tests;
 #[cfg(test)]
 #[path = "query/extra_tests.rs"]
 mod extra_tests;
-
-fn claimed(files: Vec<aria2_core::request::request_group::ClaimedFile>) -> Vec<aria2_rpc::types::PathweftClaimedFile> {
-    let told = |file: aria2_core::request::request_group::ClaimedFile| aria2_rpc::types::PathweftClaimedFile {
-        index: file.index,
-        path: file.path,
-        id: file.id,
-        written: file.written,
-        changed: file.changed,
-    };
-    files.into_iter().map(told).collect()
-}
