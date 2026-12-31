@@ -70,27 +70,29 @@ impl BtDownloadCommand {
     /// A download of an earlier version kept no list of its places, and one that was taken off the list left its control file: what is
     /// at the places of such a one is its own, but for files that were just given a place.
     pub(super) async fn recall_own_places(&self) {
-        let (known, has_pieces, hash, unplaced) = {
+        let (known, has_pieces, unplaced) = {
             let group = self.group.recover();
-            let hash = group.get_bt_info_hash_hex().unwrap_or_default().to_ascii_lowercase();
-            (group.knows_own_places(), group.has_pieces(), hash, group.unplaced_files())
+            (group.knows_own_places(), group.has_pieces(), group.unplaced_files())
         };
         if known {
             return;
         }
-        let begun = has_pieces || {
-            let control = ControlFile::load(&ControlFile::control_path_for(&self.output_path)).await;
-            let of_it = |control: ControlFile| match control.torrent_info_hash() {
-                Some(own) => hash.starts_with(&hex::encode(own)),
-                None => control.is_torrent_checkpoint(),
-            };
-            control.ok().flatten().is_some_and(of_it)
-        };
+        let begun = has_pieces || self.has_state_beside(&self.output_path, true).await;
         let files = if begun { self.written_files() } else { Vec::new() };
         let there = files.into_iter().filter(|file| {
             !unplaced.contains_key(&file.index) && file.asked.is_file()
         });
         self.group.recover().know_own_places(there.map(|file| (file.index, file.asked)));
+    }
+
+    /// Whether the state of this torrent lies beside the output. `old`: also one that names no torrent.
+    async fn has_state_beside(&self, output: &Path, old: bool) -> bool {
+        let hash = self.group.recover().get_bt_info_hash_hex().unwrap_or_default();
+        let control = ControlFile::load(&ControlFile::control_path_for(output)).await;
+        control.ok().flatten().is_some_and(|control| match control.torrent_info_hash() {
+            Some(own) => hash.to_ascii_lowercase().starts_with(&hex::encode(own)),
+            None => old && control.is_torrent_checkpoint(),
+        })
     }
 
     /// Before the start touches the disk.
@@ -107,8 +109,8 @@ impl BtDownloadCommand {
         }
         // Whoever asks for a check of what is there means these files. They must have the length, as for any other download.
         let given = self.check_integrity || self.hash_check_only || self.bt_seed_unverified;
-        let same = |file: &NewPlace| matches!(what_is_at(&file.asked, file.length), There::SameLength);
-        let hashes = if !given && new.iter().any(same) { Some(self.start_hashes()?) } else { None };
+        let taken = |file: &NewPlace| !matches!(what_is_at(&file.asked, file.length), There::Nothing);
+        let hashes = if new.iter().any(taken) { Some(self.start_hashes()?) } else { None };
         for file in new {
             match self.settle(&file, hashes.as_ref(), given).await? {
                 Ok(settled) => {
@@ -195,13 +197,23 @@ impl BtDownloadCommand {
         }
         if rename {
             for path in numbered_places(asked) {
-                if places.take(*index, &path) {
-                    if matches!(what_is_at(&path, 0), There::Nothing) {
-                        tracing::warn!(asked = %asked.display(), real = %path.display(), "Another file is there");
-                        return Ok(Ok(own(path)));
-                    }
-                    places.release(*index, &path);
+                if !places.take(*index, &path) {
+                    continue;
                 }
+                let there = what_is_at(&path, *length);
+                if matches!(there, There::Nothing) {
+                    tracing::warn!(asked = %asked.display(), real = %path.display(), "Another file is there");
+                    return Ok(Ok(own(path)));
+                }
+                // It can have got this name just before the program ended, without a word of it in the saved list.
+                if self.multi_file_layout.is_none() && self.has_state_beside(&path, false).await {
+                    return Ok(Ok(own(path)));
+                }
+                let numbered = NewPlace { index: *index, asked: path, length: *length };
+                if matches!(there, There::SameLength) && self.is_right(&numbered, hashes).await? {
+                    return Ok(Ok(Settled { path: numbered.asked, right: true, own: true }));
+                }
+                places.release(*index, &numbered.asked);
             }
         }
         Ok(Err(format!("Another file is at {} already", asked.display())))
