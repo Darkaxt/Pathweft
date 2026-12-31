@@ -193,15 +193,18 @@ async fn a_hidden_file_that_a_program_waits_for_keeps_the_download() {
 async fn unnamed_failed(dir: &Scratch, swarm: &Swarm, named: bool, places: &str) -> (Service, String, String) {
     let more = if places.is_empty() { "select-file=1,2".into() } else { format!("select-file=1,2\n pathweft-file-places={places}") };
     let (there, failed) = unnamed_saved(dir, swarm, named, &more, |_, _| ()).await;
-    let s = start(dir).await;
-    unnamed_ended(&s, &failed).await;
+    let s = unnamed_started(dir, &failed).await;
     (s, there, failed)
 }
 
-async fn unnamed_ended(s: &Service, failed: &str) {
+/// It has failed, and is not tried again by itself.
+async fn unnamed_started(dir: &Scratch, failed: &str) -> Service {
+    let s = start(dir).await;
+    s.links.stays(failed);
     let ended = s.ended("error", 1).await;
     assert!(ended[0]["gid"] == failed && !ended[0]["bittorrent"]["info"].is_object(), "{ended:?}");
-    assert_eq!(rows_of(s).await.len(), 2);
+    assert_eq!(rows_of(&s).await.len(), 2);
+    s
 }
 
 /// `more`: further options of the second. `with`: what else that version knew of it.
@@ -301,8 +304,7 @@ async fn a_program_gets_its_files_of_a_torrent_without_names_at_its_places() {
         let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
         let mut id = String::new();
         let (there, failed) = unnamed_saved(&dir, &swarm, named, if whole { "" } else { "select-file=1,2" }, |s, second| id = s.links.programs.with_file(second)).await;
-        let s = start(&dir).await;
-        unnamed_ended(&s, &failed).await;
+        let s = unnamed_started(&dir, &failed).await;
         let answer = s.links.program_change(&id, "resume", &[]).await.unwrap();
         assert_eq!(answer["errors"], json!([]), "{answer}");
         joined(&s).await;
@@ -336,8 +338,7 @@ async fn a_program_that_lets_go_of_a_torrent_without_names_takes_only_its_own() 
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let mut id = String::new();
     let (there, failed) = unnamed_saved(&dir, &swarm, false, "select-file=1,2", |s, second| id = s.links.programs.with_file(second)).await;
-    let s = start(&dir).await;
-    unnamed_ended(&s, &failed).await;
+    let s = unnamed_started(&dir, &failed).await;
     s.links.resume(&failed).await.unwrap();
     joined(&s).await;
     let answer = s.links.program_change(&id, "cancel", &[]).await.unwrap();
@@ -357,8 +358,7 @@ async fn a_program_that_lets_go_of_a_torrent_without_names_takes_only_its_own() 
 async fn names_that_come_before_the_answer_to_the_add_are_not_missed() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 0).await);
     let (there, failed) = unnamed_saved(&dir, &swarm, false, "select-file=1,2", |_, _| ()).await;
-    let s = start(&dir).await;
-    unnamed_ended(&s, &failed).await;
+    let s = unnamed_started(&dir, &failed).await;
     // The same service, but for one answer of its engine.
     let Service { rpc, links, stop, engine, rounds, out } = s;
     stop.send(true).unwrap();
@@ -369,6 +369,7 @@ async fn names_that_come_before_the_answer_to_the_add_are_not_missed() {
     let (port, adds) = holding(rpc.url().to_string(), "aria2.addUri", Some(Arc::clone(&held))).await;
     let clients = Arc::new(RwLock::new(Clients::new(Default::default()).unwrap()));
     let links = Links::new(RpcClient::new(port, "s").unwrap(), clients, settings, permits, &dir.0, Default::default()).unwrap();
+    links.stays(&failed);
     let (stop, stopped) = watch::channel(false);
     let rounds = tokio::spawn(Arc::clone(&links).run(stopped));
     let s = Service { rpc, links, stop, engine, rounds, out };
