@@ -27,7 +27,7 @@ internal static class DownloadFileItems
         why = null;
         bool file = DownloadFileId.TryParse(id, out string gid, out int number);
         var item = list.FirstOrDefault(i => i.Gid == (file ? gid : id));
-        if (item == null) { why = $"{id} is not in the list of downloads."; return null; }
+        if (item == null) { why = DownloadSets.Members(list, id).Length > 0 ? $"{id} stands for several downloads; name one of them by its id." : $"{id} is not in the list of downloads."; return null; }
         if (!file) return item;
         if (item.TorrentFiles is not { Length: > 0 } files) { why = $"{id} is no file of a torrent whose files are chosen; {gid} names the download."; return null; }
         if (files.FirstOrDefault(f => f.Index == number) is { } found) return Of(item, found);
@@ -53,8 +53,49 @@ internal static class DownloadFileItems
     })]);
 }
 
+/// TORR-10: the files that TorBox fetches of one torrent stand in one row, `torbox:<number>`, as on the page. Each is a download with its own id.
+internal static class DownloadSets
+{
+    const string Key = "torbox:";
+
+    internal static bool IsSet(string id) => id?.StartsWith(Key, StringComparison.Ordinal) == true;
+    internal static DownloadItem[] Members(IEnumerable<DownloadItem> list, string id) => IsSet(id) ? [.. list.Where(i => i.Set is { } set && Key + set.Id == id)] : [];
+    internal static IEnumerable<string> Expand(IReadOnlyCollection<DownloadItem> list, IEnumerable<string> ids) =>
+        ids.SelectMany(id => Members(list, id) is { Length: > 0 } members ? members.Select(m => m.Gid) : [id]);
+
+    /// The page's rows. Members is null for a download; one that is left of its set stands by itself and says which torrent it is of.
+    internal static IEnumerable<(DownloadItem Item, DownloadItem[] Members, string Note)> Rows(IEnumerable<DownloadItem> items, Func<DownloadItem, string> note = null)
+    {
+        note ??= i => i.Unpack;
+        foreach (var node in DownloadTree.Rows(items, [], note: note))
+        {
+            if (node.Kind == DownloadRowKind.Set) { yield return (node.Item, node.Members, node.Note); continue; }
+            var item = node.Members is [{ Set: not null }] ? node.Item : node.Whole ?? node.Item;
+            // The page counts a torrent with several files by its chosen ones; here each file tells its own.
+            yield return (node.Kind == DownloadRowKind.Torrent ? items.First(i => i.Gid == item.Gid) : item, null, note(item));
+        }
+    }
+
+    internal static JsonArray Listed(DownloadItem[] members) => new([.. members.Select(m => (JsonNode)new JsonObject
+    {
+        ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,
+    })]);
+}
+
 internal sealed partial class DownloadProgramsCommand
 {
+    static string NoteOf(DownloadItem i, DownloadsState state) => !string.IsNullOrEmpty(i.Unpack) ? i.Unpack : state?.Notes.GetValueOrDefault(i.Gid);
+
+    internal static JsonArray RowsOf(List<DownloadItem> items, DownloadsState state) =>
+        new([.. DownloadSets.Rows(items, i => NoteOf(i, state)).Select(r => r.Members == null ? Row(r.Item, r.Note) : Row(r.Item, r.Note).Also("torrent_files", DownloadSets.Listed(r.Members)))]);
+
+    /// How many rows less than downloads there are of this kind, as each set is one row.
+    static int Merged(List<DownloadItem> items, params string[] states) =>
+        DownloadSets.Rows(items).Where(r => r.Members != null).Sum(r => r.Members.Count(m => states.Contains(m.Status)) - (states.Contains(r.Item.Status) ? 1 : 0));
+
+    /// One download is named, not a row that stands for several.
+    static bool NamesOne(Request ask) => ask.Downloads is [var id] && !DownloadSets.IsSet(id);
+
     /// The priority of files inside their torrent: those named by their ids, or chosen in the same request, or all open ones of a torrent.
     async Task RankFilesAsync(Request ask, DownloadItem[] items, Action<string, string> fail)
     {
@@ -108,6 +149,62 @@ internal sealed partial class DownloadProgramsCommand
 
 internal static partial class McpTools
 {
+    internal static object[] DownloadRows(IEnumerable<DownloadItem> items) => [.. DownloadSets.Rows(items).Select(r => (object)new
+    {
+        id = r.Item.Gid,
+        name = r.Item.Name,
+        status = r.Item.Status,
+        size = r.Item.TotalLength,
+        done = r.Item.CompletedLength,
+        down_speed = r.Item.DownloadSpeed,
+        up_speed = r.Item.UploadSpeed,
+        folder = r.Item.Dir,
+        files = r.Members == null ? DownloadFileItems.Listed(r.Item) : DownloadSets.Listed(r.Members),
+        with_account = r.Item.WithAccount,
+        note = string.IsNullOrEmpty(r.Item.ModuleNote) ? null : r.Item.ModuleNote
+    })];
+
+    static async Task<(DownloadItem Item, DownloadItem[] Members)> DownloadSetAsync(string id, CancellationToken cancel)
+    {
+        var list = await McpDownloadsClient.ListAllPagedAsync(cancel) ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? "The Pathweft downloads service is not running.");
+        var members = DownloadSets.Members(list.Items, id);
+        return members.Length == 0 ? throw new InvalidOperationException($"Download {id} was not found.") : (DownloadSets.Rows(members).First().Item with { Gid = id }, members);
+    }
+
+    /// All files of a torrent that TorBox fetches, as the buttons do for its row on the page.
+    static async Task<object> DownloadSetChange(string action, string id, bool delete, CancellationToken cancel)
+    {
+        var (row, members) = await DownloadSetAsync(id, cancel);
+        string verb = action switch { "pause" => "Pause", "resume" => "Resume", _ => "Remove" };
+        string label = $"{verb} {row.Name} ({id})" + (delete ? " and delete its files" : "");
+        return await DownloadReviewWrite(verb + " download — Pathweft", label + "?", [label, .. members.Select(m => $"{m.Name} ({m.Gid})")], async ct =>
+        {
+            if (RequireEnabledAtApply() is { } off) return off;
+            var errors = new List<string>();
+            var changed = new List<string>();
+            List<string> deleted = [];
+            foreach (var m in members.Where(m => action switch { "pause" => DownloadProgramsCommand.CanPause(m), "resume" => DownloadProgramsCommand.CanResume(m), _ => true }))
+                try
+                {
+                    if (action == "remove")
+                    {
+                        var gone = await McpDownloadsClient.RemoveAndDeleteAsync(m.Gid, delete, ct);
+                        deleted.AddRange(gone.Deleted);
+                        errors.AddRange(gone.Failed.Select(f => $"{f.Path}: {f.Error}"));
+                        errors.AddRange((gone.Kept ?? []).Select(k => $"{k.Path}: {k.Reason}"));
+                        if (gone.Error != null) errors.Add($"{m.Gid}: {gone.Error}");
+                        if (gone.Removed) changed.Add(m.Gid);
+                    }
+                    else changed.Add(action == "pause" ? await McpDownloadsClient.PauseAsync(m.Gid, ct) ?? throw new IOException(McpDownloadsClient.LastError ?? "The service did not answer.") : await McpDownloadsClient.ResumeAsync(m.Gid, ct) ?? m.Gid);
+                }
+                catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, new { id, changed, errors }); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException) { errors.Add($"{m.Gid}: {ex.Message}"); }
+            object after = new { id, action, changed, deleted, errors };
+            if (errors.Count > 0) return new DownloadChangeWindow.Outcome(changed.Count > 0 ? "Partly applied" : "Not applied", string.Join(" ", errors), after);
+            return changed.Count == 0 ? new DownloadChangeWindow.Outcome("Not applied", $"None of its files can be {action}d now.", after) : new DownloadChangeWindow.Outcome("Accepted", label + " was accepted.", after);
+        }, cancel);
+    }
+
     /// One file of a torrent through the same window as a whole download.
     static async Task<object> DownloadFileChange(string action, string id, bool delete, CancellationToken cancel)
     {

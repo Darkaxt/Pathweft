@@ -78,7 +78,7 @@ impl Book {
                 if s.items[first].file > 0 {
                     for i in s.items.iter_mut().filter(|i| i.id == p.from) {
                         match p.files.iter().find(|f| f.wanted == i.name) {
-                            Some(f) => (i.id, i.state, i.size, i.alone, i.torbox, i.inside) = (f.id.clone(), State::Open, f.size, true, Some(true), i.name.clone()),
+                            Some(f) => (i.id, i.state, i.size, i.alone, i.torbox, i.inside, i.at) = (f.id.clone(), State::Open, f.size, true, Some(true), i.name.clone(), f.at.clone()),
                             None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
                         }
                     }
@@ -93,7 +93,7 @@ impl Book {
                 for (n, f) in p.files.iter().enumerate() {
                     let file = named.get(n).copied().unwrap_or(if several { n + 1 } else { 0 });
                     let inside = if torrent { f.shown.clone() } else { String::new() };
-                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file, alone: file > 0, torbox: Some(true), inside, missing: None, ..one.clone() };
+                    let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file, alone: file > 0, torbox: Some(true), inside, at: f.at.clone(), missing: None, ..one.clone() };
                     s.put((n == 0).then_some(first), i, &mut given);
                 }
                 if let Some(part) = s.parts.get_mut(one.part) {
@@ -433,11 +433,18 @@ impl Links {
         } else {
             let mut gone = HashSet::new();
             for (at, i) in left {
+                if i.alone && self.left_to_others(&s.id, at, i).await? {
+                    continue;
+                }
                 let stays = wanted.iter().any(|(_, w)| w.id == i.id);
                 // Several files that all go can be one download: it is taken away once.
                 if stays || gone.insert(i.id.as_str()) {
                     self.cancel_file(&s.id, at, i, stays).await?;
                 }
+            }
+            // What another request has fetched to its own folder is copied from there.
+            for (_, i) in wanted.iter().filter(|(_, i)| i.alone && !i.at.is_empty()) {
+                self.copy_to(&i.id, &i.at)?;
             }
             // Several of its files can be one download.
             let on: HashSet<&str> = wanted.iter().filter(|_| held).map(|(_, i)| gid_of(&i.id)).collect();
@@ -509,7 +516,7 @@ mod tests {
     }
 
     fn file(id: &str, wanted: &str, shown: &str) -> PartedFile {
-        PartedFile { id: id.into(), wanted: wanted.into(), shown: shown.into(), size: 9 }
+        PartedFile { id: id.into(), wanted: wanted.into(), shown: shown.into(), size: 9, at: String::new() }
     }
 
     #[test]

@@ -2,9 +2,13 @@
 //! download, and each pauses, resumes and lets go of its own files only.
 
 use super::*;
+use crate::links::Placed;
+use crate::links::torbox::ALONE;
+use crate::links::torrent_files::{TorrentFile, delete_file};
 
 const COPYING: &str = "It is being copied to its folder";
 const GONE: &str = "It is no longer in the list as it was; ask for the state";
+const UNWRITTEN: &str = "It could not be written to its place";
 
 /// The download behind an id.
 pub(super) fn gid_of(id: &str) -> &str {
@@ -45,28 +49,56 @@ impl Item {
     pub(super) fn live_as(&self, has: &Seen, whole: bool) -> (Live, String) {
         let as_all = || (has.live.clone(), has.error.clone());
         if index_of(&self.id).is_none() {
-            return as_all();
+            return if self.alone && has.live.state == "complete" && self.elsewhere(&has.path) { self.as_copy(has) } else { as_all() };
         }
+        let told = |state, note: &str| Live { state, note: note.into(), ..has.live.clone() };
         let Some(f) = self.own(has) else {
             // The finish history knows the download; a copy at another place is still being made then.
-            let copied = self.at.is_empty() || super::whole(&self.at, self.size);
-            return if copied || has.live.state != "complete" { as_all() } else { (Live { state: "waiting", note: COPYING.into(), ..has.live.clone() }, String::new()) };
+            return if has.live.state == "complete" && self.elsewhere(&has.path) { self.as_copy(has) } else { as_all() };
         };
-        let told = |state, note: &str| Live { state, note: note.into(), ..has.live.clone() };
         if whole {
             return (told("complete", ""), String::new());
         }
-        let error = if !f.error.is_empty() { &f.error } else { &f.copy_error };
-        if !error.is_empty() {
-            return (told("failed", ""), error.clone());
+        if !f.error.is_empty() {
+            return (told("failed", ""), f.error.clone());
         }
-        if f.size > 0 && f.done >= f.size {
-            return (told("waiting", COPYING), String::new());
+        if f.undelivered {
+            // The torrent has ended without it.
+            return if has.live.state == "complete" { (told("failed", ""), UNWRITTEN.into()) } else { as_all() };
+        }
+        if self.elsewhere(&f.path) && (f.size > 0 && f.done >= f.size || self.copy(has).is_some_and(|p| p.error.is_some())) {
+            return self.as_copy(has);
         }
         if f.paused && matches!(has.live.state, "downloading" | "waiting") {
             return (told("paused", ""), String::new());
         }
         as_all()
+    }
+
+    /// This submission wants it at another place than `path`, where the engine has it.
+    pub(super) fn elsewhere(&self, path: &str) -> bool {
+        !self.at.is_empty() && !same_place(path, &self.at)
+    }
+
+    /// What became of the copy for this submission.
+    pub(super) fn copy<'a>(&self, has: &'a Seen) -> Option<&'a Placed> {
+        let index = index_of(&self.id).unwrap_or(ALONE);
+        has.placed.iter().find(|(n, p)| *n == index && same_place(&p.asked.to_string_lossy(), &self.at)).map(|(_, p)| p)
+    }
+
+    /// Another file can have had the name.
+    pub(super) fn copy_path(&self, has: &Seen) -> String {
+        self.copy(has).and_then(|p| p.path.as_ref()).map_or_else(|| self.at.clone(), |p| p.to_string_lossy().replace('/', "\\"))
+    }
+
+    /// The file is complete, and this submission has its copy.
+    fn as_copy(&self, has: &Seen) -> (Live, String) {
+        let told = |state, note: &str| Live { state, note: note.into(), ..has.live.clone() };
+        match self.copy(has) {
+            Some(p) if p.done => (told("complete", ""), String::new()),
+            Some(Placed { error: Some(e), .. }) => (told("failed", ""), e.clone()),
+            _ => (told("waiting", COPYING), String::new()),
+        }
     }
 
     /// The same for this submission, which can have paused a file that another one still wants.
@@ -117,6 +149,17 @@ impl Book {
         (there, false)
     }
 
+    /// Another submission still has to choose whether it wants this file of TorBox.
+    fn unchosen_by_another(&self, id: &str, but: &str) -> bool {
+        self.submissions.iter().any(|s| s.id != but && s.items.iter().any(|i| i.id == id && i.state != State::Cancelled && s.waits_for_choice(i)))
+    }
+
+    /// Another submission wants this file at this place too.
+    fn place_of_others(&self, i: &Item, but: &str) -> bool {
+        let same = |o: &Item| o.id == i.id && o.state != State::Cancelled && same_place(&o.at, &i.at);
+        self.submissions.iter().any(|s| s.id != but && s.items.iter().any(same))
+    }
+
     /// Another submission has files of this download.
     pub(super) fn shares_gid(&self, gid: &str, but: &str) -> bool {
         self.submissions.iter().any(|s| s.items.iter().any(|i| gid_of(&i.id) == gid && i.state != State::Cancelled && (s.id != but || i.shared)))
@@ -138,6 +181,16 @@ impl Book {
 /// The named files of one download: their places in the submission and their numbers in the torrent.
 type Of = Vec<(usize, usize, Item)>;
 type Done = HashMap<usize, Result<(), String>>;
+
+impl Programs {
+    /// A file that waits for the choice of others is fetched to another place now: they get it at `place`, where it was meant to go.
+    pub(in crate::links) fn place_apart(&self, id: &str, place: &Path) {
+        let mut b = self.book();
+        for i in b.submissions.iter_mut().flat_map(|s| &mut s.items).filter(|i| i.id == id && i.at.is_empty()) {
+            i.at = place.to_string_lossy().into_owned();
+        }
+    }
+}
 
 impl Links {
     /// Pauses, resumes or lets go of files that are a part of a shared download. Tells what became of each by its place; one that is not in
@@ -170,10 +223,12 @@ impl Links {
         done
     }
 
-    /// The numbers of these files that no other submission wants to go on.
-    fn only_here(&self, id: &str, gid: &str, files: &Of) -> Vec<usize> {
+    /// The numbers of these files that nobody else wants to go on: no other submission, and not the owner.
+    async fn only_here(&self, id: &str, gid: &str, files: &Of) -> Result<Vec<usize>, String> {
+        let there = self.torrent_files(gid).await?;
+        let his = |n: usize| there.iter().any(|f| f.index == n && f.own);
         let b = self.programs.book();
-        files.iter().map(|(_, n, _)| *n).filter(|n| !b.others(&file_id(gid, *n), id).1).collect()
+        Ok(files.iter().map(|(_, n, _)| *n).filter(|n| !his(*n) && !b.others(&file_id(gid, *n), id).1).collect())
     }
 
     async fn pause_part(&self, id: &str, gid: &str, files: &Of) -> Result<(), String> {
@@ -182,7 +237,7 @@ impl Links {
             // A choice that is still open would start it again.
             self.hold_choices(Some(gid)).await?;
         }
-        let stop = self.only_here(id, gid, files);
+        let stop = self.only_here(id, gid, files).await?;
         if !stop.is_empty() {
             self.pause_files(gid, &stop, true).await?;
         }
@@ -242,7 +297,7 @@ impl Links {
     /// Tells the numbers that left the download.
     pub(super) async fn let_go_numbers(&self, id: &str, gid: &str, files: &[usize], delete: bool) -> Result<Vec<usize>, String> {
         let there = self.torrent_files(gid).await?;
-        let (mut free, mut stop, waited) = {
+        let (free, stop, waited) = {
             let b = self.programs.book();
             let others = |n: usize| b.others(&file_id(gid, n), id);
             let his = |n: &usize| there.iter().any(|f| f.index == *n && f.own);
@@ -250,9 +305,11 @@ impl Links {
             let waited = b.submissions.iter().any(|s| s.id != id && s.items.iter().any(|i| gid_of(&i.id) == gid && s.row_for_all(i)));
             (mine, rest.into_iter().filter(|n| !others(*n).1).collect::<Vec<_>>(), waited)
         };
+        self.leave_places(id, gid, files, &free)?;
         // Its last file would take the download along, from which somebody still waits to choose.
         if waited && there.iter().all(|f| free.contains(&f.index)) {
-            stop.append(&mut free);
+            self.back_to_the_choice(gid, &there, delete).await?;
+            return Ok(free);
         }
         // Who is left has paused these.
         if !stop.is_empty() {
@@ -262,6 +319,73 @@ impl Links {
             self.let_go_files(gid, &free, delete).await?;
         }
         Ok(free)
+    }
+
+    /// Files that others go on with: what this submission alone wanted at a place of its own is not copied there any more.
+    fn leave_places(&self, id: &str, gid: &str, files: &[usize], free: &[usize]) -> Result<(), String> {
+        let mine: Vec<Item> = {
+            let b = self.programs.book();
+            let left = |i: &&Item| i.state != State::Cancelled && index_of(&i.id).is_some_and(|n| gid_of(&i.id) == gid && files.contains(&n) && !free.contains(&n));
+            b.submissions.iter().filter(|s| s.id == id).flat_map(|s| &s.items).filter(left).cloned().collect()
+        };
+        mine.iter().try_for_each(|i| self.leave_place(id, i))
+    }
+
+    /// The copy for this submission is not wanted any more, unless another one wants it at the same place. A place of the owner and
+    /// the file itself stay.
+    fn leave_place(&self, id: &str, i: &Item) -> Result<(), String> {
+        if i.at.is_empty() || self.programs.book().place_of_others(i, id) {
+            return Ok(());
+        }
+        self.forget_copy(&i.id, &i.at)?;
+        let (gid, index) = (gid_of(&i.id), index_of(&i.id).unwrap_or(ALONE));
+        if self.copies_of(gid, index).iter().any(|p| !p.done && same_place(&p.asked.to_string_lossy(), &i.at)) {
+            self.withdraw_place(gid, index, Path::new(&i.at))?;
+        }
+        Ok(())
+    }
+
+    /// The last files of a torrent go, and somebody still has to choose from it: it waits for that choice again, without them. None of them
+    /// starts with a Resume, and what is chosen next does not come on top of them.
+    async fn back_to_the_choice(&self, gid: &str, files: &[TorrentFile], delete: bool) -> Result<(), String> {
+        let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
+        let live = matches!(d["status"].as_str(), Some("active" | "waiting" | "paused"));
+        if live {
+            if d["status"] != "paused" {
+                self.engine_does("aria2.pause", gid).await?;
+            }
+            self.mark_waiting(gid).await.map_err(waiting::said)?;
+        }
+        self.keep_torrent(gid, d["infoHash"].as_str().unwrap_or(""), |t| {
+            t.copies.retain(|c| c.made);
+            t.cleared.clear();
+            // The engine changes nothing of one that has ended.
+            if !live {
+                t.gone.extend(files.iter().map(|f| f.index));
+            }
+        })?;
+        let _ = self.rpc.save_session().await;
+        if delete {
+            if live {
+                self.until_settled(gid).await?;
+            }
+            for f in files {
+                delete_file(&f.place, &f.name).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The engine writes no file of it any more.
+    async fn until_settled(&self, gid: &str) -> Result<(), String> {
+        for _ in 0..100 {
+            let d = self.rpc.tell_status(gid).await.map_err(|_| GONE)?;
+            if d["status"] == "paused" && d["pathweftFiles"]["settled"] != false {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Err("The engine still writes its files, so they were not deleted; try again".into())
     }
 
     /// After files of a shared download were asked for: they run although another submission paused them, or they wait when this one is paused
@@ -281,23 +405,76 @@ impl Links {
 
     /// A file that TorBox gives as a download of its own, when another submission has it too. None: it is this one's alone.
     async fn change_alone(&self, id: &str, action: &str, at: usize, i: &Item) -> Option<Result<(), String>> {
-        let (there, runs) = self.programs.book().others(&i.id, id);
-        if !there && !i.paused || !i.open() {
+        if !i.open() {
+            return None;
+        }
+        let ((there, runs), chooses) = {
+            let b = self.programs.book();
+            (b.others(&i.id, id), b.submissions.iter().any(|s| s.id == id && s.waits_for_choice(i)))
+        };
+        // The owner goes on with it as another submission does.
+        let (there, runs) = (there || i.shared, runs || i.shared);
+        if action == "cancel" {
+            return self.let_go_alone(id, at, i).await;
+        }
+        if chooses && action != "pause" || !there && !i.paused && !(i.state == State::Failed && !i.at.is_empty()) {
             return None;
         }
         let r = match action {
             "pause" if runs => Ok(()),
             "pause" => self.pause_once(&i.id, true).await,
             "resume" if i.state == State::Open => self.pause_once(&i.id, false).await,
-            "cancel" if !runs => self.pause_once(&i.id, true).await,
+            "resume" => return self.copy_again(id, at, i),
             _ => return None,
         };
-        // Letting go of it is done as for any download that somebody else uses.
-        if r.is_ok() && action == "cancel" {
-            return None;
-        }
         if r.is_ok() {
             self.programs.book().mark(id, at, |i| (i.paused, i.paused_at) = (action == "pause", Some(Instant::now())));
+        }
+        Some(r)
+    }
+
+    /// A submission gives up a file that TorBox gives by itself. None: it is taken off the list, or left to the others, as any download is.
+    async fn let_go_alone(&self, id: &str, at: usize, i: &Item) -> Option<Result<(), String>> {
+        if let Err(e) = self.leave_place(id, i) {
+            return Some(Err(e));
+        }
+        let (there, runs, unchosen) = {
+            let b = self.programs.book();
+            let (there, runs) = b.others(&i.id, id);
+            (there || i.shared, runs || i.shared, b.unchosen_by_another(&i.id, id))
+        };
+        // It is fetched already, and only the copy was still to come.
+        if !there && !unchosen && !i.at.is_empty() && matches!(self.finished.file(&i.id), Ok(Some(_))) {
+            self.programs.cancelled(id, at, &i.id);
+            return Some(Ok(()));
+        }
+        // Who is left has paused it, or has not chosen it yet.
+        if !runs && (there || unchosen) && let Err(e) = self.pause_once(&i.id, true).await {
+            return Some(Err(e));
+        }
+        None
+    }
+
+    /// A choice leaves a file out that TorBox gives by itself. False: nobody else has it.
+    pub(super) async fn left_to_others(&self, id: &str, at: usize, i: &Item) -> Result<bool, String> {
+        match self.let_go_alone(id, at, i).await {
+            Some(done) => done.map(|()| true),
+            None => Ok(self.programs.uses(&i.id, id)),
+        }
+    }
+
+    /// The copy that failed is made once more. None: it was the download that failed.
+    fn copy_again(&self, id: &str, at: usize, i: &Item) -> Option<Result<(), String>> {
+        let failed = |p: &Placed| p.error.is_some() && same_place(&p.asked.to_string_lossy(), &i.at);
+        if !self.copies_of(&i.id, ALONE).iter().any(failed) {
+            return None;
+        }
+        let r = self.copy_to(&i.id, &i.at);
+        if r.is_ok() {
+            self.programs.book().mark(id, at, |i| {
+                (i.state, i.paused, i.paused_at) = (State::Open, false, None);
+                i.error.clear();
+            });
         }
         Some(r)
     }
@@ -309,20 +486,19 @@ impl Links {
         self.pause_one(id, paused).await
     }
 
-    /// Why a copy at the place of a submission could not be made, by the file's id. Each download that has such a file is asked for once.
-    pub(super) async fn failed_copies(&self, only: Option<&str>, rows: &[Value]) -> HashMap<String, String> {
-        let gids: HashSet<String> = {
+    /// What became of the copies that submissions want at places of their own, by the download, each with the number of its file.
+    pub(super) fn copies_for(&self, only: Option<&str>) -> HashMap<String, Vec<(usize, Placed)>> {
+        let due: HashSet<(String, usize)> = {
             let b = self.programs.book();
-            let due = |i: &&Item| i.open() && !i.at.is_empty() && i.size > 0 && i.done >= i.size;
-            b.submissions.iter().filter(|s| only.is_none_or(|o| s.id == o)).flat_map(|s| &s.items).filter(due).map(|i| gid_of(&i.id).to_string()).collect()
+            let due = |i: &&Item| i.open() && !i.at.is_empty() && waiting::in_engine(&i.id);
+            b.submissions.iter().filter(|s| only.is_none_or(|o| s.id == o)).flat_map(|s| &s.items).filter(due).map(|i| (gid_of(&i.id).to_string(), index_of(&i.id).unwrap_or(ALONE))).collect()
         };
-        let mut errors = HashMap::new();
-        for gid in gids.into_iter().filter(|gid| rows.iter().any(|d| d["gid"] == gid.as_str())) {
-            for f in self.torrent_files(&gid).await.unwrap_or_default().into_iter().filter(|f| !f.error.is_empty()) {
-                errors.insert(file_id(&gid, f.index), f.error);
-            }
+        let mut copies: HashMap<String, Vec<(usize, Placed)>> = HashMap::new();
+        for (gid, index) in due {
+            let of = self.copies_of(&gid, index);
+            copies.entry(gid).or_default().extend(of.into_iter().map(|p| (index, p)));
         }
-        errors
+        copies
     }
 }
 

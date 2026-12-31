@@ -117,7 +117,7 @@ impl Submission {
     }
 
     pub(super) fn waits_now(&self, i: &Item, live: Option<&Live>) -> bool {
-        live.is_some_and(|l| (l.state == "paused" || self.stands_by(i)) && self.waits_still(i, l))
+        live.is_some_and(|l| (l.state == "paused" || i.alone || self.stands_by(i)) && self.waits_still(i, l))
     }
 
     /// This row stands for all files of a torrent, which are still to be chosen.
@@ -320,10 +320,12 @@ impl Book {
         self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| open(p)).map(move |(n, _)| (s.id.clone(), n, of(s, n)))).filter(|(.., ids)| !ids.is_empty()).collect()
     }
 
-    /// The jobs for the files of a torrent that TorBox has and whose files are still to be chosen, each with its torrent.
+    /// The jobs for the files of a torrent that TorBox has and whose files are still to be chosen, each with its torrent. One that somebody
+    /// else has fetched is no such job.
     fn torbox_waits(&self) -> HashMap<String, String> {
         let waits = |s: &Submission, i: &Item| i.alone && i.state == State::Open && i.id.starts_with("job-") && s.waits_for_choice(i);
-        self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i)).map(move |i| (i.id.clone(), lists::mark(&s.id, i.part)))).collect()
+        let wanted: HashSet<&str> = self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| i.alone && i.state != State::Cancelled && (i.shared || !s.waits_for_choice(i)))).map(|i| i.id.as_str()).collect();
+        self.submissions.iter().flat_map(|s| s.items.iter().filter(move |i| waits(s, i)).map(move |i| (i.id.clone(), lists::mark(&s.id, i.part)))).filter(|(id, _)| !wanted.contains(id.as_str())).collect()
     }
 
     /// CHO-5: one row instead of one for each file. True when something changed. A submission whose rows are named by their places, by an open
@@ -512,7 +514,7 @@ impl Links {
     }
 
     /// The engine holds this torrent until its files are chosen; its row says so.
-    async fn mark_waiting(&self, gid: &str) -> Result<(), CallError> {
+    pub(super) async fn mark_waiting(&self, gid: &str) -> Result<(), CallError> {
         self.rpc.call_checked("aria2.changeOption", vec![json!(gid), json!({ "pause-metadata": "true" })]).await.map(|_| ())
     }
 

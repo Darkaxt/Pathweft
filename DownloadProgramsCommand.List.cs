@@ -103,7 +103,7 @@ internal sealed partial class DownloadProgramsCommand
         return (list.Items, await gaps.TryAsync("notes", () => client.StateAsync()));
     }
 
-    static JsonObject Row(DownloadItem i, DownloadsState state) => Row(i, !string.IsNullOrEmpty(i.Unpack) ? i.Unpack : state?.Notes.GetValueOrDefault(i.Gid));
+    static JsonObject Row(DownloadItem i, DownloadsState state) => Row(i, NoteOf(i, state));
 
     /// PROG-20, PROG-24, PROG-25: the rows of the page behind a submission, and the CAPTCHAs they wait for.
     async Task<JsonObject> WithRowsAsync(JsonObject told)
@@ -129,11 +129,11 @@ internal sealed partial class DownloadProgramsCommand
     {
         var gaps = new Gaps();
         var (items, state) = await ReadRowsAsync(gaps);
-        var o = new JsonObject { ["downloads"] = new JsonArray([.. items.Select(i => Row(i, state))]) };
+        var o = new JsonObject { ["downloads"] = RowsOf(items, state) };
         if (await gaps.TryAsync("totals", () => client.GetGlobalStatAsync()) is { } stat)
             o["totals"] = new JsonObject
             {
-                ["active"] = stat.NumActive, ["waiting"] = stat.NumWaiting, ["stopped"] = stat.NumStopped, ["speed"] = stat.DownloadSpeed, ["upload_speed"] = stat.UploadSpeed, ["text"] = PerformancePanel.DownloadsLine(items),
+                ["active"] = stat.NumActive - Merged(items, "active"), ["waiting"] = stat.NumWaiting - Merged(items, "waiting", "paused"), ["stopped"] = stat.NumStopped - Merged(items, "error", "complete", "removed"), ["speed"] = stat.DownloadSpeed, ["upload_speed"] = stat.UploadSpeed, ["text"] = PerformancePanel.DownloadsLine([.. DownloadSets.Rows(items).Select(r => r.Item)]),
                 ["schedule"] = Schedule(state),
             };
         if (ask.Since is { } since && await gaps.TryAsync("finished", () => client.FinishedAsync(since)) is { } finished)
@@ -251,6 +251,7 @@ internal sealed partial class DownloadProgramsCommand
     {
         if (ask.Kind == "change" && (ask.Plan.Options != null || ask.Queue != null || ask.StartNow || ask.Files.Length > 0) && ask.Downloads.FirstOrDefault(DownloadFileItems.IsFile) is { } part)
             throw new Refusal(Refused, "refused", "whole_torrent", $"Options, the choice of files, the place in the queue and the start at once are the whole torrent's: name {DownloadFileItems.GidOf(part)}.");
+        if (ask.Kind == "change" && ask.Files.Length > 0 && ask.Downloads.Any(DownloadSets.IsSet)) throw new Refusal(Refused, "refused", "whole_torrent", "TorBox fetches each of its files as a download of its own: name those by their ids.");
         if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
         if (agent && ask.Kind == "details" || allowed?.Rights.All == true) return await OnListNowAsync(ask);
@@ -283,22 +284,23 @@ internal sealed partial class DownloadProgramsCommand
         var rows = new List<string>();
         if (ask.Delete) rows.Add("Deletes what was downloaded of these; the files don't go to the Recycle Bin");
         rows.AddRange(DownloadFileItems.Named(list, ids).Where(i => !own.Contains(DownloadFileItems.GidOf(i.Gid))).Select(Named));
-        if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows, chosen: ask.Files.Length > 0 ? ids : [], alone: ask.Downloads.Length == 1);
+        if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows, chosen: ask.Files.Length > 0 ? ids : [], alone: NamesOne(ask));
         return rows;
     }
 
     static DownloadItem[] On(Request ask, List<DownloadItem> list)
     {
         if (ask.All) return [.. list];
-        foreach (string id in ask.Downloads)
+        string[] named = [.. DownloadSets.Expand(list, ask.Downloads)];
+        foreach (string id in named)
             if (DownloadFileItems.Find(list, id, out string why) == null) throw new Refusal(Refused, "refused", "unknown_download", why);
         // A file whose torrent is named too goes with that.
-        return [.. DownloadFileItems.Named(list, ask.Downloads.Where(id => !DownloadFileItems.IsFile(id) || !ask.Downloads.Contains(DownloadFileItems.GidOf(id))).ToHashSet())];
+        return [.. DownloadFileItems.Named(list, named.Where(id => !DownloadFileItems.IsFile(id) || !named.Contains(DownloadFileItems.GidOf(id))).ToHashSet())];
     }
 
     // As the page's own buttons decide what they fit.
-    static bool CanPause(DownloadItem i) => i.Status is "active" or "waiting" && !i.Returning;
-    static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
+    internal static bool CanPause(DownloadItem i) => i.Status is "active" or "waiting" && !i.Returning;
+    internal static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
 
     /// `seen`: the downloads the request was looked at with; without it, all that are there.
     async Task<JsonObject> OnListNowAsync(Request ask, HashSet<string> seen = null)
@@ -372,7 +374,7 @@ internal sealed partial class DownloadProgramsCommand
                 if (ask.Files.Length > 0 && !await TryAsync(items[0].Gid, () => ChooseAsync(items[0], ask.Files))) break;
                 if (ask.Plan.Options != null) await Each(i => !DownloadRowEnded(i), "It is finished; its options are no longer used.", async i => { if (!await ChangeOneAsync(ask, i.Gid)) throw new IOException(client.LastError ?? "The options could not be changed"); });
                 if (ask.Priority != null) await TryAsync(null, () => RankFilesAsync(ask, items, Fail));
-                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: ask.Downloads.Length == 1 && ask.Files.Length == 0, Fail);
+                if (ask.Queue != null || ask.StartNow) await PlaceAsync(ask, ask.All ? [.. items.Where(CanStart).Select(i => i.Gid)] : ids, alone: NamesOne(ask) && ask.Files.Length == 0, Fail);
                 break;
         }
         DownloadProgressWatcher.NotifyChanged();

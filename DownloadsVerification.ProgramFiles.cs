@@ -10,8 +10,26 @@ namespace FileExplorer;
 // over a restart and a repeated request.
 internal static partial class DownloadsVerification
 {
+    /// TORR-10: what a program and an agent are told of the files that TorBox fetches of one torrent, beside another download and a torrent.
+    static void CheckSetsTold(Action<bool, string> check)
+    {
+        var set = new DownloadSet("7", "Box", "ff");
+        DownloadItem Fetched(string gid, string path, string status) => TreePlain(gid, "x.bin", 100) with { Status = status, CompletedLength = status == "complete" ? 100 : 0, Set = set, SetPath = path };
+        var pack = TreeTorrent("t", "Set", TreeFile(1, "Set/a.bin", 100, 25), TreeFile(2, "Set/b.bin", 100, 0));
+        List<DownloadItem> list = [TreePlain("p", "first.zip"), Fetched("job-1", "Box/s/a.bin", "complete"), pack, Fetched("0b", "Box/b.bin", "waiting")];
+        static string Told(JsonNode rows, string files) => string.Join(" ", rows.AsArray().Select(r => r["id"] + (r[files] is JsonArray inside ? "(" + string.Join(",", inside.Select(f => f["id"])) + ")" : "")));
+        const string wanted = "p torbox:7(job-1,0b) t(t#1,t#2)";
+        var program = DownloadProgramsCommand.RowsOf(list, null);
+        var agent = JsonSerializer.SerializeToNode(McpTools.DownloadRows(list));
+        string page = string.Join(" ", DownloadTree.Rows(list, []).Select(n => n.Key));
+        check(Told(program, "torrent_files") == wanted && Told(agent, "files") == wanted && page == "p torbox:7 t" && (string)program[1]["state"] == "waiting" && (long)program[1]["size"] == 200 && (long)agent[1]["done"] == 100
+            && (long)program[2]["size"] == pack.TotalLength && string.Join(",", DownloadSets.Expand(list, ["torbox:7", "p"])) == "job-1,0b,p" && Told(DownloadProgramsCommand.RowsOf([.. list.Take(2)], null), "torrent_files") == "p job-1",
+            $"TORR-10 a program and an agent are told the rows of the page, with the files of a TorBox torrent under one: {Told(program, "torrent_files")} / {Told(agent, "files")} / {page}");
+    }
+
     static async Task RunProgramFilesAsync(DownloadsClient client, LinksFixture web, string profile, Action<bool, string> check)
     {
+        CheckSetsTold(check);
         string staging = Path.Combine(profile, "program-files"), given = Path.Combine(profile, "program-given");
         Directory.CreateDirectory(given);
         var list = new AllowedPrograms(client);

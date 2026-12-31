@@ -50,6 +50,7 @@ pub use accounts::SignedIn;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;
 use mirrors::Mirrors;
+use torrent_copies::Placed;
 pub use programs::{Go, Order, Routes, Take, gone, shown_name, waiting_for_choice};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
@@ -158,6 +159,9 @@ struct PartedFile {
     wanted: String,
     shown: String,
     size: u64,
+    /// Where it is copied to, when another request has it fetched to a folder of its own (TORR-08).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -49,8 +49,10 @@ pub(super) struct Inside {
     pub(super) paused: bool,
     pub(super) priority: String,
     pub(super) error: String,
-    /// Why its copy at another place could not be made.
-    pub(super) copy_error: String,
+    /// Not all of it stands at its own path, or a write there failed, whatever its count of bytes says.
+    pub(super) undelivered: bool,
+    /// The owner chose it himself.
+    pub(super) own: bool,
 }
 
 /// What a download has of one file of a submission.
@@ -84,6 +86,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
             paused: f["paused"] == true || f["paused"] == "true",
             priority: f["priority"].as_str().unwrap_or("normal").into(),
             error: f["error"].as_str().unwrap_or("").into(),
+            undelivered: f["delivered"] == false,
             ..Default::default()
         }).collect();
     }
@@ -120,18 +123,23 @@ impl Item {
             return (Own { name: has.name.clone(), path: has.path.clone(), size: has.size, done: has.done }, false);
         }
         if self.alone {
-            return (Own { name: String::new(), path: has.path.clone(), size: has.size, done: has.done }, false);
+            let path = if self.elsewhere(&has.path) { self.copy_path(has) } else { has.path.clone() };
+            return (Own { name: String::new(), path, size: has.size, done: has.done }, false);
         }
         match self.own(has) {
             Some(f) => {
-                let path = if self.at.is_empty() { f.path.clone() } else { self.at.clone() };
-                // An empty file is there once it is on the disk. One that was asked for at another place is there when its copy is.
-                let done = f.done >= f.size && (f.size > 0 || index_of(&self.id).is_some() && Path::new(&path).is_file());
-                let placed = self.at.is_empty() || files::same_place(&f.path, &self.at) || whole(&self.at, f.size);
+                let copied = self.elsewhere(&f.path);
+                let path = if copied { self.copy_path(has) } else { f.path.clone() };
+                // An empty file is there once it is on the disk. One that was asked for at another place is there when its copy is: a file that
+                // lies there is not ours by its size.
+                let done = f.done >= f.size && !f.undelivered && (f.size > 0 || index_of(&self.id).is_some() && Path::new(&path).is_file());
+                let placed = !copied || self.copy(has).is_some_and(|p| p.done);
                 (Own { name: String::new(), path, size: f.size, done: f.done }, done && placed)
             }
             None => {
-                let path = if !self.path.is_empty() {
+                let path = if self.elsewhere(&has.path) && self.copy(has).is_some() {
+                    self.copy_path(has)
+                } else if !self.path.is_empty() {
                     self.path.clone()
                 } else if has.file_count > 1 && !has.dir.is_empty() && !has.torrent_name.is_empty() && !self.name.is_empty() {
                     format!(

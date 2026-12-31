@@ -32,6 +32,8 @@ struct Engine {
     status: String,
     select: BTreeSet<usize>,
     done: BTreeSet<usize>,
+    /// Their bytes came, and could not be written to their places.
+    undelivered: BTreeSet<usize>,
     options: BTreeMap<String, String>,
     adds: usize,
     /// The next add arrives and its answer is lost, or it does not even arrive.
@@ -52,7 +54,7 @@ impl Engine {
     fn file(&self, n: usize) -> Value {
         let path = self.places().get(&n).cloned().unwrap_or_else(|| format!("{}/Set/{n}.bin", self.dir));
         let done = if self.done.contains(&n) { SIZE } else { 0 };
-        json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n), "priority": if n == 3 { "high" } else { "normal" } })
+        json!({ "index": n.to_string(), "name": format!("{n}.bin"), "path": path, "length": SIZE.to_string(), "completedLength": done.to_string(), "delivered": self.done.contains(&n) && !self.undelivered.contains(&n), "selected": self.select.contains(&n).to_string(), "paused": self.paused().contains(&n), "priority": if n == 3 { "high" } else { "normal" } })
     }
 
     fn row(&self, full: bool) -> Value {
@@ -312,10 +314,95 @@ async fn a_file_is_complete_for_each_when_it_lies_in_its_folder() {
     e.lock().unwrap().done.insert(1);
     // The torrent is not done, and the second folder has nothing yet.
     assert_eq!((states(&l, &a).await, states(&l, &b).await), (all(&[(1, "complete"), (2, "downloading")]), all(&[(1, "waiting")])));
+    // Another file of that name and size is not its own.
     std::fs::create_dir_all(two.join("Set")).unwrap();
-    std::fs::write(two.join("Set/1.bin"), [1; SIZE as usize]).unwrap();
+    std::fs::write(two.join("Set/1.bin"), [9; SIZE as usize]).unwrap();
+    assert_eq!(states(&l, &b).await, all(&[(1, "waiting")]));
+    l.read_all_files().await;
+    l.make_copies().await;
     let v = l.program_status(&b).await.unwrap();
-    assert_eq!((told(&v), v["submission"]["files"][0]["path"].as_str()), (all(&[(1, "complete")]), two.join("Set").join("1.bin").to_str()));
+    let at = two.join("Set").join("1 (2).bin");
+    assert_eq!((told(&v), v["submission"]["files"][0]["path"].as_str()), (all(&[(1, "complete")]), at.to_str()));
+    assert_eq!((std::fs::read(at).unwrap(), std::fs::read(two.join("Set/1.bin")).unwrap()), (vec![1; SIZE as usize], vec![9; SIZE as usize]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_file_that_could_not_be_written_is_not_complete() {
+    let (l, dir, e, _) = links().await;
+    let (one, two) = (dir.join("one"), dir.join("two"));
+    let a = id(&submit(&l, "p1", &one, torrent(), &[1, 2], |_| ()).await);
+    let b = id(&submit(&l, "p2", &two, torrent(), &[1], |_| ()).await);
+    {
+        let mut e = e.lock().unwrap();
+        e.done.extend([1, 2]);
+        e.undelivered.insert(1);
+        e.status = "complete".into();
+    }
+    // What lies at its place is of an earlier time.
+    for folder in [&one, &two] {
+        std::fs::create_dir_all(folder.join("Set")).unwrap();
+        std::fs::write(folder.join("Set/1.bin"), [9; SIZE as usize]).unwrap();
+    }
+    let v = l.program_status(&a).await.unwrap();
+    assert_eq!((told(&v), v["submission"]["files"][0]["error"] != ""), (all(&[(1, "failed"), (2, "complete")]), true));
+    assert_eq!(states(&l, &b).await, all(&[(1, "failed")]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn who_lets_a_shared_file_go_gets_no_copy_of_it() {
+    let (l, dir, e, _) = links().await;
+    let folders = ["one", "two", "three"].map(|n| dir.join(n));
+    let a = id(&submit(&l, "p1", &folders[0], torrent(), &[1], |_| ()).await);
+    let b = id(&submit(&l, "p2", &folders[1], torrent(), &[1], |_| ()).await);
+    let c = id(&submit(&l, "p3", &folders[2], torrent(), &[1], |_| ()).await);
+    let d = id(&submit(&l, "p4", &folders[2], torrent(), &[1], |_| ()).await);
+    for one in [&b, &c] {
+        let v = l.program_change(one, "cancel", &[]).await.unwrap();
+        assert_eq!((&v["errors"], told(&v)), (&json!([]), all(&[(1, "cancelled")])));
+    }
+    std::fs::create_dir_all(folders[0].join("Set")).unwrap();
+    std::fs::write(folders[0].join("Set/1.bin"), [1; SIZE as usize]).unwrap();
+    e.lock().unwrap().done.insert(1);
+    l.read_all_files().await;
+    l.make_copies().await;
+    // The third place is still wanted by somebody else.
+    assert_eq!(folders.each_ref().map(|f| f.join("Set/1.bin").exists()), [true, false, true]);
+    assert_eq!((states(&l, &a).await, states(&l, &d).await), (all(&[(1, "complete")]), all(&[(1, "complete")])));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_program_does_not_pause_what_the_owner_chose() {
+    let (l, dir, e, _) = links().await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[1, 2], |_| ()).await);
+    l.chosen_by_owner("t", &[1]).unwrap();
+    let v = l.program_change(&a, "pause", &[]).await.unwrap();
+    assert_eq!((&v["errors"], told(&v)), (&json!([]), all(&[(1, "paused"), (2, "paused")])));
+    assert_eq!(e.lock().unwrap().paused().into_iter().collect::<Vec<_>>(), [2]);
+    // It runs for him, and the program has still paused its part.
+    l.follow_programs().await;
+    assert_eq!(states(&l, &a).await, all(&[(1, "paused"), (2, "paused")]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn what_the_last_one_lets_go_does_not_come_back_with_a_later_choice() {
+    let (l, dir, e, rpc) = links().await;
+    let a = id(&submit(&l, "p1", &dir, torrent(), &[], |p| p.choose = true).await);
+    let b = id(&submit(&l, "p2", &dir, torrent(), &[5], |_| ()).await);
+    l.follow_programs().await;
+    let v = l.program_change(&b, "cancel", &[]).await.unwrap();
+    assert_eq!((&v["errors"], told(&v)), (&json!([]), all(&[(5, "cancelled")])));
+    let l = again(&rpc, &dir);
+    l.follow_programs().await;
+    assert_eq!(l.program_status(&a).await.unwrap()["submission"]["state"], "choose_files");
+    // A Resume starts nothing that nobody wants.
+    let _ = l.program_change(&a, "resume", &[]).await;
+    assert_eq!((e.lock().unwrap().there, e.lock().unwrap().status.clone()), (true, "paused".to_string()));
+    let v = l.program_take(&a, &[("s".into(), vec![6])]).await.unwrap();
+    assert_eq!((&v["errors"], told(&v), select(&e)), (&json!([]), all(&[(6, "downloading")]), vec![6]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

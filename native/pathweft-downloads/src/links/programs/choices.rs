@@ -3,10 +3,12 @@
 //! and the files read as chosen or cancelled only once the engine has it in its session. A cut or a lost answer in between leaves the note, and
 //! the next round carries it out.
 
+use super::full::has_number;
 use super::joined::root_of;
 use super::lists::Hand;
 use super::routes::{named, whose};
 use super::*;
+use crate::links::torrent_files::PAUSED;
 
 const LATER: &str = "It is not known yet whether the engine took the choice of files; Pathweft goes on with it. Ask for the state";
 const BUSY: &str = "An earlier choice of its files is still being carried out; ask for the state and try again";
@@ -440,17 +442,32 @@ impl Links {
         if self.rpc.tell_status(id).await?["status"] == "paused" { self.engine_does("aria2.unpause", id).await } else { Ok(()) }
     }
 
-    /// Which files of a download are fetched. The engine itself stops a running one for that, and it keeps its place.
+    /// Which files of a download are fetched. One that runs goes on meanwhile, as with a join: only what changes is started or stopped.
     /// `start`: it is let go next, which ends its waiting for a choice; one that stays paused is told here.
     async fn select(&self, gid: &str, list: &str, start: bool) -> Result<(), CallError> {
-        if self.selected(gid).await? == list {
+        // Another change of its files reads and writes the same options.
+        let _turn = self.torrents.turn.lock().await;
+        let options = self.rpc.call_checked("aria2.getOption", vec![json!(gid)]).await?;
+        let had = |name: &str| options[name].as_str().unwrap_or("");
+        if had("select-file") == list {
             return Ok(());
         }
-        let mut change = json!({ "select-file": list, "pathweft-restart": "true" });
+        let mut change = json!({ "select-file": list });
+        // A file that was paused by itself stays so; one that comes back runs.
+        if !had(PAUSED).is_empty() {
+            let stays = |n: &&str| n.parse().is_ok_and(|n| has_number(had(PAUSED), n) && (had("select-file").is_empty() || has_number(had("select-file"), n)));
+            change[PAUSED] = json!(list.split(',').filter(stays).collect::<Vec<_>>().join(","));
+        }
         if !start {
             change["pause-metadata"] = json!("false");
         }
-        match self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change]).await {
+        let mut answer = self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change.clone()]).await;
+        // It has all of its files and only shares them: with others it has to begin again, and there is nothing that this stops.
+        if matches!(&answer, Err(CallError::Rejected(e)) if e.contains("is just finished")) {
+            change["pathweft-restart"] = json!("true");
+            answer = self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change]).await;
+        }
+        match answer {
             Ok(_) => Ok(()),
             // The answer was lost: the engine says what it has.
             Err(CallError::Uncertain(_)) if self.selected(gid).await.is_ok_and(|now| now == list) => Ok(()),

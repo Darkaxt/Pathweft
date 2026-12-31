@@ -539,7 +539,7 @@ impl Links {
         let _ = self.rpc.save_session().await;
         if delete_from_disk {
             for f in theirs {
-                delete(&f.place, &f.name).await?;
+                delete_file(&f.place, &f.name).await?;
             }
         }
         Ok(())
@@ -668,7 +668,7 @@ fn take_out(t: &mut Kept, files: &[usize], there: &[TorrentFile]) {
 }
 
 /// Off the disk, with the folders of the torrent that are empty then. The engine may hold the file for another moment.
-async fn delete(place: &Path, name: &str) -> Result<(), String> {
+pub(super) async fn delete_file(place: &Path, name: &str) -> Result<(), String> {
     let mut tries = 0;
     loop {
         match std::fs::remove_file(place) {

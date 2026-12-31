@@ -90,7 +90,7 @@ async fn plain_torbox_split_before_registration_is_replayed() {
         from: "job-orig".into(),
         mark: Some(lists::mark(&sub_id, 0)),
         choose: false,
-        files: vec![super::super::PartedFile { id: "job-after".into(), wanted: String::new(), shown: "done.bin".into(), size: 50 }],
+        files: vec![super::super::PartedFile { id: "job-after".into(), wanted: String::new(), shown: "done.bin".into(), size: 50, at: String::new() }],
     };
     l.programs.book().parted(&parted);
     l.program_added(&sub_id, &[(0, "job-orig".into())], &[]);

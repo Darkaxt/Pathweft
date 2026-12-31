@@ -6,6 +6,8 @@ use crate::links::torrent_copies::PARTS;
 use crate::links::torrent_files::{FileId, Want};
 use crate::settings::FolderRule;
 
+#[path = "change_files_tests.rs"]
+mod changes;
 #[path = "list_files_tests.rs"]
 mod lists;
 

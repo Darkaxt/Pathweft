@@ -7,6 +7,10 @@ use super::*;
 mod same;
 pub(super) use same::Kept;
 
+/// The number of a file that is a download of its own, where the copies of files are kept (torrent_copies.rs).
+pub(super) const ALONE: usize = 1;
+const KEPT_GONE: &str = "The kept torrent file is gone";
+
 impl Links {
     pub(super) async fn send_to_torbox(&self) {
         self.join_same();
@@ -73,7 +77,7 @@ impl Links {
         let c = match &job.work {
             Work::Magnet { link } => t.add_magnet(link).await?,
             Work::Torrent { path } => {
-                let bytes = std::fs::read(path).map_err(|_| TorBoxError { unreachable: false, retry: None, message: "The kept torrent file is gone".into() })?;
+                let bytes = std::fs::read(path).map_err(|_| TorBoxError { unreachable: false, retry: None, message: KEPT_GONE.into() })?;
                 t.add_torrent_file(&bytes).await?
             }
             Work::Link { link, .. } => t.add_link(link, job.password.as_deref()).await?,
@@ -154,7 +158,17 @@ impl Links {
     }
 
     /// TBX-6: TorBox refused a program's job; fall back to local engine or own host when allowed, never looping back to TorBox.
+    /// Whoever waited for the same torrent has the same answer.
     pub(super) async fn refused_by_torbox(&self, job: &Job, message: &str) {
+        // That one has no torrent file says nothing about the others.
+        let others = if message == KEPT_GONE { Vec::new() } else { self.store().refused_with(&job.id) };
+        self.refused_one(job, message).await;
+        for other in &others {
+            self.refused_one(other, message).await;
+        }
+    }
+
+    async fn refused_one(&self, job: &Job, message: &str) {
         let note = if message.starts_with("TorBox:") { message.to_string() } else { format!("TorBox: {message}") };
         if job.asked.is_none() && !self.programs.knows(&job.id) {
             self.edit(&job.id, |j| { j.remote = None; j.fail(message.to_string()); });
@@ -271,8 +285,10 @@ impl Links {
         }
         let waits = job.asked.as_ref().is_some_and(|a| a.choose);
         let mut taken: HashSet<String> = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-        // The id of each file: a new job's, or that of the one that fetches the same file to the same place already.
-        let (mut ids, mut shared) = (Vec::new(), Vec::new());
+        // The id of each file, a new job's or that of the one that fetches the same file already, and where it is copied to from there.
+        let (mut ids, mut shared, mut moved) = (Vec::new(), Vec::new(), Vec::new());
+        let mut places: Vec<Option<PathBuf>> = Vec::new();
+        let by_program = job.asked.is_some() || self.programs.knows(&job.id);
         // What waits for a choice is nobody's yet.
         let unchosen = self.programs.torbox_waits();
         let files: Vec<Job> = chosen.iter().filter_map(|f| {
@@ -280,12 +296,23 @@ impl Links {
             if e.files.len() > 1 {
                 dir.extend(f.folder.iter().map(|p| text::safe_name(p)));
             }
-            let there = s.fetching(section, e.id, f.id, &path_key(&dir, &text::safe_name(&f.name))).filter(|id| !waits && !unchosen.contains_key(id));
-            if let Some(id) = there {
+            let own = text::safe_name(&f.name);
+            // A file that is off the disk by now is fetched again.
+            let on_disk = |id: &str| !matches!(self.finished.file(id), Ok(Some((path, ..))) if !Path::new(&path).exists());
+            if let Some((id, place)) = s.fetching(section, e.id, f.id, &path_key(&dir, &own), &on_disk) {
+                let elsewhere = place != path_key(&dir, &own);
+                if elsewhere && !waits && unchosen.contains_key(&id) {
+                    // Held for the choice of another request only: it is fetched to where it is wanted now, and copied for that one.
+                    moved.push((id.clone(), dir.clone(), unique(&mut taken, &dir, &own)));
+                    places.push(None);
+                } else {
+                    places.push(elsewhere.then(|| dir.join(&own)));
+                }
                 shared.push((id.clone(), f.infected));
                 ids.push(id);
                 return None;
             }
+            places.push(None);
             let name = unique(&mut taken, &dir, &text::safe_name(&f.name));
             let new = Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
@@ -295,32 +322,54 @@ impl Links {
             ids.push(new.id.clone());
             Some(new)
         }).collect();
-        let by_program = job.asked.is_some() || self.programs.knows(&job.id);
         // The owner has those that no submission has, and all that he asks for himself.
         let his: Vec<String> = shared.iter().map(|(id, _)| id.clone()).filter(|id| !by_program || !self.programs.knows(id)).collect();
         let parted = by_program.then(|| Parted {
             from: job.id.clone(),
             mark: job.asked.as_ref().map(|a| a.mark.clone()),
             choose: waits,
-            files: chosen.iter().zip(&ids).enumerate().map(|(n, (f, id))| PartedFile { id: id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size }).collect(),
+            files: chosen.iter().zip(&ids).zip(&places).enumerate().map(|(n, ((f, id), at))| PartedFile { id: id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size, at: at.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }).collect(),
         });
         let change = |s: &mut Store| {
             if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
                 s.jobs.splice(at..=at, files);
             }
-            // Whoever paused it: this one wants it.
-            s.jobs.iter_mut().filter(|j| shared.iter().any(|(id, infected)| *id == j.id && !infected)).for_each(|j| j.paused = false);
+            // Whoever paused it, and whether or not it failed for them: this one wants it.
+            for j in s.jobs.iter_mut().filter(|j| !waits && shared.iter().any(|(id, infected)| *id == j.id && !infected)) {
+                j.paused = false;
+                if j.step == Step::Failed {
+                    j.anew();
+                }
+            }
+            for (id, dir, name) in &moved {
+                s.jobs.iter_mut().filter(|j| j.id == *id).for_each(|j| (j.dir, j.name) = (dir.clone(), name.clone()));
+            }
+            // What is still to be chosen is copied when it was.
+            for (of, place) in ids.iter().zip(&places).filter(|_| !waits) {
+                if let Some(place) = place {
+                    s.through.copy(same::ToCopy { of: of.clone(), place: place.clone(), own: !by_program });
+                }
+            }
             if section == Section::Torrents {
                 Self::note_set(s, e, &chosen);
             }
         };
+        for (id, ..) in &moved {
+            if let Some(j) = s.jobs.iter().find(|j| j.id == *id) {
+                self.programs.place_apart(id, &j.dir.join(&j.name));
+            }
+        }
         match parted {
             // It is still one job then, and the next round tries again.
             Some(p) => if self.part_job(&mut s, p, change).is_err() { return },
             None => change(&mut s),
         }
         drop(s);
+        if !moved.is_empty() {
+            let _ = self.programs.save();
+        }
         his.iter().for_each(|id| self.programs.share(id));
+        self.hand_copies();
         if let Work::Torrent { path } = &job.work {
             let _ = std::fs::remove_file(path);
         }
@@ -369,11 +418,13 @@ fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
 }
 
 impl Store {
-    /// The job or download that fetches this file of TorBox to this place.
-    fn fetching(&self, section: Section, item: u64, file: u64, place: &str) -> Option<String> {
+    /// The job or download that fetches this file of TorBox, and where to; rather one that does it to this place.
+    fn fetching(&self, section: Section, item: u64, file: u64, place: &str, on_disk: &dyn Fn(&str) -> bool) -> Option<(String, String)> {
         let same = |source: &Source| matches!(source, Source::TorBox { section: s, id, file: f } if (*s, *id, *f) == (section, item, file));
-        let job = self.jobs.iter().find(|j| matches!(&j.work, Work::File { source } if same(source)) && path_key(&j.dir, &j.name) == place).map(|j| j.id.clone());
-        job.or_else(|| self.downloads.iter().find(|(_, h)| same(&h.source) && h.key == place).map(|(gid, _)| gid.clone()))
+        let jobs = self.jobs.iter().filter(|j| matches!(&j.work, Work::File { source } if same(source))).map(|j| (j.id.clone(), path_key(&j.dir, &j.name)));
+        let downloads = self.downloads.iter().filter(|(gid, h)| same(&h.source) && !h.key.is_empty() && on_disk(gid)).map(|(gid, h)| (gid.clone(), h.key.clone()));
+        let all: Vec<_> = jobs.chain(downloads).collect();
+        all.iter().find(|(_, at)| at == place).or(all.first()).cloned()
     }
 }
 

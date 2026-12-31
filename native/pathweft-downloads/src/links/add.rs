@@ -161,6 +161,8 @@ impl Links {
                 mirrors.add(first, others);
             }
             let work = match (&f.kind, through_torbox) {
+                // A choice beside the link wins over the one in it, and its files can still be unknown (TORR-14).
+                (Kind::Magnet, true) if !selected_files.is_empty() => Work::Magnet { link: super::programs::with_files(&f.url, &selected_files) },
                 (Kind::Magnet, true) => Work::Magnet { link: f.url.clone() },
                 (Kind::Torrent(bytes), true) => {
                     let path = self.data_dir().join(format!("torbox-{}.torrent", hex::encode(rand::random::<[u8; 6]>())));

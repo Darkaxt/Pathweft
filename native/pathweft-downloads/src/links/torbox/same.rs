@@ -2,6 +2,7 @@
 //! asked once and the list has one row. The others are kept aside with what they want, and become jobs again when TorBox has the files.
 
 use super::*;
+use crate::links::torrent_files::{TorrentFile, Want};
 
 /// What is kept of torrents in TorBox beside the jobs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -12,6 +13,19 @@ pub(in crate::links) struct Kept {
     /// The torrents whose files are fetched, by their number in TorBox.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sets: BTreeMap<u64, Set>,
+    /// Files on their way that are wanted at another place too: they are copied there once they are complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<ToCopy>,
+}
+
+/// The job or download that fetches a file, and the other place for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ToCopy {
+    pub of: String,
+    pub place: PathBuf,
+    /// The owner asked for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -24,7 +38,20 @@ struct Set {
 
 impl Kept {
     pub(in crate::links) fn is_empty(&self) -> bool {
-        self.aside.is_empty() && self.sets.is_empty()
+        self.aside.is_empty() && self.sets.is_empty() && self.copies.is_empty()
+    }
+
+    /// A job or download goes on under another id.
+    pub(in crate::links) fn follow(&mut self, old: &str, new: &str) {
+        self.copies.iter_mut().filter(|c| c.of == old).for_each(|c| c.of = new.into());
+    }
+
+    pub(super) fn copy(&mut self, one: ToCopy) {
+        let same = |c: &&mut ToCopy| c.of == one.of && key_of(&c.place.to_string_lossy()) == key_of(&one.place.to_string_lossy());
+        match self.copies.iter_mut().find(same) {
+            Some(c) => c.own |= one.own,
+            None => self.copies.push(one),
+        }
     }
 
     /// The jobs that are kept aside, each with the one that stands for it.
@@ -56,6 +83,14 @@ fn forget_file(job: &Job) {
 }
 
 impl Store {
+    /// TorBox refused the torrent: whoever waited for the same answer takes its own way now, without asking again. A paused one asks when it
+    /// goes on.
+    pub(super) fn refused_with(&mut self, id: &str) -> Vec<Job> {
+        let those = self.through.aside.get(id).into_iter().flatten().filter(|j| !j.paused).cloned().collect();
+        self.no_longer_first(id);
+        those
+    }
+
     /// The jobs that stood aside for this one are jobs of their own again, behind its place.
     pub(in crate::links) fn no_longer_first(&mut self, id: &str) {
         let Some(those) = self.through.aside.remove(id) else { return };
@@ -145,6 +180,51 @@ impl Links {
             s.no_longer_first(&job.id);
         }
         ready
+    }
+
+    /// A program wants a file of TorBox at this place too.
+    pub(in crate::links) fn copy_to(&self, of: &str, place: &str) -> Result<(), String> {
+        self.change_copies(|k| k.copy(ToCopy { of: of.into(), place: place.into(), own: false }))?;
+        self.hand_copies();
+        Ok(())
+    }
+
+    /// No program wants it there any more.
+    pub(in crate::links) fn forget_copy(&self, of: &str, place: &str) -> Result<(), String> {
+        self.change_copies(|k| k.copies.retain(|c| c.own || c.of != of || key_of(&c.place.to_string_lossy()) != key_of(place)))
+    }
+
+    fn change_copies(&self, change: impl FnOnce(&mut Kept)) -> Result<(), String> {
+        let mut s = self.store();
+        let before = s.through.copies.clone();
+        change(&mut s.through);
+        if s.through.copies != before && let Err(e) = self.write(&mut s) {
+            tracing::warn!("{e}");
+            s.through.copies = before;
+            return Err("The list of downloads could not be saved, so nothing was changed".into());
+        }
+        Ok(())
+    }
+
+    /// What is complete by now is copied to the other places by the one who makes the copies of torrents.
+    pub(in crate::links) fn hand_copies(&self) {
+        let all = self.store().through.copies.clone();
+        for c in all {
+            if let Ok(Some((from, name, length))) = self.finished.file(&c.of) {
+                let file = TorrentFile { index: ALONE, name, place: from.into(), length, done: length, state: "complete", error: String::new(), priority: String::new(), own: false };
+                if self.keep_torrent(&c.of, "", |t| t.want(&[Want { index: ALONE, place: Some(c.place.clone()), own: c.own }], &[file])).is_err() {
+                    continue; // the next round does it
+                }
+                self.torrents.copies.notify_one();
+            } else {
+                let s = self.store();
+                if s.jobs.iter().any(|j| j.id == c.of) || s.downloads.contains_key(&c.of) || s.in_moves().any(|id| *id == c.of) {
+                    continue;
+                }
+            }
+            // An id that changed meanwhile is another entry, which stays.
+            let _ = self.change_copies(|k| k.copies.retain(|o| *o != c));
+        }
     }
 
     /// The files that are fetched of a torrent in TorBox.

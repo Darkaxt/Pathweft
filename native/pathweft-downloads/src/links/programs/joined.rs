@@ -69,7 +69,7 @@ pub(super) fn named_by(f: &Found) -> Vec<usize> {
 }
 
 /// The same magnet with this choice, which wins over its own.
-pub(super) fn with_files(url: &str, files: &[usize]) -> String {
+pub(in crate::links) fn with_files(url: &str, files: &[usize]) -> String {
     format!("{}&so={}", without_files(url), list(files.iter().filter(|n| **n > 0).map(|n| n - 1)))
 }
 

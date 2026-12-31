@@ -113,20 +113,7 @@ internal static partial class McpTools
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         var listResult = await McpDownloadsClient.ListAllPagedAsync(cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? "The Pathweft downloads service is not running.");
-        var rows = listResult.Items.Select(i => new
-        {
-            id = i.Gid,
-            name = i.Name,
-            status = i.Status,
-            size = i.TotalLength,
-            done = i.CompletedLength,
-            down_speed = i.DownloadSpeed,
-            up_speed = i.UploadSpeed,
-            folder = i.Dir,
-            files = DownloadFileItems.Listed(i),
-            with_account = i.WithAccount,
-            note = string.IsNullOrEmpty(i.ModuleNote) ? null : i.ModuleNote
-        }).ToArray();
+        var rows = DownloadRows(listResult.Items);
         string status = $"{rows.Length} download{(rows.Length == 1 ? "" : "s")}." + (listResult.Complete ? "" : " List incomplete: " + listResult.Error);
         return new { enabled = true, complete = listResult.Complete, status, count = rows.Length, rows };
     }
@@ -135,7 +122,8 @@ internal static partial class McpTools
     {
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         string id = arguments.Text("id", required: true, max: 64);
-        var item = await McpDownloadsClient.TellStatusAsync(DownloadFileItems.GidOf(id), cancel)
+        var set = DownloadSets.IsSet(id) ? await DownloadSetAsync(id, cancel) : default;
+        var item = set.Item ?? await McpDownloadsClient.TellStatusAsync(DownloadFileItems.GidOf(id), cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? $"Download {id} was not found.");
         if (DownloadFileItems.IsFile(id)) item = DownloadFileItems.Find([item], id, out string why) ?? throw new InvalidOperationException(why);
         return new
@@ -151,7 +139,7 @@ internal static partial class McpTools
             folder = item.Dir,
             with_account = item.WithAccount,
             files = item.Files,
-            torrent_files = DownloadFileItems.Listed(item),
+            torrent_files = set.Members != null ? DownloadSets.Listed(set.Members) : DownloadFileItems.Listed(item),
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
             error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
             note = string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
@@ -280,6 +268,7 @@ internal static partial class McpTools
         bool all = arguments.Flag("all");
         if (string.IsNullOrEmpty(id) && !all) throw new ArgumentException("Give id or all: true.");
         if (!all && DownloadFileItems.IsFile(id)) return await DownloadFileChange("pause", id, false, cancel);
+        if (!all && DownloadSets.IsSet(id)) return await DownloadSetChange("pause", id, false, cancel);
         string label = all ? "Pause all downloads" : $"Pause download {id}";
         return await DownloadReviewWrite("Pause download — Pathweft", label + "?", [label], async ct =>
         {
@@ -304,6 +293,7 @@ internal static partial class McpTools
         bool all = arguments.Flag("all");
         if (string.IsNullOrEmpty(id) && !all) throw new ArgumentException("Give id or all: true.");
         if (!all && DownloadFileItems.IsFile(id)) return await DownloadFileChange("resume", id, false, cancel);
+        if (!all && DownloadSets.IsSet(id)) return await DownloadSetChange("resume", id, false, cancel);
         string label = all ? "Resume all downloads" : $"Resume download {id}";
         return await DownloadReviewWrite("Resume download — Pathweft", label + "?", [label], async ct =>
         {
@@ -327,6 +317,7 @@ internal static partial class McpTools
         string id = arguments.Text("id", required: true, max: 64);
         bool deleteFiles = arguments.Flag("delete_files");
         if (DownloadFileItems.IsFile(id)) return await DownloadFileChange("remove", id, deleteFiles, cancel);
+        if (DownloadSets.IsSet(id)) return await DownloadSetChange("remove", id, deleteFiles, cancel);
         string label = deleteFiles ? $"Remove download {id} and delete its files" : $"Remove download {id}";
         return await DownloadReviewWrite("Remove download — Pathweft", label + "?", [label], async ct =>
         {
@@ -357,6 +348,7 @@ internal static partial class McpTools
         int? up = arguments.Has("max_upload_kbps") ? arguments.Integer("max_upload_kbps", 0, 0, int.MaxValue) : null;
         if (down == null && up == null) throw new ArgumentException("Give max_download_kbps and/or max_upload_kbps.");
         if (DownloadFileItems.IsFile(id)) throw new ArgumentException($"A speed limit is the whole torrent's: give {DownloadFileItems.GidOf(id)}.");
+        if (DownloadSets.IsSet(id)) throw new ArgumentException("TorBox fetches each of its files as a download of its own: give the id of one.");
         var opts = new Dictionary<string, string>();
         var rows = new List<string>();
         if (down is int d)
