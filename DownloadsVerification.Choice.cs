@@ -139,42 +139,48 @@ internal static partial class DownloadsVerification
             };
             client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<string>()));
             client.RpcWriteOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json("OK"));
-            async Task<JsonObject> AskAsync(JsonObject o)
+            async Task<(int Exit, JsonObject Answer)> AskAsync(JsonObject o)
             {
-                var (_, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(o)).WaitAsync(TimeSpan.FromSeconds(60));
-                return JsonNode.Parse(text)!.AsObject();
+                var (exit, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(o)).WaitAsync(TimeSpan.FromSeconds(60));
+                return (exit, JsonNode.Parse(text)!.AsObject());
             }
+            static string Outcome(int exit, JsonObject answer) => $"exit={exit}, state={answer["state"]}, reason={answer["reason"]}";
 
-            var status = await AskAsync(new JsonObject
+            // Status is read-only and its request schema has no review member.
+            var (statusExit, status) = await AskAsync(new JsonObject
             {
-                ["protocol"] = 1, ["request"] = "status", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key }, ["review"] = "never",
+                ["protocol"] = 1, ["request"] = "status", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key },
                 ["submission"] = "sub-pack",
             });
             var listed = status["submission"]?["files"] as JsonArray;
-            bool allListed = (string)status["state"] == "ok" && (bool)status["complete"] == true && status["missing"]!.AsArray().Count == 0
+            var missing = status["missing"] as JsonArray;
+            bool allListed = statusExit == 0 && (string)status["state"] == "ok" && (bool?)status["complete"] == true && missing is { Count: 0 }
                 && (string)status["submission"]?["state"] == "choose_files" && listed is { Count: Many };
+            int? mismatch = null;
             for (int i = 0; allListed && i < Many; i++)
             {
                 int n = i + 1;
                 var f = listed![i]!.AsObject();
                 string expected = $"n{n}.bin";
-                allListed = (int)f["number"] == n && (int)f["file"] == n && (string)f["name"] == expected && (string)f["torrent_path"] == expected
-                    && (int)f["size"] == Small && (string)f["state"] == "choose_files" && (string)f["source"] == "s" && (bool)f["torbox"] == false;
+                allListed = (int?)f["number"] == n && (int?)f["file"] == n && (string)f["name"] == expected && (string)f["torrent_path"] == expected
+                    && (int?)f["size"] == Small && (string)f["state"] == "choose_files" && (string)f["source"] == "s" && (bool?)f["torbox"] == false;
+                if (!allListed) mismatch = n;
             }
-            check(allListed, $"#1016 full status of 15,000 held files keeps every file's choose_files state, number, name, torrent_path and size (count={listed?.Count})");
+            check(allListed, $"#1016 full status of 15,000 held files keeps every file's choose_files state, number, name, torrent_path and size ({Outcome(statusExit, status)}, complete={status["complete"]}, missing count={missing?.Count}, count={listed?.Count}, first mismatch={mismatch})");
 
-            var taken = await AskAsync(new JsonObject
+            var (takeExit, taken) = await AskAsync(new JsonObject
             {
                 ["protocol"] = 1, ["request"] = "change", ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key }, ["review"] = "never",
                 ["submission"] = "sub-pack", ["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(Chosen) }),
             });
             var after = taken["submission"]?["files"] as JsonArray;
             var only = after is { Count: 1 } ? after[0]!.AsObject() : null;
-            bool tookOne = (string)taken["state"] == "ok" && taken["errors"]!.AsArray().Count == 0 && said.SequenceEqual([$"take {Chosen}"])
+            var errors = taken["errors"] as JsonArray;
+            bool tookOne = takeExit == 0 && (string)taken["state"] == "ok" && errors is { Count: 0 } && said.SequenceEqual([$"take {Chosen}"])
                 && (string)taken["submission"]?["state"] == "downloading" && only != null
-                && (int)only["number"] == Chosen && (int)only["file"] == Chosen && (string)only["name"] == $"n{Chosen}.bin" && (string)only["torrent_path"] == $"n{Chosen}.bin"
-                && (int)only["size"] == Small && (string)only["state"] == "downloading" && (string)only["source"] == "s" && (bool)only["torbox"] == false;
-            check(tookOne, $"#1016 change take on 15,000 held files selects only file {Chosen}: {string.Join("; ", said)} {taken.ToJsonString()}");
+                && (int?)only["number"] == Chosen && (int?)only["file"] == Chosen && (string)only["name"] == $"n{Chosen}.bin" && (string)only["torrent_path"] == $"n{Chosen}.bin"
+                && (int?)only["size"] == Small && (string)only["state"] == "downloading" && (string)only["source"] == "s" && (bool?)only["torbox"] == false;
+            check(tookOne, $"#1016 change take on 15,000 held files selects only file {Chosen} ({Outcome(takeExit, taken)}, errors={errors?.Count}, count={after?.Count}, invocations={string.Join("; ", said)})");
         }
         finally
         {
