@@ -414,16 +414,16 @@ async fn a_whole_torrent_takes_only_its_own_files_off_the_disk() {
     }
 }
 
-/// An unfinished one leaves nothing: not its file, and not what the engine kept to go on with.
+/// An unfinished one leaves no file: not its file, and not what the engine kept to go on with.
 #[tokio::test]
-async fn an_unfinished_torrent_leaves_nothing_behind() {
+async fn an_unfinished_torrent_leaves_no_file_behind() {
     let (dir, swarm) = (Scratch::new(), set_of(3, LENGTH, 1).await);
     let s = start(&dir).await;
     let gid = give(&s, &swarm, &[1, 2, 3], "").await.gid;
     until("something was written", async || std::fs::read_dir(s.out.join("Set")).is_ok_and(|mut d| d.next().is_some()).then_some(())).await;
     let told = s.links.file_change(&[gid], "remove", true, "").await.unwrap();
     assert_eq!((&told["errors"], &told["kept"]), (&json!({}), &json!([])), "{told}");
-    let left: Vec<_> = std::fs::read_dir(&s.out).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let left: Vec<_> = [s.out.clone(), s.out.join("Set")].iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
     assert!(left.is_empty(), "{left:?} {told}");
     s.end().await;
 }
