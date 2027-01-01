@@ -20,7 +20,7 @@ internal static class DownloadFileItems
     /// What belongs to the whole torrent (its speed, its error, its archive, its queue) is left out.
     internal static DownloadItem Of(DownloadItem i, DownloadTorrentFile f) => i with
     {
-        Gid = $"{i.Gid}#{f.Index}", Name = i.Name + "\\" + f.Name.Replace('/', '\\'), Status = f.State, TotalLength = f.Length, CompletedLength = f.Done, DownloadSpeed = 0, UploadSpeed = 0,
+        Gid = $"{i.Gid}#{f.Index}", Name = i.Name + "\\" + f.Name.Replace('/', '\\'), Status = f.State, TotalLength = f.Length, CompletedLength = f.Done, DownloadSpeed = 0, UploadSpeed = 0, PayloadRateUnknown = true,
         Dir = Path.GetDirectoryName(f.Place) ?? i.Dir, Files = [f.Place], FileLengths = [f.Length], ErrorCode = "", ErrorMessage = f.Error ?? "", ModuleNote = "", Stopping = false, Unresolved = null, Blocked = null,
         FailureEpisode = null, Again = 0, Returning = false, Unpack = null, Uploaded = 0, Seeding = false, SelectedFileCount = 1, Chooses = null, TorrentFiles = null,
     };

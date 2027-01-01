@@ -141,6 +141,15 @@ internal static partial class DownloadsVerification
                 && panel.OverviewStateForVerification == "Active" && advancingEntry.DownloadTip == "Active (50%)"
                 && stillEntry.DownloadTip == $"Active ({stillProgress})",
                 "#1035 moving and unchanged torrent files have a neutral status in list, details and file pane, not the torrent's rate");
+            var named = (await ToolAsync("download_request", new { request = new { request = "details", downloads = new[] { next + "#2", next + "#3" } } })).GetProperty("downloads");
+            bool Neutral(JsonElement file) => file.GetProperty("state").GetString() == "active"
+                && file.GetProperty("status").GetString() == "Active" && file.GetProperty("speed").GetInt64() == 0
+                && file.GetProperty("seconds_left").ValueKind == JsonValueKind.Null;
+            var movingDetails = named.EnumerateArray().Single(f => f.GetProperty("id").GetString() == next + "#3");
+            var stillDetails = named.EnumerateArray().Single(f => f.GetProperty("id").GetString() == next + "#2");
+            check(Neutral(movingDetails) && Neutral(stillDetails) && movingDetails.GetProperty("done").GetInt64() == 500
+                && stillDetails.GetProperty("done").GetInt64() == 999,
+                "#1035 shared program/MCP named Details reports both files as Active without attributing the parent rate or ETA");
             Choose(next + "#2");
             panel.CloseDetailsForVerification();
             await panel.DownloadsRemoveSelectedAsync(deleteFiles: true, skipConfirm: true);
