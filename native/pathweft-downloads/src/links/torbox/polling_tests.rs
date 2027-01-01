@@ -43,7 +43,10 @@ async fn new_add(is_web: bool, main: Resp, reply: Resp) -> (Arc<Links>, PathBuf,
     } else {
         ("torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true", "torrents/createtorrent", Work::Magnet { link: format!("magnet:?xt=urn:btih:{TORRENT_HASH}") })
     };
-    let (l, dir) = test_links(mock_rpc(|_, _| json!({"jsonrpc":"2.0","id":"pathweft","result":[]})).await);
+    let (l, dir) = test_links(mock_rpc(|method, _| {
+        assert!(!matches!(method, "aria2.addUri" | "aria2.addTorrent"), "unexpected local handoff");
+        json!({"jsonrpc":"2.0","id":"pathweft","result":[]})
+    }).await);
     l.store().jobs.push(test_job("new", &dir, work, None, Vec::new()));
     let web = Arc::new(PollReplies { main: main_path, queue, replies: Mutex::new((main, ok_list(json!([])))), calls: Mutex::default(), create: Mutex::new(Some((create, reply))) });
     l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
@@ -126,6 +129,40 @@ async fn a_reopened_web_job_without_create_identity_waits_for_a_unique_original_
         let s = reopened.store();
         assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str(), s.jobs[0].progress), (Step::Fetching, Some(71), "abc", 0.5));
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_old_failed_web_row_does_not_claim_a_newly_accepted_job_by_url() {
+    let old_failure = json!({"id":70,"hash":"old","original_url":WEB_URL,"download_state":"failed"});
+    let (l, dir, web) = new_add(true, ok_list(json!([old_failure.clone()])), ok_list(json!({}))).await;
+    l.send_to_torbox().await;
+    assert!(web.create.lock().unwrap().is_none());
+    web.replies.lock().unwrap().1 = ok_list(json!([{"hash":"new"}]));
+    l.ask_torbox().await;
+    {
+        let s = l.store();
+        let job = &s.jobs[0];
+        assert_eq!((job.step, job.remote, job.hash.as_str()), (Step::Fetching, None, ""));
+        assert!(matches!(&job.work, Work::Link { link, .. } if link == WEB_URL));
+    }
+    assert!(web.calls.lock().unwrap().iter().any(|url| url.ends_with(web.queue)));
+
+    let healthy = json!({"id":71,"hash":"new","original_url":WEB_URL,"progress":0.5});
+    web.replies.lock().unwrap().0 = ok_list(json!([old_failure.clone(), healthy]));
+    l.store().jobs[0].after = 0;
+    l.ask_torbox().await;
+    l.send_to_torbox().await;
+    {
+        let s = l.store();
+        assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str(), s.jobs[0].progress), (Step::Fetching, Some(71), "new", 0.5));
+    }
+    assert_eq!(web.calls.lock().unwrap().iter().filter(|url| url.ends_with("/createwebdownload")).count(), 1);
+
+    // Now a failure actually tied to the tracked identity still takes the refusal path.
+    web.replies.lock().unwrap().0 = ok_list(json!([old_failure, {"id":71,"hash":"new","original_url":WEB_URL,"error":"The tracked item failed"}]));
+    l.ask_torbox().await;
+    assert_eq!(l.store().jobs[0].step, Step::Failed);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

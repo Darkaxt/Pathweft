@@ -248,8 +248,11 @@ impl Links {
             // Process visible items first, even if the queue is slow or unavailable.
             for job in jobs {
                 let Some(e) = find(&list.rows, &job).or_else(|| {
-                    (list.well_formed && job.remote.is_none() && job.hash.trim().is_empty())
-                        .then(|| unique_web_source(&list.rows, &job)).flatten()
+                    if list.well_formed && job.remote.is_none() && job.hash.trim().is_empty() {
+                        unique_web_source(&list.rows, &job).ok().flatten()
+                    } else {
+                        None
+                    }
                 }) else {
                     missing.push(job);
                     continue;
@@ -475,9 +478,13 @@ pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resol
 }
 
 async fn find_before_send(t: &TorBox, section: Section, job: &Job, hash: &str) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
-    let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
     let list = t.list(section).await?;
-    let there = list.rows.iter().find(|e| e.error.is_none() && (job.remote == Some(e.id) || !hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
+    let mut there = list.rows.iter().find(|e| e.error.is_none() && (job.remote == Some(e.id) || !hash.is_empty() && e.hash == hash));
+    if there.is_none() && list.well_formed {
+        there = unique_web_source(&list.rows, job).map_err(|()| TorBoxError {
+            unreachable: false, retry: Some(15), message: "TorBox has multiple downloads for this link".into(),
+        })?;
+    }
     if let Some(e) = there {
         return Ok(Some((Some(e.id), if e.hash.is_empty() { hash.into() } else { e.hash.clone() })));
     }
@@ -519,11 +526,12 @@ fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
     list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !hash.is_empty() && e.hash.eq_ignore_ascii_case(hash)))
 }
 
-fn unique_web_source<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
-    let Work::Link { link, .. } = &job.work else { return None };
-    let mut matches = list.iter().filter(|e| e.source.as_deref() == Some(link.as_str()));
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+fn unique_web_source<'a>(list: &'a [Entry], job: &Job) -> Result<Option<&'a Entry>, ()> {
+    let Work::Link { link, .. } = &job.work else { return Ok(None) };
+    // A URL is not a remote identity: an older failed attempt at that URL is not this job.
+    let mut matches = list.iter().filter(|e| e.error.is_none() && e.source.as_deref() == Some(link.as_str()));
+    let first = matches.next();
+    if matches.next().is_some() { Err(()) } else { Ok(first) }
 }
 
 impl Store {
