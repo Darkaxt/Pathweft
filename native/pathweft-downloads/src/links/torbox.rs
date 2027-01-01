@@ -44,7 +44,7 @@ impl Links {
                 continue;
             };
             match self.send_one(&account, &job).await {
-                // Paused or taken away while TorBox was asked: nothing was sent.
+                // No confirmed create or adoption: paused, removed, or waiting to reconcile.
                 Ok(None) => {}
                 Ok(Some(c)) => {
                     self.edit(&job.id, |j| {
@@ -64,7 +64,8 @@ impl Links {
     /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
     async fn send_one(&self, t: &TorBox, job: &Job) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
         let section = if matches!(job.work, Work::Magnet { .. } | Work::Torrent { .. }) { Section::Torrents } else { Section::Webdl };
-        let hash = if job.hash.is_empty() { hash_of(&job.work) } else { job.hash.clone() };
+        let saved_hash = job.hash.trim();
+        let hash = if saved_hash.is_empty() { hash_of(&job.work) } else { saved_hash.to_ascii_lowercase() };
         match find_before_send(t, section, job, &hash).await {
             Ok(Some(found)) => return Ok(Some(found)),
             Ok(None) => {}
@@ -83,16 +84,29 @@ impl Links {
             let mut s = self.store();
             let Some(live) = s.jobs.iter_mut().find(|j| j.id == job.id && !j.paused && matches!(j.step, Step::Waiting | Step::Sending)) else { return Ok(None) };
             live.step = Step::Sending;
+            live.hash.clone_from(&hash);
         }
         let _ = self.save();
-        let c = match &job.work {
-            Work::Magnet { link } => t.add_magnet(link).await?,
+        let reply = match &job.work {
+            Work::Magnet { link } => t.add_magnet(link).await,
             Work::Torrent { path } => {
                 let bytes = std::fs::read(path).map_err(|_| TorBoxError { unreachable: false, retry: None, message: KEPT_GONE.into() })?;
-                t.add_torrent_file(&bytes).await?
+                t.add_torrent_file(&bytes).await
             }
-            Work::Link { link, .. } => t.add_link(link, job.password.as_deref()).await?,
+            Work::Link { link, .. } => t.add_link(link, job.password.as_deref()).await,
             Work::File { .. } => return Err(TorBoxError { unreachable: false, retry: None, message: "Nothing to send".into() }),
+        };
+        let c = match reply {
+            Err(e) if e.unreachable && e.retry.is_some() => {
+                // The POST may have landed. Reconcile after the server's delay, not as a fresh add.
+                self.edit(&job.id, |j| {
+                    if j.step == Step::Sending {
+                        check_later(j, &e);
+                    }
+                });
+                return Ok(None);
+            }
+            other => other?,
         };
         Ok(Some((c.id, if c.hash.is_empty() { hash } else { c.hash })))
     }
@@ -233,19 +247,26 @@ impl Links {
             let mut missing = Vec::new();
             // Process visible items first, even if the queue is slow or unavailable.
             for job in jobs {
-                let Some(e) = find(&list.rows, &job) else {
+                let Some(e) = find(&list.rows, &job).or_else(|| {
+                    (list.well_formed && job.remote.is_none() && job.hash.trim().is_empty())
+                        .then(|| unique_web_source(&list.rows, &job)).flatten()
+                }) else {
                     missing.push(job);
                     continue;
                 };
-                self.edit(&job.id, |j| j.missing_polls = 0);
+                self.edit(&job.id, |j| {
+                    if j.step == Step::Fetching {
+                        j.missing_polls = 0;
+                        j.remote = Some(e.id);
+                        if !e.hash.is_empty() { j.hash.clone_from(&e.hash); }
+                    }
+                });
                 if let Some(error) = &e.error {
                     self.refused_by_torbox(&job, error).await;
                 } else if e.ready && !e.files.is_empty() {
                     self.split(&job, section, e).await;
                 } else {
                     self.edit(&job.id, |j| {
-                        j.remote = Some(e.id);
-                        if !e.hash.is_empty() { j.hash.clone_from(&e.hash); }
                         j.progress = e.progress;
                         j.speed = e.speed;
                         if e.size > 0 { j.size = e.size; }
@@ -261,12 +282,13 @@ impl Links {
                         if j.step != Step::Fetching || j.paused {
                             return;
                         }
+                        let hash = j.hash.trim().to_ascii_lowercase();
                         match &queued {
-                            Ok(queue) if queue.rows.contains(&j.hash) => {
+                            Ok(queue) if queue.rows.contains(&hash) => {
                                 j.missing_polls = 0;
                                 j.note = "Waiting for a free place in TorBox".into();
                             }
-                            Ok(queue) if list.complete && queue.complete && (!j.hash.is_empty() || (j.remote.is_some() && queue.rows.is_empty())) => {
+                            Ok(queue) if list.complete && queue.complete && (!hash.is_empty() || (j.remote.is_some() && queue.rows.is_empty())) => {
                                 j.missing_polls += 1;
                                 // Count polls, not wall time: a suspension or slow response is not evidence.
                                 if j.missing_polls >= MISSING_POLLS {
@@ -473,7 +495,7 @@ async fn find_before_send(t: &TorBox, section: Section, job: &Job, hash: &str) -
             return Err(TorBoxError { unreachable: true, retry: None, message: "Waiting to identify the earlier TorBox request".into() });
         }
     }
-    if !list.complete {
+    if !list.well_formed || (job.step == Step::Sending && !list.complete) {
         return Err(crate::torbox::incomplete_list());
     }
     Ok(None)
@@ -493,7 +515,15 @@ fn poll_later(job: &mut Job, error: &TorBoxError) {
 }
 
 fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
-    list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !job.hash.is_empty() && e.hash == job.hash))
+    let hash = job.hash.trim();
+    list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !hash.is_empty() && e.hash.eq_ignore_ascii_case(hash)))
+}
+
+fn unique_web_source<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
+    let Work::Link { link, .. } = &job.work else { return None };
+    let mut matches = list.iter().filter(|e| e.source.as_deref() == Some(link.as_str()));
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 impl Store {
