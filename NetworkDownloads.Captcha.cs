@@ -232,12 +232,21 @@ internal sealed partial class PerformancePanel
     {
         var items = DownloadSets.Lines(downloads);
         if (items.Length == 0) return "No downloads";
-        long speed = items.Sum(i => i.DownloadSpeed);
+        long speed = items.Sum(i => i.PayloadSpeed);
         var parts = new List<string>();
         if (speed > 0) parts.Add(FmtSpeed(speed));
-        void Count(string status, string word) { int n = items.Count(i => i.Status == status); if (n > 0) parts.Add($"{n} {word}"); }
-        Count("error", "failed");
-        if (speed == 0) { Count("waiting", "waiting"); Count("paused", "paused"); }
+        foreach (var group in downloads.Where(DownloadRow.HasDeadline).GroupBy(i => i.DisplayPhase == "recheck"))
+            parts.Add(DownloadRow.ActivityOf(group.MinBy(i => i.Again)));
+        void Count(string activity, string word) { int n = items.Count(i => DownloadRow.ActivityOf(i) == activity); if (n > 0) parts.Add($"{n} {word}"); }
+        int failed = items.Count(i => i.Status == "error");
+        if (failed > 0) parts.Add($"{failed} failed");
+        Count("Waiting for data", "waiting for data");
+        Count("Fetching at TorBox", "fetching at TorBox");
+        Count("Waiting at TorBox", "waiting at TorBox");
+        Count("Sending link", "sending links");
+        Count("Choose files", "waiting for file choice");
+        Count("Seeding", "seeding");
+        if (speed == 0) { Count("Waiting", "waiting"); Count("Paused", "paused"); }
         return parts.Count == 0 ? "Idle" : string.Join(" · ", parts);
     }
 

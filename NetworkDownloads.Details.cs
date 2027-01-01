@@ -375,25 +375,13 @@ internal sealed partial class PerformancePanel
         _ = RefreshDownloadDetailsAsync();
     }
 
-    static string FriendlyState(string status, bool seeder)
-    {
-        string s = status switch
-        {
-            "active" => "Downloading",
-            "waiting" => "Waiting",
-            "paused" => "Paused",
-            "complete" => "Complete",
-            "error" => "Error",
-            "removed" => "Removed",
-            _ => status ?? ""
-        };
-        return seeder ? s + " (seeding)" : s;
-    }
+    static string OverviewState(DownloadRow row) => DownloadRow.StatusOf(row.Item, row.Node?.Note, showError: false)
+        + (row.Item is { Seeding: true, Status: "active", PayloadSpeed: > 0 } ? " (seeding)" : "");
 
     /// TORR-10: of all its files together. The engine has no download that is all of them.
     void ShowTorBoxOverview(DownloadRow row)
     {
-        ovState.Text = FriendlyState(row.Item.Status, false);
+        ovState.Text = OverviewState(row);
         string failed = row.Item.Blocked?.Text ?? (row.Node.Failed == 0 ? "" : row.Node.Failed == 1 ? "1 file has an error" : $"{row.Node.Failed:N0} files have an error");
         ovErrorRow.Visibility = failed.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ovError.Text = failed;
@@ -427,7 +415,7 @@ internal sealed partial class PerformancePanel
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, key, StringComparison.Ordinal) || detail == null) return;
             bool part = row.IsPart || row.FileAlone;
             ovWhole.Visibility = row.IsPart ? Visibility.Visible : Visibility.Collapsed;
-            ovState.Text = part ? FriendlyState(row.Item.Status, false) : FriendlyState(detail.Status, detail.Seeder);
+            ovState.Text = OverviewState(row);
 
             string failed = !part ? detail.ErrorMessage : row.Item.Status == "error" ? row.Item.ErrorMessage : row.Node.Failed > 0 ? row.Item.Unpack : "";
             bool hasError = row.Item.Blocked != null || !string.IsNullOrEmpty(failed);

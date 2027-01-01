@@ -30,6 +30,12 @@ internal sealed record DownloadItem(
     /// TORR-10: the torrent in TorBox this is a file of, and its path in there.
     internal DownloadSet Set { get; init; }
     internal string SetPath { get; init; }
+    /// Presentation metadata only; it does not change the job state or which actions are allowed.
+    internal string Phase { get; init; }
+    internal string DisplayPhase => Phase ?? (Status == "active" && From?.TorBox == true && DownloadsClient.IsJob(Gid) ? "remote_fetching" : null);
+    internal long? GroupPayloadSpeed { get; init; }
+    internal long PayloadSpeed => Status == "active" && Blocked == null && Chooses == null
+        && DisplayPhase is not ("remote_fetching" or "remote_wait" or "retry" or "recheck") ? GroupPayloadSpeed ?? DownloadSpeed : 0;
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
     internal double Progress => TotalLength > 0 ? Percent(CompletedLength, TotalLength) : (Status == "complete" ? 100 : 0);

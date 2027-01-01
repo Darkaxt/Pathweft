@@ -109,7 +109,7 @@ internal static class DownloadTree
     {
         Gid = DownloadFileId.Of(torrent.Gid, f.Index), Name = Last(f.Name), Status = f.State, TotalLength = f.Length, CompletedLength = f.Done, DownloadSpeed = 0, UploadSpeed = 0,
         Dir = Path.GetDirectoryName(f.Place) is { Length: > 0 } dir ? dir : torrent.Dir, Files = f.Place.Length > 0 ? [f.Place] : [], FileLengths = [f.Length],
-        ErrorCode = "", ErrorMessage = f.State == "error" ? f.Error : "", ModuleNote = null, Blocked = null, FailureEpisode = null, Again = 0, Returning = false,
+        ErrorCode = "", ErrorMessage = f.State == "error" ? f.Error : "", ModuleNote = null, Blocked = null, FailureEpisode = null, Again = 0, Phase = null, GroupPayloadSpeed = null, Returning = false,
         Unpack = f.State != "error" && f.Error.Length > 0 ? f.Error : f.Unpack, Uploaded = 0, Seeding = false, SelectedFileCount = 1, Chooses = null, TorrentFiles = null, TorrentFileCount = 0,
     };
 
@@ -127,8 +127,11 @@ internal static class DownloadTree
     {
         string status = new[] { "active", "waiting", "paused", "error", "complete" }.FirstOrDefault(s => of.Any(i => i.Status == s)) ?? of[0].Status;
         var such = of.Where(i => i.Status == status).ToArray();
-        return such[0] with
+        var shown = such.OrderByDescending(i => i.PayloadSpeed > 0)
+            .ThenBy(i => DownloadRow.HasDeadline(i) ? i.Again : long.MaxValue).First();
+        return shown with
         {
+            Phase = shown.DisplayPhase, GroupPayloadSpeed = of.Sum(i => i.PayloadSpeed),
             Gid = gid, Name = name, Status = status, TotalLength = of.Sum(i => i.TotalLength), CompletedLength = of.Sum(i => i.CompletedLength),
             DownloadSpeed = of.Sum(i => i.DownloadSpeed), UploadSpeed = of.Sum(i => i.UploadSpeed), Dir = dir, Files = [], FileLengths = null, ErrorCode = "", ErrorMessage = "",
             Blocked = status == "error" ? such.FirstOrDefault(i => i.Blocked != null)?.Blocked : null, FailureEpisode = null, Unpack = null, Returning = such.All(i => i.Returning),
@@ -191,7 +194,7 @@ internal static class DownloadTree
         {
             "Size" => n => n.Item.TotalLength,
             "Progress" => n => n.Item.Progress,
-            "Download" => n => n.Item.DownloadSpeed,
+            "Download" => n => n.Item.PayloadSpeed,
             "Upload" => n => n.Item.UploadSpeed,
             "Time left" => n => DownloadRow.SecondsLeft(n.Item) ?? double.MaxValue,
             _ => null,
@@ -314,31 +317,59 @@ public sealed class DownloadRow : INotifyPropertyChanged
         Folder = item.Dir;
         SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
         ProgressText = $"{item.Progress:0.#}%";
-        DownSpeedText = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "";
+        DownSpeedText = item.PayloadSpeed > 0 ? MainWindow.Fmt(item.PayloadSpeed) + "/s" : "";
         UpSpeedText = item.IsTorrent && item.UploadSpeed > 0 ? MainWindow.Fmt(item.UploadSpeed) + "/s" : "";
         EtaText = eta;
         StatusText = StatusOf(item, extraNote) + failed;
     }
 
     internal static double? SecondsLeft(DownloadItem item) =>
-        item.Status == "active" && item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength ? (item.TotalLength - item.CompletedLength) / (double)item.DownloadSpeed : null;
+        item.PayloadSpeed > 0 && item.TotalLength > item.CompletedLength ? (item.TotalLength - item.CompletedLength) / (double)item.PayloadSpeed : null;
 
-    /// The Status column; extraNote goes before the note of the service.
-    internal static string StatusOf(DownloadItem item, string extraNote)
+    internal static bool HasDeadline(DownloadItem item) => item.Blocked == null && item.Chooses == null
+        && (item.Status is "active" or "waiting" or "sending")
+        && (item.DisplayPhase is "retry" or "recheck");
+
+    internal static string ActivityOf(DownloadItem item)
     {
         if (item.Blocked != null) return item.Blocked.Text;
-        string status = item.Status switch
+        if (item.Chooses != null) return "Choose files";
+        if (HasDeadline(item))
         {
-            "active" => "Downloading",
+            string action = item.DisplayPhase == "recheck" ? "Recheck" : "Retry";
+            if (item.Again <= 0) return $"{action} due";
+            string remaining = item.Again < 60 ? $"{item.Again}s" : Soon(item.Again);
+            return $"{action} in {remaining}";
+        }
+        if (item.Status is "active" or "waiting" or "sending")
+        {
+            if (item.DisplayPhase == "remote_fetching") return "Fetching at TorBox";
+            if (item.DisplayPhase == "remote_wait") return "Waiting at TorBox";
+        }
+        return item.Status switch
+        {
+            "active" when item.PayloadSpeed > 0 => "Downloading",
+            "active" when item.Seeding => "Seeding",
+            "active" => "Waiting for data",
+            "sending" => "Sending link",
             "waiting" => "Waiting",
             "paused" => "Paused",
             "complete" => "Complete",
-            "error" => string.IsNullOrEmpty(item.ErrorMessage) ? "Error" : "Error: " + item.ErrorMessage,
+            "error" => "Error",
             "removed" => "Removed",
-            _ => item.Status
+            _ => item.Status ?? ""
         };
-        string note = !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
-        if (item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal)) note += ", tries again in " + Soon(item.Again);
+    }
+
+    internal static string StatusOf(DownloadItem item, string extraNote, bool showError = true)
+    {
+        string status = ActivityOf(item);
+        if (item.Blocked != null) return status;
+        if (showError && item.Status == "error" && !string.IsNullOrEmpty(item.ErrorMessage)) status += ": " + item.ErrorMessage;
+        string note = HasDeadline(item) && !string.IsNullOrEmpty(item.ModuleNote) ? item.ModuleNote
+            : !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
+        if (!HasDeadline(item) && item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal))
+            note += ", tries again in " + Soon(item.Again);
         return string.IsNullOrEmpty(note) ? status : string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
     }
 }
