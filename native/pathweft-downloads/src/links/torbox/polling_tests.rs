@@ -37,8 +37,14 @@ impl Web for PollReplies {
 
 #[tokio::test]
 async fn file_link_cooldowns_do_not_use_up_torbox_recovery() {
-    for (is_web, item_id) in [(false, "torrent_id"), (true, "web_id")] {
-        let refused = Resp { status: 429, headers: vec![("retry-after".into(), "120".into())], body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED","detail":"Provider cooldown"}"#.to_vec(), ..Default::default() };
+    for (is_web, item_id, status, body, reason) in [
+        (false, "torrent_id", 429, r#"{"success":false,"error":"RATE_LIMIT_EXCEEDED","detail":"Provider cooldown"}"#, "TorBox: Provider cooldown"),
+        (true, "web_id", 429, r#"{"success":false,"error":"RATE_LIMIT_EXCEEDED","detail":"Provider cooldown"}"#, "TorBox: Provider cooldown"),
+        (false, "torrent_id", 503, "Service unavailable", "TorBox answered HTTP 503"),
+        (true, "web_id", 503, "Service unavailable", "TorBox answered HTTP 503"),
+        (true, "web_id", 403, r#"{"success":false,"error":"COOLDOWN_LIMIT","detail":"Provider cooldown"}"#, "TorBox: Provider cooldown"),
+    ] {
+        let refused = Resp { status, headers: vec![("retry-after".into(), "120".into())], body: body.as_bytes().to_vec(), ..Default::default() };
         let added = Arc::new(Mutex::new(Vec::new()));
         let seen = added.clone();
         let (l, dir) = test_links(mock_rpc(move |method, params| {
@@ -68,19 +74,19 @@ async fn file_link_cooldowns_do_not_use_up_torbox_recovery() {
         for attempt in 1..=10 {
             tick().await;
             let row = l.view(vec![], vec![]).await.unwrap()["jobs"][0].clone();
-            assert_eq!((&row["phase"], &row["note"], &row["done"]), (&json!("retry"), &json!("TorBox: Provider cooldown"), &json!(300)));
+            assert_eq!((&row["phase"], &row["note"], &row["done"]), (&json!("retry"), &json!(reason), &json!(300)));
             let after = l.store().jobs[0].after;
             assert!(after > now() + 110);
             if attempt == 1 {
                 let result = l.program_status(&submission).await.unwrap();
                 let visible = &result["submission"]["files"][0];
-                assert_eq!((&visible["phase"], &visible["retry_at"], &visible["note"]), (&json!("retry"), &json!(after), &json!("TorBox: Provider cooldown")));
+                assert_eq!((&visible["phase"], &visible["retry_at"], &visible["note"]), (&json!("retry"), &json!(after), &json!(reason)));
             }
             tick().await;
             assert_eq!(web.calls.lock().unwrap().len(), attempt);
             l.store().jobs[0].after = now();
             let due = l.view(vec![], vec![]).await.unwrap()["jobs"][0].clone();
-            assert_eq!((&due["phase"], &due["note"], &due["again"]), (&json!("retry"), &json!("TorBox: Provider cooldown"), &json!(0)));
+            assert_eq!((&due["phase"], &due["note"], &due["again"]), (&json!("retry"), &json!(reason), &json!(0)));
         }
         l.store().jobs[0].paused = true;
         tick().await;
@@ -101,6 +107,19 @@ async fn file_link_cooldowns_do_not_use_up_torbox_recovery() {
         assert!(l.remove("job-denied"));
         tick().await;
         assert_eq!(web.calls.lock().unwrap().len(), 12);
+        l.store().jobs.push(job);
+        for attempt in 1..=10 {
+            web.replies.lock().unwrap().0 = if attempt % 2 == 0 { ok_list(json!("http://")) } else { ok_list(Value::Null) };
+            tick().await;
+            let mut store = l.store();
+            let job = store.jobs.iter_mut().find(|j| j.id == "job-file").unwrap();
+            assert_eq!(job.step == Step::Failed, attempt == 10);
+            assert_eq!(job.note, "TorBox gave no usable link");
+            job.after = now();
+        }
+        tick().await;
+        assert_eq!(web.calls.lock().unwrap().len(), 22);
+        assert_eq!(added.lock().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -401,6 +420,19 @@ async fn inconclusive_polls_preserve_remote_jobs_and_do_not_submit_them_again() 
         l.ask_torbox().await;
         assert_jobs();
         assert!(l.store().jobs[0].note.contains("free place"));
+        let mut main_queued = json!({"id":12,"hash":"def","download_state":"queued","download_speed":1234});
+        *web.replies.lock().unwrap() = (ok_list(json!([main_queued])), queue_ok.clone());
+        l.ask_torbox().await;
+        let snapshot = l.view(vec![], vec![]).await.unwrap();
+        let row = &snapshot["jobs"][1];
+        assert_eq!((&row["speed"], &row["done"], &row["size"], &row["phase"]), (&json!(0), &json!(600), &json!(800), &json!("remote_wait")));
+        main_queued["progress"] = json!(0);
+        web.replies.lock().unwrap().0 = ok_list(json!([main_queued]));
+        l.ask_torbox().await;
+        let snapshot = l.view(vec![], vec![]).await.unwrap();
+        assert_eq!((&snapshot["jobs"][1]["done"], &snapshot["jobs"][1]["size"]), (&json!(0), &json!(800)));
+        web.replies.lock().unwrap().0 = main_ok.clone();
+        l.ask_torbox().await;
         *web.replies.lock().unwrap() = (ok_list(json!([])), ok_list(json!([{"hash":"abc"}, {"hash":"def"}])));
         l.ask_torbox().await;
         let queued = l.view(vec![], vec![]).await.unwrap();

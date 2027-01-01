@@ -3,7 +3,7 @@ use crate::links::replacement::tests::{mock_rpc, test_links};
 use crate::torbox::{Entry, File as TbFile, Section};
 
 fn entry(id: u64, files: Vec<TbFile>) -> Entry {
-    Entry { id, hash: String::new(), name: "pack".into(), size: files.iter().map(|f| f.size).sum(), progress: 1.0, speed: 0, ready: true, state: "ready".into(), error: None, source: None, files }
+    Entry { id, hash: String::new(), name: "pack".into(), size: files.iter().map(|f| f.size).sum(), progress: Some(1.0), speed: 0, ready: true, state: "ready".into(), error: None, source: None, files }
 }
 
 fn tb_file(id: u64, name: &str, size: u64) -> TbFile {

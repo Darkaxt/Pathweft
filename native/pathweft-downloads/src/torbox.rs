@@ -79,7 +79,7 @@ pub struct Entry {
     pub state: String,
     pub error: Option<String>,
     /// 0 to 1.
-    pub progress: f64,
+    pub progress: Option<f64>,
     pub speed: u64,
     pub files: Vec<File>,
 }
@@ -265,22 +265,27 @@ impl TorBox {
     pub async fn link(&self, section: Section, id: u64, file: u64) -> Result<String, TorBoxError> {
         let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("token", &self.key).append_pair(section.id(), &id.to_string()).append_pair("file_id", &file.to_string()).append_pair("zip_link", "false").finish();
         let resp = self.response(Req::get(format!("{API}/{}/requestdl?{query}", section.path()))).await?;
-        let v = read(&resp).map_err(|mut error| {
-            match resp.status {
-                // The HTTP status itself is an explicit answer, even without the API envelope.
-                429 => { error.unreachable = false; error.retry = Some(error.retry.unwrap_or(60)); }
-                401 | 403 | 404 => { error.unreachable = false; error.retry = None; }
-                _ => {}
-            }
-            error
-        })?;
-        v.as_str().filter(|l| l.starts_with("http")).map(str::to_string).ok_or_else(|| TorBoxError { unreachable: false, retry: Some(30), message: "TorBox gave no link".into() })
+        let v = read_reply(&resp, true)?;
+        v.as_str().filter(|l| url::Url::parse(l).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host()))
+            .map(str::to_owned)
+            .ok_or_else(|| TorBoxError { unreachable: true, retry: None, message: "TorBox gave no usable link".into() })
     }
 }
 
 fn read(resp: &Resp) -> Result<Value, TorBoxError> {
+    read_reply(resp, false)
+}
+
+fn read_reply(resp: &Resp, file_link: bool) -> Result<Value, TorBoxError> {
     let after = resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(|r| r.clamp(5, 86_400));
-    let unread = || TorBoxError { unreachable: true, retry: after, message: format!("TorBox answered HTTP {}", resp.status) };
+    let http_wait = if file_link && resp.status == 429 { Some(after.unwrap_or(60)) }
+        else if file_link && resp.status == 503 { after } else { None };
+    let permanent_http = file_link && matches!(resp.status, 401 | 403 | 404);
+    let unread = || TorBoxError {
+        unreachable: !permanent_http && http_wait.is_none(),
+        retry: if permanent_http { None } else { http_wait.or(after) },
+        message: format!("TorBox answered HTTP {}", resp.status),
+    };
     if resp.cut {
         return Err(unread());
     }
@@ -296,7 +301,8 @@ fn read(resp: &Resp) -> Result<Value, TorBoxError> {
     let retry = match code {
         "RATE_LIMIT_EXCEEDED" => Some(after.unwrap_or(if detail.contains("hour") { 3600 } else { 60 })),
         "ACTIVE_LIMIT" | "COOLDOWN_LIMIT" | "DOWNLOAD_SERVER_ERROR" | "DOWNLOAD_SERVER_OFFLINE" | "AUTH_UNAVAILABLE" | "NO_SERVERS_AVAILABLE_ERROR" | "DATABASE_ERROR" | "STORAGE_ERROR" => Some(after.unwrap_or(60)),
-        _ => after,
+        _ if permanent_http => None,
+        _ => http_wait.or(after),
     };
     Err(TorBoxError { unreachable: false, retry: retry.map(|r| r.clamp(5, 86_400)), message: format!("TorBox: {detail}") })
 }
@@ -315,7 +321,7 @@ fn entry(v: &Value) -> Option<Entry> {
         ready: present && (v["cached"] == true || v["download_finished"] == true),
         error: error.or_else(|| failed.then(|| state.clone())),
         state,
-        progress: v["progress"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0),
+        progress: v["progress"].as_f64().map(|progress| progress.clamp(0.0, 1.0)),
         speed: v["download_speed"].as_u64().unwrap_or(0),
         files: v["files"].as_array().into_iter().flatten().filter_map(file).collect(),
     })
@@ -368,7 +374,7 @@ mod tests {
         let list = list.rows;
         assert!(list[0].ready && !list[1].ready && list[0].hash == "abc");
         assert_eq!((list[0].files[0].folder.join("/"), list[0].files[0].name.as_str()), ("Film/sub".into(), "a.mkv"));
-        assert_eq!((list[1].progress, list[1].speed), (0.25, 5));
+        assert_eq!((list[1].progress, list[1].speed), (Some(0.25), 5));
     }
 
     #[tokio::test]

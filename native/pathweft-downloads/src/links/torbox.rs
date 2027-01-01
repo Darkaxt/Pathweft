@@ -78,13 +78,18 @@ impl Job {
     }
 
     fn observe_remote(&mut self, e: &Entry, at: u64) {
-        self.progress = e.progress;
+        if let Some(progress) = e.progress {
+            self.progress = progress;
+            if e.size > 0 { self.size = e.size; }
+        } else if self.progress == 0.0 && e.size > 0 {
+            // No prior byte count can be distorted by this size-only observation.
+            self.size = e.size;
+        }
         self.remote_sample = Some(if e.state.eq_ignore_ascii_case("queued") || e.state.eq_ignore_ascii_case("waiting") {
             RemoteSample::Waiting
         } else {
             RemoteSample::Fetching { at, speed: e.speed }
         });
-        if e.size > 0 { self.size = e.size; }
         if !e.name.is_empty() { self.name = text::safe_name(&e.name); }
         self.note = if e.state.is_empty() { "Through TorBox".into() } else { format!("Through TorBox, {}", e.state) };
     }
