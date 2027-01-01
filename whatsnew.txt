@@ -1,6 +1,9 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.304 | 2027-01-01 | Keep tracking TorBox jobs when the queue is unavailable
+- A failed or incomplete TorBox queue check no longer marks a tracked download as gone. Pathweft waits and checks again without submitting another copy.
+
 ## 1.1.303 | 2027-01-01 | Choose files before starting a held torrent
 - A torrent waiting for a file choice no longer starts with all its files checked. Pick the files you want before pressing Start.
 
