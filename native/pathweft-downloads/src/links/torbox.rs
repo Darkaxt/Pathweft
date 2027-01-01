@@ -6,11 +6,15 @@ use super::*;
 
 pub(super) mod packed;
 mod same;
+#[cfg(test)]
+mod polling_tests;
 pub(super) use same::{Kept, hash_of};
 
 /// The number of a file that is a download of its own, where the copies of files are kept (torrent_copies.rs).
 pub(super) const ALONE: usize = 1;
 const KEPT_GONE: &str = "The kept torrent file is gone";
+// About 90 seconds of consecutive observations at the normal five-second poll interval.
+const MISSING_POLLS: u8 = 19;
 
 impl Links {
     pub(super) async fn send_to_torbox(&self) {
@@ -47,7 +51,7 @@ impl Links {
                         j.step = Step::Fetching;
                         j.remote = c.0;
                         j.hash = c.1;
-                        j.since = now();
+                        j.missing_polls = 0;
                         j.note = "Through TorBox".into();
                     });
                 }
@@ -60,14 +64,20 @@ impl Links {
     /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
     async fn send_one(&self, t: &TorBox, job: &Job) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
         let section = if matches!(job.work, Work::Magnet { .. } | Work::Torrent { .. }) { Section::Torrents } else { Section::Webdl };
-        let hash = hash_of(&job.work);
-        let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
-        let there = t.list(section).await?.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
-        if let Some(e) = there {
-            return Ok(Some((Some(e.id), e.hash)));
-        }
-        if job.step == Step::Sending && !hash.is_empty() && t.queued(section).await?.contains(&hash) {
-            return Ok(Some((None, hash)));
+        let hash = if job.hash.is_empty() { hash_of(&job.work) } else { job.hash.clone() };
+        match find_before_send(t, section, job, &hash).await {
+            Ok(Some(found)) => return Ok(Some(found)),
+            Ok(None) => {}
+            Err(e) if job.step == Step::Sending => {
+                // The failed request was a lookup, not a refusal of the earlier create.
+                self.edit(&job.id, |j| {
+                    if j.step == Step::Sending && !j.paused {
+                        check_later(j, &e);
+                    }
+                });
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
         }
         {
             let mut s = self.store();
@@ -208,32 +218,26 @@ impl Links {
                 continue;
             }
             let Some(t) = self.torbox() else {
-                for j in &jobs { self.edit(&j.id, |j| j.note = "Waiting: TorBox is off or has no key".into()); }
+                for j in &jobs { self.edit(&j.id, |j| { j.missing_polls = 0; j.note = "Waiting: TorBox is off or has no key".into(); }); }
+                let _ = self.save();
                 continue;
             };
             let list = match t.list(section).await {
                 Ok(l) => l,
                 Err(e) => {
-                    // Kept: TorBox goes on fetching. A refused key is not asked with again every 5 seconds.
-                    let wait = e.retry.unwrap_or(if e.unreachable { 15 } else { 60 });
-                    for j in &jobs { self.edit(&j.id, |j| { j.note = e.message.clone(); j.after = now() + wait; }); }
+                    for j in &jobs { self.edit(&j.id, |j| poll_later(j, &e)); }
+                    let _ = self.save();
                     continue;
                 }
             };
-            let queued = if jobs.iter().any(|j| find(&list, j).is_none()) { t.queued(section).await.unwrap_or_default() } else { HashSet::new() };
+            let mut missing = Vec::new();
+            // Process visible items first, even if the queue is slow or unavailable.
             for job in jobs {
-                let Some(e) = find(&list, &job) else {
-                    self.edit(&job.id, |j| {
-                        if !j.hash.is_empty() && queued.contains(&j.hash) {
-                            j.since = now();
-                            j.note = "Waiting for a free place in TorBox".into();
-                        } else if now().saturating_sub(j.since) > 90 {
-                            j.remote = None;
-                            j.fail("TorBox no longer has this download");
-                        }
-                    });
+                let Some(e) = find(&list.rows, &job) else {
+                    missing.push(job);
                     continue;
                 };
+                self.edit(&job.id, |j| j.missing_polls = 0);
                 if let Some(error) = &e.error {
                     self.refused_by_torbox(&job, error).await;
                 } else if e.ready && !e.files.is_empty() {
@@ -241,12 +245,40 @@ impl Links {
                 } else {
                     self.edit(&job.id, |j| {
                         j.remote = Some(e.id);
-                        j.since = now();
+                        if !e.hash.is_empty() { j.hash.clone_from(&e.hash); }
                         j.progress = e.progress;
                         j.speed = e.speed;
                         if e.size > 0 { j.size = e.size; }
                         if !e.name.is_empty() { j.name = text::safe_name(&e.name); }
                         j.note = format!("Through TorBox, {}", if e.state.is_empty() { "fetching" } else { &e.state });
+                    });
+                }
+            }
+            if !missing.is_empty() {
+                let queued = t.queued(section).await;
+                for job in &missing {
+                    self.edit(&job.id, |j| {
+                        if j.step != Step::Fetching || j.paused {
+                            return;
+                        }
+                        match &queued {
+                            Ok(queue) if queue.rows.contains(&j.hash) => {
+                                j.missing_polls = 0;
+                                j.note = "Waiting for a free place in TorBox".into();
+                            }
+                            Ok(queue) if list.complete && queue.complete && (!j.hash.is_empty() || (j.remote.is_some() && queue.rows.is_empty())) => {
+                                j.missing_polls += 1;
+                                // Count polls, not wall time: a suspension or slow response is not evidence.
+                                if j.missing_polls >= MISSING_POLLS {
+                                    j.remote = None;
+                                    j.fail("TorBox no longer has this download");
+                                } else {
+                                    j.note = "Checking whether TorBox still has this download".into();
+                                }
+                            }
+                            Ok(_) => poll_later(j, &crate::torbox::incomplete_list()),
+                            Err(e) => poll_later(j, e),
+                        }
                     });
                 }
             }
@@ -327,7 +359,7 @@ impl Links {
             let new = Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
+                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             };
             ids.push(new.id.clone());
             Some(new)
@@ -417,6 +449,46 @@ pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resol
             }
         }
         Kind::Metalink(_) => f.torbox = false,
+    }
+}
+
+async fn find_before_send(t: &TorBox, section: Section, job: &Job, hash: &str) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
+    let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
+    let list = t.list(section).await?;
+    let there = list.rows.iter().find(|e| e.error.is_none() && (job.remote == Some(e.id) || !hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
+    if let Some(e) = there {
+        return Ok(Some((Some(e.id), if e.hash.is_empty() { hash.into() } else { e.hash.clone() })));
+    }
+    if job.step == Step::Sending {
+        let queue = t.queued(section).await?;
+        if queue.rows.contains(hash) {
+            return Ok(Some((job.remote, hash.into())));
+        }
+        if !queue.complete {
+            return Err(crate::torbox::incomplete_list());
+        }
+        // Web creates only tell us their hash in the reply. Without it, a queued row
+        // cannot be ruled out as ours; look for the original URL in the main list again.
+        if hash.is_empty() && (!queue.rows.is_empty() || list.rows.iter().any(|e| e.source.as_deref().is_none_or(|s| s.trim().is_empty()))) {
+            return Err(TorBoxError { unreachable: true, retry: None, message: "Waiting to identify the earlier TorBox request".into() });
+        }
+    }
+    if !list.complete {
+        return Err(crate::torbox::incomplete_list());
+    }
+    Ok(None)
+}
+
+fn check_later(job: &mut Job, error: &TorBoxError) {
+    let wait = error.retry.unwrap_or(if error.unreachable { 15 } else { 60 });
+    job.missing_polls = 0;
+    job.after = now() + wait;
+    job.note = format!("{} (next check in {})", error.message, minutes(wait));
+}
+
+fn poll_later(job: &mut Job, error: &TorBoxError) {
+    if job.step == Step::Fetching && !job.paused {
+        check_later(job, error);
     }
 }
 
@@ -570,10 +642,10 @@ mod tests {
         b"d8:announce15:http://t.test/a4:infod5:filesld6:lengthi10e4:pathl5:a.txteed6:lengthi20e4:pathl5:b.txteee4:name3:box12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec()
     }
 
-    fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
+    pub(super) fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
         Job {
             id: id.into(), work, name: "box".into(), size: 30, size_precision: None, dir: dir.to_path_buf(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
-            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
+            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
         }
     }
 

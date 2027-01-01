@@ -108,7 +108,7 @@ impl Store {
         };
         let old = &self.jobs[at];
         let mut new = those.remove(n);
-        (new.step, new.remote, new.hash, new.since, new.after, new.tries) = (old.step, old.remote, old.hash.clone(), old.since, old.after, old.tries);
+        (new.step, new.remote, new.hash, new.missing_polls, new.after, new.tries) = (old.step, old.remote, old.hash.clone(), old.missing_polls, old.after, old.tries);
         (new.progress, new.speed, new.size, new.note) = (old.progress, old.speed, old.size, old.note.clone());
         those.push(std::mem::replace(&mut self.jobs[at], new));
         self.through.aside.insert(other.into(), those);
@@ -174,7 +174,7 @@ impl Links {
         let mut ready = vec![first];
         if let Some(those) = s.through.aside.get_mut(&job.id) {
             for j in those.iter_mut() {
-                (j.step, j.remote, j.hash, j.since) = (Step::Fetching, Some(e.id), e.hash.clone(), now());
+                (j.step, j.remote, j.hash, j.missing_polls) = (Step::Fetching, Some(e.id), e.hash.clone(), 0);
             }
             ready.extend(those.iter().filter(|j| !j.paused).cloned());
             s.no_longer_first(&job.id);
