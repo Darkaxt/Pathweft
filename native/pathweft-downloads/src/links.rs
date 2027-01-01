@@ -203,8 +203,9 @@ struct Job {
     after: u64,
     #[serde(default)]
     tries: u32,
-    #[serde(default)]
-    since: u64,
+    /// Consecutive complete TorBox polls in which the remote item was absent; not carried across restarts.
+    #[serde(skip)]
+    missing_polls: u8,
     #[serde(skip)]
     progress: f64,
     #[serde(skip)]
@@ -734,6 +735,7 @@ impl Links {
                 continue;
             }
             j.paused = paused;
+            j.missing_polls = 0;
             if !paused && j.step == Step::Failed {
                 j.anew();
             } else if !paused {
@@ -901,7 +903,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, missing_polls: 0, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

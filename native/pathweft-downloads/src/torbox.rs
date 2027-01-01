@@ -10,6 +10,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 const API: &str = "https://api.torbox.app/v1/api";
+const LIST_LIMIT: usize = 1000;
+
+/// Valid rows are usable even when the response cannot prove that a row is absent.
+pub struct Observation<T> {
+    pub rows: T,
+    pub complete: bool,
+}
+
+pub(crate) fn incomplete_list() -> TorBoxError {
+    TorBoxError { unreachable: true, retry: None, message: "TorBox gave an incomplete download list".into() }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -223,15 +234,22 @@ impl TorBox {
         Ok(Created { id: v["webdownload_id"].as_u64(), hash: v["hash"].as_str().unwrap_or("").to_ascii_lowercase() })
     }
 
-    pub async fn list(&self, section: Section) -> Result<Vec<Entry>, TorBoxError> {
-        let v = self.call(Req::get(format!("{API}/{}/mylist?bypass_cache=true&limit=1000", section.path()))).await?;
-        Ok(v.as_array().into_iter().flatten().filter_map(entry).collect())
+    pub async fn list(&self, section: Section) -> Result<Observation<Vec<Entry>>, TorBoxError> {
+        let v = self.call(Req::get(format!("{API}/{}/mylist?bypass_cache=true&limit={LIST_LIMIT}", section.path()))).await?;
+        let list = v.as_array().ok_or_else(incomplete_list)?;
+        let rows: Vec<_> = list.iter().filter_map(entry).collect();
+        let complete = list.len() < LIST_LIMIT && rows.len() == list.len() && rows.iter().all(|e| !e.hash.is_empty());
+        Ok(Observation { rows, complete })
     }
 
     /// The hashes waiting for a free slot of the account.
-    pub async fn queued(&self, section: Section) -> Result<HashSet<String>, TorBoxError> {
+    pub async fn queued(&self, section: Section) -> Result<Observation<HashSet<String>>, TorBoxError> {
         let v = self.call(Req::get(format!("{API}/queued/getqueued?type={}&bypass_cache=true", section.queue()))).await?;
-        Ok(v.as_array().into_iter().flatten().filter_map(|q| q["hash"].as_str().map(str::to_ascii_lowercase)).collect())
+        let list = v.as_array().ok_or_else(incomplete_list)?;
+        let hash = |q: &Value| q["hash"].as_str().filter(|h| !h.trim().is_empty()).map(str::to_ascii_lowercase);
+        let hashes: Vec<_> = list.iter().filter_map(hash).collect();
+        let complete = hashes.len() == list.len();
+        Ok(Observation { rows: hashes.into_iter().collect(), complete })
     }
 
     /// A direct link; TorBox lets a download start for three hours.
@@ -243,19 +261,21 @@ impl TorBox {
 }
 
 fn read(resp: &Resp) -> Result<Value, TorBoxError> {
-    let Ok(mut v) = resp.json() else {
-        return Err(TorBoxError { unreachable: true, retry: None, message: format!("TorBox answered HTTP {}", resp.status) });
-    };
+    let after = resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok()).map(|r| r.clamp(5, 86_400));
+    let unread = || TorBoxError { unreachable: true, retry: after, message: format!("TorBox answered HTTP {}", resp.status) };
+    if resp.cut {
+        return Err(unread());
+    }
+    let Ok(mut v) = resp.json() else { return Err(unread()) };
     if v["success"] == true {
-        return Ok(v["data"].take());
+        return if resp.ok() { Ok(v["data"].take()) } else { Err(unread()) };
     }
     let code = v["error"].as_str().unwrap_or("");
     let detail = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("the request was refused");
-    let after = resp.header("retry-after").and_then(|s| s.trim().parse::<u64>().ok());
     let retry = match code {
         "RATE_LIMIT_EXCEEDED" => Some(after.unwrap_or(if detail.contains("hour") { 3600 } else { 60 })),
         "ACTIVE_LIMIT" | "COOLDOWN_LIMIT" | "DOWNLOAD_SERVER_ERROR" | "DOWNLOAD_SERVER_OFFLINE" | "AUTH_UNAVAILABLE" | "NO_SERVERS_AVAILABLE_ERROR" | "DATABASE_ERROR" | "STORAGE_ERROR" => Some(after.unwrap_or(60)),
-        _ => None,
+        _ => after,
     };
     Err(TorBoxError { unreachable: false, retry: retry.map(|r| r.clamp(5, 86_400)), message: format!("TorBox: {detail}") })
 }
@@ -323,6 +343,8 @@ mod tests {
         assert_eq!((sites[0].note.as_deref(), sites[0].links_used, sites[0].links_limit, sites[0].bytes_limit), (Some("No folders"), 2, 50, 1000));
         assert_eq!((domains(&sites, false), domains(&sites, true)), (vec!["rapid.example".to_string(), "rg.example".into()], vec!["tube.example".to_string()]));
         let list = t.list(Section::Torrents).await.unwrap();
+        assert!(list.complete);
+        let list = list.rows;
         assert!(list[0].ready && !list[1].ready && list[0].hash == "abc");
         assert_eq!((list[0].files[0].folder.join("/"), list[0].files[0].name.as_str()), ("Film/sub".into(), "a.mkv"));
         assert_eq!((list[1].progress, list[1].speed), (0.25, 5));
