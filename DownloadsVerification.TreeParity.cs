@@ -201,7 +201,7 @@ internal static partial class DownloadsVerification
                 ("retry", "waiting", 9, "waiting", "Retry in 9s", "Retry in 9s", null),
                 ("retry", "waiting", 0, "waiting", "Retry due", "Retry due", null),
                 ("retry", "paused", 35, "paused", "Paused", "paused", null),
-                ("retry", "paused", 35, "paused", "Choose files", "waiting for file choice", "fixture-choice"),
+                ("retry", "paused", 35, "paused", DownloadsClient.ProgramChoiceActivity + " · 1 candidate", "waiting for requesting program", "sub-fixture:0"),
             })
             {
                 recoveryJobs = [new { id = job, name = "partial.bin", state, phase, again, note = reason, dir, size = 100, done = 42, speed = 512, chooses }];
@@ -211,8 +211,13 @@ internal static partial class DownloadsVerification
                 await panel.RefreshDownloadDetailsAsync();
                 var shown = Row(job);
                 string overview = panel.OverviewStateForVerification, cardText = panel.DownloadsCardTextForVerification;
-                check(shown.Item.Status == status && shown is { ProgressText: "42%", DownSpeedText: "", EtaText: "" }
-                    && shown.StatusText == $"{prefix} ({reason})" && overview == shown.StatusText && cardText.Contains(summary, StringComparison.Ordinal)
+                string shownStatus = $"{prefix} ({reason})";
+                string expectedOverview = chooses == null ? shownStatus : shownStatus + " · " + DownloadsClient.ProgramChoiceHelp;
+                check(shown.Item.Status == status && shown is { DownSpeedText: "", EtaText: "" }
+                    && shown.ProgressText == (chooses == null ? "42%" : "—") && shown.Item.CompletedLength == 42
+                    && shown.StatusText == shownStatus && overview == expectedOverview && cardText.Contains(summary, StringComparison.Ordinal)
+                    && (chooses == null || shown.Item.ProgramCandidates == 1 && !panel.DetailsFilesAvailableForVerification
+                        && !cardText.Contains("waiting for file choice", StringComparison.Ordinal))
                     && !cardText.Contains(reason, StringComparison.Ordinal) && !cardText.Contains("/s", StringComparison.Ordinal)
                     && (state != "paused" || !cardText.Contains("Retry", StringComparison.Ordinal) && !cardText.Contains("Recheck", StringComparison.Ordinal)),
                     $"#1031/#1033 {prefix}: list={shown.StatusText}; details={overview}; summary={cardText}; rate={shown.DownSpeedText}; ETA={shown.EtaText}");

@@ -424,9 +424,12 @@ internal static partial class DownloadsVerification
             await panel.RefreshDownloadDetailsAsync();
             var heldGroups = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().Where(r => DownloadSets.IsSet(r.Gid)).ToArray();
             var heldTree = DownloadTree.Rows(heldGroups.SelectMany(r => r.Downloads), ["torbox:9", "torbox:9/sub", "torbox:10"]);
-            var heldLeaf = new DownloadRow();
-            heldLeaf.Update(heldTree.First(n => n.Kind == DownloadRowKind.File), trees: true);
-            check(PerformancePanel.CandidateToStart([heldLeaf])?.Gid == heldLeaf.Gid
+            var leafNode = heldTree.Single(n => n.Kind == DownloadRowKind.File && n.Key == "job-1");
+            var heldLeaf = new DownloadRow { Gid = leafNode.Key };
+            heldLeaf.Update(leafNode, trees: true);
+            var selectedCandidate = PerformancePanel.CandidateToStart([heldLeaf]);
+            check(selectedCandidate is { Set.Id: "9", Status: "paused", Chooses: "sub-1:0", ProgramCandidates: 1 }
+                && selectedCandidate.Gid == "job-1" && selectedCandidate.Gid == heldLeaf.Gid
                 && PerformancePanel.CandidateToStart(heldGroups.Take(1).ToArray()) == null
                 && PerformancePanel.CandidateToStart([heldLeaf, heldGroups[0]]) == null,
                 "#1040: only one named candidate can be offered for explicit start, never a group or multiple rows");
@@ -492,7 +495,12 @@ internal static partial class DownloadsVerification
             bool openedEmpty = InitiallyEmpty();
             await panel.RefreshDownloadDetailsAsync();
             await panel.ApplyDetailsFilesAsync();
-            check(openedEmpty && InitiallyEmpty() && sentChoices.Count == 0, "#1019: opening and refreshing held all-requested files leaves Start disabled and sends nothing");
+            var localHeld = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().Single(r => r.Gid == HeldGid);
+            check(panel.DetailsFilesAvailableForVerification && localHeld.Item.ProgramCandidates == 0
+                && localHeld.StatusText.StartsWith("Choose files", StringComparison.Ordinal)
+                && PerformancePanel.CandidateToStart([localHeld]) == null
+                && openedEmpty && InitiallyEmpty() && sentChoices.Count == 0,
+                "#1019: the local chooser remains available, shows no implicit choices and sends nothing before an explicit selection");
             if (panel.DetailsFilesForVerification is { Count: 2 } heldRows)
             {
                 heldRows[0].Selected = true;
