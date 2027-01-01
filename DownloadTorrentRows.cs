@@ -86,6 +86,7 @@ internal static class DownloadSets
     internal static JsonArray Listed(DownloadItem[] members) => new([.. members.Select(m => (JsonNode)new JsonObject
     {
         ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,
+        ["phase"] = m.DisplayPhase, ["tries_again_in"] = m.TriesAgainIn,
     })]);
 }
 
@@ -164,6 +165,8 @@ internal static partial class McpTools
         id = r.Item.Gid,
         name = r.Item.Name,
         status = r.Item.Status,
+        phase = r.Item.DisplayPhase,
+        tries_again_in = r.Item.TriesAgainIn,
         size = r.Item.TotalLength,
         done = r.Item.CompletedLength,
         down_speed = r.Item.DownloadSpeed,

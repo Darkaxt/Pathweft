@@ -209,11 +209,11 @@ internal static class DownloadProgressWatcher
         if (item.Status == "paused") return $"Paused ({item.Progress:0.#}%)";
         if (item.Status == "error") return string.IsNullOrEmpty(item.ErrorMessage) ? "Download failed" : "Failed: " + item.ErrorMessage;
         if (item.Status == "waiting") return $"Waiting ({item.Progress:0.#}%)";
-        if (DownloadFileId.TryParse(item.Gid, out _, out _)) return $"Downloading ({item.Progress:0.#}%)"; // only its torrent has a speed
-        string speed = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "0 B/s";
-        if (item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength)
+        if (item.PayloadRateUnknown || item.PayloadSpeed <= 0) return $"{DownloadRow.ActivityOf(item)} ({item.Progress:0.#}%)";
+        string speed = MainWindow.Fmt(item.PayloadSpeed) + "/s";
+        if (DownloadRow.SecondsLeft(item) is { } remaining)
         {
-            var sec = TimeSpan.FromSeconds((item.TotalLength - item.CompletedLength) / (double)item.DownloadSpeed);
+            var sec = TimeSpan.FromSeconds(remaining);
             string eta = sec.TotalHours >= 1 ? $"{(int)sec.TotalHours}h {sec.Minutes}m"
                 : sec.TotalMinutes >= 1 ? $"{sec.Minutes}m {sec.Seconds}s"
                 : $"{Math.Max(1, sec.Seconds)}s";

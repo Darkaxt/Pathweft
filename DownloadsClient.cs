@@ -33,8 +33,13 @@ internal sealed record DownloadItem(
     /// Presentation metadata only; it does not change the job state or which actions are allowed.
     internal string Phase { get; init; }
     internal string DisplayPhase => Phase ?? (Status == "active" && From?.TorBox == true && DownloadsClient.IsJob(Gid) ? "remote_fetching" : null);
+    internal bool HasDeadline => Blocked == null && Chooses == null
+        && (Status is "active" or "waiting" or "sending") && (DisplayPhase is "retry" or "recheck");
+    // Zero is due, not absent. Keep the existing positive waiting delay for older services.
+    internal long? TriesAgainIn => HasDeadline || (Status == "waiting" && Again > 0) ? Again : null;
+    internal bool PayloadRateUnknown { get; init; }
     internal long? GroupPayloadSpeed { get; init; }
-    internal long PayloadSpeed => Status == "active" && Blocked == null && Chooses == null
+    internal long PayloadSpeed => !PayloadRateUnknown && Status == "active" && Blocked == null && Chooses == null
         && DisplayPhase is not ("remote_fetching" or "remote_wait" or "retry" or "recheck") ? GroupPayloadSpeed ?? DownloadSpeed : 0;
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;

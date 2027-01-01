@@ -235,7 +235,7 @@ internal sealed partial class PerformancePanel
         long speed = items.Sum(i => i.PayloadSpeed);
         var parts = new List<string>();
         if (speed > 0) parts.Add(FmtSpeed(speed));
-        foreach (var group in downloads.Where(DownloadRow.HasDeadline).GroupBy(i => i.DisplayPhase == "recheck"))
+        foreach (var group in downloads.Where(i => i.HasDeadline).GroupBy(i => i.DisplayPhase == "recheck"))
             parts.Add(DownloadRow.ActivityOf(group.MinBy(i => i.Again)));
         void Count(string activity, string word) { int n = items.Count(i => DownloadRow.ActivityOf(i) == activity); if (n > 0) parts.Add($"{n} {word}"); }
         int failed = items.Count(i => i.Status == "error");

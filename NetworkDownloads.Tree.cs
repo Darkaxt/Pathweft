@@ -107,7 +107,7 @@ internal static class DownloadTree
     /// The file as a download, so that whatever shows, opens or sorts one does the same with it. A second copy that failed is a note of a finished file.
     internal static DownloadItem FileOf(DownloadItem torrent, DownloadTorrentFile f) => torrent with
     {
-        Gid = DownloadFileId.Of(torrent.Gid, f.Index), Name = Last(f.Name), Status = f.State, TotalLength = f.Length, CompletedLength = f.Done, DownloadSpeed = 0, UploadSpeed = 0,
+        Gid = DownloadFileId.Of(torrent.Gid, f.Index), Name = Last(f.Name), Status = f.State, TotalLength = f.Length, CompletedLength = f.Done, DownloadSpeed = 0, UploadSpeed = 0, PayloadRateUnknown = true,
         Dir = Path.GetDirectoryName(f.Place) is { Length: > 0 } dir ? dir : torrent.Dir, Files = f.Place.Length > 0 ? [f.Place] : [], FileLengths = [f.Length],
         ErrorCode = "", ErrorMessage = f.State == "error" ? f.Error : "", ModuleNote = null, Blocked = null, FailureEpisode = null, Again = 0, Phase = null, GroupPayloadSpeed = null, Returning = false,
         Unpack = f.State != "error" && f.Error.Length > 0 ? f.Error : f.Unpack, Uploaded = 0, Seeding = false, SelectedFileCount = 1, Chooses = null, TorrentFiles = null, TorrentFileCount = 0,
@@ -128,10 +128,10 @@ internal static class DownloadTree
         string status = new[] { "active", "waiting", "paused", "error", "complete" }.FirstOrDefault(s => of.Any(i => i.Status == s)) ?? of[0].Status;
         var such = of.Where(i => i.Status == status).ToArray();
         var shown = such.OrderByDescending(i => i.PayloadSpeed > 0)
-            .ThenBy(i => DownloadRow.HasDeadline(i) ? i.Again : long.MaxValue).First();
+            .ThenBy(i => i.HasDeadline ? i.Again : long.MaxValue).First();
         return shown with
         {
-            Phase = shown.DisplayPhase, GroupPayloadSpeed = of.Sum(i => i.PayloadSpeed),
+            Phase = shown.DisplayPhase, GroupPayloadSpeed = of.Sum(i => i.PayloadSpeed), PayloadRateUnknown = such.All(i => i.PayloadRateUnknown),
             Gid = gid, Name = name, Status = status, TotalLength = of.Sum(i => i.TotalLength), CompletedLength = of.Sum(i => i.CompletedLength),
             DownloadSpeed = of.Sum(i => i.DownloadSpeed), UploadSpeed = of.Sum(i => i.UploadSpeed), Dir = dir, Files = [], FileLengths = null, ErrorCode = "", ErrorMessage = "",
             Blocked = status == "error" ? such.FirstOrDefault(i => i.Blocked != null)?.Blocked : null, FailureEpisode = null, Unpack = null, Returning = such.All(i => i.Returning),
@@ -326,15 +326,11 @@ public sealed class DownloadRow : INotifyPropertyChanged
     internal static double? SecondsLeft(DownloadItem item) =>
         item.PayloadSpeed > 0 && item.TotalLength > item.CompletedLength ? (item.TotalLength - item.CompletedLength) / (double)item.PayloadSpeed : null;
 
-    internal static bool HasDeadline(DownloadItem item) => item.Blocked == null && item.Chooses == null
-        && (item.Status is "active" or "waiting" or "sending")
-        && (item.DisplayPhase is "retry" or "recheck");
-
     internal static string ActivityOf(DownloadItem item)
     {
         if (item.Blocked != null) return item.Blocked.Text;
         if (item.Chooses != null) return "Choose files";
-        if (HasDeadline(item))
+        if (item.HasDeadline)
         {
             string action = item.DisplayPhase == "recheck" ? "Recheck" : "Retry";
             if (item.Again <= 0) return $"{action} due";
@@ -350,6 +346,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
         {
             "active" when item.PayloadSpeed > 0 => "Downloading",
             "active" when item.Seeding => "Seeding",
+            "active" when item.PayloadRateUnknown => "Active",
             "active" => "Waiting for data",
             "sending" => "Sending link",
             "waiting" => "Waiting",
@@ -366,9 +363,9 @@ public sealed class DownloadRow : INotifyPropertyChanged
         string status = ActivityOf(item);
         if (item.Blocked != null) return status;
         if (showError && item.Status == "error" && !string.IsNullOrEmpty(item.ErrorMessage)) status += ": " + item.ErrorMessage;
-        string note = HasDeadline(item) && !string.IsNullOrEmpty(item.ModuleNote) ? item.ModuleNote
+        string note = item.HasDeadline && !string.IsNullOrEmpty(item.ModuleNote) ? item.ModuleNote
             : !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
-        if (!HasDeadline(item) && item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal))
+        if (!item.HasDeadline && item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal))
             note += ", tries again in " + Soon(item.Again);
         return string.IsNullOrEmpty(note) ? status : string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
     }

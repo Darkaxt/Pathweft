@@ -132,6 +132,8 @@ internal static partial class McpTools
             id = item.Gid,
             name = item.Name,
             status = item.Status,
+            phase = item.DisplayPhase,
+            tries_again_in = item.TriesAgainIn,
             size = item.TotalLength,
             done = item.CompletedLength,
             down_speed = item.DownloadSpeed,

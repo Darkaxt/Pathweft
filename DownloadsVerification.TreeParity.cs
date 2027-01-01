@@ -34,16 +34,16 @@ internal static partial class DownloadsVerification
         var calls = new List<string>();
         string gid = old;
         bool gone = false;
-        object recoveryJob = null;
-        int localSpeed = 5, localDone = 2;
+        object[] recoveryJobs = null;
+        int localSpeed = 5, localDone = 2, advancingDone = 0;
         var client = new DownloadsClient(dir);
         object File(int n, string name, long done, bool delivered, string error) => new { index = n.ToString(), path = "D:/Out/Set/" + name, name, length = "1000", completedLength = done.ToString(), paused = false, priority = "normal", delivered, error };
         // No hash is told, so that the open row is known by its id alone.
         object Torrent() => new
         {
-            gid, status = gid == old ? "error" : "active", dir = "D:/Out", bittorrent = new { info = new { name = "Set" } }, totalLength = "3000", completedLength = "2000", errorMessage = gid == old ? "Disk full" : "",
+            gid, status = gid == old ? "error" : "active", dir = "D:/Out", bittorrent = new { info = new { name = "Set" } }, totalLength = "3000", completedLength = (2000 + advancingDone).ToString(), downloadSpeed = "12", errorMessage = gid == old ? "Disk full" : "",
             files = new[] { 1, 2, 3 }.Select(n => new { index = n.ToString(), path = $"D:/Out/Set/{(char)('a' + n - 1)}.bin", length = "1000", completedLength = n < 3 ? "1000" : "0", selected = "true", uris = Array.Empty<object>() }),
-            pathweftFiles = new { count = 3, selectedCount = 3, selected = new[] { File(1, "a.bin", 1000, true, null), File(2, "b.bin", 1000, false, gid == old ? "Disk full" : null), File(3, "c.bin", 0, false, null) }.Where((_, n) => !gone || n != 1).ToArray() },
+            pathweftFiles = new { count = 3, selectedCount = 3, selected = new[] { File(1, "a.bin", 1000, true, null), File(2, "b.bin", 1000, false, gid == old ? "Disk full" : null), File(3, "c.bin", advancingDone, false, null) }.Where((_, n) => !gone || n != 1).ToArray() },
         };
         object Boxed(string id) => new { gid = id, status = "active", dir = "D:/Out", totalLength = "10", completedLength = localDone.ToString(), downloadSpeed = localSpeed.ToString(), pathweftFiles = new { count = 1, selectedCount = 1, first = new { index = "1", path = $"D:/Out/{id}.bin", length = "10", completedLength = "0", uris = Array.Empty<object>() } } };
         client.RpcReadOverrideForVerification = (method, args) => Task.FromResult<JsonElement?>(method switch
@@ -65,12 +65,13 @@ internal static partial class DownloadsVerification
                 case "pathweft.jobs":
                     return Task.FromResult(Json(new
                     {
-                        jobs = recoveryJob != null ? new[] { recoveryJob } : new object[] { new { id = "job-1", name = "a.bin", state = "waiting", size = "5", dir = "D:/Out" }, new { id = "job-2", name = "b.bin", state = "waiting", size = "5", dir = "D:/Out" } },
+                        jobs = recoveryJobs ?? new object[] { new { id = "job-1", name = "a.bin", state = "waiting", size = "5", dir = "D:/Out" }, new { id = "job-2", name = "b.bin", state = "waiting", size = "5", dir = "D:/Out" } },
                         notes = new { }, torrents = new { },
                         torboxSets = new Dictionary<string, object>
                         {
                             ["9"] = new { name = "Waits", hash = "ee", files = new Dictionary<string, string> { ["job-1"] = "a.bin", ["job-2"] = "b.bin" } },
                             ["8"] = new { name = "Runs", hash = "dd", files = new Dictionary<string, string> { ["00000000000000d1"] = "c.bin", ["00000000000000d2"] = "d.bin" } },
+                            ["10"] = new { name = "Recovery", hash = "cc", files = new Dictionary<string, string> { ["job-recovery"] = "partial.bin", ["job-recovery-2"] = "second.bin" } },
                         },
                     }));
                 case "pathweft.fileChange":
@@ -80,7 +81,8 @@ internal static partial class DownloadsVerification
                     return Task.FromResult(Json(new { changed = new[] { next + "#2" }, errors = new { }, moved = new Dictionary<string, string> { [old] = next } }));
                 case "pathweft.jobPause": calls.Add($"{(sent.GetProperty("paused").GetBoolean() ? "pause" : "resume")} {Id()}"); break;
                 case "pathweft.jobRemove": calls.Add("remove " + Id()); return Task.FromResult(Json(new { removed = true }));
-                case "pathweft.captchas": return Task.FromResult(Json(Array.Empty<object>()));
+                case "pathweft.captchas":
+                case "pathweft.speeds": return Task.FromResult(Json(Array.Empty<object>()));
                 case "pathweft.resume": calls.Add("resume " + Id()); break;
             }
             return Task.FromResult(Json(new { id = "", errors = Array.Empty<string>(), waiting = 0, left = Array.Empty<string>(), ids = new { }, held = 0 }));
@@ -88,6 +90,8 @@ internal static partial class DownloadsVerification
         client.ServiceProcessRunningForVerification = true;
         client.Enabled = true;
         var (panel, window) = DownloadsPageShown(client);
+        var previousMcp = McpTools.McpDownloadsClient;
+        McpTools.McpDownloadsClient = client;
         try
         {
             panel.CloseDetailsForVerification();
@@ -119,8 +123,25 @@ internal static partial class DownloadsVerification
             // It goes on as another download.
             await panel.ResumeSelectedForVerificationAsync();
             bool same = ReferenceEquals(bad, Row(next + "#2")) && ReferenceEquals(list.SelectedItem, bad) && list.SelectedItems.Count == 1 && Row(next) is { IsOpen: true } && Row(old) == null;
-            check(same && panel.DownloadsDetailsVisibleForVerification && panel.OverviewStateForVerification.StartsWith("Waiting for data", StringComparison.Ordinal) && calls.SequenceEqual([$"resume {old}#2"]),
+            check(same && panel.DownloadsDetailsVisibleForVerification && panel.OverviewStateForVerification == "Active" && calls.SequenceEqual([$"resume {old}#2"]),
                 $"TORR-06 a file that is tried again under a new id stays selected, its torrent open and Details on it: {same}, {panel.OverviewStateForVerification}; {string.Join(", ", calls)}");
+            var advancing = Row(next + "#3");
+            string stillProgress = bad.ProgressText;
+            check(advancing.ProgressText == "0%", "#1035 the second active file starts without payload bytes");
+            advancingDone = 500;
+            await panel.RefreshDownloadsAsync();
+            Choose(next + "#3");
+            await panel.RefreshDownloadDetailsAsync();
+            var advancingEntry = new Entry { Name = "c.bin" };
+            var stillEntry = new Entry { Name = "b.bin" };
+            DownloadProgressWatcher.ApplyItemToEntry(advancingEntry, advancing.Item);
+            DownloadProgressWatcher.ApplyItemToEntry(stillEntry, bad.Item);
+            check(advancing is { StatusText: "Active", ProgressText: "50%", DownSpeedText: "", EtaText: "" }
+                && bad is { StatusText: "Active", DownSpeedText: "", EtaText: "" } && bad.ProgressText == stillProgress
+                && panel.OverviewStateForVerification == "Active" && advancingEntry.DownloadTip == "Active (50%)"
+                && stillEntry.DownloadTip == $"Active ({stillProgress})",
+                "#1035 moving and unchanged torrent files have a neutral status in list, details and file pane, not the torrent's rate");
+            Choose(next + "#2");
             panel.CloseDetailsForVerification();
             await panel.DownloadsRemoveSelectedAsync(deleteFiles: true, skipConfirm: true);
             check(Row(next + "#2") == null && panel.DownloadsMessageForVerification == slow, "TORR-06 what the service says of a drive that does not answer is shown as it is: " + panel.DownloadsMessageForVerification);
@@ -154,6 +175,10 @@ internal static partial class DownloadsVerification
             calls.Clear();
             const string job = "job-recovery";
             string reason = new string('x', 240) + " remote service is busy";
+            static JsonElement ReadRow(JsonElement response, string key, string id) => response.GetProperty(key).EnumerateArray().Single(r => r.GetProperty("id").GetString() == id);
+            static bool HasTiming(JsonElement row, string stateKey, string status, string phase, int seconds) =>
+                row.GetProperty(stateKey).GetString() == status && row.GetProperty("phase").GetString() == phase
+                && row.GetProperty("tries_again_in").GetInt64() == seconds;
             foreach (var (phase, state, again, status, prefix, summary, chooses) in new[]
             {
                 ("remote_fetching", "fetching", 0, "active", "Fetching at TorBox", "fetching at TorBox", (string)null),
@@ -169,7 +194,7 @@ internal static partial class DownloadsVerification
                 ("retry", "paused", 35, "paused", "Choose files", "waiting for file choice", "fixture-choice"),
             })
             {
-                recoveryJob = new { id = job, name = "partial.bin", state, phase, again, note = reason, dir, size = 100, done = 42, speed = 512, chooses };
+                recoveryJobs = [new { id = job, name = "partial.bin", state, phase, again, note = reason, dir, size = 100, done = 42, speed = 512, chooses }];
                 await panel.RefreshDownloadsAsync();
                 Choose(job);
                 panel.OpenDetailsForVerification();
@@ -179,7 +204,27 @@ internal static partial class DownloadsVerification
                 check(shown.Item.Status == status && shown is { ProgressText: "42%", DownSpeedText: "", EtaText: "" }
                     && shown.StatusText == $"{prefix} ({reason})" && overview == shown.StatusText && cardText.Contains(summary, StringComparison.Ordinal)
                     && !cardText.Contains(reason, StringComparison.Ordinal), $"#1031/#1033 {prefix}: list={shown.StatusText}; details={overview}; summary={cardText}");
+                if (phase == "recheck" && state == "fetching" || phase == "retry" && state == "waiting")
+                {
+                    var directList = ReadRow(await ToolAsync("downloads_list", new { }), "rows", job);
+                    var directStatus = await ToolAsync("download_status", new { id = job });
+                    var fullList = ReadRow(await ToolAsync("download_request", new { request = new { request = "list" } }), "downloads", job);
+                    var fullDetails = ReadRow(await ToolAsync("download_request", new { request = new { request = "details", downloads = new[] { job } } }), "downloads", job);
+                    check(HasTiming(directList, "status", status, phase, again) && HasTiming(directStatus, "status", status, phase, again)
+                        && HasTiming(fullList, "state", status, phase, again) && HasTiming(fullDetails, "state", status, phase, again)
+                        && fullList.GetProperty("status").GetString().StartsWith(prefix, StringComparison.Ordinal)
+                        && fullDetails.GetProperty("status").GetString().StartsWith(prefix, StringComparison.Ordinal),
+                        $"#1034 {prefix} is exposed by direct MCP tools and full list/details without changing machine state");
+                }
             }
+            recoveryJobs = [new { id = job, name = "partial.bin", state = "fetching", phase = "recheck", again = 0, note = reason, dir },
+                new { id = "job-recovery-2", name = "second.bin", state = "waiting", phase = "retry", again = 24, note = reason, dir }];
+            var groupList = ReadRow(await ToolAsync("downloads_list", new { }), "rows", "torbox:10");
+            var groupStatus = await ToolAsync("download_status", new { id = "torbox:10" });
+            check(HasTiming(groupList, "status", "active", "recheck", 0) && HasTiming(groupStatus, "status", "active", "recheck", 0)
+                && HasTiming(ReadRow(groupList, "files", "job-recovery-2"), "state", "waiting", "retry", 24)
+                && HasTiming(ReadRow(groupStatus, "torrent_files", "job-recovery-2"), "state", "waiting", "retry", 24),
+                "#1034 grouped list and status keep separate member timers while reporting the row's due recheck");
             // The grouped row must not announce a stall or count the remote speed as local traffic.
             await panel.RefreshDownloadsAsync();
             var waiting = Row("torbox:8");
@@ -193,7 +238,7 @@ internal static partial class DownloadsVerification
                 && panel.DownloadsCardTextForVerification.Contains("/s", StringComparison.Ordinal) && calls.Count == 0,
                 "#1031 resumed payload changes the existing row and card without a UI retry");
         }
-        finally { window.Close(); }
+        finally { McpTools.McpDownloadsClient = previousMcp; window.Close(); }
         await CheckMixedDeleteAsync(Path.Combine(dir, "mixed"), check);
     }
 
