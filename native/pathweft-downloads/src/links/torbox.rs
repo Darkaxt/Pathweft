@@ -6,6 +6,8 @@ use super::*;
 
 pub(super) mod packed;
 mod same;
+#[cfg(test)]
+mod polling_tests;
 pub(super) use same::{Kept, hash_of};
 
 /// The number of a file that is a download of its own, where the copies of files are kept (torrent_copies.rs).
@@ -62,24 +64,20 @@ impl Links {
     /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
     async fn send_one(&self, t: &TorBox, job: &Job) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
         let section = if matches!(job.work, Work::Magnet { .. } | Work::Torrent { .. }) { Section::Torrents } else { Section::Webdl };
-        let hash = hash_of(&job.work);
-        let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
-        let list = t.list(section).await?;
-        let there = list.rows.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
-        if let Some(e) = there {
-            return Ok(Some((Some(e.id), e.hash)));
-        }
-        if job.step == Step::Sending && !hash.is_empty() {
-            let queue = t.queued(section).await?;
-            if queue.rows.contains(&hash) {
-                return Ok(Some((None, hash)));
+        let hash = if job.hash.is_empty() { hash_of(&job.work) } else { job.hash.clone() };
+        match find_before_send(t, section, job, &hash).await {
+            Ok(Some(found)) => return Ok(Some(found)),
+            Ok(None) => {}
+            Err(e) if job.step == Step::Sending => {
+                // The failed request was a lookup, not a refusal of the earlier create.
+                self.edit(&job.id, |j| {
+                    if j.step == Step::Sending && !j.paused {
+                        check_later(j, &e);
+                    }
+                });
+                return Ok(None);
             }
-            if !queue.complete {
-                return Err(crate::torbox::incomplete_list());
-            }
-        }
-        if !list.complete {
-            return Err(crate::torbox::incomplete_list());
+            Err(e) => return Err(e),
         }
         {
             let mut s = self.store();
@@ -454,12 +452,43 @@ pub(crate) fn settle_torbox(f: &mut crate::resolver::Found, scope: &crate::resol
     }
 }
 
+async fn find_before_send(t: &TorBox, section: Section, job: &Job, hash: &str) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
+    let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
+    let list = t.list(section).await?;
+    let there = list.rows.iter().find(|e| e.error.is_none() && (job.remote == Some(e.id) || !hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
+    if let Some(e) = there {
+        return Ok(Some((Some(e.id), if e.hash.is_empty() { hash.into() } else { e.hash.clone() })));
+    }
+    if job.step == Step::Sending {
+        let queue = t.queued(section).await?;
+        if queue.rows.contains(hash) {
+            return Ok(Some((job.remote, hash.into())));
+        }
+        if !queue.complete {
+            return Err(crate::torbox::incomplete_list());
+        }
+        // Web creates only tell us their hash in the reply. Without it, a queued row
+        // cannot be ruled out as ours; look for the original URL in the main list again.
+        if hash.is_empty() && (!queue.rows.is_empty() || list.rows.iter().any(|e| e.source.as_deref().is_none_or(|s| s.trim().is_empty()))) {
+            return Err(TorBoxError { unreachable: true, retry: None, message: "Waiting to identify the earlier TorBox request".into() });
+        }
+    }
+    if !list.complete {
+        return Err(crate::torbox::incomplete_list());
+    }
+    Ok(None)
+}
+
+fn check_later(job: &mut Job, error: &TorBoxError) {
+    let wait = error.retry.unwrap_or(if error.unreachable { 15 } else { 60 });
+    job.missing_polls = 0;
+    job.after = now() + wait;
+    job.note = format!("{} (next check in {})", error.message, minutes(wait));
+}
+
 fn poll_later(job: &mut Job, error: &TorBoxError) {
     if job.step == Step::Fetching && !job.paused {
-        let wait = error.retry.unwrap_or(if error.unreachable { 15 } else { 60 });
-        job.missing_polls = 0;
-        job.after = now() + wait;
-        job.note = format!("{} (next check in {})", error.message, minutes(wait));
+        check_later(job, error);
     }
 }
 
@@ -609,119 +638,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    struct PollReplies {
-        main: &'static str,
-        queue: &'static str,
-        replies: Mutex<(Resp, Resp)>,
-        calls: Mutex<Vec<String>>,
-    }
-
-    #[async_trait::async_trait]
-    impl Web for PollReplies {
-        async fn send(&self, req: Req) -> Result<Resp, String> {
-            assert_eq!(req.method, "GET", "poll recovery must not submit a download");
-            self.calls.lock().unwrap().push(req.url.clone());
-            let replies = self.replies.lock().unwrap();
-            match req.url.strip_prefix("https://api.torbox.app/v1/api/") {
-                Some(path) if path == self.main => Ok(replies.0.clone()),
-                Some(path) if path == self.queue => Ok(replies.1.clone()),
-                _ => panic!("unexpected TorBox request: {}", req.url),
-            }
-        }
-        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
-        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
-        fn cookie_header(&self, _url: &str) -> Option<String> { None }
-        fn user_agent(&self, _url: &str) -> String { String::new() }
-    }
-
-    fn ok_list(data: Value) -> Resp {
-        Resp { status: 200, body: json!({"success": true, "data": data}).to_string().into_bytes(), ..Default::default() }
-    }
-
-    #[tokio::test]
-    async fn inconclusive_polls_preserve_remote_jobs_and_do_not_submit_them_again() {
-        for (is_web, main, queue) in [
-            (false, "torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true"),
-            (true, "webdl/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=webdl&bypass_cache=true"),
-        ] {
-            let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
-            let work = if is_web { Work::Link { link: "https://share.example/f".into(), key: None } } else { Work::Magnet { link: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into() } };
-            for (id, remote, hash) in [("queued", 11, "abc"), ("visible", 12, "def"), ("absent", 13, "fed")] {
-                let mut job = test_job(id, &dir, work.clone(), None, Vec::new());
-                (job.step, job.remote, job.hash) = (Step::Fetching, Some(remote), hash.into());
-                // A saved job from before the fix, not seen in the main list for a long time.
-                let mut saved = serde_json::to_value(job).unwrap();
-                saved["since"] = json!(1);
-                l.store().jobs.push(serde_json::from_value(saved).unwrap());
-            }
-            let visible = json!({"id": 12, "hash":"def", "download_state":"downloading", "progress":0.75});
-            let main_ok = ok_list(json!([visible.clone()]));
-            let queue_ok = ok_list(json!([{"hash":"ABC"}]));
-            let rate_limited = Resp { status: 429, headers: vec![("retry-after".into(), "120".into())], body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#.to_vec(), ..Default::default() };
-            let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((main_ok.clone(), rate_limited)), calls: Mutex::default() });
-            l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
-            let assert_jobs = || {
-                let s = l.store();
-                assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str()), (Step::Fetching, Some(11), "abc"));
-                assert_eq!((s.jobs[1].step, s.jobs[1].progress), (Step::Fetching, 0.75));
-            };
-            let absent = || {
-                let s = l.store();
-                (s.jobs[2].step, s.jobs[2].remote)
-            };
-            let release = || l.store().jobs.iter_mut().for_each(|j| j.after = 0);
-            let before = now();
-            l.ask_torbox().await;
-            assert_jobs();
-            assert_eq!(l.view(vec![], vec![]).await.unwrap()["jobs"][0]["state"], "fetching");
-            assert!((before + 120..=now() + 120).contains(&l.store().jobs[0].after));
-            l.ask_torbox().await;
-            assert_eq!(web.calls.lock().unwrap().iter().filter(|url| url.ends_with(queue)).count(), 1);
-            assert!(web.calls.lock().unwrap().iter().filter(|url| url.ends_with(main)).count() >= 2);
-
-            *web.replies.lock().unwrap() = (main_ok.clone(), queue_ok.clone());
-            release();
-            l.ask_torbox().await;
-            assert_jobs();
-            assert!(l.store().jobs[0].note.contains("free place"));
-            l.send_to_torbox().await;
-
-            // Missing data, malformed rows, and a full page cannot prove absence.
-            let capped = (0..1000).map(|id| json!({"id": 100 + id, "hash": "other"})).collect::<Vec<_>>();
-            for replies in [
-                (main_ok.clone(), ok_list(json!(null))),
-                (main_ok.clone(), ok_list(json!([{"name":"no hash"}]))),
-                (ok_list(json!({})), queue_ok.clone()),
-                (ok_list(json!([visible.clone(), {"hash":"no-id"}])), queue_ok.clone()),
-                (ok_list(json!(capped)), queue_ok.clone()),
-            ] {
-                // A reliable sequence touching the limit must be broken by unknown, not aged by it.
-                l.store().jobs[2].missing_polls = 18;
-                *web.replies.lock().unwrap() = replies;
-                release();
-                l.ask_torbox().await;
-                assert_jobs();
-                assert_eq!(absent(), (Step::Fetching, Some(13)));
-                *web.replies.lock().unwrap() = (main_ok.clone(), queue_ok.clone());
-                release();
-                l.ask_torbox().await;
-                assert_eq!(l.store().jobs[2].step, Step::Fetching);
-            }
-            for _ in 0..18 { l.ask_torbox().await; }
-            assert_eq!(absent(), (Step::Failed, None));
-            l.send_to_torbox().await;
-            l.ask_torbox().await;
-            assert_jobs();
-            assert_eq!(l.store().jobs[2].step, Step::Failed);
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-    }
-
     fn two_file_torrent() -> Vec<u8> {
         b"d8:announce15:http://t.test/a4:infod5:filesld6:lengthi10e4:pathl5:a.txteed6:lengthi20e4:pathl5:b.txteee4:name3:box12:piece lengthi16384e6:pieces20:01234567890123456789ee".to_vec()
     }
 
-    fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
+    pub(super) fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
         Job {
             id: id.into(), work, name: "box".into(), size: 30, size_precision: None, dir: dir.to_path_buf(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
             note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
