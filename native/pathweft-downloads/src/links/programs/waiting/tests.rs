@@ -619,6 +619,18 @@ async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
     assert!(l.start_candidate("job-3", "sub-job-3:0").await.is_err(), "the same review cannot start a running file");
     assert_eq!(l.store().jobs.iter().map(|j| (j.id.as_str(), j.paused)).collect::<Vec<_>>(), [("job-2", true), ("job-3", false), ("job-4", true)]);
     assert!(l.programs.book().submissions[1].parts[0].choose, "owner start did not send a program choice");
+    assert_eq!(l.programs.torbox_waits(), HashMap::from([("job-4".into(), "sub-job-3:0".into())]));
+    let l = Links::new(l.rpc.clone(), Arc::clone(&l.clients), Arc::clone(&l.settings), Default::default(), &dir, Default::default()).unwrap();
+    assert!(l.programs.book().submissions[1].items.iter().any(|i| i.id == "job-3" && i.shared));
+    assert_eq!(l.programs.torbox_waits(), HashMap::from([("job-4".into(), "sub-job-3:0".into())]));
+    let taken = l.program_take("sub-job-3", &[("s".into(), vec![2])]).await.unwrap();
+    assert_eq!(taken["errors"], json!([]));
+    assert_eq!(taken["submission"]["state"], "paused");
+    let kept: Vec<_> = taken["submission"]["files"].as_array().unwrap().iter()
+        .filter(|f| f["state"] != "cancelled").map(|f| f["file"].as_u64().unwrap()).collect();
+    assert_eq!(kept, [2]);
+    assert_eq!(l.store().jobs.iter().map(|j| (j.id.as_str(), j.paused)).collect::<Vec<_>>(), [("job-2", true), ("job-3", false), ("job-4", true)]);
+    assert!(l.programs.torbox_waits().is_empty());
     assert_eq!(e.lock().unwrap().said, ["all"], "only the explicit member is released; no engine start");
     let _ = std::fs::remove_dir_all(&dir);
 }

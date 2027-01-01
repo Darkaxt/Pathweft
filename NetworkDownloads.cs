@@ -148,7 +148,7 @@ internal sealed partial class PerformancePanel
         menu.Items.Add(new Separator());
         var pause = Item("Pause", "pause", PauseSelectedAsync);
         var resume = Item("Resume", "resume", ResumeSelectedAsync);
-        var startCandidate = Item("Start only this candidate…", "window:start_torbox_candidate", StartSelectedCandidateAsync);
+        var startCandidate = Item("Start only this candidate…", "owner:start_torbox_candidate", StartSelectedCandidateAsync);
         var tryAgain = Item("Try again", "resume", TryAgainSelectedAsync);
         var allow = Item("Allow in Control D…", "allow_domain", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", "details=link", CopySelectedLinkAsync);

@@ -28,6 +28,7 @@ They continue PROG-01 to PROG-12 and replace PROG-03's "Magnets, torrents and do
 
 ## What stays with the owner
 
+- **Starting only one held TorBox candidate (`owner:start_torbox_candidate`, CHO-2).** The desktop confirmation or explicit MCP `download_resume` with `start_candidate: true` and owner Apply claims only the named candidate for the owner. The service revalidates the candidate and the same unresolved submission part when applying. It does not choose for the program or release siblings. The native action uses Pathweft's authenticated local service channel; it is not a CLI request. Ordinary program Resume and bulk Resume cannot use this override; the submitting program chooses with `change`/`take`.
 - **Answering a CAPTCHA (CAP-2).** It asks whether a person is there. DL-31 has said so from the start: "A CAPTCHA still waits for the owner".
 - **Changing the list of allowed programs and their rights (PROG-3 to PROG-6).** Owner, 2026-12-24: "include a whitelist so I can authorized [a program] to work without my supervision". A program that could change the list would authorize itself. Reading the list is in PROG-23.
 

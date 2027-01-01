@@ -90,7 +90,7 @@ internal static class DownloadSets
         return string.IsNullOrEmpty(note) ? null : note;
     }
 
-    internal static JsonArray Listed(DownloadItem[] members) new([.. members.Select(m => (JsonNode)new JsonObject
+    internal static JsonArray Listed(DownloadItem[] members) => new([.. members.Select(m => (JsonNode)new JsonObject
     {
         ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,
         ["phase"] = m.DisplayPhase, ["tries_again_in"] = m.TriesAgainIn,

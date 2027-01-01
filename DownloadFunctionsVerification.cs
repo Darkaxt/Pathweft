@@ -66,6 +66,7 @@ internal static partial class DownloadsVerification
     /// Rows of docs/DOWNLOADS-PARITY.md that are a way of handling the window, or the owner's.
     static readonly Dictionary<string, string> NoProgram = new()
     {
+        ["owner:start_torbox_candidate"] = "CHO-2: only explicit owner confirmation can claim and release one TorBox candidate before its program chooses",
         ["window:open_file"] = "REM-7", ["window:show_in_folder"] = "REM-8", ["window:details_pane"] = "DET-1", ["window:reload_captcha"] = "CAP-4", ["window:open_options"] = "opens a part of the Add box",
         ["window:search_files"] = "ADD-1 and TORR-05, search the lists that find and list give", ["window:advanced"] = "SET-36, opens and filters the list", ["window:hosts_folder"] = "SET-32, opens a folder that settings names", ["window:close"] = "closes a window", ["owner:answer_captcha"] = "CAP-2", ["owner:sign_in_code"] = "MEGA-R1, the code of a second factor is typed by the owner only", ["owner:programs"] = "PROG-3 to PROG-6", ["owner:rights"] = "PROG-23",
     };

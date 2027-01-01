@@ -779,10 +779,11 @@ impl Links {
         if changed.is_empty() && s.names == before.1 {
             return Ok((changed, unchosen));
         }
-        if let Err(e) = self.write(&mut s) {
+        let written = if let Some((id, _)) = candidate { self.write_claimed_candidate(&mut s, id) } else { self.write(&mut s) };
+        if let Err(e) = written {
             tracing::warn!("{e}");
             (s.jobs, s.names) = before;
-            return Err("The list of downloads could not be saved, so nothing was changed".into());
+            return Err(if candidate.is_some() { "The candidate could not be released; it remains paused" } else { "The list of downloads could not be saved, so nothing was changed" }.into());
         }
         drop(s);
         if paused {

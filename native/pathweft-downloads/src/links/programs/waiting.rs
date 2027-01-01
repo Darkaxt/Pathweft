@@ -489,6 +489,35 @@ impl Links {
         let _one = self.programs.one.lock().await;
         self.change_job_pause(Some(&[id.to_string()]), false, false, Some((id, choice))).map(|_| ())
     }
+
+    /// Save exact owner demand before the release can reach the scheduler or survive a restart.
+    pub(in crate::links) fn write_claimed_candidate(&self, store: &mut crate::links::Store, id: &str) -> Result<(), String> {
+        let mut book = self.programs.book();
+        let changed: Vec<_> = book.submissions.iter_mut().enumerate().flat_map(|(s, submission)| {
+            submission.items.iter_mut().enumerate().filter_map(move |(i, item)| {
+                if item.id != id || !item.alone || item.state == State::Cancelled || item.shared { return None; }
+                item.shared = true;
+                Some((s, i))
+            })
+        }).collect();
+        if changed.is_empty() { return Err("The candidate's owner claim could not be recorded".into()); }
+        let persist = |book: &Book| write_json_atomic(&self.programs.file, book);
+        if let Err(e) = persist(&book) {
+            for &(s, i) in &changed { book.submissions[s].items[i].shared = false; }
+            return Err(e);
+        }
+        if let Err(e) = self.write(store) {
+            for &(s, i) in &changed { book.submissions[s].items[i].shared = false; }
+            if let Err(rollback) = persist(&book) {
+                // The durable owner claim remains, but the caller rolls back the release and the job stays paused.
+                for &(s, i) in &changed { book.submissions[s].items[i].shared = true; }
+                tracing::warn!("Could not roll back paused candidate's owner claim: {rollback}");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Reads the files of the torrents that wait in this submission, once for each torrent. They are shown when all are read and their numbers are
     /// written down, never before: after a restart such a number could be another file's (#770).
     pub(super) async fn read_files(&self, id: &str, rows: &[Value]) {
