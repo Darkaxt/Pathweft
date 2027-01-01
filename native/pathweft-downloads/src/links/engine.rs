@@ -200,10 +200,11 @@ fn same_file(answer: (Direct, RealWeb, String), source: &Source, size: (u64, Opt
     }
 }
 
-/// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
-/// (HOST-04); other sources get ten tries.
+/// No link was given. A host or TorBox file-link endpoint can explicitly ask us to wait.
+/// Preserve the ten-attempt limit for unanswered TorBox file-link requests.
 fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
-    if why.out_of_reach {
+    let torbox = matches!(j.work, Work::File { source: Source::TorBox { .. } });
+    if why.out_of_reach && !torbox {
         // DL-36: a name without an address ends a mirror for good.
         let ends = j.no_link >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
         why.retry = (!ends).then(|| retry::wait(j.busy));
@@ -215,9 +216,9 @@ fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
     if j.mirrors.several() {
         return j.next_mirror(why);
     }
-    let NotGiven { message, retry, unresolved, .. } = why;
+    let NotGiven { message, retry, unresolved, out_of_reach } = why;
     j.unresolved = unresolved.unwrap_or_default();
-    if !(host && retry.is_some()) {
+    if !(host || torbox && !out_of_reach) || retry.is_none() {
         j.tries += 1;
     }
     match retry {
@@ -338,7 +339,7 @@ impl Links {
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or_else(|| "TorBox has no key in Settings".to_string())?;
-                let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, ..Default::default() })?;
+                let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, out_of_reach: e.unreachable, ..Default::default() })?;
                 Ok((Direct { url, ..Default::default() }, web, String::new()))
             }
         }
@@ -417,7 +418,7 @@ impl Links {
                 if host {
                     tracing::info!("No link: {}", super::failure::for_the_log(&why.message, why.retry, &job.name));
                 }
-                self.edit(&job_id, |j| not_given(j, why, host));
+                self.edit(&job_id, |j| if !j.paused { not_given(j, why, host); });
                 let _ = self.save();
                 return;
             }
@@ -719,7 +720,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, asked: None, damage: h.damage, account_user: h.account_user, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, asked: None, damage: h.damage, account_user: h.account_user, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -865,7 +866,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None }
     }
 
     #[test]
@@ -902,6 +903,16 @@ mod tests {
         let mut j = a_job();
         for n in 1..=10 {
             not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), ..Default::default() }, false);
+            assert_eq!(j.step == Step::Failed, n == 10);
+        }
+    }
+
+    #[test]
+    fn unanswered_torbox_file_link_requests_still_end() {
+        let mut j = a_job();
+        j.work = Work::File { source: Source::TorBox { section: super::super::Section::Torrents, id: 21, file: 7 } };
+        for n in 1..=10 {
+            not_given(&mut j, NotGiven { message: "TorBox could not be reached".into(), retry: Some(30), out_of_reach: true, ..Default::default() }, false);
             assert_eq!(j.step == Step::Failed, n == 10);
         }
     }

@@ -209,7 +209,7 @@ struct Job {
     #[serde(skip)]
     progress: f64,
     #[serde(skip)]
-    speed: u64,
+    remote_sample: Option<torbox::RemoteSample>,
     /// Selected file paths for a TorBox torrent job (DL-24, matched by path).
     #[serde(default)]
     selected_paths: Vec<String>,
@@ -669,18 +669,21 @@ impl Links {
         let on_the_way = self.on_the_way();
         let chooses = self.programs.torbox_waits();
         let returning = self.returning(&s, &failed, &complete, &stopped);
+        let at = now();
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-            j.with_failure_episode(json!({
+            let mut row = json!({
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
-                "done": j.done(), "speed": j.speed,
+                "done": j.done(), "speed": j.remote_speed(at),
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
                 "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
-                "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
+                "again": j.again_in(at),
                 "withAccount": !j.account_user.is_empty(),
                 // CHO-2: the torrent whose files are still to be chosen, the same for each of its files.
                 "chooses": chooses.get(&j.id),
-            }))
+            });
+            if let Some(phase) = j.torbox_phase() { row["phase"] = json!(phase); }
+            j.with_failure_episode(row)
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
         let sources: Map<String, Value> = s.downloads.iter().map(|(g, d)| (g.clone(), d.from())).collect();
@@ -903,7 +906,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, missing_polls: 0, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, missing_polls: 0, progress: 0.5, remote_sample: None, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

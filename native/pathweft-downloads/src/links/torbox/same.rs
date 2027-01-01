@@ -109,7 +109,7 @@ impl Store {
         let old = &self.jobs[at];
         let mut new = those.remove(n);
         (new.step, new.remote, new.hash, new.missing_polls, new.after, new.tries) = (old.step, old.remote, old.hash.clone(), old.missing_polls, old.after, old.tries);
-        (new.progress, new.speed, new.size, new.note) = (old.progress, old.speed, old.size, old.note.clone());
+        (new.progress, new.remote_sample, new.size, new.note) = (old.progress, old.remote_sample, old.size, old.note.clone());
         those.push(std::mem::replace(&mut self.jobs[at], new));
         self.through.aside.insert(other.into(), those);
         true

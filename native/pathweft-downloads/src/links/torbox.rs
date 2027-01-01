@@ -15,6 +15,80 @@ pub(super) const ALONE: usize = 1;
 const KEPT_GONE: &str = "The kept torrent file is gone";
 // About 90 seconds of consecutive observations at the normal five-second poll interval.
 const MISSING_POLLS: u8 = 19;
+// The poll loop normally samples every five seconds. Allow one missed sample,
+// but don't replay an old rate indefinitely while a request is stuck.
+const RATE_FRESH: u64 = 10;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum RemoteSample {
+    Fetching { at: u64, speed: u64 },
+    Waiting,
+}
+
+impl Job {
+    pub(super) fn again_in(&self, at: u64) -> u64 {
+        if self.paused || !matches!(self.step, Step::Waiting | Step::Sending | Step::Fetching) {
+            return 0;
+        }
+        self.after.saturating_sub(at)
+    }
+
+    pub(super) fn torbox_phase(&self) -> Option<&'static str> {
+        if self.paused { return None; }
+        // Keep the action and provider reason at zero until it is actually
+        // handled. A deadline expiring isn't an engine state transition.
+        let delayed = self.after != 0;
+        match (&self.work, self.step) {
+            (Work::File { source: Source::TorBox { .. } }, Step::Waiting) if delayed => Some("retry"),
+            (Work::File { .. }, _) => None,
+            (_, Step::Waiting) if delayed => Some("retry"),
+            (_, Step::Sending | Step::Fetching) if delayed => Some("recheck"),
+            (_, Step::Fetching) => match self.remote_sample {
+                Some(RemoteSample::Fetching { .. }) => Some("remote_fetching"),
+                _ => Some("remote_wait"),
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn provider_note(&self) -> &str {
+        // Older stores include a baked relative deadline. Keep the saved provider
+        // reason but leave time formatting to the client of the live deadline.
+        let marker = match self.torbox_phase() {
+            Some("retry") => " (next try in ",
+            Some("recheck") => " (next check in ",
+            _ => return &self.note,
+        };
+        if let Some((reason, tail)) = self.note.rsplit_once(marker)
+            && let Some(duration) = tail.strip_suffix(')')
+            && let Some((amount, unit)) = duration.split_once(' ')
+            && matches!(unit, "s" | "min") && amount.parse::<u64>().is_ok()
+        {
+            return reason;
+        }
+        &self.note
+    }
+
+    pub(super) fn remote_speed(&self, at: u64) -> u64 {
+        match self.remote_sample {
+            Some(RemoteSample::Fetching { at: sampled, speed })
+                if self.torbox_phase() == Some("remote_fetching") && at.saturating_sub(sampled) < RATE_FRESH => speed,
+            _ => 0,
+        }
+    }
+
+    fn observe_remote(&mut self, e: &Entry, at: u64) {
+        self.progress = e.progress;
+        self.remote_sample = Some(if e.state.eq_ignore_ascii_case("queued") || e.state.eq_ignore_ascii_case("waiting") {
+            RemoteSample::Waiting
+        } else {
+            RemoteSample::Fetching { at, speed: e.speed }
+        });
+        if e.size > 0 { self.size = e.size; }
+        if !e.name.is_empty() { self.name = text::safe_name(&e.name); }
+        self.note = if e.state.is_empty() { "Through TorBox".into() } else { format!("Through TorBox, {}", e.state) };
+    }
+}
 
 impl Links {
     pub(super) async fn send_to_torbox(&self) {
@@ -52,6 +126,8 @@ impl Links {
                         j.remote = c.0;
                         j.hash = c.1;
                         j.missing_polls = 0;
+                        j.after = 0;
+                        j.remote_sample = None;
                         j.note = "Through TorBox".into();
                     });
                 }
@@ -119,7 +195,7 @@ impl Links {
         }
         let job = &Job { tries: job.tries, ..live };
         if let Some(wait) = e.retry {
-            self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + wait; j.note = format!("{} (next try in {})", e.message, minutes(wait)); });
+            self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + wait; j.note = e.message; });
             return;
         }
         if !e.unreachable {
@@ -232,7 +308,7 @@ impl Links {
                 continue;
             }
             let Some(t) = self.torbox() else {
-                for j in &jobs { self.edit(&j.id, |j| { j.missing_polls = 0; j.note = "Waiting: TorBox is off or has no key".into(); }); }
+                for j in &jobs { self.edit(&j.id, |j| { j.missing_polls = 0; j.remote_sample = Some(RemoteSample::Waiting); j.note = "Waiting: TorBox is off or has no key".into(); }); }
                 let _ = self.save();
                 continue;
             };
@@ -267,14 +343,14 @@ impl Links {
                 if let Some(error) = &e.error {
                     self.refused_by_torbox(&job, error).await;
                 } else if e.ready && !e.files.is_empty() {
+                    self.edit(&job.id, |j| j.remote_sample = Some(RemoteSample::Waiting));
                     self.split(&job, section, e).await;
                 } else {
                     self.edit(&job.id, |j| {
-                        j.progress = e.progress;
-                        j.speed = e.speed;
-                        if e.size > 0 { j.size = e.size; }
-                        if !e.name.is_empty() { j.name = text::safe_name(&e.name); }
-                        j.note = format!("Through TorBox, {}", if e.state.is_empty() { "fetching" } else { &e.state });
+                        if j.step == Step::Fetching && !j.paused {
+                            j.after = 0;
+                            j.observe_remote(e, now());
+                        }
                     });
                 }
             }
@@ -286,6 +362,8 @@ impl Links {
                             return;
                         }
                         let hash = j.hash.trim().to_ascii_lowercase();
+                        j.remote_sample = Some(RemoteSample::Waiting);
+                        j.after = 0;
                         match &queued {
                             Ok(queue) if queue.rows.contains(&hash) => {
                                 j.missing_polls = 0;
@@ -384,7 +462,7 @@ impl Links {
             let new = Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
+                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             };
             ids.push(new.id.clone());
             Some(new)
@@ -512,7 +590,8 @@ fn check_later(job: &mut Job, error: &TorBoxError) {
     let wait = error.retry.unwrap_or(if error.unreachable { 15 } else { 60 });
     job.missing_polls = 0;
     job.after = now() + wait;
-    job.note = format!("{} (next check in {})", error.message, minutes(wait));
+    job.remote_sample = Some(RemoteSample::Waiting);
+    job.note.clone_from(&error.message);
 }
 
 fn poll_later(job: &mut Job, error: &TorBoxError) {
@@ -683,7 +762,7 @@ mod tests {
     pub(super) fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
         Job {
             id: id.into(), work, name: "box".into(), size: 30, size_precision: None, dir: dir.to_path_buf(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
-            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, speed: 0, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
+            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
         }
     }
 
