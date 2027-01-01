@@ -35,13 +35,13 @@ internal static partial class DownloadsVerification
         string gid = old;
         bool gone = false;
         object[] recoveryJobs = null;
-        int localSpeed = 5, localDone = 2, advancingDone = 0;
+        int localSpeed = 5, localDone = 2, advancingDone = 0, torrentSpeed = 12;
         var client = new DownloadsClient(dir);
         object File(int n, string name, long done, bool delivered, string error) => new { index = n.ToString(), path = "D:/Out/Set/" + name, name, length = "1000", completedLength = done.ToString(), paused = false, priority = "normal", delivered, error };
         // No hash is told, so that the open row is known by its id alone.
         object Torrent() => new
         {
-            gid, status = gid == old ? "error" : "active", dir = "D:/Out", bittorrent = new { info = new { name = "Set" } }, totalLength = "3000", completedLength = (2000 + advancingDone).ToString(), downloadSpeed = "12", errorMessage = gid == old ? "Disk full" : "",
+            gid, status = gid == old ? "error" : "active", dir = "D:/Out", bittorrent = new { info = new { name = "Set" } }, totalLength = "3000", completedLength = (2000 + advancingDone).ToString(), downloadSpeed = torrentSpeed.ToString(), errorMessage = gid == old ? "Disk full" : "",
             files = new[] { 1, 2, 3 }.Select(n => new { index = n.ToString(), path = $"D:/Out/Set/{(char)('a' + n - 1)}.bin", length = "1000", completedLength = n < 3 ? "1000" : "0", selected = "true", uris = Array.Empty<object>() }),
             pathweftFiles = new { count = 3, selectedCount = 3, selected = new[] { File(1, "a.bin", 1000, true, null), File(2, "b.bin", 1000, false, gid == old ? "Disk full" : null), File(3, "c.bin", advancingDone, false, null) }.Where((_, n) => !gone || n != 1).ToArray() },
         };
@@ -180,7 +180,8 @@ internal static partial class DownloadsVerification
             finally { me.Remove(); }
 
             // #1031/#1033: the same partial file reports a stale remote rate while its phase changes.
-            localSpeed = 0;
+            // End the unrelated local-rate sample; the compact card omits paused counts while bytes are arriving elsewhere.
+            localSpeed = torrentSpeed = 0;
             calls.Clear();
             const string job = "job-recovery";
             string reason = new string('x', 240) + " remote service is busy";
@@ -212,7 +213,9 @@ internal static partial class DownloadsVerification
                 string overview = panel.OverviewStateForVerification, cardText = panel.DownloadsCardTextForVerification;
                 check(shown.Item.Status == status && shown is { ProgressText: "42%", DownSpeedText: "", EtaText: "" }
                     && shown.StatusText == $"{prefix} ({reason})" && overview == shown.StatusText && cardText.Contains(summary, StringComparison.Ordinal)
-                    && !cardText.Contains(reason, StringComparison.Ordinal), $"#1031/#1033 {prefix}: list={shown.StatusText}; details={overview}; summary={cardText}");
+                    && !cardText.Contains(reason, StringComparison.Ordinal) && !cardText.Contains("/s", StringComparison.Ordinal)
+                    && (state != "paused" || !cardText.Contains("Retry", StringComparison.Ordinal) && !cardText.Contains("Recheck", StringComparison.Ordinal)),
+                    $"#1031/#1033 {prefix}: list={shown.StatusText}; details={overview}; summary={cardText}; rate={shown.DownSpeedText}; ETA={shown.EtaText}");
                 if (phase == "recheck" && state == "fetching" || phase == "retry" && state == "waiting")
                 {
                     var directList = ReadRow(await ToolAsync("downloads_list", new { }), "rows", job);
