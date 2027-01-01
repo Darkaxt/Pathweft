@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.305 | 2027-01-01 | Show when a TorBox download is waiting or retrying
+- Downloads distinguishes local transfer from TorBox processing and shows when an automatic retry or recheck is due.
+- An explicit cooldown on acquiring a TorBox file link no longer exhausts the retries for unanswered requests.
+
 ## 1.1.304 | 2027-01-01 | Keep tracking TorBox jobs when the queue is unavailable
 - A failed or incomplete TorBox queue check no longer marks a tracked download as gone. Pathweft waits and checks again without submitting another copy.
 
