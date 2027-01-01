@@ -143,7 +143,14 @@ async fn what_waits_for_a_choice_is_not_fetched_a_second_time() {
     assert_eq!(fetched(&l, &job_of(&l, 1), "g1", b"abcd"), two.join("Set").join("1.bin"));
     l.follow_programs().await;
     assert_eq!(files(&l, &b).await, [row(2, "complete")]);
-    assert_eq!(l.program_status(&a).await.unwrap()["submission"]["state"], "choose_files");
+    let held = l.program_status(&a).await.unwrap();
+    assert_eq!(held["submission"]["state"], "choose_files");
+    let shared = held["submission"]["files"].as_array().unwrap().iter().find(|f| f["file"] == 2).unwrap();
+    assert_eq!(shared["download"], "g1");
+    assert_eq!(shared["choice_actor"], "requesting_program");
+    assert!(shared["note"].as_str().unwrap().contains("change/take"));
+    let committed = l.program_status(&b).await.unwrap();
+    assert!(committed["submission"]["files"][0]["choice_actor"].is_null());
     assert!(!one.join("Set/1.bin").exists());
     let v = l.program_take(&a, &[("s".into(), vec![2, 3])]).await.unwrap();
     assert_eq!(v["errors"], json!([]));

@@ -16,7 +16,7 @@ internal static partial class McpTools
         ["downloads_list"] = [], ["download_status"] = ["id"],
         ["find_download_links"] = ["text", "file", "password"],
         ["download_add"] = ["url", "urls", "torrent", "folder"],
-        ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all"],
+        ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all", "start_candidate"],
         ["download_remove"] = ["id", "delete_files"],
         ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"],
         ["download_request"] = ["request"]
@@ -53,7 +53,7 @@ internal static partial class McpTools
             "find_download_links" => "Lists the files that links lead to, without downloading: direct links, pages, public shares of file hosts (Google Drive, MediaFire, Pixeldrain, GoFile, Dropbox, OneDrive, GitHub releases and others), folder listings and DLC/CCF/RSDF containers, with name, size and whether each is there. Takes up to 3 minutes.",
             "download_add" => "Adds links or magnet links, or a .torrent, .metalink or container file, to Pathweft's downloads service; pages and shares are resolved to their files as find_download_links does. Goes through the owner's review window unless Agent downloads is on and the links are HTTP(S)/FTP, lead to at most 64 files and go into the agent folder. A torrent that is in the list already gets the files it does not have; joined says how many were added and how many were there.",
             "download_pause" => "Asks the owner to pause one download or one file of a torrent (id) or all downloads (all: true). Nothing changes until Apply.",
-            "download_resume" => "Asks the owner to resume one download or one file of a torrent (id) or all downloads (all: true). With all, torrents whose files are still to be chosen stay waiting; errors says how many. Nothing changes until Apply.",
+            "download_resume" => "Asks the owner to resume one download or one file of a torrent (id) or all downloads (all: true). With all, torrents whose files are still to be chosen stay waiting; errors says how many. For a held TorBox candidate, start_candidate: true and its exact id ask the owner to start just that file before its program chooses. Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download, or one file of a torrent, by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
             "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit); those of a torrent hold for all its files. Nothing changes until Apply.",
             "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again; from for the next 500 of a long list; fresh), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options; keep to submit a long list in parts), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now, priority of files inside a torrent: high/normal/low), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
@@ -80,6 +80,7 @@ internal static partial class McpTools
                     "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
                     "request" => new { type = "object", description = "The request, for example {\"request\":\"find\",\"file\":\"D:\\\\Staging\\\\pack.torrent\"}" },
                     "all" or "delete_files" => new { type = "boolean" },
+                    "start_candidate" => new { type = "boolean", description = "Ask the owner to start this single held TorBox candidate before its program chooses; requires one exact candidate id and Apply" },
                     "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },
                     _ => new { type = "string" }
                 })),
@@ -144,7 +145,7 @@ internal static partial class McpTools
             torrent_files = set.Members != null ? DownloadSets.Listed(set.Members) : DownloadFileItems.Listed(item),
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
             error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
-            note = item.ProgramCandidates > 0 ? DownloadsClient.ProgramChoiceHelp : string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
+            note = DownloadSets.CandidateNote(item, item.HasDeadline ? item.ModuleNote ?? item.Unpack : item.Unpack ?? item.ModuleNote)
         };
     }
 
@@ -294,6 +295,27 @@ internal static partial class McpTools
         string id = arguments.Text("id", max: 64);
         bool all = arguments.Flag("all");
         if (string.IsNullOrEmpty(id) && !all) throw new ArgumentException("Give id or all: true.");
+        if (arguments.Flag("start_candidate"))
+        {
+            if (all || !DownloadsClient.IsJob(id)) throw new ArgumentException("Starting a candidate requires one exact candidate id and cannot use all.");
+            var candidate = await McpDownloadsClient.EngineStatusAsync(id, cancel);
+            if (candidate is not { ProgramCandidates: 1, Status: "paused", Set: not null, Chooses: not null })
+                throw new InvalidOperationException("This file is not a held TorBox candidate; look at the list again.");
+            string name = DownloadSource.Shown(candidate.Name);
+            return await DownloadReviewWrite("Start one TorBox candidate — Pathweft",
+                $"Start only {name} before the requesting program chooses? Other files stay on hold. This does not submit a choice for the program.",
+                [$"{name} ({id})", candidate.ModuleNote ?? ""], async ct =>
+                {
+                    if (RequireEnabledAtApply() is { } off) return off;
+                    try
+                    {
+                        await McpDownloadsClient.StartCandidateAsync(id, candidate.Chooses, ct);
+                        return new DownloadChangeWindow.Outcome("Accepted", "Only the named candidate was released.", new { id });
+                    }
+                    catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
+                }, cancel);
+        }
         if (!all && DownloadFileItems.IsFile(id)) return await DownloadFileChange("resume", id, false, cancel);
         if (!all && DownloadSets.IsSet(id)) return await DownloadSetChange("resume", id, false, cancel);
         string label = all ? "Resume all downloads" : $"Resume download {id}";

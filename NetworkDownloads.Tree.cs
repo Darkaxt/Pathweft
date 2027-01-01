@@ -332,8 +332,8 @@ public sealed class DownloadRow : INotifyPropertyChanged
     internal static string ActivityOf(DownloadItem item)
     {
         if (item.Blocked != null) return item.Blocked.Text;
-        if (item.ProgramCandidates > 0 && item.Chooses != null) return DownloadsClient.ProgramChoiceActivity;
-        if (item.Chooses != null) return "Choose files";
+        if (item.Chooses != null && item.ProgramCandidates > 0 && item.Status == "paused") return DownloadsClient.ProgramChoiceActivity;
+        if (item.Chooses != null && item.ProgramCandidates == 0) return "Choose files";
         if (item.HasDeadline)
         {
             string action = item.DisplayPhase == "recheck" ? "Recheck" : "Retry";
@@ -368,7 +368,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
         if (item.ProgramCandidates > 0)
         {
             string candidates = $"{item.ProgramCandidates} candidate{(item.ProgramCandidates == 1 ? "" : "s")}";
-            status += item.Chooses != null ? $" · {candidates}" : $" · {candidates} waiting for requesting program";
+            status += item.Chooses != null && item.Status == "paused" ? $" · {candidates}" : $" · {candidates} pending program choice";
         }
         if (item.Blocked != null) return status;
         if (showError && item.Status == "error" && !string.IsNullOrEmpty(item.ErrorMessage)) status += ": " + item.ErrorMessage;

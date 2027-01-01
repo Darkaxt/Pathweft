@@ -54,12 +54,13 @@ impl Job {
     pub(super) fn provider_note(&self) -> &str {
         // Older stores include a baked relative deadline. Keep the saved provider
         // reason but leave time formatting to the client of the live deadline.
+        let note = self.note.strip_suffix(". Resume downloads it anyway").unwrap_or(&self.note);
         let marker = match self.torbox_phase() {
             Some("retry") => " (next try in ",
             Some("recheck") => " (next check in ",
-            _ => return &self.note,
+            _ => return note,
         };
-        if let Some((reason, tail)) = self.note.rsplit_once(marker)
+        if let Some((reason, tail)) = note.rsplit_once(marker)
             && let Some(duration) = tail.strip_suffix(')')
             && let Some((amount, unit)) = duration.split_once(' ')
             && matches!(unit, "s" | "min") && amount.parse::<u64>().is_ok()
@@ -466,7 +467,7 @@ impl Links {
             let name = unique(&mut taken, &dir, &text::safe_name(&f.name));
             let new = Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
-                note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
+                note: if f.infected { "Through TorBox; TorBox says this file is infected".into() } else { "Through TorBox".into() },
                 paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             };
             ids.push(new.id.clone());

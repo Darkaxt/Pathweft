@@ -647,7 +647,11 @@ internal sealed partial class DownloadsClient
     /// The engine's own word, for the steps that wait until a download has stopped.
     internal async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
     {
-        if (IsJob(gid)) return (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+        if (IsJob(gid))
+        {
+            var known = await ReadJobsAsync([], [], cancel);
+            return known.Jobs.FirstOrDefault(j => j.Gid == gid) is { } job ? WithKept(job, known) : null;
+        }
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
     }

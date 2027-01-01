@@ -244,7 +244,7 @@ internal sealed partial class PerformancePanel
         Count("Fetching at TorBox", "fetching at TorBox");
         Count("Waiting at TorBox", "waiting at TorBox");
         Count("Sending link", "sending links");
-        int programChoices = downloads.Where(i => i.ProgramCandidates > 0).Select(i => i.Chooses).Distinct().Count();
+        int programChoices = downloads.Where(i => i.ProgramCandidates > 0 && i.Status == "paused").Select(i => i.Chooses).Distinct().Count();
         if (programChoices > 0) parts.Add($"{programChoices} waiting for requesting program");
         Count("Choose files", "waiting for file choice");
         Count("Seeding", "seeding");

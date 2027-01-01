@@ -737,10 +737,21 @@ impl Links {
 
     /// CHO-2: when `keep_candidates` is set, resuming leaves unchosen jobs held. Returns changed ids and held ids with their torrents.
     pub(super) fn pause_these(&self, ids: Option<&[String]>, paused: bool, keep_candidates: bool) -> Result<(Vec<String>, HashMap<String, String>), String> {
+        self.change_job_pause(ids, paused, keep_candidates, None)
+    }
+
+    fn change_job_pause(&self, ids: Option<&[String]>, paused: bool, keep_candidates: bool, candidate: Option<(&str, &str)>) -> Result<(Vec<String>, HashMap<String, String>), String> {
         let mut changed = Vec::new();
         let mut s = self.store();
         // In this order, as in `part_job`: a job that becomes its files meanwhile is met with them (#767).
-        let unchosen = if keep_candidates && !paused { self.programs.torbox_waits() } else { HashMap::new() };
+        let waits = if !paused && (keep_candidates || candidate.is_some()) { self.programs.torbox_waits() } else { HashMap::new() };
+        let unchosen = if let Some((id, choice)) = candidate {
+            if !waits.get(id).is_some_and(|mark| mark == choice) || !s.jobs.iter().any(|j| j.id == id && j.paused && j.step == Step::Waiting
+                && matches!(j.work, Work::File { source: Source::TorBox { section: Section::Torrents, .. } })) {
+                return Err("This file is no longer a held TorBox candidate; look at the list again.".into());
+            }
+            HashMap::new()
+        } else { waits };
         let before = (s.jobs.clone(), s.names.clone());
         match ids {
             Some(ids) => ids.iter().filter(|i| !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),

@@ -36,7 +36,7 @@ Torrents that waited for a choice of files started whole after a time-out, a res
 | The service's own readings: links, finished downloads, places, unpacking, proxy, sign-ins, CAPTCHA pages | SESS-7 |
 | Magnet links, uploaded torrents, link lists with torrents, the engine as a program or library of its own | SESS-1 to SESS-4; CHO-1, CHO-3 and CHO-4, but a torrent inside a link list has its files listed at once and does not wait by itself, only with the whole list (CHO-2) |
 | Start with a list of an earlier version | SESS-3, CHO-3, CHO-5, CHO-7 |
-| Torrents that TorBox fetches | CHO-2: their files stay paused at Resume all and are counted; they keep one row per file, as each is a download of its own |
+| Torrents that TorBox fetches | CHO-2: their unchosen files stay paused on ordinary Resume and Resume all; each file has its own row. “Start only this candidate…” confirms one named file, revalidates the candidate when applied, and leaves the program's pending choice and sibling files alone. In MCP `download_resume`, `start_candidate: true` with the exact member ID asks for the same explicit owner approval. |
 | Downloads without a torrent | SESS-7; SESS-1 to SESS-4 do not apply, as they have no description |
 | The allowed-programs list and `links.json` | not applicable: they hold no descriptions |
 

@@ -148,6 +148,7 @@ internal sealed partial class PerformancePanel
         menu.Items.Add(new Separator());
         var pause = Item("Pause", "pause", PauseSelectedAsync);
         var resume = Item("Resume", "resume", ResumeSelectedAsync);
+        var startCandidate = Item("Start only this candidate…", "window:start_torbox_candidate", StartSelectedCandidateAsync);
         var tryAgain = Item("Try again", "resume", TryAgainSelectedAsync);
         var allow = Item("Allow in Control D…", "allow_domain", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", "details=link", CopySelectedLinkAsync);
@@ -203,6 +204,7 @@ internal sealed partial class PerformancePanel
             clear.Visibility = inside.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
             NameWhole(ofWhole, part);
             bool heldByProgram = targets.Any(i => i.ProgramCandidates > 0);
+            startCandidate.Visibility = CandidateToStart(sel) != null ? Visibility.Visible : Visibility.Collapsed;
             resume.ToolTip = heldByProgram ? DownloadsClient.ProgramChoiceHelp : null;
             resume.Header = !heldByProgram && one && whole.Length == 1 && files.Length == 0 && DownloadsClient.WaitsForChoice(whole[0])
                 ? "Resume whole download" : "Resume";
@@ -487,6 +489,23 @@ internal sealed partial class PerformancePanel
 
     Task PauseSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "active" or "waiting" && !i.Returning, "Only a download that is running or waiting can be paused.",
         async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); }, "pause");
+
+    internal static DownloadItem CandidateToStart(DownloadRow[] rows) =>
+        rows is [var row] && row.Node?.Kind is not (DownloadRowKind.Folder or DownloadRowKind.Set)
+        && row.Downloads is [var item] && item is { ProgramCandidates: 1, Status: "paused", Set: not null, Chooses: not null }
+        && DownloadsClient.IsJob(item.Gid) ? item : null;
+
+    async Task StartSelectedCandidateAsync()
+    {
+        if (CandidateToStart(SelectedDownloadRows()) is not { } item) return;
+        string name = DownloadSource.Shown(item.Name);
+        string warning = string.IsNullOrEmpty(item.ModuleNote) ? "" : "\n\n" + item.ModuleNote;
+        if (MessageBox.Show(Window.GetWindow(this), $"Start only “{name}” before the requesting program chooses? Other files stay on hold. This does not submit a choice for the program.{warning}",
+            "Start one TorBox candidate", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await DownloadsClientInstance.StartCandidateAsync(item.Gid, item.Chooses);
+        DownloadProgressWatcher.NotifyChanged();
+        await RefreshDownloadsAsync();
+    }
 
     static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
 

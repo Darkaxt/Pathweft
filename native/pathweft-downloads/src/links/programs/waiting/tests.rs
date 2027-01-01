@@ -562,13 +562,14 @@ async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
             let s = b.submissions.last_mut().unwrap();
             // Deliberately paused: taking a file commits it but does not start a transfer.
             s.parts[0].paused = true;
-            let one = Item { name: "sub/a.bin".into(), size: 4, file: 1, alone: true, ..s.items[0].clone() };
+            let one = Item { name: "sub/a.bin".into(), size: 4, file: 1, alone: true, torbox: Some(true), ..s.items[0].clone() };
             s.items = vec![one.clone(), Item { id: second.into(), name: "sub/b.bin".into(), file: 2, ..one }];
         }
     }
     let ids: Vec<_> = ["job-1", "job-2", "job-3", "job-4"].map(str::to_string).into();
     l.store().jobs = ids.iter().enumerate().map(|(n, id)| crate::links::Job {
-        id: id.clone(), paused: true,
+        id: id.clone(), paused: true, step: crate::links::Step::Waiting,
+        note: "TorBox says this file is infected. Resume downloads it anyway".into(),
         work: crate::links::Work::File { source: crate::links::Source::TorBox { section: crate::torbox::Section::Torrents, id: (9 + n / 2) as u64, file: (1 + n % 2) as u64 } },
         ..crate::links::hand_over_tests::job(&[])
     }).collect();
@@ -597,7 +598,8 @@ async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
             assert_eq!(f["file"].as_u64(), Some(n as u64 + 1));
             assert_eq!(f["state"], "choose_files");
             assert_eq!(f["choice_actor"], "requesting_program");
-            assert!(f["note"].as_str().unwrap().contains("requesting program"));
+            let note = f["note"].as_str().unwrap();
+            assert!(note.contains("requesting program") && note.contains("TorBox says this file is infected") && !note.contains("Resume downloads"));
         }
         if id == "sub-job-3" { assert_eq!(s["created"], created); }
     }
@@ -610,7 +612,14 @@ async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
     let jobs = v["jobs"].as_array().unwrap();
     assert_eq!(jobs.iter().map(|j| (j["id"].as_str().unwrap(), j["chooses"].as_str(), j["state"].as_str().unwrap())).collect::<Vec<_>>(),
         [("job-2", None, "paused"), ("job-3", Some("sub-job-3:0"), "paused"), ("job-4", Some("sub-job-3:0"), "paused")]);
-    assert_eq!(e.lock().unwrap().said, ["all"], "bulk engine resume never starts a candidate job; take issues no engine action");
+    assert!(l.start_candidate("job-2", "sub-job-1:0").await.is_err(), "committed after review was prepared");
+    assert!(l.start_candidate("job-3", "sub-job-1:0").await.is_err(), "a different request's review is stale");
+    assert!(l.start_candidate("torbox:10", "sub-job-3:0").await.is_err(), "group is never eligible");
+    l.start_candidate("job-3", "sub-job-3:0").await.unwrap();
+    assert!(l.start_candidate("job-3", "sub-job-3:0").await.is_err(), "the same review cannot start a running file");
+    assert_eq!(l.store().jobs.iter().map(|j| (j.id.as_str(), j.paused)).collect::<Vec<_>>(), [("job-2", true), ("job-3", false), ("job-4", true)]);
+    assert!(l.programs.book().submissions[1].parts[0].choose, "owner start did not send a program choice");
+    assert_eq!(e.lock().unwrap().said, ["all"], "only the explicit member is released; no engine start");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

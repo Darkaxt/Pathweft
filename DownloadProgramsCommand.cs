@@ -331,7 +331,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             {
                 f["state"] = "paused";
                 f["note"] = (string)f["choice_actor"] == "requesting_program"
-                    ? DownloadsClient.ProgramChoiceHelp + " Ask with \"full\": true."
+                    ? ((string)f["note"] ?? DownloadsClient.ProgramChoiceHelp) + ". Ask with \"full\": true."
                     : "Its files are still to be chosen; ask with \"full\": true.";
             }
             foreach (string more in new[] { "source", "file", "list_file", "torbox", "download", "torrent_path", "priority", "choice_actor" }) f.Remove(more);

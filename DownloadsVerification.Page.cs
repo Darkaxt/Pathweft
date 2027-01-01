@@ -424,6 +424,21 @@ internal static partial class DownloadsVerification
             await panel.RefreshDownloadDetailsAsync();
             var heldGroups = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().Where(r => DownloadSets.IsSet(r.Gid)).ToArray();
             var heldTree = DownloadTree.Rows(heldGroups.SelectMany(r => r.Downloads), ["torbox:9", "torbox:9/sub", "torbox:10"]);
+            var heldLeaf = new DownloadRow();
+            heldLeaf.Update(heldTree.First(n => n.Kind == DownloadRowKind.File), trees: true);
+            check(PerformancePanel.CandidateToStart([heldLeaf])?.Gid == heldLeaf.Gid
+                && PerformancePanel.CandidateToStart(heldGroups.Take(1).ToArray()) == null
+                && PerformancePanel.CandidateToStart([heldLeaf, heldGroups[0]]) == null,
+                "#1040: only one named candidate can be offered for explicit start, never a group or multiple rows");
+            var candidate = heldGroups.SelectMany(r => r.Downloads).First(i => i.Gid == "job-1") with { ModuleNote = "Synthetic provider warning" };
+            var retrying = heldGroups.SelectMany(r => r.Downloads).First(i => i.Gid == "job-2") with
+            { ProgramCandidates = 0, Chooses = null, Status = "waiting", Again = 30, Phase = "retry", ModuleNote = "Synthetic sibling retry reason" };
+            var mixed = JsonSerializer.SerializeToElement(McpTools.DownloadRows([candidate, retrying]))[0];
+            check(mixed.GetProperty("note").GetString() == retrying.ModuleNote
+                && mixed.GetProperty("files")[0].GetProperty("note").GetString().Contains(candidate.ModuleNote, StringComparison.Ordinal)
+                && mixed.GetProperty("files")[0].GetProperty("note").GetString().Contains(DownloadsClient.ProgramChoiceHelp, StringComparison.Ordinal)
+                && mixed.GetProperty("files")[1].GetProperty("note").GetString() == retrying.ModuleNote,
+                "#1038: mixed group keeps the committed sibling's retry reason and adds the choice explanation only to the candidate warning");
             check(heldTree.Count(n => n.Kind == DownloadRowKind.File && n.Item.ProgramCandidates == 1) == 4
                 && heldTree.Any(n => n.Kind == DownloadRowKind.Folder && n.Item.ProgramCandidates == 2 && n.Item.TotalLength == 0),
                 "#1037: expanding nested folders exposes candidates without counting their bytes as selected");

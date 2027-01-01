@@ -270,11 +270,12 @@ impl Book {
             };
             states.push(state);
             let error = if state == "waiting" { "" } else { &i.error };
-            let program_choice = state == "choose_files" && i.alone && i.id.starts_with("job-");
-            let note = if unread { Some("Its files are being read") }
-                else if program_choice {
-                    Some("Candidate file: on hold for the requesting program to choose with change/take; no desktop chooser")
-                } else { live.and_then(|l| text(&l.note)) };
+            let program_choice = state == "choose_files" && i.alone && i.torbox == Some(true);
+            let note = if unread { Some("Its files are being read".into()) } else { live.and_then(|l| text(&l.note)).map(str::to_string) };
+            let note = if program_choice {
+                let choice = "Candidate file: waiting for the requesting program to choose with change/take; no desktop chooser";
+                Some(note.map_or_else(|| choice.to_string(), |note| format!("{note}. {choice}")))
+            } else { note };
             let mut told = json!({ "number": number, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": note,
                 "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
@@ -483,6 +484,11 @@ impl Programs {
 }
 
 impl Links {
+    /// A desktop-confirmed exact member; serializes against program take, then revalidates under the job store lock.
+    pub async fn start_candidate(&self, id: &str, choice: &str) -> Result<(), String> {
+        let _one = self.programs.one.lock().await;
+        self.change_job_pause(Some(&[id.to_string()]), false, false, Some((id, choice))).map(|_| ())
+    }
     /// Reads the files of the torrents that wait in this submission, once for each torrent. They are shown when all are read and their numbers are
     /// written down, never before: after a restart such a number could be another file's (#770).
     pub(super) async fn read_files(&self, id: &str, rows: &[Value]) {

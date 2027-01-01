@@ -83,11 +83,18 @@ internal static class DownloadSets
     /// One item for each row, for whatever counts or names downloads.
     internal static DownloadItem[] Lines(IEnumerable<DownloadItem> items) => [.. Rows(items.ToArray()).Select(r => r.Item)];
 
-    internal static JsonArray Listed(DownloadItem[] members) => new([.. members.Select(m => (JsonNode)new JsonObject
+    internal static string CandidateNote(DownloadItem item, string note)
+    {
+        if (item.ProgramCandidates > 0 && item.Chooses != null && item.Status == "paused")
+            return string.IsNullOrEmpty(note) ? DownloadsClient.ProgramChoiceHelp : note + " · " + DownloadsClient.ProgramChoiceHelp;
+        return string.IsNullOrEmpty(note) ? null : note;
+    }
+
+    internal static JsonArray Listed(DownloadItem[] members) new([.. members.Select(m => (JsonNode)new JsonObject
     {
         ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,
         ["phase"] = m.DisplayPhase, ["tries_again_in"] = m.TriesAgainIn,
-        ["note"] = m.ProgramCandidates > 0 ? "Candidate file. " + DownloadsClient.ProgramChoiceHelp : null,
+        ["note"] = CandidateNote(m, m.Unpack ?? m.ModuleNote),
     })]);
 }
 
@@ -175,7 +182,7 @@ internal static partial class McpTools
         folder = r.Item.Dir,
         files = r.Members == null ? DownloadFileItems.Listed(r.Item) : DownloadSets.Listed(r.Members),
         with_account = r.Item.WithAccount,
-        note = r.Item.ProgramCandidates > 0 ? DownloadsClient.ProgramChoiceHelp : string.IsNullOrEmpty(r.Item.ModuleNote) ? null : r.Item.ModuleNote
+        note = DownloadSets.CandidateNote(r.Item, r.Item.HasDeadline ? r.Item.ModuleNote ?? r.Note : r.Note ?? r.Item.ModuleNote)
     })];
 
     static async Task<(DownloadItem Item, DownloadItem[] Members)> DownloadSetAsync(string id, CancellationToken cancel)

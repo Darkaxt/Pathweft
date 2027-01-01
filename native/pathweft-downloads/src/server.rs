@@ -350,6 +350,12 @@ impl Api {
                     Ok(json!({ "errors": errors, "waiting": waiting, "program_waiting": program_waiting }))
                 }
             },
+            "pathweft.startCandidate" => {
+                let id = text("id").ok_or("Missing candidate ID")?;
+                let choice = text("choice").ok_or("Missing candidate choice")?;
+                self.links.start_candidate(&id, &choice).await?;
+                Ok(json!({ "id": id }))
+            }
             "pathweft.jobs" => {
                 let ids = |name: &str| p[name].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
                 let mut v = self.links.view(ids("failed"), ids("complete")).await?;

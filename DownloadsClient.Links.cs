@@ -406,6 +406,9 @@ internal sealed partial class DownloadsClient
         return (Str(r, "id"), Str(r, "folder"));
     }
 
+    internal async Task StartCandidateAsync(string id, string choice, CancellationToken cancel = default) =>
+        _ = await CallLinksAsync("pathweft.startCandidate", new { id, choice }, true, cancel);
+
     internal const string ChooseFirst = "Its files are still to be chosen";
     internal const string ProgramChoiceActivity = "Waiting for requesting program";
     internal const string ProgramChoiceHelp = "On hold until the requesting program chooses files. There is no desktop chooser for these candidates.";

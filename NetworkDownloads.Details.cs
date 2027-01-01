@@ -406,7 +406,7 @@ internal sealed partial class PerformancePanel
         if (tab == DetailsTab.Overview && row.Item.ProgramCandidates > 0)
         {
             ShowTorBoxOverview(row);
-            ovState.Text = OverviewState(row) + " · " + DownloadsClient.ProgramChoiceHelp;
+            if (row.Item.Chooses != null && row.Item.Status == "paused") ovState.Text = OverviewState(row) + " · " + DownloadsClient.ProgramChoiceHelp;
             if (row.Node?.Kind is not (DownloadRowKind.Set or DownloadRowKind.Folder))
                 ovSizes.Text = row.Item.TotalLength > 0 ? $"{MainWindow.Fmt(row.Item.TotalLength)} (candidate)" : "—";
             else if (row.Item.TotalLength == 0) ovSizes.Text = "—";
