@@ -144,7 +144,7 @@ internal static partial class McpTools
             torrent_files = set.Members != null ? DownloadSets.Listed(set.Members) : DownloadFileItems.Listed(item),
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
             error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
-            note = string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
+            note = item.ProgramCandidates > 0 ? DownloadsClient.ProgramChoiceHelp : string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
         };
     }
 

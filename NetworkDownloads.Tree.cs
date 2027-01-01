@@ -132,10 +132,11 @@ internal static class DownloadTree
         return shown with
         {
             Phase = shown.DisplayPhase, GroupPayloadSpeed = of.Sum(i => i.PayloadSpeed), PayloadRateUnknown = such.All(i => i.PayloadRateUnknown),
-            Gid = gid, Name = name, Status = status, TotalLength = of.Sum(i => i.TotalLength), CompletedLength = of.Sum(i => i.CompletedLength),
+            Gid = gid, Name = name, Status = status, TotalLength = of.Sum(i => i.ProgramCandidates == 0 ? i.TotalLength : 0), CompletedLength = of.Sum(i => i.ProgramCandidates == 0 ? i.CompletedLength : 0),
+            ProgramCandidates = of.Sum(i => i.ProgramCandidates),
             DownloadSpeed = of.Sum(i => i.DownloadSpeed), UploadSpeed = of.Sum(i => i.UploadSpeed), Dir = dir, Files = [], FileLengths = null, ErrorCode = "", ErrorMessage = "",
             Blocked = status == "error" ? such.FirstOrDefault(i => i.Blocked != null)?.Blocked : null, FailureEpisode = null, Unpack = null, Returning = such.All(i => i.Returning),
-            Chooses = such.All(i => i.Chooses != null) ? such[0].Chooses : null, SelectedFileCount = of.Count, TorrentFiles = null, TorrentFileCount = 0, Set = null, SetPath = null,
+            Chooses = of.All(i => i.Chooses != null) ? of[0].Chooses : null, SelectedFileCount = of.Count(i => i.ProgramCandidates == 0), TorrentFiles = null, TorrentFileCount = 0, Set = null, SetPath = null,
         };
     }
 
@@ -316,7 +317,9 @@ public sealed class DownloadRow : INotifyPropertyChanged
         SourceTip = item.From?.Tip;
         Folder = item.Dir;
         SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
-        ProgressText = $"{item.Progress:0.#}%";
+        bool nodeIsCandidate = Node?.Kind is not (DownloadRowKind.Set or DownloadRowKind.Folder);
+        if (item.ProgramCandidates > 0 && nodeIsCandidate) SizeText = item.TotalLength > 0 ? SizeText + " (candidate)" : "—";
+        ProgressText = item.ProgramCandidates > 0 && (nodeIsCandidate || item.TotalLength == 0) ? "—" : $"{item.Progress:0.#}%";
         DownSpeedText = item.PayloadSpeed > 0 ? MainWindow.Fmt(item.PayloadSpeed) + "/s" : "";
         UpSpeedText = item.IsTorrent && item.UploadSpeed > 0 ? MainWindow.Fmt(item.UploadSpeed) + "/s" : "";
         EtaText = eta;
@@ -329,6 +332,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
     internal static string ActivityOf(DownloadItem item)
     {
         if (item.Blocked != null) return item.Blocked.Text;
+        if (item.ProgramCandidates > 0 && item.Chooses != null) return DownloadsClient.ProgramChoiceActivity;
         if (item.Chooses != null) return "Choose files";
         if (item.HasDeadline)
         {
@@ -361,6 +365,11 @@ public sealed class DownloadRow : INotifyPropertyChanged
     internal static string StatusOf(DownloadItem item, string extraNote, bool showError = true)
     {
         string status = ActivityOf(item);
+        if (item.ProgramCandidates > 0)
+        {
+            string candidates = $"{item.ProgramCandidates} candidate{(item.ProgramCandidates == 1 ? "" : "s")}";
+            status += item.Chooses != null ? $" · {candidates}" : $" · {candidates} waiting for requesting program";
+        }
         if (item.Blocked != null) return status;
         if (showError && item.Status == "error" && !string.IsNullOrEmpty(item.ErrorMessage)) status += ": " + item.ErrorMessage;
         string note = item.HasDeadline && !string.IsNullOrEmpty(item.ModuleNote) ? item.ModuleNote

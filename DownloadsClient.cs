@@ -27,6 +27,8 @@ internal sealed record DownloadItem(
 {
     /// All files of the torrent; 0 when that is not known.
     internal int TorrentFileCount { get; init; }
+    // Candidate rows come from the service's job choice map, not the engine's desktop chooser.
+    internal int ProgramCandidates { get; init; }
     /// TORR-10: the torrent in TorBox this is a file of, and its path in there.
     internal DownloadSet Set { get; init; }
     internal string SetPath { get; init; }

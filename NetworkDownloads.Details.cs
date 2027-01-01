@@ -382,7 +382,8 @@ internal sealed partial class PerformancePanel
     void ShowTorBoxOverview(DownloadRow row)
     {
         ovState.Text = OverviewState(row);
-        string failed = row.Item.Blocked?.Text ?? (row.Node.Failed == 0 ? "" : row.Node.Failed == 1 ? "1 file has an error" : $"{row.Node.Failed:N0} files have an error");
+        int failures = row.Node?.Failed ?? 0;
+        string failed = row.Item.Blocked?.Text ?? (failures == 0 ? "" : failures == 1 ? "1 file has an error" : $"{failures:N0} files have an error");
         ovErrorRow.Visibility = failed.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ovError.Text = failed;
         ovFolder.Text = row.Item.Dir;
@@ -402,7 +403,15 @@ internal sealed partial class PerformancePanel
         long seq = Interlocked.Increment(ref detailsFetchSeq);
         var tab = activeDetailsTab;
 
-        if (tab == DetailsTab.Overview && row.Downloads.Length > 1)
+        if (tab == DetailsTab.Overview && row.Item.ProgramCandidates > 0)
+        {
+            ShowTorBoxOverview(row);
+            ovState.Text = OverviewState(row) + " · " + DownloadsClient.ProgramChoiceHelp;
+            if (row.Node?.Kind is not (DownloadRowKind.Set or DownloadRowKind.Folder))
+                ovSizes.Text = row.Item.TotalLength > 0 ? $"{MainWindow.Fmt(row.Item.TotalLength)} (candidate)" : "—";
+            else if (row.Item.TotalLength == 0) ovSizes.Text = "—";
+        }
+        else if (tab == DetailsTab.Overview && row.Downloads.Length > 1)
         {
             ShowTorBoxOverview(row);
         }
@@ -521,6 +530,7 @@ internal sealed partial class PerformancePanel
     /// Presses Resume or Resume all and gives the line shown under the buttons.
     internal async Task<string> ResumeForVerification(bool all) { await RunDownloadsCommandAsync(all ? ResumeAllDownloadsAsync : ResumeSelectedAsync); return downloadsActionStatus.Text; }
     internal int ActiveDetailsTabForVerification => (int)activeDetailsTab;
+    internal bool DetailsFilesAvailableForVerification => detailsTabButtons[(int)DetailsTab.Files].Visibility == Visibility.Visible;
     internal void SelectDetailsTabForVerification(int index) => SelectDetailsTab((DetailsTab)index);
     internal void OpenDetailsForVerification() { downloadsDetailsOpen = true; UpdateDetailsVisibility(); }
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }

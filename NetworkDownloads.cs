@@ -202,7 +202,9 @@ internal sealed partial class PerformancePanel
             foreach (MenuItem level in priority.Items) level.IsChecked = string.Equals((string)level.Header, now, StringComparison.OrdinalIgnoreCase);
             clear.Visibility = inside.Any(f => f.Status == "complete") ? Visibility.Visible : Visibility.Collapsed;
             NameWhole(ofWhole, part);
-            resume.Header = one && whole.Length == 1 && files.Length == 0 && DownloadsClient.WaitsForChoice(whole[0])
+            bool heldByProgram = targets.Any(i => i.ProgramCandidates > 0);
+            resume.ToolTip = heldByProgram ? DownloadsClient.ProgramChoiceHelp : null;
+            resume.Header = !heldByProgram && one && whole.Length == 1 && files.Length == 0 && DownloadsClient.WaitsForChoice(whole[0])
                 ? "Resume whole download" : "Resume";
             if (one && all.Length == 1 && DownloadsClient.WaitsForChoice(all[0]))
                 forceStart.Header = "Force start whole download";
@@ -495,7 +497,8 @@ internal sealed partial class PerformancePanel
         var (whole, files) = SelectedTargets(lines: true);
         int several = whole.Length + files.Length;
         whole = [.. whole.Where(CanResume)];
-        if (several < 2 || whole.Length == 0)
+        // A displayed candidate is not an invitation to start the whole torrent.
+        if ((several < 2 && !whole.Any(i => i.ProgramCandidates > 0)) || whole.Length == 0)
         {
             await DownloadsActionSelectedAsync(CanResume, "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid), "resume");
             return;
@@ -512,7 +515,7 @@ internal sealed partial class PerformancePanel
     static void AddResumed(List<string> said, DownloadsClient.ResumedMany told, DownloadItem[] rows)
     {
         said.AddRange(told.Errors.Select(e => (rows.FirstOrDefault(r => r.Gid == e.Id)?.Name is { } name ? name + ": " : "") + e.Error));
-        if (told.Waiting > 0) said.Add(DownloadsClient.StillWait(told.Waiting));
+        if (told.Waiting > 0) said.Add(DownloadsClient.StillWait(told));
     }
 
     /// Each selected download by itself: one that is refused is named, and the others still go on. Files of torrents go in one request (TORR-06).

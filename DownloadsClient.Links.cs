@@ -233,7 +233,7 @@ internal sealed partial class DownloadsClient
             var jobs = new List<DownloadItem>();
             foreach (var j in r.GetProperty("jobs").EnumerateArray())
             {
-                string state = Str(j, "state"), note = Str(j, "note") ?? "";
+                string state = Str(j, "state"), note = Str(j, "note") ?? "", chooses = Str(j, "chooses");
                 bool ended = state == "failed";
                 bool? torBox = DownloadSource.Route(j);
                 var source = j.TryGetProperty("from", out var from) ? DownloadSource.Read(from) : null;
@@ -241,7 +241,7 @@ internal sealed partial class DownloadsClient
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
                     FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again"),
-                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: Str(j, "chooses")) { Phase = Str(j, "phase") });
+                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: chooses) { Phase = Str(j, "phase"), ProgramCandidates = chooses != null ? 1 : 0 });
             }
             Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
                 ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];
@@ -407,6 +407,10 @@ internal sealed partial class DownloadsClient
     }
 
     internal const string ChooseFirst = "Its files are still to be chosen";
+    internal const string ProgramChoiceActivity = "Waiting for requesting program";
+    internal const string ProgramChoiceHelp = "On hold until the requesting program chooses files. There is no desktop chooser for these candidates.";
+    internal static string StillWait(ResumedMany result) => StillWait(result.Waiting)
+        + (result.Left.Any(IsJob) ? " " + ProgramChoiceHelp : "");
     internal static bool WaitsForChoice(DownloadItem i) => i.Chooses != null;
     /// CHO-2: what resuming several downloads left alone. No reason is named: a list is also held for another one than its files.
     internal static string StillWait(int torrents) => torrents == 1 ? "1 download is still on hold and was not started." : $"{torrents} downloads are still on hold and were not started.";
@@ -432,6 +436,7 @@ internal sealed partial class DownloadsClient
         bool unread = told.TryGetProperty("waiting", out var number) && number.ValueKind == JsonValueKind.Null;
         int waiting = unread ? 0 : (int)ParseLong(told, "waiting");
         string left = unread ? WaitingUnread : waiting > 0 ? StillWait(waiting) : null;
+        if (ParseLong(told, "program_waiting") > 0) left = left == null ? ProgramChoiceHelp : left + " " + ProgramChoiceHelp;
         return [.. told.GetProperty("errors").EnumerateArray().Select(e => e.GetString()), .. left != null ? new[] { left } : []];
     }
 

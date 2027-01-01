@@ -366,11 +366,17 @@ internal static partial class DownloadsVerification
             }).RootElement.Clone());
             List<string> resumed = [], started = [];
             int? stillWaiting = 3;
+            int programWaiting = 0;
             client.ResolverOverrideForVerification = (method, args) =>
             {
                 // Two files of one torrent that TorBox has: their note does not say that they wait for a choice.
                 if (method == "pathweft.jobs") return Task.FromResult(JsonDocument.Parse("""
-                    {"jobs":[{"id":"job-1","name":"a.bin","state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"},{"id":"job-2","name":"b.bin","state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"}],"notes":{}}
+                    {"jobs":[
+                      {"id":"job-1","name":"a.bin","size":4,"state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"},
+                      {"id":"job-2","name":"b.bin","size":5,"state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-1:0"},
+                      {"id":"job-3","name":"c.bin","size":6,"state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-2:0"},
+                      {"id":"job-4","name":"d.bin","size":7,"state":"paused","note":"Through TorBox","torbox":true,"chooses":"sub-2:0"}
+                     ],"notes":{},"torboxSets":{"9":{"name":"Alpha","hash":"ee","files":{"job-1":"sub/a.bin","job-2":"sub/b.bin"}},"10":{"name":"Beta","hash":"dd","files":{"job-3":"c.bin","job-4":"d.bin"}}}}
                     """).RootElement.Clone());
                 if (method == "pathweft.forceStart") { var one = JsonSerializer.SerializeToElement(args); started.Add(one.GetProperty("id").GetString() + (one.GetProperty("whole").GetBoolean() ? " whole" : "")); return Task.FromResult(JsonDocument.Parse("{\"started\":true,\"left\":false}").RootElement.Clone()); }
                 if (method != "pathweft.resume") return Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
@@ -379,7 +385,7 @@ internal static partial class DownloadsVerification
                 string id = several != null ? string.Join("+", several) : sent.TryGetProperty("id", out var given) ? given.GetString() : "all";
                 resumed.Add(id);
                 string[] left = [.. (several ?? []).Where(g => g != "0000000000000007")];
-                return Task.FromResult(JsonSerializer.SerializeToElement(new { id, errors = Array.Empty<string>(), waiting = stillWaiting, left, ids = new Dictionary<string, string>() }));
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { id, errors = Array.Empty<string>(), waiting = stillWaiting, program_waiting = programWaiting, left, ids = new Dictionary<string, string>() }));
             };
             async Task SelectRowsAsync(string[] gids)
             {
@@ -406,10 +412,29 @@ internal static partial class DownloadsVerification
                 $"CHO-2: resuming several leaves a torrent that waits for a choice, one alone starts: {string.Join(" | ", allThree, allOne, two, alone)} ({string.Join(", ", resumed)})");
             // #766: what waits is the service's word, not the note's.
             resumed.Clear();
-            string files = await ResumeRowsAsync("job-1", "job-2");
+            programWaiting = 2;
+            stillWaiting = 3;
+            string mixedAll = await panel.ResumeForVerification(all: true);
+            check(mixedAll == allThree + " " + DownloadsClient.ProgramChoiceHelp && resumed.SequenceEqual(["all"]),
+                "#1037: Resume all reports the requesting program without claiming a local chooser hold is a TorBox candidate");
+            resumed.Clear();
+            stillWaiting = 1;
+            await SelectRowsAsync(["torbox:9"]);
+            panel.OpenDetailsForVerification();
+            await panel.RefreshDownloadDetailsAsync();
+            var heldGroups = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().Where(r => DownloadSets.IsSet(r.Gid)).ToArray();
+            var heldTree = DownloadTree.Rows(heldGroups.SelectMany(r => r.Downloads), ["torbox:9", "torbox:9/sub", "torbox:10"]);
+            check(heldTree.Count(n => n.Kind == DownloadRowKind.File && n.Item.ProgramCandidates == 1) == 4
+                && heldTree.Any(n => n.Kind == DownloadRowKind.Folder && n.Item.ProgramCandidates == 2 && n.Item.TotalLength == 0),
+                "#1037: expanding nested folders exposes candidates without counting their bytes as selected");
+            check(heldGroups.Length == 2 && heldGroups.All(r => r.Item.ProgramCandidates == 2 && r.Item.TotalLength == 0
+                && r.StatusText.Contains(DownloadsClient.ProgramChoiceActivity, StringComparison.Ordinal))
+                && !panel.DetailsFilesAvailableForVerification && resumed.Count == 0,
+                "#1037: both distinct groups show two candidates, no selected total or desktop chooser, and reading Details does not resume them");
+            string files = await panel.ResumeForVerification(all: false);
             await SelectRowsAsync(["0000000000000006", "0000000000000007", "0000000000000008"]);
             await panel.ForceStartSelectedAsync();
-            check(files == allOne && resumed.SequenceEqual(["job-1+job-2"]) && started.SequenceEqual(["0000000000000007", "0000000000000008"]) && panel.DownloadsMessageForVerification.Contains(allOne, StringComparison.Ordinal),
+            check(files == allOne + " " + DownloadsClient.ProgramChoiceHelp && resumed.SequenceEqual(["job-1+job-2"]) && started.SequenceEqual(["0000000000000007", "0000000000000008"]) && panel.DownloadsMessageForVerification.Contains(allOne, StringComparison.Ordinal),
                 $"CHO-2: the files of a torrent at TorBox are resumed in one request, and Force start of several leaves the one that waits: {files}; {string.Join(", ", resumed)}; {string.Join(", ", started)}; {panel.DownloadsMessageForVerification}");
             started.Clear();
             await SelectRowsAsync(["0000000000000006"]);

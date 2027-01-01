@@ -345,8 +345,8 @@ impl Api {
                     Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] }))
                 }
                 None => {
-                    let (errors, waiting) = self.links.resume_all().await?;
-                    Ok(json!({ "errors": errors, "waiting": waiting }))
+                    let (errors, waiting, program_waiting) = self.links.resume_all_with_choices().await?;
+                    Ok(json!({ "errors": errors, "waiting": waiting, "program_waiting": program_waiting }))
                 }
             },
             "pathweft.jobs" => {

@@ -91,6 +91,79 @@ internal static partial class DownloadsVerification
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
         await VerifyLargeHeldChoiceAsync(check);
+        await VerifyTorBoxCandidateChoiceAsync(check);
+    }
+
+    static async Task VerifyTorBoxCandidateChoiceAsync(Action<bool, string> check)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-choice-candidates-" + Guid.NewGuid().ToString("N"));
+        string outDir = Path.Combine(scratch, "out");
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            var client = new DownloadsClient(scratch) { Enabled = true };
+            const string app = @"C:\Made up\made-up.exe";
+            var (me, key) = new AllowedPrograms(client).Allow(null, "Chooser", app, outDir);
+            var command = new DownloadProgramsCommand(client, ("made-up.exe", app));
+            int[] chosen = null;
+            const long Created = 1735689600;
+            List<string> writes = [];
+            JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+            object Submission(string id) => new
+            {
+                id, key = id, program = me.Id, name = "Chooser", folder = outDir, created = Created,
+                state = id == "sub-alpha" && chosen != null ? "paused" : "choose_files",
+                files = (id == "sub-alpha" && chosen != null ? chosen : [1, 2]).Select(n => new
+                {
+                    number = n, file = n, source = "s", name = $"{n}.bin", size = 4, torbox = true, torrent_path = $"sub/{n}.bin",
+                    state = id == "sub-alpha" && chosen != null ? "paused" : "choose_files",
+                    choice_actor = id == "sub-alpha" && chosen != null ? null : "requesting_program",
+                }).ToArray(),
+            };
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                var a = Json(args ?? new { });
+                string id = a.TryGetProperty("submission", out var named) ? named.GetString() : "";
+                if (method == "pathweft.programStatus") return Task.FromResult(Json(new { submission = Submission(id) }));
+                if (method == "pathweft.checkOptions") return Task.FromResult(Json(new { errors = new { } }));
+                if (method == "pathweft.programTake")
+                {
+                    var take = a.GetProperty("take").EnumerateArray().Single();
+                    chosen = [.. take.GetProperty("files").EnumerateArray().Select(n => n.GetInt32())];
+                    writes.Add($"{method} {id} {take.GetProperty("source").GetString()} {string.Join(",", chosen)}");
+                    return Task.FromResult(Json(new { submission = Submission(id), errors = Array.Empty<object>() }));
+                }
+                writes.Add(method);
+                return Task.FromResult(Json(new { }));
+            };
+            async Task<JsonObject> Request(string kind, string id)
+            {
+                var request = new JsonObject
+                {
+                    ["protocol"] = 1, ["request"] = kind, ["full"] = true, ["program"] = new JsonObject { ["name"] = "Chooser", ["key"] = key },
+                    ["submission"] = id,
+                };
+                if (kind == "change")
+                {
+                    request["review"] = "never";
+                    request["take"] = new JsonArray(new JsonObject { ["source"] = "s", ["files"] = new JsonArray(2) });
+                }
+                var (_, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(request)).WaitAsync(TimeSpan.FromSeconds(60));
+                return JsonNode.Parse(text)!.AsObject();
+            }
+            var a = (await Request("status", "sub-alpha"))["submission"];
+            var b = (await Request("status", "sub-beta"))["submission"];
+            var take = await Request("change", "sub-alpha");
+            var after = (await Request("status", "sub-beta"))["submission"];
+            check(a?["files"] is JsonArray { Count: 2 } && b?["files"] is JsonArray { Count: 2 }
+                && (string)b?["files"]?[0]?["choice_actor"] == "requesting_program"
+                && (string)take["state"] == "ok" && take["errors"] is JsonArray { Count: 0 }
+                && take["submission"]?["files"] is JsonArray { Count: 1 } one && (int)one[0]!["file"] == 2
+                && (string)after?["state"] == "choose_files" && (long)after?["created"] == Created
+                && after?["files"] is JsonArray { Count: 2 } && writes.SequenceEqual(["pathweft.programTake sub-alpha s 2"]),
+                $"#1037 full change/take sends just one explicit index and no resume: {take}; {string.Join("; ", writes)}");
+        }
+        finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
     }
 
     // #1016 PACK-4: full status of a 15,000-file held torrent keeps every file's choose_files state and metadata, and change take selects one by number.
