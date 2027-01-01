@@ -130,6 +130,9 @@ internal static partial class DownloadsVerification
                 if (method == "pathweft.programDownloads" && id is "sub-alpha" or "sub-beta"
                     && a.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() == 0)
                     return Task.FromResult(Json(new { downloads = Array.Empty<object>(), own = Array.Empty<string>() }));
+                if (method == "pathweft.jobs") return Task.FromResult(Json(new { jobs = Array.Empty<object>() }));
+                if (method == "pathweft.state") return Task.FromResult(Json(new { notes = new { } }));
+                if (method == "pathweft.captchas") return Task.FromResult(Json(Array.Empty<object>()));
                 if (method == "pathweft.programTake")
                 {
                     var take = a.GetProperty("take").EnumerateArray().Single();
@@ -140,7 +143,11 @@ internal static partial class DownloadsVerification
                 writes.Add(method);
                 return Task.FromResult(Json(new { }));
             };
-            client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<object>()));
+            client.RpcReadOverrideForVerification = (method, _) => method switch
+            {
+                "aria2.tellActive" or "aria2.tellWaiting" or "aria2.tellStopped" => Task.FromResult<JsonElement?>(Json(Array.Empty<object>())),
+                _ => throw new InvalidOperationException("Unexpected candidate fixture engine read: " + method),
+            };
             client.RpcWriteOverrideForVerification = (method, _) =>
             {
                 writes.Add(method);
@@ -161,14 +168,19 @@ internal static partial class DownloadsVerification
                 var (_, text) = await command.AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(request)).WaitAsync(TimeSpan.FromSeconds(60));
                 return JsonNode.Parse(text)!.AsObject();
             }
-            var a = (await Request("status", "sub-alpha"))["submission"];
-            var b = (await Request("status", "sub-beta"))["submission"];
+            var alphaStatus = await Request("status", "sub-alpha");
+            var betaStatus = await Request("status", "sub-beta");
+            var a = alphaStatus["submission"];
+            var b = betaStatus["submission"];
             var take = await Request("change", "sub-alpha");
-            var after = (await Request("status", "sub-beta"))["submission"];
+            var betaAfter = await Request("status", "sub-beta");
+            var after = betaAfter["submission"];
+            static bool Complete(JsonObject status) => (bool?)status["complete"] == true && status["missing"] is JsonArray { Count: 0 };
             var picked = take["submission"]?["files"] as JsonArray;
             var errors = take["errors"] as JsonArray;
             int Members(JsonNode s) => (s?["files"] as JsonArray)?.Count ?? -1;
-            check(Members(a) == 2 && Members(b) == 2 && (string)a?["state"] == "choose_files"
+            check(Complete(alphaStatus) && Complete(betaStatus) && Complete(betaAfter)
+                && Members(a) == 2 && Members(b) == 2 && (string)a?["state"] == "choose_files"
                 && (string)b?["files"]?[0]?["choice_actor"] == "requesting_program"
                 && (string)take["state"] == "ok" && errors is { Count: 0 }
                 && (string)take["submission"]?["state"] == "paused" && picked is { Count: 1 } && (int?)picked[0]?["file"] == 2
