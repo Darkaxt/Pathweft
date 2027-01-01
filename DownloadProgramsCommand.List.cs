@@ -133,7 +133,7 @@ internal sealed partial class DownloadProgramsCommand
         if (await gaps.TryAsync("totals", () => client.GetGlobalStatAsync()) is { } stat)
             o["totals"] = new JsonObject
             {
-                ["active"] = stat.NumActive - Merged(items, "active"), ["waiting"] = stat.NumWaiting - Merged(items, "waiting", "paused"), ["stopped"] = stat.NumStopped - Merged(items, "error", "complete", "removed"), ["speed"] = stat.DownloadSpeed, ["upload_speed"] = stat.UploadSpeed, ["text"] = PerformancePanel.DownloadsLine([.. DownloadSets.Rows(items).Select(r => r.Item)]),
+                ["active"] = stat.NumActive - Merged(items, "active"), ["waiting"] = stat.NumWaiting - Merged(items, "waiting", "paused"), ["stopped"] = stat.NumStopped - Merged(items, "error", "complete", "removed"), ["speed"] = stat.DownloadSpeed, ["upload_speed"] = stat.UploadSpeed, ["text"] = PerformancePanel.DownloadsLine(items),
                 ["schedule"] = Schedule(state),
             };
         if (ask.Since is { } since && await gaps.TryAsync("finished", () => client.FinishedAsync(since)) is { } finished)

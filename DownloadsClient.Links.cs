@@ -241,7 +241,7 @@ internal sealed partial class DownloadsClient
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
                     FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again"),
-                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: Str(j, "chooses")));
+                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True, Chooses: Str(j, "chooses")) { Phase = Str(j, "phase") });
             }
             Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
                 ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];

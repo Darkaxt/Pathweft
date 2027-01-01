@@ -319,8 +319,8 @@ internal sealed partial class PerformancePanel
     static string CardValue(IReadOnlyCollection<DownloadItem> downloads)
     {
         var items = DownloadSets.Lines(downloads);
-        int active = items.Count(i => i.Status == "active");
-        return active > 0 ? $"{active} active" : $"{items.Length}";
+        int receiving = items.Count(i => i.PayloadSpeed > 0);
+        return receiving > 0 ? $"{receiving} downloading" : $"{items.Length}";
     }
 
     async Task RefreshDownloadsCardAsync()
@@ -336,7 +336,7 @@ internal sealed partial class PerformancePanel
         string sched = await GetScheduleBadgeAsync();
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
         // The totals count each file that TorBox fetches; the list tells which belong together (TORR-10).
-        if (!downloadsCardRead || total == 0) downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
+        if (!downloadsCardRead || total == 0) downloadsCardValue.Text = $"{total}";
         downloadsCardRead = true;
         if (downloadsCardText.Text == CardStopped) downloadsCardText.Text = CardWaiting; // it runs again; the line comes with the list
         var list = total == 0 ? null : await DownloadsClientInstance.ListAllPagedAsync();
