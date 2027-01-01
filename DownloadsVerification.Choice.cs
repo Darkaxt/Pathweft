@@ -126,6 +126,10 @@ internal static partial class DownloadsVerification
                 string id = a.TryGetProperty("submission", out var named) ? named.GetString() : "";
                 if (method == "pathweft.programStatus") return Task.FromResult(Json(new { submission = Submission(id) }));
                 if (method == "pathweft.checkOptions") return Task.FromResult(Json(new { errors = new { } }));
+                // Full status and change review read the downloads behind the submission without mutating them.
+                if (method == "pathweft.programDownloads" && id is "sub-alpha" or "sub-beta"
+                    && a.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() == 0)
+                    return Task.FromResult(Json(new { downloads = Array.Empty<object>(), own = Array.Empty<string>() }));
                 if (method == "pathweft.programTake")
                 {
                     var take = a.GetProperty("take").EnumerateArray().Single();
@@ -135,6 +139,12 @@ internal static partial class DownloadsVerification
                 }
                 writes.Add(method);
                 return Task.FromResult(Json(new { }));
+            };
+            client.RpcReadOverrideForVerification = (_, _) => Task.FromResult<JsonElement?>(Json(Array.Empty<object>()));
+            client.RpcWriteOverrideForVerification = (method, _) =>
+            {
+                writes.Add(method);
+                return Task.FromResult<JsonElement?>(Json("OK"));
             };
             async Task<JsonObject> Request(string kind, string id)
             {
@@ -155,13 +165,16 @@ internal static partial class DownloadsVerification
             var b = (await Request("status", "sub-beta"))["submission"];
             var take = await Request("change", "sub-alpha");
             var after = (await Request("status", "sub-beta"))["submission"];
-            check(a?["files"] is JsonArray { Count: 2 } && b?["files"] is JsonArray { Count: 2 }
+            var picked = take["submission"]?["files"] as JsonArray;
+            var errors = take["errors"] as JsonArray;
+            int Members(JsonNode s) => (s?["files"] as JsonArray)?.Count ?? -1;
+            check(Members(a) == 2 && Members(b) == 2 && (string)a?["state"] == "choose_files"
                 && (string)b?["files"]?[0]?["choice_actor"] == "requesting_program"
-                && (string)take["state"] == "ok" && take["errors"] is JsonArray { Count: 0 }
-                && take["submission"]?["files"] is JsonArray { Count: 1 } one && (int)one[0]!["file"] == 2
-                && (string)after?["state"] == "choose_files" && (long)after?["created"] == Created
-                && after?["files"] is JsonArray { Count: 2 } && writes.SequenceEqual(["pathweft.programTake sub-alpha s 2"]),
-                $"#1037 full change/take sends just one explicit index and no resume: {take}; {string.Join("; ", writes)}");
+                && (string)take["state"] == "ok" && errors is { Count: 0 }
+                && (string)take["submission"]?["state"] == "paused" && picked is { Count: 1 } && (int?)picked[0]?["file"] == 2
+                && (string)after?["state"] == "choose_files" && (long?)after?["created"] == Created
+                && Members(after) == 2 && writes.SequenceEqual(["pathweft.programTake sub-alpha s 2"]),
+                $"#1037 full change/take sends just one explicit index and no resume: counts={Members(a)}/{Members(b)}/{picked?.Count}/{Members(after)}, errors={errors?.Count}, writes={string.Join("; ", writes)}");
         }
         finally { try { Directory.Delete(scratch, true); } catch (IOException) { } }
     }
