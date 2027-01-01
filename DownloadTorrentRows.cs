@@ -87,6 +87,7 @@ internal static class DownloadSets
     {
         ["id"] = m.Gid, ["name"] = string.IsNullOrEmpty(m.SetPath) ? m.Name : m.SetPath, ["folder"] = m.Dir, ["size"] = m.TotalLength, ["done"] = m.CompletedLength, ["state"] = m.Status, ["priority"] = null,
         ["phase"] = m.DisplayPhase, ["tries_again_in"] = m.TriesAgainIn,
+        ["note"] = m.ProgramCandidates > 0 ? "Candidate file. " + DownloadsClient.ProgramChoiceHelp : null,
     })]);
 }
 
@@ -174,7 +175,7 @@ internal static partial class McpTools
         folder = r.Item.Dir,
         files = r.Members == null ? DownloadFileItems.Listed(r.Item) : DownloadSets.Listed(r.Members),
         with_account = r.Item.WithAccount,
-        note = string.IsNullOrEmpty(r.Item.ModuleNote) ? null : r.Item.ModuleNote
+        note = r.Item.ProgramCandidates > 0 ? DownloadsClient.ProgramChoiceHelp : string.IsNullOrEmpty(r.Item.ModuleNote) ? null : r.Item.ModuleNote
     })];
 
     static async Task<(DownloadItem Item, DownloadItem[] Members)> DownloadSetAsync(string id, CancellationToken cancel)
@@ -196,7 +197,22 @@ internal static partial class McpTools
             var errors = new List<string>();
             var changed = new List<string>();
             List<string> deleted = [];
-            foreach (var m in members.Where(m => action switch { "pause" => DownloadProgramsCommand.CanPause(m), "resume" => DownloadProgramsCommand.CanResume(m), _ => true }))
+            if (action == "resume")
+            {
+                try
+                {
+                    var targets = members.Where(DownloadProgramsCommand.CanResume).Select(m => m.Gid).ToArray();
+                    var result = await McpDownloadsClient.ResumeManyAsync(targets, ct);
+                    var skipped = result.Left.ToHashSet(StringComparer.Ordinal);
+                    var failed = result.Errors.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+                    changed.AddRange(targets.Where(gid => !skipped.Contains(gid) && !failed.Contains(gid)).Select(gid => result.Now.GetValueOrDefault(gid, gid)));
+                    errors.AddRange(result.Errors.Select(e => $"{e.Id}: {e.Error}"));
+                    if (result.Waiting > 0) errors.Add(DownloadsClient.StillWait(result));
+                }
+                catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, new { id, changed, errors }); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException) { errors.Add(ex.Message); }
+            }
+            foreach (var m in members.Where(m => action == "remove" || action == "pause" && DownloadProgramsCommand.CanPause(m)))
                 try
                 {
                     if (action == "remove")
@@ -208,7 +224,6 @@ internal static partial class McpTools
                         if (gone.Error != null) errors.Add($"{m.Gid}: {gone.Error}");
                         if (gone.Removed) changed.Add(m.Gid);
                     }
-                    else if (action == "resume") changed.Add(await McpDownloadsClient.ResumeAsync(m.Gid, ct) ?? m.Gid); // a failed one gets a new id
                     else if (await McpDownloadsClient.PauseAsync(m.Gid, ct) == null) throw new IOException(McpDownloadsClient.LastError ?? "The service did not answer.");
                     else changed.Add(m.Gid);
                 }

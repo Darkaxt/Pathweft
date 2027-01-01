@@ -270,10 +270,15 @@ impl Book {
             };
             states.push(state);
             let error = if state == "waiting" { "" } else { &i.error };
-            let note = if unread { Some("Its files are being read") } else { live.and_then(|l| text(&l.note)) };
+            let program_choice = state == "choose_files" && i.alone && i.id.starts_with("job-");
+            let note = if unread { Some("Its files are being read") }
+                else if program_choice {
+                    Some("Candidate file: on hold for the requesting program to choose with change/take; no desktop chooser")
+                } else { live.and_then(|l| text(&l.note)) };
             let mut told = json!({ "number": number, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": note,
                 "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
+            if program_choice { told["choice_actor"] = json!("requesting_program"); }
             if let Some(phase) = live.filter(|_| state == "waiting" && !unread && !s.stands_by(i)).and_then(|l| l.phase) {
                 told["phase"] = json!(phase);
             }
@@ -586,7 +591,12 @@ impl Links {
 
     /// DL-34: Resume all: what is paused and what failed, but no torrent or link list whose files are still to be chosen (CHO-2). Gives what
     /// could not be started, with its name, and how many still wait for a choice; None when that could not be read after the start (#781).
+    #[cfg(test)]
     pub async fn resume_all(&self) -> Result<(Vec<String>, Option<usize>), String> {
+        self.resume_all_with_choices().await.map(|(errors, waiting, _)| (errors, waiting))
+    }
+
+    pub async fn resume_all_with_choices(&self) -> Result<(Vec<String>, Option<usize>, usize), String> {
         {
             // No choice is carried out between the look and the start.
             let _one = self.programs.one.lock().await;
@@ -614,10 +624,11 @@ impl Links {
         }
         let _ = self.rpc.save_session().await;
         let mut waiting: HashSet<String> = self.programs.torbox_waits().into_values().collect();
+        let program_waiting = waiting.len();
         Ok((errors, self.wait_for_choice().await.ok().map(|here| {
             waiting.extend(here.into_iter().map(|(_, from)| from));
             waiting.len()
-        })))
+        }), program_waiting))
     }
 
     /// CHO-2: Resume of several that were named: as `resume` for each, but a torrent whose files are still to be chosen is left alone (#766).

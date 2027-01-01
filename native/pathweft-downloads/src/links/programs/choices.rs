@@ -453,7 +453,7 @@ impl Links {
     /// A download that was held goes on; one that runs already is left as it is.
     pub(super) async fn go_on(&self, id: &str) -> Result<(), String> {
         if id.starts_with("job-") {
-            return self.pause_one(id, false).await;
+            return self.start_chosen_job(id);
         }
         if self.rpc.tell_status(id).await?["status"] == "paused" { self.engine_does("aria2.unpause", id).await } else { Ok(()) }
     }

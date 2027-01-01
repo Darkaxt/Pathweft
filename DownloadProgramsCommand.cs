@@ -327,8 +327,14 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if ((string)s["state"] == "choose_files") s["state"] = "paused";
         foreach (var f in s["files"]!.AsArray().Select(f => f.AsObject()))
         {
-            if ((string)f["state"] == "choose_files") (f["state"], f["note"]) = ("paused", "Its files are still to be chosen; ask with \"full\": true.");
-            foreach (string more in new[] { "source", "file", "list_file", "torbox", "download", "torrent_path", "priority" }) f.Remove(more);
+            if ((string)f["state"] == "choose_files")
+            {
+                f["state"] = "paused";
+                f["note"] = (string)f["choice_actor"] == "requesting_program"
+                    ? DownloadsClient.ProgramChoiceHelp + " Ask with \"full\": true."
+                    : "Its files are still to be chosen; ask with \"full\": true.";
+            }
+            foreach (string more in new[] { "source", "file", "list_file", "torbox", "download", "torrent_path", "priority", "choice_actor" }) f.Remove(more);
         }
         return a with { Submission = s };
     }

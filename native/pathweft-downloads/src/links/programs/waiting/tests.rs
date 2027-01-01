@@ -546,9 +546,71 @@ async fn several_that_are_resumed_together_leave_what_waits_for_a_choice() {
     // The list says which rows belong together.
     let v = l.view(vec![], vec![]).await.unwrap();
     assert_eq!([0, 1, 2].map(|n| v["jobs"][n]["chooses"].clone()), [json!("sub-job-1:0"), json!("sub-job-1:0"), Value::Null]);
-    // One that is named alone is the owner's own start.
-    l.resume("job-1").await.unwrap();
-    assert_eq!(halted(), [false, true, false]);
+    // A TorBox candidate is still held even when named by itself; local torrents have a separate whole action.
+    assert_eq!(l.resume("job-1").await, Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(halted(), [true, true, false]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
+    let (l, dir, e) = engine(&[]).await;
+    {
+        let mut b = l.programs.book();
+        for (first, second) in [("job-1", "job-2"), ("job-3", "job-4")] {
+            submit(&mut b, first, false);
+            let s = b.submissions.last_mut().unwrap();
+            // Deliberately paused: taking a file commits it but does not start a transfer.
+            s.parts[0].paused = true;
+            let one = Item { name: "sub/a.bin".into(), size: 4, file: 1, alone: true, ..s.items[0].clone() };
+            s.items = vec![one.clone(), Item { id: second.into(), name: "sub/b.bin".into(), file: 2, ..one }];
+        }
+    }
+    let ids: Vec<_> = ["job-1", "job-2", "job-3", "job-4"].map(str::to_string).into();
+    l.store().jobs = ids.iter().enumerate().map(|(n, id)| crate::links::Job {
+        id: id.clone(), paused: true,
+        work: crate::links::Work::File { source: crate::links::Source::TorBox { section: crate::torbox::Section::Torrents, id: (9 + n / 2) as u64, file: (1 + n % 2) as u64 } },
+        ..crate::links::hand_over_tests::job(&[])
+    }).collect();
+    l.programs.save().unwrap();
+    l.save().unwrap();
+    let before = l.program_status("sub-job-3").await.unwrap();
+    let created = before["submission"]["created"].clone();
+    let l = Links::new(l.rpc.clone(), Arc::clone(&l.clients), Arc::clone(&l.settings), Default::default(), &dir, Default::default()).unwrap();
+    let before_single = l.view(vec![], vec![]).await.unwrap();
+    assert_eq!(l.resume("job-1").await, Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(l.pause(Some("job-1"), false), Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(l.view(vec![], vec![]).await.unwrap()["jobs"], before_single["jobs"]);
+    assert!(e.lock().unwrap().said.is_empty());
+    let v = l.resume_many(&ids).await.unwrap();
+    assert_eq!(v, json!({ "errors": [], "waiting": 2, "left": ids, "ids": {} }));
+    let all = l.resume_all_with_choices().await.unwrap();
+    assert_eq!(all, (vec![], Some(2), 2));
+    assert!(l.store().jobs.iter().all(|j| j.paused));
+    for id in ["sub-job-1", "sub-job-3"] {
+        let v = l.program_status(id).await.unwrap();
+        let s = &v["submission"];
+        assert_eq!(s["state"], "choose_files");
+        let files = s["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        for (n, f) in files.iter().enumerate() {
+            assert_eq!(f["file"].as_u64(), Some(n as u64 + 1));
+            assert_eq!(f["state"], "choose_files");
+            assert_eq!(f["choice_actor"], "requesting_program");
+            assert!(f["note"].as_str().unwrap().contains("requesting program"));
+        }
+        if id == "sub-job-3" { assert_eq!(s["created"], created); }
+    }
+    let v = l.program_take("sub-job-1", &[("s".into(), vec![2])]).await.unwrap();
+    assert_eq!(v["errors"], json!([]));
+    assert_eq!(v["submission"]["state"], "paused");
+    assert_eq!(rows(&l, 0), [(1, State::Cancelled), (2, State::Open)]);
+    assert_eq!(rows(&l, 1), [(1, State::Open), (2, State::Open)]);
+    let v = l.view(vec![], vec![]).await.unwrap();
+    let jobs = v["jobs"].as_array().unwrap();
+    assert_eq!(jobs.iter().map(|j| (j["id"].as_str().unwrap(), j["chooses"].as_str(), j["state"].as_str().unwrap())).collect::<Vec<_>>(),
+        [("job-2", None, "paused"), ("job-3", Some("sub-job-3:0"), "paused"), ("job-4", Some("sub-job-3:0"), "paused")]);
+    assert_eq!(e.lock().unwrap().said, ["all"], "bulk engine resume never starts a candidate job; take issues no engine action");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

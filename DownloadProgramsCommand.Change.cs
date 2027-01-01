@@ -252,8 +252,8 @@ internal sealed partial class DownloadProgramsCommand
     /// CHO-2: with all of them how many torrents still wait, else each that was named.
     static void Left(Request ask, DownloadsClient.ResumedMany told, Action<string, string> fail)
     {
-        if (ask.All && told.Waiting > 0) fail(null, DownloadsClient.StillWait(told.Waiting));
-        else foreach (string id in told.Left) fail(id, DownloadsClient.ChooseFirst);
+        if (ask.All && told.Waiting > 0) fail(null, DownloadsClient.StillWait(told));
+        else foreach (string id in told.Left) fail(id, DownloadsClient.IsJob(id) ? DownloadsClient.ProgramChoiceHelp : DownloadsClient.ChooseFirst);
     }
 
     /// One change leaves the others as they are, also among the headers (Contract 8).
