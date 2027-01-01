@@ -719,15 +719,28 @@ impl Links {
     /// Pause, resume, or try a failed one again; None for every job. Nothing is changed when it cannot be written down (#476).
     pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
         let one = id.map(|id| vec![id.to_string()]);
-        self.pause_these(one.as_deref(), paused, id.is_none()).map(|(changed, _)| changed.len())
+        let (changed, waits) = self.pause_these(one.as_deref(), paused, true)?;
+        if id.is_some_and(|id| waits.contains_key(id)) { return Err(Self::PROGRAM_CHOICE_REQUIRED.into()); }
+        Ok(changed.len())
     }
 
-    /// CHO-2: resumed `together`, those whose files are still to be chosen stay. Gives the ids that changed, and those that wait with their torrents.
-    pub(super) fn pause_these(&self, ids: Option<&[String]>, paused: bool, together: bool) -> Result<(Vec<String>, HashMap<String, String>), String> {
+    const PROGRAM_CHOICE_REQUIRED: &str = "On hold until the requesting program chooses files; there is no desktop chooser for these candidates.";
+
+    /// Only the program's explicit take may start a candidate before its selection is recorded.
+    fn start_chosen_job(&self, id: &str) -> Result<(), String> {
+        if self.pause_shared_job(id, false)? || !self.pause_these(Some(&[id.to_string()]), false, false)?.0.is_empty() {
+            Ok(())
+        } else {
+            Err("It is being handed over this moment; try again".into())
+        }
+    }
+
+    /// CHO-2: when `keep_candidates` is set, resuming leaves unchosen jobs held. Returns changed ids and held ids with their torrents.
+    pub(super) fn pause_these(&self, ids: Option<&[String]>, paused: bool, keep_candidates: bool) -> Result<(Vec<String>, HashMap<String, String>), String> {
         let mut changed = Vec::new();
         let mut s = self.store();
         // In this order, as in `part_job`: a job that becomes its files meanwhile is met with them (#767).
-        let unchosen = if together && !paused { self.programs.torbox_waits() } else { HashMap::new() };
+        let unchosen = if keep_candidates && !paused { self.programs.torbox_waits() } else { HashMap::new() };
         let before = (s.jobs.clone(), s.names.clone());
         match ids {
             Some(ids) => ids.iter().filter(|i| !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),

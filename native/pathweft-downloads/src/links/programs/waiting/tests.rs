@@ -546,9 +546,9 @@ async fn several_that_are_resumed_together_leave_what_waits_for_a_choice() {
     // The list says which rows belong together.
     let v = l.view(vec![], vec![]).await.unwrap();
     assert_eq!([0, 1, 2].map(|n| v["jobs"][n]["chooses"].clone()), [json!("sub-job-1:0"), json!("sub-job-1:0"), Value::Null]);
-    // One that is named alone is the owner's own start.
-    l.resume("job-1").await.unwrap();
-    assert_eq!(halted(), [false, true, false]);
+    // A TorBox candidate is still held even when named by itself; local torrents have a separate whole action.
+    assert_eq!(l.resume("job-1").await, Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(halted(), [true, true, false]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -577,6 +577,11 @@ async fn two_torbox_choices_survive_reload_and_take_only_one_member() {
     let before = l.program_status("sub-job-3").await.unwrap();
     let created = before["submission"]["created"].clone();
     let l = Links::new(l.rpc.clone(), Arc::clone(&l.clients), Arc::clone(&l.settings), Default::default(), &dir, Default::default()).unwrap();
+    let before_single = l.view(vec![], vec![]).await.unwrap();
+    assert_eq!(l.resume("job-1").await, Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(l.pause(Some("job-1"), false), Err(Links::PROGRAM_CHOICE_REQUIRED.into()));
+    assert_eq!(l.view(vec![], vec![]).await.unwrap()["jobs"], before_single["jobs"]);
+    assert!(e.lock().unwrap().said.is_empty());
     let v = l.resume_many(&ids).await.unwrap();
     assert_eq!(v, json!({ "errors": [], "waiting": 2, "left": ids, "ids": {} }));
     let all = l.resume_all_with_choices().await.unwrap();

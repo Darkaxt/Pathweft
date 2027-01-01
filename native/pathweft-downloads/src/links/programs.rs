@@ -887,6 +887,7 @@ impl Links {
             }
             return if self.resume_or_leave(id).await? { Err(waiting::CHOOSE_FIRST.into()) } else { Ok(()) };
         }
+        if !paused && self.programs.torbox_waits().contains_key(id) { return Err(Self::PROGRAM_CHOICE_REQUIRED.into()); }
         if self.pause_shared_job(id, paused)? || self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }
 

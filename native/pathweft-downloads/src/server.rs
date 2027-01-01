@@ -341,7 +341,8 @@ impl Api {
             }
             "pathweft.resume" => match text("id") {
                 Some(id) => {
-                    self.links.started_by_hand(&id);
+                    // Job resume records this only once its hold has been checked.
+                    if !id.starts_with("job-") { self.links.started_by_hand(&id); }
                     Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] }))
                 }
                 None => {
