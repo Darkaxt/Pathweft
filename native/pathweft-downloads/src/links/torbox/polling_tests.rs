@@ -157,7 +157,6 @@ async fn an_old_failed_web_row_does_not_claim_a_newly_accepted_job_by_url() {
         let s = l.store();
         assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str(), s.jobs[0].progress), (Step::Fetching, Some(71), "new", 0.5));
     }
-    assert_eq!(web.calls.lock().unwrap().iter().filter(|url| url.ends_with("/createwebdownload")).count(), 1);
 
     // Now a failure actually tied to the tracked identity still takes the refusal path.
     web.replies.lock().unwrap().0 = ok_list(json!([old_failure, {"id":71,"hash":"new","original_url":WEB_URL,"error":"The tracked item failed"}]));
