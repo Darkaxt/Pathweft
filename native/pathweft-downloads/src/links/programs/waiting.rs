@@ -274,6 +274,9 @@ impl Book {
             let mut told = json!({ "number": number, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": note,
                 "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
+            if let Some(phase) = live.filter(|_| state == "waiting" && !unread && !s.stands_by(i)).and_then(|l| l.phase) {
+                told["phase"] = json!(phase);
+            }
             if let Some(p) = s.parts.get(i.part) {
                 told["source"] = json!(p.source);
                 // Of a link list the files are chosen by their numbers in the list.

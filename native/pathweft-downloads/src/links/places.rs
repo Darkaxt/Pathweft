@@ -32,6 +32,13 @@ impl Default for Places {
     }
 }
 
+#[cfg(test)]
+impl Places {
+    pub(super) fn set_test_admission_age(&mut self, since: Duration) {
+        self.since = Instant::now().checked_sub(since).unwrap();
+    }
+}
+
 struct Running {
     all: usize,
     /// Without those that only seed.
@@ -94,7 +101,7 @@ impl Job {
 
     /// What its row says: while it waits for a place, that, and not what a site answered some time ago.
     pub(super) fn row_note(&self, on_the_way: bool, turn: &str) -> String {
-        if self.has_its_turn_next(on_the_way) { turn.into() } else { self.note.clone() }
+        if self.has_its_turn_next(on_the_way) && self.torbox_phase() != Some("retry") { turn.into() } else { self.provider_note().to_owned() }
     }
 
     /// The bytes it has: what TorBox did so far, or the part of the file that was here when it was last tried.

@@ -179,10 +179,13 @@ impl TorBox {
         Self { web, key: key.trim().to_string() }
     }
 
-    async fn call(&self, req: Req) -> Result<Value, TorBoxError> {
+    async fn response(&self, req: Req) -> Result<Resp, TorBoxError> {
         let req = req.header("Authorization", format!("Bearer {}", self.key)).header("Accept", "application/json").header("User-Agent", "Pathweft").no_follow();
-        let resp = self.web.send(req).await.map_err(|_| TorBoxError { unreachable: true, retry: None, message: "TorBox could not be reached".into() })?;
-        read(&resp)
+        self.web.send(req).await.map_err(|_| TorBoxError { unreachable: true, retry: None, message: "TorBox could not be reached".into() })
+    }
+
+    async fn call(&self, req: Req) -> Result<Value, TorBoxError> {
+        read(&self.response(req).await?)
     }
 
     /// The plan the key belongs to: the check of the Settings row.
@@ -261,7 +264,16 @@ impl TorBox {
     /// A direct link; TorBox lets a download start for three hours.
     pub async fn link(&self, section: Section, id: u64, file: u64) -> Result<String, TorBoxError> {
         let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("token", &self.key).append_pair(section.id(), &id.to_string()).append_pair("file_id", &file.to_string()).append_pair("zip_link", "false").finish();
-        let v = self.call(Req::get(format!("{API}/{}/requestdl?{query}", section.path()))).await?;
+        let resp = self.response(Req::get(format!("{API}/{}/requestdl?{query}", section.path()))).await?;
+        let v = read(&resp).map_err(|mut error| {
+            match resp.status {
+                // The HTTP status itself is an explicit answer, even without the API envelope.
+                429 => { error.unreachable = false; error.retry = Some(error.retry.unwrap_or(60)); }
+                401 | 403 | 404 => { error.unreachable = false; error.retry = None; }
+                _ => {}
+            }
+            error
+        })?;
         v.as_str().filter(|l| l.starts_with("http")).map(str::to_string).ok_or_else(|| TorBoxError { unreachable: false, retry: Some(30), message: "TorBox gave no link".into() })
     }
 }

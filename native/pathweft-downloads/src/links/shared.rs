@@ -136,8 +136,9 @@ impl Links {
             let Ok(active) = self.rpc.call_checked("aria2.tellActive", vec![json!(["gid", "downloadSpeed", "uploadSpeed"])]).await else { continue };
             let number = |d: &Value, name: &str| d[name].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
             let mut running: Vec<(String, u64, u64)> = active.as_array().into_iter().flatten().filter_map(|d| Some((d["gid"].as_str()?.to_string(), number(d, "downloadSpeed"), number(d, "uploadSpeed")))).collect();
-            running.extend(self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused).map(|j| (j.id.clone(), j.speed, 0)));
-            record(&mut self.shared.speeds.lock().unwrap_or_else(|e| e.into_inner()), now(), &running);
+            let at = now();
+            running.extend(self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused).map(|j| (j.id.clone(), j.remote_speed(at), 0)));
+            record(&mut self.shared.speeds.lock().unwrap_or_else(|e| e.into_inner()), at, &running);
         }
     }
 

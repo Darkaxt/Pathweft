@@ -20,6 +20,8 @@ use tokio::sync::watch;
 mod parts;
 #[path = "private_tests.rs"]
 mod private;
+#[path = "torbox_transfer_tests.rs"]
+mod torbox_transfer;
 
 const FOLDER: &str = "FFFFffff";
 /// So much of a file comes before a slow site waits.
@@ -260,10 +262,14 @@ impl Service {
         Self::start_with(dir, site, connections, Default::default()).await
     }
 
-    async fn start_with(dir: &Scratch, site: &Site, connections: u32, mut engine: std::collections::BTreeMap<String, String>) -> Self {
+    async fn start_with(dir: &Scratch, site: &Site, connections: u32, engine: std::collections::BTreeMap<String, String>) -> Self {
+        Self::start_with_speed(dir, site, connections, engine, 0).await
+    }
+
+    async fn start_with_speed(dir: &Scratch, site: &Site, connections: u32, mut engine: std::collections::BTreeMap<String, String>, concurrent_below_kbps: u64) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let at_once = engine.remove("max-concurrent-downloads").map(|n| n.parse().unwrap());
-        let mut settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, engine, ..Default::default() };
+        let mut settings = Settings { dir: dir.out().to_string_lossy().into_owned(), connections_per_server: connections, concurrent_below_kbps, engine, ..Default::default() };
         settings.max_concurrent = at_once.unwrap_or(settings.max_concurrent);
         // It is free until the engine takes it. Two tests that were given the same one would share an engine.
         static GIVEN: Mutex<std::collections::BTreeSet<u16>> = Mutex::new(std::collections::BTreeSet::new());
@@ -271,7 +277,7 @@ impl Service {
         // The log file is one for the whole process, which other tests need.
         let argv = settings.build_aria2_argv(port, "s", &dir.0, None, &Default::default(), true).into_iter().filter(|a| !a.starts_with("--log"));
         let cli = aria2::app::cli::CliArgs::try_parse_from(argv).unwrap();
-        let (permits, engine) = crate::start_engine(cli, false, &dir.0).unwrap();
+        let (permits, engine) = crate::start_engine(cli, concurrent_below_kbps != 0, &dir.0).unwrap();
         let rpc = RpcClient::new(port, "s").unwrap();
         assert!(crate::wait_for_rpc_ready(&rpc, &engine).await);
         let routes = HashMap::from([("g.api.mega.co.nz".to_string(), format!("http://127.0.0.1:{}", site.port))]);

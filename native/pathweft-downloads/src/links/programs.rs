@@ -161,6 +161,7 @@ struct Live {
     note: String,
     /// When a waiting file is tried again by itself (Unix seconds), 0 when that is not set.
     retry_at: u64,
+    phase: Option<&'static str>,
     /// It comes from TorBox; None where that is not told, as in the finish history.
     torbox: Option<bool>,
     /// Its address was fetched with the user's account (#718).
@@ -635,13 +636,14 @@ impl Links {
                 row.live.with_account = s.downloads.get(gid).is_some_and(|h| !h.account_user.is_empty());
                 seen.insert(gid.to_string(), row);
             }
+            let at = now();
             for (j, by) in s.jobs.iter().map(|j| (j, None)).chain(s.through.rows(&s.jobs)).filter(|(j, _)| ids.contains(&j.id)) {
                 let failed = j.step == Step::Failed;
                 // One that joined another does what that one does.
                 let first = by.unwrap_or(j);
                 let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: first.speed, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > now() { first.after } else { 0 } };
+                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
