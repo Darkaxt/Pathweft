@@ -8,12 +8,18 @@ struct PollReplies {
     queue: &'static str,
     replies: Mutex<(Resp, Resp)>,
     calls: Mutex<Vec<String>>,
+    create: Mutex<Option<(&'static str, Resp)>>,
 }
 
 #[async_trait::async_trait]
 impl Web for PollReplies {
     async fn send(&self, req: Req) -> Result<Resp, String> {
-        assert_eq!(req.method, "GET", "poll recovery must not submit a download");
+        if req.method == "POST" {
+            let (path, response) = self.create.lock().unwrap().take().expect("unexpected or duplicate TorBox create");
+            assert_eq!(req.url.strip_prefix("https://api.torbox.app/v1/api/"), Some(path));
+            return Ok(response);
+        }
+        assert_eq!(req.method, "GET");
         self.calls.lock().unwrap().push(req.url.clone());
         let replies = self.replies.lock().unwrap();
         match req.url.strip_prefix("https://api.torbox.app/v1/api/") {
@@ -26,6 +32,135 @@ impl Web for PollReplies {
     fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
     fn cookie_header(&self, _url: &str) -> Option<String> { None }
     fn user_agent(&self, _url: &str) -> String { String::new() }
+}
+
+const TORRENT_HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+const WEB_URL: &str = "https://share.example/one";
+
+async fn new_add(is_web: bool, main: Resp, reply: Resp) -> (Arc<Links>, PathBuf, Arc<PollReplies>) {
+    let (main_path, queue, create, work) = if is_web {
+        ("webdl/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=webdl&bypass_cache=true", "webdl/createwebdownload", Work::Link { link: WEB_URL.into(), key: None })
+    } else {
+        ("torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true", "torrents/createtorrent", Work::Magnet { link: format!("magnet:?xt=urn:btih:{TORRENT_HASH}") })
+    };
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({"jsonrpc":"2.0","id":"pathweft","result":[]})).await);
+    l.store().jobs.push(test_job("new", &dir, work, None, Vec::new()));
+    let web = Arc::new(PollReplies { main: main_path, queue, replies: Mutex::new((main, ok_list(json!([])))), calls: Mutex::default(), create: Mutex::new(Some((create, reply))) });
+    l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+    (l, dir, web)
+}
+
+#[tokio::test]
+async fn an_unreadable_create_with_retry_after_does_not_send_a_second_post() {
+    for is_web in [false, true] {
+        let reply = Resp { status: 502, headers: vec![("retry-after".into(), "120".into())], body: b"upstream response lost".to_vec(), ..Default::default() };
+        let (l, dir, web) = new_add(is_web, ok_list(json!([])), reply).await;
+        let before = now();
+        l.send_to_torbox().await;
+        assert!(web.create.lock().unwrap().is_none());
+        {
+            let s = l.store();
+            assert_eq!(s.jobs[0].step, Step::Sending);
+            assert!((before + 120..=now() + 120).contains(&s.jobs[0].after));
+        }
+        l.send_to_torbox().await;
+        assert_eq!(web.calls.lock().unwrap().len(), 1);
+        web.replies.lock().unwrap().1 = ok_list(json!([{"hash": if is_web { " web-hash " } else { TORRENT_HASH }}]));
+        l.store().jobs[0].after = 0;
+        l.send_to_torbox().await;
+        assert_eq!(l.store().jobs[0].step, if is_web { Step::Sending } else { Step::Fetching });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let refused = Resp { status: 429, body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#.to_vec(), ..Default::default() };
+    let (l, dir, web) = new_add(false, ok_list(json!([])), refused).await;
+    l.send_to_torbox().await;
+    assert!(web.create.lock().unwrap().is_none());
+    assert_eq!(l.store().jobs[0].step, Step::Waiting);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_full_valid_history_allows_a_fresh_create_but_not_an_uncertain_recreate() {
+    let rows = (0..1000).map(|id| json!({"id": id, "hash":"unrelated", "original_url":"https://share.example/unrelated"})).collect::<Vec<_>>();
+    for is_web in [false, true] {
+        let (l, dir, web) = new_add(is_web, ok_list(json!(rows)), ok_list(json!({"torrent_id":2001,"webdownload_id":2001,"hash":" CREATED "}))).await;
+        l.store().jobs[0].step = Step::Sending;
+        l.send_to_torbox().await;
+        assert!(web.create.lock().unwrap().is_some());
+        {
+            let mut s = l.store();
+            assert_eq!(s.jobs[0].step, Step::Sending);
+            s.jobs[0].step = Step::Waiting;
+            s.jobs[0].after = 0;
+        }
+        l.send_to_torbox().await;
+        assert!(web.create.lock().unwrap().is_none());
+        {
+            let s = l.store();
+            assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str()), (Step::Fetching, Some(2001), "created"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_reopened_web_job_without_create_identity_waits_for_a_unique_original_url() {
+    let (l, dir, web) = new_add(true, ok_list(json!([])), ok_list(json!({"hash":"  "}))).await;
+    l.send_to_torbox().await;
+    assert!(web.create.lock().unwrap().is_none());
+    let reopened = Links::new(l.rpc.clone(), l.clients.clone(), l.settings.clone(), Default::default(), &dir, Default::default()).unwrap();
+    reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+    {
+        let s = reopened.store();
+        assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str()), (Step::Fetching, None, ""));
+    }
+    let found = json!({"id":71,"hash":" ABC ","original_url":WEB_URL,"progress":0.5});
+    web.replies.lock().unwrap().0 = ok_list(json!([found.clone(), {"id":72,"hash":"wrong","original_url":WEB_URL}]));
+    reopened.ask_torbox().await;
+    assert_eq!(reopened.store().jobs[0].remote, None);
+    web.replies.lock().unwrap().0 = ok_list(json!([found]));
+    reopened.store().jobs[0].after = 0;
+    reopened.ask_torbox().await;
+    reopened.send_to_torbox().await;
+    {
+        let s = reopened.store();
+        assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].hash.as_str(), s.jobs[0].progress), (Step::Fetching, Some(71), "abc", 0.5));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn blank_hashes_are_unknown_but_padded_hashes_and_valid_ids_still_match() {
+    let (l, dir, web) = new_add(false, ok_list(json!([])), ok_list(json!({"hash":"  "}))).await;
+    l.send_to_torbox().await;
+    {
+        let s = l.store();
+        assert_eq!((s.jobs[0].remote, s.jobs[0].hash.as_str()), (None, TORRENT_HASH));
+    }
+    let mut sibling = test_job("id-only", &dir, Work::Magnet { link: "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into() }, None, Vec::new());
+    (sibling.step, sibling.remote) = (Step::Fetching, Some(12));
+    l.store().jobs.push(sibling);
+    let blank = ok_list(json!([{"id":11,"hash":"  "},{"id":12,"hash":"  ","progress":0.75}]));
+    for (main, queue) in [(blank.clone(), ok_list(json!([]))), (ok_list(json!([{"id":12,"hash":"id-only","progress":0.75}])), ok_list(json!([{"hash":"  "}])))] {
+        {
+            let mut s = l.store();
+            s.jobs[0].missing_polls = 18;
+            s.jobs[0].after = 0;
+        }
+        *web.replies.lock().unwrap() = (main, queue);
+        l.ask_torbox().await;
+        let s = l.store();
+        assert_eq!((s.jobs[0].step, s.jobs[0].remote, s.jobs[0].missing_polls), (Step::Fetching, None, 0));
+        assert_eq!((s.jobs[1].remote, s.jobs[1].progress), (Some(12), 0.75));
+    }
+    *web.replies.lock().unwrap() = (blank, ok_list(json!([{"hash":format!(" {} ", TORRENT_HASH.to_ascii_uppercase())}])));
+    l.store().jobs[0].after = 0;
+    l.ask_torbox().await;
+    assert!(l.store().jobs[0].note.contains("free place"));
+    web.replies.lock().unwrap().0 = ok_list(json!([{"id":11,"hash":format!(" {TORRENT_HASH} ")} ]));
+    l.ask_torbox().await;
+    assert_eq!(l.store().jobs[0].remote, Some(11));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn ok_list(data: Value) -> Resp {
@@ -54,7 +189,7 @@ async fn an_uncertain_create_stays_in_reconciliation_until_the_existing_item_is_
         l.store().jobs.extend([missed, visible]);
         let main_ok = ok_list(json!([{"id": 12, "hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "original_url":"https://share.example/visible"}]));
         let rate_limited = Resp { status: 429, headers: vec![("retry-after".into(), "120".into())], body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#.to_vec(), ..Default::default() };
-        let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((main_ok.clone(), rate_limited)), calls: Mutex::default() });
+        let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((main_ok.clone(), rate_limited)), calls: Mutex::default(), create: Mutex::default() });
         l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
         let before = now();
         l.send_to_torbox().await;
@@ -105,7 +240,7 @@ async fn inconclusive_polls_preserve_remote_jobs_and_do_not_submit_them_again() 
         let main_ok = ok_list(json!([visible.clone()]));
         let queue_ok = ok_list(json!([{"hash":"ABC"}]));
         let rate_limited = Resp { status: 429, headers: vec![("retry-after".into(), "120".into())], body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#.to_vec(), ..Default::default() };
-        let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((main_ok.clone(), rate_limited)), calls: Mutex::default() });
+        let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((main_ok.clone(), rate_limited)), calls: Mutex::default(), create: Mutex::default() });
         l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
         let assert_jobs = || {
             let s = l.store();
