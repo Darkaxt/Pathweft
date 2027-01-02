@@ -15,8 +15,11 @@ internal static partial class DownloadsVerification
         Directory.CreateDirectory(scratch);
         var oldClient = McpTools.McpDownloadsClient;
         var oldReview = DownloadChangeWindow.ShownForVerification;
+        bool oldReviewThread = McpReview.HereForVerification;
         try
         {
+            // Settings verification already runs on the application's WPF dispatcher.
+            McpReview.HereForVerification = true;
             // Marker for the managed input-file path. The resolver is substituted at the RPC boundary.
             File.WriteAllText(torrent, "synthetic torrent path fixture");
             var client = McpTools.McpDownloadsClient = new DownloadsClient(scratch);
@@ -163,9 +166,10 @@ internal static partial class DownloadsVerification
             {
                 var q = Submit("direct"); q.Remove("links"); q["file"] = torrent; return q;
             }
+            int declineBoundary = calls.Count;
             var declined = await Agent(Local());
             check(State(declined) == "declined" && writes.Count == 2 && reviewed.Any(r => r.Contains(Member) && r.Contains("0 bytes")),
-                "#1020 MCP review shows the exact .torrent member and expected size; closing adds nothing");
+                $"#1020 MCP review shows the exact .torrent member and expected size; closing adds nothing (state={State(declined)}, reason={declined["reason"]}, message={declined["message"]}, writes={writes.Count}, RPCs={string.Join(", ", calls.Skip(declineBoundary))}, rows={string.Join(" | ", reviewed)})");
             apply = true;
             DownloadChangeWindow.ShownForVerification = w => { oldExactWrite = true; return w.ApplyForVerification(); };
             int swapBoundary = calls.Count;
@@ -173,7 +177,7 @@ internal static partial class DownloadsVerification
             check(State(swapped) == "refused" && swapped["submission"] == null && writes.Count == 2 &&
                 calls.Skip(swapBoundary).Where(c => c.StartsWith("pathweft.submissionAdd", StringComparison.Ordinal))
                     .SequenceEqual(["pathweft.submissionAddExact", "pathweft.submissionAddExact"]),
-                "#1048 service replacement after an exact preview and during review fails closed at Apply, with no ordinary add or accepted receipt");
+                $"#1048 service replacement after an exact preview and during review fails closed at Apply, with no ordinary add or accepted receipt (state={State(swapped)}, reason={swapped["reason"]}, message={swapped["message"]}, writes={writes.Count}, RPCs={string.Join(", ", calls.Skip(swapBoundary))})");
             oldExactWrite = false;
             DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
             var added = await Agent(Local());
@@ -181,7 +185,7 @@ internal static partial class DownloadsVerification
                 writes[^1].GetProperty("torrent_select").GetRawText() == previews[^1].GetProperty("torrent_select").GetRawText() &&
                 writes[^1].GetProperty("fingerprint").GetString() == previews[^1].GetProperty("fingerprint").GetString() &&
                 writes[^1].GetProperty("torbox_sources")[0].GetString() == "source-1" && !calls.Contains("pathweft.programTake"),
-                "#1020 applying MCP submit forwards the reviewed selector, route and fingerprint exactly once");
+                $"#1020 applying MCP submit forwards the reviewed selector, route and fingerprint exactly once (state={State(added)}, reason={added["reason"]}, message={added["message"]}, writes={writes.Count}, previews={previews.Count})");
 
             var changed = Submit("direct"); changed["torrent_select"]["path"] = "Set/.parts/case.bin";
             var changedCase = await Cli(changed);
@@ -208,6 +212,7 @@ internal static partial class DownloadsVerification
         {
             McpTools.McpDownloadsClient = oldClient;
             DownloadChangeWindow.ShownForVerification = oldReview;
+            McpReview.HereForVerification = oldReviewThread;
             Directory.Delete(scratch, recursive: true);
         }
     }
