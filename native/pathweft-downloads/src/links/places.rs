@@ -266,7 +266,7 @@ impl Links {
         let _one = self.programs.one.lock().await;
         if self.automatic_torrent_hold(gid).is_some() {
             let row = self.rpc.tell_status(gid).await?;
-            if self.resume_exact_metadata(gid, &row).await? {
+            if row["status"] == "paused" && self.resume_exact_metadata(gid, &row).await?.is_some() {
                 let _ = self.rpc.save_session().await;
                 return Ok((true, false));
             }

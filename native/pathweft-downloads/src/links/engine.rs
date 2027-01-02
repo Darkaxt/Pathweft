@@ -244,12 +244,9 @@ impl Links {
         if let Some(reason) = self.automatic_torrent_hold(file.as_ref().map_or(id, |f| f.gid.as_str())) {
             if file.is_none() {
                 let row = self.rpc.tell_status(id).await?;
-                if self.resume_exact_metadata(id, &row).await? {
+                if let Some(resumed) = self.resume_exact_metadata(id, &row).await? {
                     let _ = self.rpc.save_session().await;
-                    return Ok((id.into(), false));
-                }
-                if reason == "Verifying selected torrent path" && row["status"] == "error" && !super::programs::is_described(&row) {
-                    return self.try_again(id).await.map(|new| (new, false));
+                    return Ok((resumed, false));
                 }
             }
             return if whole { Err(reason) } else { Ok((id.into(), true)) };

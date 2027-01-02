@@ -368,6 +368,54 @@ async fn an_uncertain_create_stays_in_reconciliation_until_the_existing_item_is_
 }
 
 #[tokio::test]
+async fn restored_disagreeing_accepted_group_keeps_waiting_followers_off_the_create_route() {
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+    let rpc = mock_rpc(|method, _| {
+        assert!(!method.starts_with("aria2.add") && !method.starts_with("aria2.unpause"));
+        json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })
+    }).await;
+    let (l, dir) = test_links(rpc.clone());
+    l.enable_test_torbox("both", &[]);
+    for key in ["leader", "follower"] {
+        let f = crate::resolver::Found { kind: crate::resolver::Kind::Magnet, url: format!("magnet:?xt=urn:btih:{HASH}"), ..Default::default() };
+        let order = Order { program: key.into(), name: key.into(), key: key.into(), fingerprint: "f".into(), folder: dir.clone() };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: "b.bin".into(), size: Some(4) }), ..Default::default() };
+        let response = l.clone().submission_add(order, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: true, torbox: true }, Go::Add(None, None)).await.unwrap();
+        assert!(response["submission"]["id"].is_string(), "{response}");
+    }
+    let leader = {
+        let mut s = l.store();
+        let first = &mut s.jobs[0];
+        (first.step, first.remote, first.hash) = (Step::Fetching, Some(7), HASH.into());
+        first.id.clone()
+    };
+    l.join_same();
+    {
+        let mut s = l.store();
+        assert!(s.through.rows(&s.jobs).any(|(follower, parent)| follower.step == Step::Waiting && parent.is_some_and(|p| p.id == leader)));
+        s.jobs[0].asked.as_mut().unwrap().torrent_select.as_mut().unwrap().path = "stale.bin".into();
+        let mut other = test_job("unrelated", &dir, Work::Magnet { link: "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into() }, None, Vec::new());
+        (other.step, other.remote, other.hash) = (Step::Fetching, Some(8), "other".into());
+        s.jobs.push(other);
+    }
+    l.save().unwrap();
+    let resumed = Links::new(rpc, Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
+    let main = ok_list(json!([{"id":8,"hash":"other","download_present":true,"download_finished":true,"files":[{"id":1,"name":"unrelated.bin","size":4}]}]));
+    let queued = ok_list(json!([{"hash":HASH}]));
+    let web = Arc::new(PollReplies { main: "torrents/mylist?bypass_cache=true&limit=1000", queue: "queued/getqueued?type=torrent&bypass_cache=true", replies: Mutex::new((main, queued)), calls: Mutex::default(), create: Mutex::default() });
+    resumed.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+    resumed.send_to_torbox().await;
+    resumed.ask_torbox().await;
+    let s = resumed.store();
+    assert!(s.through.rows(&s.jobs).any(|(follower, parent)| follower.step == Step::Waiting && parent.is_some_and(|p| p.id == leader)));
+    assert!(s.jobs.iter().any(|j| j.id == leader && j.step == Step::Fetching && j.remote == Some(7)));
+    assert!(s.jobs.iter().any(|j| j.name == "unrelated.bin"));
+    drop(s);
+    assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_partial_ready_member_array_keeps_the_parent_in_both_sections() {
     for (is_web, main, queue) in [
         (false, "torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true"),

@@ -124,7 +124,9 @@ impl Links {
         let s = &mut *store;
         let mut changed = false;
         let agrees = |j: &Job| j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id));
-        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed || !agrees(j))).collect();
+        // A disagreement blocks the representative, not its accepted remote identity.
+        // Leave followers attached instead of turning them into independent creates.
+        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed && agrees(j))).collect();
         for id in s.through.aside.keys().cloned().collect::<Vec<_>>() {
             match known.get(&id) {
                 // The owner took the row off the list, and with it the download for all.

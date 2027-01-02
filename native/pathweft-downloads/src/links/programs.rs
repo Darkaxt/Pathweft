@@ -628,6 +628,7 @@ impl Links {
                     "complete" => s.page_instead(gid, d),
                     "failed" if self.magnets.held(gid) => {
                         (row.live.state, row.error) = ("paused", String::new());
+                        row.live.metadata_paused = !is_described(d);
                         None
                     }
                     "failed" => self.coming_back(&s, d),
@@ -650,7 +651,7 @@ impl Links {
                 let first = by.unwrap_or(j);
                 let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, metadata_paused: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
+                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, metadata_paused: state == "paused", note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -823,8 +824,7 @@ impl Links {
                     Ok(true)
                 } else {
                     match self.rpc.tell_status(&i.id).await {
-                        Ok(d) if i.state == State::Failed && !is_described(&d) && d["status"] == "error" => self.try_again(&i.id).await.map(|_| true),
-                        Ok(d) => self.resume_exact_metadata(&i.id, &d).await,
+                        Ok(d) => self.resume_exact_metadata(&i.id, &d).await.map(|new| new.is_some()),
                         Err(e) => Err(e),
                     }
                 };

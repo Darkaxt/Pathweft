@@ -109,6 +109,41 @@ async fn a_paused_one_is_not_tried_again_by_itself() {
     }
 }
 
+#[tokio::test]
+async fn a_paused_exact_magnet_retry_resumes_only_the_verified_member() {
+    use crate::links::{Go, Order, Routes, Take, TorrentSelect};
+    use crate::resolver::{Found, Kind};
+    let (dir, swarm) = (Scratch::new(), set_of(3, BLOCK, 0).await);
+    LATER.set(0);
+    let s = start(&dir).await;
+    let f = Found { kind: Kind::Magnet, url: swarm.magnet.clone(), ..Default::default() };
+    let o = Order { program: "p".into(), name: "Exact".into(), key: "k".into(), fingerprint: "f".into(), folder: s.out.clone() };
+    let plan = Plan { dir: Some(s.out.clone()), start: "now".into(), options: serde_json::Map::from_iter([("bt-stop-timeout".into(), json!("2"))]), torrent_select: Some(TorrentSelect { path: "n2.bin".into(), size: Some(BLOCK as u64) }), ..Default::default() };
+    let v = s.links.clone().submission_add(o, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();
+    let id = v["submission"]["id"].as_str().unwrap().to_string();
+    let failed = until("the metadata error is queued for retry", async || {
+        let d = s.ended("error", 1).await[0]["gid"].as_str()?.to_owned();
+        (s.links.magnets.next(&d) > 0).then_some(d)
+    }).await;
+    let paused = s.links.program_change(&id, "pause", &[]).await.unwrap();
+    assert_eq!((&paused["errors"], &paused["submission"]["state"]), (&json!([]), &json!("paused")), "{paused}");
+    assert!(s.links.magnets.held(&failed));
+    assert!(!s.links.visible_automatic_torrent_holds().await.contains_key(&failed));
+    assert_eq!(swarm.seed.asked.load(SeqCst), 0);
+    swarm.seed.allow.send_replace(ALL);
+    let resumed = s.links.program_change(&id, "resume", &[]).await.unwrap();
+    assert_eq!(resumed["errors"], json!([]), "{resumed}");
+    let v = until("the one requested member completes", async || {
+        let v = s.links.program_status(&id).await.ok()?["submission"].clone();
+        (v["state"] == "complete").then_some(v)
+    }).await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["files"][0]["torrent_path"], "n2.bin");
+    assert_eq!(std::fs::read(s.out.join("Set/n2.bin")).unwrap(), bytes_of(&swarm, 2, BLOCK));
+    assert!(!s.out.join("Set/n1.bin").exists() && !s.out.join("Set/n3.bin").exists());
+    s.end().await;
+}
+
 /// An earlier version kept such a magnet as a waiting job.
 #[tokio::test]
 async fn a_magnet_that_waits_as_a_job_joins_the_torrent_with_both_places() {
