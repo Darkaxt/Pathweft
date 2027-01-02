@@ -28,6 +28,7 @@ pub struct Plan {
     pub start: String,
     /// Of a program: a magnet waits for the choice of its files as soon as they are known.
     pub choose: bool,
+    pub torrent_select: Option<super::TorrentSelect>,
     pub by_program: bool,
     /// The settings its folders were checked with; the present ones when there are none.
     pub settings: Option<crate::settings::Settings>,

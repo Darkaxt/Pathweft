@@ -322,7 +322,8 @@ impl Book {
         let running = self.run_by_somebody();
         let rows = self.submissions.iter_mut().flat_map(|Submission { parts, items, .. }| {
             let parts: &Vec<lists::Part> = parts;
-            items.iter_mut().map(move |i| (parts.get(i.part).filter(|p| p.choose), i))
+            items.iter_mut().filter(move |i| !parts.get(i.part).is_some_and(|p| p.selection_failed && i.file == 0))
+                .map(move |i| (parts.get(i.part).filter(|p| p.choose), i))
         });
         for (choosing, i) in rows {
             let unchosen = i.file == 0 && choosing.is_some_and(|p| !p.names);
@@ -699,6 +700,17 @@ impl Links {
         }
     }
 
+    /// Native submission replay must also agree with the selector, independently of the caller's fingerprint.
+    pub async fn program_find_selected(&self, o: &Order, exact: Option<&super::TorrentSelect>) -> Result<Value, String> {
+        let mismatch = self.programs.book().known(o).ok().flatten().is_some_and(|s| {
+            s.parts.iter().find_map(|p| p.torrent_select.as_ref()) != exact
+        });
+        if mismatch {
+            return Ok(refused("key_used", "This key was used with a different torrent selection."));
+        }
+        self.program_find(o).await
+    }
+
     pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool, torbox_links: Option<Vec<usize>>) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
@@ -821,6 +833,7 @@ impl Links {
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
+                ("resume", State::Failed) if of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.selection_failed) => Err(i.error.clone()),
                 ("resume", State::Failed) if i.id.is_empty() => Err("It was never added; submit it again with another key".into()),
                 // Somebody else goes on with it: only this submission lets go.
                 ("cancel", _) if !i.id.is_empty() && self.programs.uses(&i.id, id) => { self.programs.cancelled(id, at, &i.id); Ok(()) }

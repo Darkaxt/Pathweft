@@ -368,6 +368,45 @@ async fn an_uncertain_create_stays_in_reconciliation_until_the_existing_item_is_
 }
 
 #[tokio::test]
+async fn a_partial_ready_member_array_keeps_the_parent_in_both_sections() {
+    for (is_web, main, queue) in [
+        (false, "torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true"),
+        (true, "webdl/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=webdl&bypass_cache=true"),
+    ] {
+        let rpc = mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await;
+        let (l, dir) = test_links(rpc);
+        let work = if is_web { Work::Link { link: "https://example.invalid/f".into(), key: None } } else { Work::Magnet { link: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into() } };
+        for (id, remote, hash) in [("parent", 7, "abc"), ("other", 8, "def")] {
+            let mut j = test_job(id, &dir, work.clone(), None, Vec::new());
+            (j.step, j.remote, j.hash) = (Step::Fetching, Some(remote), hash.into());
+            l.store().jobs.push(j);
+        }
+        let ready = |id, hash, files| json!({"id": id, "hash": hash, "download_present":true, "download_finished":true, "files": files});
+        let files = |bad: bool| json!([if bad { json!({"name":"Set/A.bin","size":3}) } else { json!({"id":4,"name":"Set/A.bin","size":3}) }, {"id":5,"name":"Set/.note","size":2}]);
+        let mixed = ok_list(json!([ready(7, "abc", files(true)), ready(8, "def", json!([{"id":1,"name":"independent.bin","size":1}]))]));
+        let web = Arc::new(PollReplies { main, queue, replies: Mutex::new((mixed, ok_list(json!([])))), calls: Mutex::default(), create: Mutex::default() });
+        l.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+        l.ask_torbox().await;
+        let mut saved: Job = {
+            let s = l.store();
+            let j = s.jobs.iter().find(|j| j.id == "parent").unwrap();
+            assert_eq!((j.step, j.remote, j.torbox_phase()), (Step::Fetching, Some(7), Some("recheck")));
+            assert!(s.jobs.iter().any(|j| j.name == "independent.bin") && !s.jobs.iter().any(|j| j.name == ".note"));
+            serde_json::from_value(serde_json::to_value(j).unwrap()).unwrap()
+        };
+        saved.after = 0;
+        l.store().jobs.retain(|j| j.id != "parent");
+        l.store().jobs.push(saved);
+        web.replies.lock().unwrap().0 = ok_list(json!([ready(7, "abc", files(false))]));
+        l.ask_torbox().await;
+        assert!(l.store().jobs.iter().all(|j| j.id != "parent"));
+        assert!(l.store().jobs.iter().any(|j| j.name == ".note" || matches!(j.work, Work::File { source: Source::TorBox { id: 7, file: 5, .. } })));
+        assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
 async fn inconclusive_polls_preserve_remote_jobs_and_do_not_submit_them_again() {
     for (is_web, main, queue) in [
         (false, "torrents/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=torrent&bypass_cache=true"),

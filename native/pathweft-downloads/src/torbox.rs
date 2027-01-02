@@ -323,15 +323,23 @@ fn entry(v: &Value) -> Option<Entry> {
         state,
         progress: v["progress"].as_f64().map(|progress| progress.clamp(0.0, 1.0)),
         speed: v["download_speed"].as_u64().unwrap_or(0),
-        files: v["files"].as_array().into_iter().flatten().filter_map(file).collect(),
+        // Decode member lists atomically, not the outer list. Keep the parent identity
+        // for rechecks without hiding unrelated complete entries in the same response.
+        files: v["files"].as_array().and_then(|rows| {
+            let files: Vec<_> = rows.iter().map(file).collect::<Option<_>>()?;
+            let mut ids = HashSet::new();
+            files.iter().all(|f| ids.insert(f.id)).then_some(files)
+        }).unwrap_or_default(),
     })
 }
 
 fn file(v: &Value) -> Option<File> {
-    let path: Vec<String> = v["name"].as_str().unwrap_or("").split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
-    let name = v["short_name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).or_else(|| path.last().cloned())?;
-    let folder = path.split_last().map(|(_, f)| f.to_vec()).unwrap_or_default();
-    Some(File { id: v["id"].as_u64()?, folder, name, size: v["size"].as_u64().unwrap_or(0), infected: v["infected"] == true })
+    let path: Vec<String> = v["name"].as_str()?.split('/').map(str::to_string).collect();
+    if path.iter().any(|p| matches!(p.as_str(), "" | "." | "..") || p.contains('\\') || p.chars().any(char::is_control)) {
+        return None;
+    }
+    let (name, folder) = path.split_last()?;
+    Some(File { id: v["id"].as_u64()?, folder: folder.to_vec(), name: name.clone(), size: v["size"].as_u64()?, infected: v["infected"] == true })
 }
 
 fn multipart(parts: &[(&str, Option<&str>, &[u8])]) -> Body {

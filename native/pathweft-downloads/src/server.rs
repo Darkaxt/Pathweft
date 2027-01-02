@@ -26,6 +26,14 @@ const MAX_BODY: usize = 24 * 1024 * 1024;
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 const MAX_WAITING: usize = 20;
 
+fn torrent_select(p: &Value) -> Result<Option<crate::links::TorrentSelect>, String> {
+    p.get("torrent_select").map(|v| {
+        serde_json::from_value::<crate::links::TorrentSelect>(v.clone()).ok()
+            .filter(|s| s.valid() && v.get("size").is_none_or(|s| s.as_u64().is_some()))
+            .ok_or_else(|| "torrent_select requires an exact torrent-relative path and optional nonnegative byte size".into())
+    }).transpose()
+}
+
 mod subtle_eq {
     /// Compares without stopping at the first difference.
     pub fn same(a: &str, b: &str) -> bool {
@@ -96,7 +104,8 @@ impl Api {
             "pathweft.submissionAdd" => {
                 let order = order(p, false)?;
                 // PROG-03: a repeat is answered also when its list of links is long gone.
-                let known = self.links.program_find(&order).await?;
+                let exact = torrent_select(p)?;
+                let known = self.links.program_find_selected(&order, exact.as_ref()).await?;
                 if known.as_object().is_some_and(|k| !k.is_empty()) {
                     return Ok(known);
                 }
@@ -131,7 +140,8 @@ impl Api {
         };
         // One after the other: two must not take the same file, and a repeat waits for the first answer.
         let _turn = session.turn.lock().await;
-        let known = self.links.program_find(&order).await?;
+        let exact = torrent_select(p)?;
+        let known = self.links.program_find_selected(&order, exact.as_ref()).await?;
         if known.as_object().is_some_and(|k| !k.is_empty()) {
             return Ok(known);
         }
@@ -177,7 +187,13 @@ impl Api {
             return Ok(json!({ "refused": "links_gone", "message": message }));
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
-        if p["torrents"] == "start" {
+        let torrent_select = torrent_select(p)?;
+        if torrent_select.is_some() && (choose || takes.len() != 1
+            || whole[0] || p["take"][0].get("files").is_some_and(|f| !f.as_array().is_some_and(Vec::is_empty))) {
+            return Err("torrent_select requires one torrent without another selection".into());
+        }
+        let start_torrents = p["torrents"] == "start" || torrent_select.is_some();
+        if start_torrents {
             if let Err(message) = self.open_lists(session, &mut takes, &whole).await {
                 return Ok(json!({ "refused": "not_added", "message": message }));
             }
@@ -189,7 +205,7 @@ impl Api {
         if let Some((k, why)) = crate::options::check_options(&options, "download").into_iter().next() {
             return Ok(json!({ "refused": "bad_option", "message": format!("{k}: {why}") }));
         }
-        let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
+        let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, torrent_select, subfolders: p["subfolders"] == true, options, plain: !start_torrents, start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
         let routes = Routes { upload: p["upload"] == true, torbox };
         let go = if p["check"] == true {
             Go::Look

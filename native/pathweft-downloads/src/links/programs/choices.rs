@@ -104,7 +104,8 @@ impl Book {
         // One that joined a download whose files are chosen makes its own choice.
         let follows = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.holds_place(i) && (!s.stands_by(i) || d["pathweftChoose"] == "true"));
         let apart = row.holds == 0 && by.is_some_and(|id| self.goes_apart(gid, id));
-        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || !apart && (s.items.iter().any(in_it) || follows(s))).collect();
+        let automatic = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.parts.get(i.part).is_some_and(|p| p.choose && p.torrent_select.is_some()));
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || !apart && !automatic(s) && (s.items.iter().any(in_it) || follows(s))).collect();
         let only = of.len() == 1 && !of[0].items.iter().any(|i| gid_of(&i.id) == gid && i.shared);
         let says = of.iter().map(|s| {
             let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new(), count: 0 };

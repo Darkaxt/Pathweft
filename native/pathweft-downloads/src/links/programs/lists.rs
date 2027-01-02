@@ -38,6 +38,10 @@ pub(super) struct Part {
     /// It waits until its files are chosen.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) choose: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) torrent_select: Option<crate::links::TorrentSelect>,
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) selection_failed: bool,
     /// Of a link list to choose from: the engine holds each of its downloads itself. One of an earlier version it only knows as paused.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) held: bool,

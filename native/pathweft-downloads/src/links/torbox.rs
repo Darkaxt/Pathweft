@@ -356,6 +356,11 @@ impl Links {
                         if j.step == Step::Fetching && !j.paused {
                             j.after = 0;
                             j.observe_remote(e, now());
+                            if e.ready {
+                                j.after = now() + 5;
+                                j.remote_sample = Some(RemoteSample::Waiting);
+                                j.note = "TorBox has not supplied a complete file list; rechecking".into();
+                            }
                         }
                     });
                 }
@@ -399,7 +404,14 @@ impl Links {
     pub(super) async fn split(&self, job: &Job, section: Section, e: &Entry) {
         let own = if section == Section::Torrents { self.own_files(job, e) } else { None };
         for job in self.ready_jobs(job, e) {
-            if section == Section::Torrents && packed::lacks_files(&job, e, own.as_deref()) {
+            let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a)).is_some();
+            let packed = if exact {
+                matches!(e.files.as_slice(), [f] if f.name.to_ascii_lowercase().ends_with(".zip"))
+                    && (own.is_none() || e.is_pack(own.as_deref()))
+            } else {
+                packed::lacks_files(&job, e, own.as_deref())
+            };
+            if section == Section::Torrents && packed {
                 self.take_pack(&job, e).await;
             } else {
                 self.split_one(&job, section, e);
@@ -412,7 +424,19 @@ impl Links {
         // It may have been paused or its files chosen while TorBox was asked. A paused one becomes its files once it goes on.
         let Some(job) = s.jobs.iter().find(|j| j.id == job.id && !j.paused).cloned() else { return };
         let named = if let Work::Magnet { link } = &job.work { aria2_protocol::bittorrent::magnet::files_in_link(link) } else { None };
-        let mut chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
+        let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a));
+        let mut chosen: Vec<&crate::torbox::File> = if let Some(select) = &exact {
+            match select.find(e.files.iter().filter(|f| !is_padding(&torbox_path(f))).map(|f| {
+                (f, without_root(&torbox_path(f), &e.name), f.size)
+            })) {
+                Ok(f) => vec![f],
+                Err(why) => {
+                    drop(s);
+                    self.edit(&job.id, |j| j.fail(why));
+                    return;
+                }
+            }
+        } else if job.selected_paths.is_empty() {
             match named.map(|named| files_by_number(&e.files, &named)) {
                 None => e.files.iter().collect(),
                 Some(Some(files)) => files,
