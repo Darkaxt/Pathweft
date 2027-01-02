@@ -377,7 +377,8 @@ async fn restored_disagreeing_accepted_group_keeps_waiting_followers_off_the_cre
     let (l, dir) = test_links(rpc.clone());
     l.enable_test_torbox("both", &[]);
     for key in ["leader", "follower"] {
-        let f = crate::resolver::Found { kind: crate::resolver::Kind::Magnet, url: format!("magnet:?xt=urn:btih:{HASH}"), ..Default::default() };
+        let mut f = crate::resolver::Found::default();
+        (f.kind, f.url) = (crate::resolver::Kind::Magnet, format!("magnet:?xt=urn:btih:{HASH}"));
         let order = Order { program: key.into(), name: key.into(), key: key.into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: "b.bin".into(), size: Some(4) }), ..Default::default() };
         let response = l.clone().submission_add(order, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: true, torbox: true }, Go::Add(None, None)).await.unwrap();

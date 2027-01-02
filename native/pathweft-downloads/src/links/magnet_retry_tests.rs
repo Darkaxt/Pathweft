@@ -122,7 +122,8 @@ async fn exact_magnet_retry(pause: bool, program_resume: bool) {
     let (dir, swarm) = (Scratch::new(), set_of(3, BLOCK, 0).await);
     LATER.set(0);
     let s = start(&dir).await;
-    let f = Found { kind: Kind::Magnet, url: swarm.magnet.clone(), ..Default::default() };
+    let mut f = Found::default();
+    (f.kind, f.url) = (Kind::Magnet, swarm.magnet.clone());
     let o = Order { program: "p".into(), name: "Exact".into(), key: "k".into(), fingerprint: "f".into(), folder: s.out.clone() };
     let plan = Plan { dir: Some(s.out.clone()), start: "now".into(), options: serde_json::Map::from_iter([("bt-stop-timeout".into(), json!("2"))]), torrent_select: Some(TorrentSelect { path: "n2.bin".into(), size: Some(BLOCK as u64) }), ..Default::default() };
     let v = s.links.clone().submission_add(o, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: true, torbox: false }, Go::Add(None, None)).await.unwrap();

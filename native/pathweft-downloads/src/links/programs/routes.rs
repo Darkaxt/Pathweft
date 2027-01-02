@@ -691,7 +691,8 @@ mod tests {
         ] {
             let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
             l.enable_test_torbox("both", &[]);
-            let f = Found { kind: Kind::Magnet, url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), ..Default::default() };
+            let mut f = Found::default();
+            (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
             let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
             let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: target.into(), size: Some(4) }), ..Default::default() };
             let takes = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];

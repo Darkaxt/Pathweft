@@ -16,7 +16,8 @@ async fn shared_exact_torbox_member_preserves_other_demands_and_interactive_hold
     l.enable_test_torbox("both", &[]);
     let mut ids = Vec::new();
     for (key, interactive) in [("a", false), ("b", false), ("c", true)] {
-        let f = Found { kind: Kind::Magnet, url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), ..Default::default() };
+        let mut f = Found::default();
+        (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
         let o = Order { program: key.into(), name: key.into(), key: key.into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), choose: interactive, torrent_select: (!interactive).then(|| crate::links::TorrentSelect { path: "b.bin".into(), size: Some(4) }), ..Default::default() };
         let result = l.clone().submission_add(o, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: false, torbox: true }, Go::Add(None, None)).await.unwrap();

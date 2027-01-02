@@ -65,7 +65,8 @@ async fn large_magnet_selects_one_exact_path_without_a_second_request() {
             let account = Account { hash: swarm.hash.clone(), name: "Set", files: vec!["Set.zip"] };
             s.links.set_test_torbox_account(crate::torbox::TorBox::new(Arc::new(account), "key".into()), "both");
         }
-        let found = crate::resolver::Found { kind: crate::resolver::Kind::Magnet, url: swarm.magnet.clone(), ..Default::default() };
+        let mut found = crate::resolver::Found::default();
+        (found.kind, found.url) = (crate::resolver::Kind::Magnet, swarm.magnet.clone());
         let order = Order { program: "p".into(), name: "p".into(), key: "k".into(), fingerprint: "f".into(), folder: s.out.clone() };
         let plan = Plan { dir: Some(s.out.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: "wanted/same.bin".into(), size: Some(expected_size) }), ..Default::default() };
         let v = Arc::clone(&s.links).submission_add(order, vec![Take { source: "s".into(), found, files: Vec::new() }], plan, Routes { upload: true, torbox: through_pack }, Go::Add(None, None)).await.unwrap();
