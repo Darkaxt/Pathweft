@@ -176,7 +176,7 @@ pub struct Programs {
     file: PathBuf,
     book: Mutex<Book>,
     /// One submission at a time: two with the same key must not both find nothing.
-    one: tokio::sync::Mutex<()>,
+    pub(super) one: tokio::sync::Mutex<()>,
     /// A chosen download is let go, or a pause takes that back: never both at once.
     go: tokio::sync::Mutex<()>,
 }
@@ -322,7 +322,8 @@ impl Book {
         let running = self.run_by_somebody();
         let rows = self.submissions.iter_mut().flat_map(|Submission { parts, items, .. }| {
             let parts: &Vec<lists::Part> = parts;
-            items.iter_mut().map(move |i| (parts.get(i.part).filter(|p| p.choose), i))
+            items.iter_mut().filter(move |i| !parts.get(i.part).is_some_and(|p| p.selection_failed && i.file == 0))
+                .map(move |i| (parts.get(i.part).filter(|p| p.choose), i))
         });
         for (choosing, i) in rows {
             let unchosen = i.file == 0 && choosing.is_some_and(|p| !p.names);
@@ -699,6 +700,17 @@ impl Links {
         }
     }
 
+    /// Native submission replay must also agree with the selector, independently of the caller's fingerprint.
+    pub async fn program_find_selected(&self, o: &Order, exact: Option<&super::TorrentSelect>) -> Result<Value, String> {
+        let mismatch = self.programs.book().known(o).ok().flatten().is_some_and(|s| {
+            s.parts.iter().find_map(|p| p.torrent_select.as_ref()) != exact
+        });
+        if mismatch {
+            return Ok(refused("key_used", "This key was used with a different torrent selection."));
+        }
+        self.program_find(o).await
+    }
+
     pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>, torbox: bool, torbox_links: Option<Vec<usize>>) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
@@ -797,6 +809,11 @@ impl Links {
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
             let state = lives.get(&i.id).map_or("waiting", |l| i.state_in(l));
+            if action == "resume" && i.file == 0 && !i.id.starts_with("job-") && matches!(i.state, State::Open | State::Failed)
+                && of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.choose && p.torrent_select.is_some()) {
+                errors.push(json!({ "number": number(at), "message": if i.state == State::Failed { i.error.as_str() } else { "Verifying selected torrent path" } }));
+                continue;
+            }
             // It has no files of its own in that download yet: whoever has some goes on with them.
             if i.state == State::Open && matches!(action, "pause" | "resume") && of.as_ref().is_some_and(|s| s.stands_by(i)) {
                 match action {
@@ -821,6 +838,7 @@ impl Links {
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
+                ("resume", State::Failed) if of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.selection_failed) => Err(i.error.clone()),
                 ("resume", State::Failed) if i.id.is_empty() => Err("It was never added; submit it again with another key".into()),
                 // Somebody else goes on with it: only this submission lets go.
                 ("cancel", _) if !i.id.is_empty() && self.programs.uses(&i.id, id) => { self.programs.cancelled(id, at, &i.id); Ok(()) }

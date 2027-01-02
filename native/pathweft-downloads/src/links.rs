@@ -47,6 +47,8 @@ mod torbox;
 mod torrent_add;
 mod torrent_copies;
 mod torrent_files;
+mod torrent_select;
+pub use torrent_select::TorrentSelect;
 pub use accounts::SignedIn;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;

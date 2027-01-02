@@ -217,6 +217,9 @@ pub(super) fn build_file_infos_with_bitfield(
                     ))
                     .with_uris(build_uri_entries(file));
                 info.selected = file.is_requested();
+                if group.knows_torrent() {
+                    info.torrent_path = Some(file.original_name().to_owned());
+                }
                 apply_file_pause_priority(&mut info, index + 1, &paused_files, &file_priorities);
                 info.error = group.bt_file_error(index);
                 info
@@ -300,6 +303,9 @@ pub(super) fn build_file_infos_from_result(
                         .collect(),
                 );
             info.selected = file.selected;
+            if !result.info_hash.is_empty() && !file.name.is_empty() {
+                info.torrent_path = Some(file.name.clone());
+            }
             info
         })
         .collect()

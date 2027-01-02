@@ -627,6 +627,8 @@ pub struct FileInfo {
     )]
     pub index: usize,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub torrent_path: Option<String>,
     #[serde(
         serialize_with = "wire::serialize_display_as_string",
         deserialize_with = "wire::deserialize_string_or_number"
@@ -658,6 +660,7 @@ impl Default for FileInfo {
         Self {
             index: 1,
             path: String::new(),
+            torrent_path: None,
             length: 0,
             completed_length: 0,
             selected: true,

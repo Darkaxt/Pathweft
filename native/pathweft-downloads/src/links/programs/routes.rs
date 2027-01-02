@@ -98,6 +98,9 @@ impl Book {
                 }
                 if let Some(part) = s.parts.get_mut(one.part) {
                     part.names = false;
+                    if part.torrent_select.is_some() {
+                        (part.choose, part.later) = (false, false);
+                    }
                 }
             }
             matched
@@ -163,7 +166,10 @@ pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
     let root = d["bittorrent"]["info"]["name"].as_str().unwrap_or("");
     // One that lies at a place of its own is known by its number only.
     let told: HashMap<&str, &str> = d["pathweftFiles"]["selected"].as_array().into_iter().flatten().filter_map(|f| Some((f["index"].as_str()?, f["name"].as_str().filter(|n| !n.is_empty())?))).collect();
-    full::inside(d).into_iter().map(|f| {
+    full::inside(d).into_iter().enumerate().map(|(at, f)| {
+        if let Some(name) = d["files"][at]["torrentPath"].as_str() {
+            return (f.index, name.to_owned(), f.size);
+        }
         if let Some(name) = told.get(f.index.to_string().as_str()) {
             return (f.index, name.replace('\\', "/"), f.size);
         }
@@ -176,6 +182,10 @@ pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
 }
 
 impl Links {
+    pub(in crate::links) fn torrent_select(&self, a: &Asked) -> Option<crate::links::TorrentSelect> {
+        self.programs.book().marked(&a.mark).and_then(|(p, _)| p.torrent_select.clone())
+    }
+
     pub(in crate::links) fn stands(&self, a: &Asked, job: &str) -> Stands {
         self.programs.book().stands(&a.mark, job)
     }
@@ -268,6 +278,7 @@ impl Links {
         let Some(a) = &job.asked else { return };
         let mut f = Found::default();
         let mut numbers = Vec::new();
+        let exact = self.torrent_select(a).is_some();
         match &job.work {
             Work::Magnet { link } => (f.kind, f.url) = (Kind::Magnet, link.clone()),
             Work::Torrent { path } => {
@@ -275,11 +286,13 @@ impl Links {
                     self.edit(&job.id, |j| j.fail("The kept torrent file is gone"));
                     return;
                 };
-                let Some(chosen) = chosen_numbers(job, &bytes) else {
-                    self.edit(&job.id, |j| j.fail("A chosen file is not in the torrent"));
-                    return;
-                };
-                numbers = chosen;
+                if !exact {
+                    let Some(chosen) = chosen_numbers(job, &bytes) else {
+                        self.edit(&job.id, |j| j.fail("A chosen file is not in the torrent"));
+                        return;
+                    };
+                    numbers = chosen;
+                }
                 f.kind = Kind::Torrent(bytes);
             }
             _ => return,
@@ -292,7 +305,11 @@ impl Links {
             let Some((p, items)) = b.marked(&a.mark) else { return };
             let given = p.hand == Hand::Asked && p.here;
             (p.hand, p.here, p.released, p.paused, p.first) = (Hand::Asked, given, false, job.paused, job.start == "next");
-            p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
+            p.names = exact || matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
+            if exact {
+                (p.choose, p.later) = (true, true);
+                for i in items { i.file = 0; }
+            }
             given
         };
         if self.programs.save().is_err() {
@@ -313,7 +330,7 @@ impl Links {
         if there || given {
             self.let_in(id, part, false).await;
         } else {
-            let plan = Plan { plain: job.plain, options: job.options.clone(), start: job.start.clone(), choose: a.choose, ..Default::default() };
+            let plan = Plan { plain: job.plain, options: job.options.clone(), start: job.start.clone(), choose: a.choose || exact, ..Default::default() };
             self.give_list(id, part, &f, &numbers, &job.dir, &plan, true).await;
         }
         let (hand, refused, own) = {
@@ -369,6 +386,12 @@ impl Links {
             let Some(part) = s.parts.iter().position(|p| p.source == *source) else { return Ok(refused("not_in_list", "The submission has no link of that source.")) };
             if files.is_empty() {
                 return Ok(refused("nothing_chosen", "Choose at least one file."));
+            }
+            if s.parts[part].selection_failed {
+                return Ok(refused("bad_selection", "The initial exact selection failed; submit another request to change it."));
+            }
+            if s.parts[part].choose && s.parts[part].torrent_select.is_some() {
+                return Ok(refused("not_ready", "Pathweft is verifying the requested torrent member."));
             }
             if s.parts[part].names || s.parts[part].hand != Hand::Done {
                 return Ok(refused("not_ready", "Its files are not known yet; ask for the state again."));
@@ -636,6 +659,55 @@ mod tests {
         l.split(&job, crate::torbox::Section::Torrents, &ready).await;
         assert!(matches!(l.store().jobs.as_slice(), [j] if j.id != job.id && !j.paused));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn flat_torbox_exact_choice_survives_book_reload_and_never_takes_a_pack() {
+        use crate::links::{Source, TorrentSelect};
+        use crate::torbox::{Entry, File, Section};
+        for (files, why, target) in [
+            (vec![(0, "other", ".note", 4), (7, "wanted", ".note", 4)], None, "wanted/.note"),
+            (vec![(0, "", ".note", 4), (7, "Set", ".note", 4)], None, "Set/.note"),
+            (vec![(0, "other", ".note", 4)], Some("not found"), "wanted/.note"),
+            (vec![(0, "wanted", ".note", 3)], Some("byte size"), "wanted/.note"),
+            (vec![(0, "wanted", ".note", 4), (7, "wanted", ".note", 4)], Some("ambiguous"), "wanted/.note"),
+            (vec![(0, "", "Set.zip", 4)], Some("may not start torrents"), "wanted/.note"),
+            (vec![(0, "Set", ".note", 4)], Some("cannot verify the torrent-relative path"), ".note"),
+        ] {
+            let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+            l.enable_test_torbox("both", &[]);
+            let f = Found { kind: Kind::Magnet, url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), ..Default::default() };
+            let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
+            let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: target.into(), size: Some(4) }), ..Default::default() };
+            let takes = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
+            let route = Routes { torbox: true, upload: false };
+            let receipt = l.clone().submission_add(o.clone(), takes(), plan.clone(), route, Go::Add(None, None)).await.unwrap();
+            assert_eq!(receipt["submission"]["state"], "waiting", "{receipt}");
+            let reloaded = serde_json::from_slice(&std::fs::read(&l.programs.file).unwrap()).unwrap();
+            *l.programs.book() = reloaded;
+            let repeat = l.clone().submission_add(o.clone(), takes(), plan.clone(), route, Go::Add(None, None)).await.unwrap();
+            assert_eq!(repeat["submission"]["id"], receipt["submission"]["id"]);
+            let mut other = plan;
+            other.torrent_select.as_mut().unwrap().path = "other/.note".into();
+            let changed = l.clone().submission_add(o, takes(), other, route, Go::Add(None, None)).await.unwrap();
+            assert_eq!(changed["refused"], "key_used");
+            let job = l.store().jobs[0].clone();
+            let ready = Entry { id: 8, ready: true, name: "Set".into(), files: files.into_iter().map(|(id, folder, name, size)| File {
+                id, folder: if folder.is_empty() { vec![] } else { vec![folder.into()] }, name: name.into(), size, infected: false,
+            }).collect(), ..Default::default() };
+            l.split(&job, Section::Torrents, &ready).await;
+            let s = l.store();
+            let [only] = s.jobs.as_slice() else { panic!("expected one job") };
+            if let Some(why) = why {
+                assert!(only.note.contains(why), "{}", only.note);
+                assert_eq!(only.id, job.id);
+            } else {
+                assert!(matches!(only.work, Work::File { source: Source::TorBox { id: 8, file: 7, .. } }));
+                assert_ne!(only.id, job.id);
+            }
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]

@@ -104,7 +104,8 @@ impl Book {
         // One that joined a download whose files are chosen makes its own choice.
         let follows = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.holds_place(i) && (!s.stands_by(i) || d["pathweftChoose"] == "true"));
         let apart = row.holds == 0 && by.is_some_and(|id| self.goes_apart(gid, id));
-        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || !apart && (s.items.iter().any(in_it) || follows(s))).collect();
+        let automatic = |s: &Submission| s.items.iter().any(|i| gid_of(&i.id) == gid && s.parts.get(i.part).is_some_and(|p| p.choose && p.torrent_select.is_some()));
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || !apart && !automatic(s) && (s.items.iter().any(in_it) || follows(s))).collect();
         let only = of.len() == 1 && !of[0].items.iter().any(|i| gid_of(&i.id) == gid && i.shared);
         let says = of.iter().map(|s| {
             let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new(), count: 0 };
@@ -235,6 +236,9 @@ impl Links {
         }
         let _one = self.programs.one.lock().await;
         self.settle_choices().await;
+        if let Some(reason) = self.automatic_torrent_hold(gid) {
+            return Err(reason);
+        }
         self.name_files().await;
         let d = self.rpc.tell_status(gid).await?;
         // A Details draft belongs to the hold state it was edited in. Check under
@@ -615,6 +619,68 @@ mod tests {
 
     fn again(l: &Links) {
         *l.programs.book() = serde_json::from_slice(&std::fs::read(&l.programs.file).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn exact_hold_blocks_public_starts_and_choices_without_hiding_an_independent_claim() {
+        let t = Arc::new(Mutex::new(Torrent { held: true, choosing: true, list: "1,2".into(), ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        {
+            let mut b = l.programs.book();
+            let s = &mut b.submissions[0];
+            s.items.truncate(1);
+            s.items[0].file = 0;
+            s.parts[0].paused = true;
+            s.parts[0].names = true;
+            s.parts[0].later = true;
+            s.parts[0].torrent_select = Some(crate::links::TorrentSelect { path: "2.bin".into(), size: Some(4) });
+        }
+        assert!(l.resume("t").await.is_err());
+        assert_eq!(l.force_start("t", true).await.unwrap(), (false, true));
+        assert_eq!(l.resume_many(&["t".into()]).await.unwrap()["left"], json!(["t"]));
+        l.resume_all_with_choices().await.unwrap();
+        assert!(l.choose_files_if("t", &[1], true, None).await.is_err());
+        assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["refused"], "not_ready");
+        let view = l.program_status("sub-x").await.unwrap();
+        assert_eq!(view["submission"]["files"][0]["phase"], "verifying_torrent_path");
+        {
+            let state = t.lock().unwrap();
+            assert_eq!((state.held, state.list.as_str()), (true, "1,2"));
+            assert!(!state.said.iter().any(|m| m.starts_with("aria2.unpause") || m == "aria2.changeOption"));
+        }
+        {
+            let mut b = l.programs.book();
+            b.refuse("sub-x", 0, "The exact torrent member was not found");
+            let (part, _) = b.part("sub-x", 0).unwrap();
+            (part.names, part.selection_failed) = (false, true);
+        }
+        assert_eq!(l.resume("t").await.unwrap_err(), "The exact torrent member was not found");
+        assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["refused"], "bad_selection");
+        l.resume_all_with_choices().await.unwrap();
+        assert!(t.lock().unwrap().held);
+        {
+            let mut b = l.programs.book();
+            let s = &mut b.submissions[0];
+            s.items[0].state = State::Open;
+            s.items[0].error.clear();
+            (s.parts[0].names, s.parts[0].later, s.parts[0].selection_failed) = (true, true, false);
+            let exact = s.items[0].clone();
+            let o = Order { program: "p2".into(), name: "Other".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
+            let id = b.begin_with(o, vec![Item { file: 1, name: "1.bin".into(), ..exact }], vec![Part::default()]);
+            b.adding = None;
+            b.submissions[0].parts[0].joined = true;
+            let row = json!({"gid":"t","status":"active","dir":"D:/Out","bittorrent":{"info":{"name":"Set"}},"files":[{"index":"1","torrentPath":"1.bin","path":"D:/Out/1.bin","length":"4","selected":"true"},{"index":"2","torrentPath":"2.bin","path":"D:/Out/2.bin","length":"4","selected":"false"}]});
+            let choice = b.choice("t", &row, &[2], Some("sub-x"));
+            assert!(choice.apart);
+            let key = choice.key.clone();
+            b.choices.push(choice);
+            b.settle(&key);
+            assert!(b.submissions[0].items[0].paused);
+            let other = b.submissions.iter().find(|s| s.id == id).unwrap();
+            assert_eq!((other.items[0].file, other.items[0].state, other.items[0].paused), (1, State::Open, false));
+        }
+        assert!(l.automatic_torrent_hold("t").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

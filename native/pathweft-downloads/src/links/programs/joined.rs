@@ -297,6 +297,40 @@ impl Links {
     /// The description of a torrent is here that a magnet joined while it was searched for: its files are chosen now.
     pub(super) async fn choose_late(&self, id: &str, part: usize, gid: &str) {
         let Ok(row) = self.rpc.call("aria2.tellStatus", vec![json!(gid), json!(ROW)]).await else { return };
+        let exact = self.programs.book().part(id, part).and_then(|(p, _)| p.torrent_select.clone());
+        if let Some(exact) = exact {
+            let Some(rows) = row["files"].as_array().filter(|rows| !rows.is_empty()) else { return };
+            if row["pathweftFiles"]["count"].as_u64().is_some_and(|n| n != rows.len() as u64) {
+                return;
+            }
+            let mut ids = HashSet::new();
+            let files: Option<Vec<_>> = rows.iter().map(|f| {
+                let index: usize = f["index"].as_str()?.parse().ok()?;
+                if index == 0 || !ids.insert(index) { return None }
+                Some((index, f["torrentPath"].as_str()?, f["length"].as_str()?.parse::<u64>().ok()?))
+            }).collect();
+            let Some(files) = files else { return };
+            let matched = exact.find(files.into_iter().filter(|(_, path, _)| !crate::links::torbox::is_padding(path)));
+            let number = match matched {
+                Ok(n) => n,
+                Err(why) => {
+                    let _ = self.programs.commit(|b| {
+                        b.refuse(id, part, why);
+                        if let Some((p, _)) = b.part(id, part) { (p.names, p.selection_failed) = (false, true); }
+                        true
+                    }).is_ok();
+                    return;
+                }
+            };
+            let choice = {
+                let mut b = self.programs.book();
+                let Some((p, _)) = b.part(id, part) else { return };
+                let start = !p.paused;
+                b.choice(gid, &row, &[number], Some(id)).and_start(start)
+            };
+            let _ = self.choose(choice).await;
+            return;
+        }
         let there: Vec<usize> = named(&row).into_iter().map(|(n, ..)| n).collect();
         if there.is_empty() {
             return;

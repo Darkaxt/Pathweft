@@ -38,6 +38,10 @@ pub(super) struct Part {
     /// It waits until its files are chosen.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) choose: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) torrent_select: Option<crate::links::TorrentSelect>,
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) selection_failed: bool,
     /// Of a link list to choose from: the engine holds each of its downloads itself. One of an earlier version it only knows as paused.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) held: bool,
@@ -339,7 +343,11 @@ impl Links {
     fn stays_paused(&self, id: &str, part: usize) -> bool {
         let mark = mark(id, part);
         let job = self.store().jobs.iter().any(|j| j.paused && j.asked.as_ref().is_some_and(|a| a.mark == mark));
-        job || self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused || p.choose && !p.names)
+        job || self.programs.book().part(id, part).is_none_or(|(p, _)| {
+            // A paused exact magnet still needs its metadata. Its landing row is held
+            // by the engine before any payload, and the automatic choice keeps it paused.
+            (p.paused && !(p.names && p.later && p.torrent_select.is_some())) || p.choose && !p.names
+        })
     }
 
     /// Links that a cut or a lost answer left half way.

@@ -356,6 +356,11 @@ impl Links {
                         if j.step == Step::Fetching && !j.paused {
                             j.after = 0;
                             j.observe_remote(e, now());
+                            if e.ready {
+                                j.after = now() + 5;
+                                j.remote_sample = Some(RemoteSample::Waiting);
+                                j.note = "TorBox has not supplied a complete file list; rechecking".into();
+                            }
                         }
                     });
                 }
@@ -399,20 +404,56 @@ impl Links {
     pub(super) async fn split(&self, job: &Job, section: Section, e: &Entry) {
         let own = if section == Section::Torrents { self.own_files(job, e) } else { None };
         for job in self.ready_jobs(job, e) {
-            if section == Section::Torrents && packed::lacks_files(&job, e, own.as_deref()) {
-                self.take_pack(&job, e).await;
+            let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a)).is_some();
+            let packed = if exact {
+                matches!(e.files.as_slice(), [f] if f.name.to_ascii_lowercase().ends_with(".zip"))
+                    && (own.is_none() || e.is_pack(own.as_deref()))
             } else {
-                self.split_one(&job, section, e);
+                packed::lacks_files(&job, e, own.as_deref())
+            };
+            if section == Section::Torrents && packed {
+                self.take_pack(&job, e).await;
+            } else if section == Section::Torrents && exact && own.is_none() && common_torbox_root(e) {
+                // The provider does not say whether this shared prefix is its wrapper
+                // or an actual member directory. Never strip it on the caller's behalf.
+                let why = "TorBox cannot verify the torrent-relative path without the torrent description";
+                self.refused_one(&job, why).await;
+            } else {
+                self.split_one(&job, section, e, own.as_deref());
             }
         }
     }
 
-    fn split_one(&self, job: &Job, section: Section, e: &Entry) {
+    fn split_one(&self, job: &Job, section: Section, e: &Entry, own: Option<&[String]>) {
         let mut s = self.store();
         // It may have been paused or its files chosen while TorBox was asked. A paused one becomes its files once it goes on.
         let Some(job) = s.jobs.iter().find(|j| j.id == job.id && !j.paused).cloned() else { return };
         let named = if let Work::Magnet { link } = &job.work { aria2_protocol::bittorrent::magnet::files_in_link(link) } else { None };
-        let mut chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
+        let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a));
+        let mut rooted = exact.is_some() && common_torbox_root(e);
+        if rooted && let Some(own) = own {
+            let raw: HashSet<_> = e.files.iter().map(torbox_path).collect();
+            let stripped: HashSet<_> = raw.iter().filter_map(|path| path.split_once('/').map(|(_, rest)| rest)).collect();
+            let raw_complete = own.iter().all(|path| raw.contains(path));
+            let stripped_complete = own.iter().all(|path| stripped.contains(path.as_str()));
+            if raw_complete == stripped_complete {
+                drop(s);
+                self.edit(&job.id, |j| j.fail("TorBox did not identify one unambiguous torrent root"));
+                return;
+            }
+            rooted = stripped_complete;
+        }
+        let exact_path = |f: &crate::torbox::File| exact_torbox_path(rooted, f);
+        let mut chosen: Vec<&crate::torbox::File> = if let Some(select) = &exact {
+            match select.find(e.files.iter().filter(|f| !is_padding(&torbox_path(f))).map(|f| (f, exact_path(f), f.size))) {
+                Ok(f) => vec![f],
+                Err(why) => {
+                    drop(s);
+                    self.edit(&job.id, |j| j.fail(why));
+                    return;
+                }
+            }
+        } else if job.selected_paths.is_empty() {
             match named.map(|named| files_by_number(&e.files, &named)) {
                 None => e.files.iter().collect(),
                 Some(Some(files)) => files,
@@ -479,7 +520,7 @@ impl Links {
             from: job.id.clone(),
             mark: job.asked.as_ref().map(|a| a.mark.clone()),
             choose: waits,
-            files: chosen.iter().zip(&ids).zip(&places).enumerate().map(|(n, ((f, id), at))| PartedFile { id: id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size, at: at.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }).collect(),
+            files: chosen.iter().zip(&ids).zip(&places).enumerate().map(|(n, ((f, id), at))| PartedFile { id: id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: if exact.is_some() { exact_path(f) } else { without_root(&torbox_path(f), &e.name) }, size: f.size, at: at.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }).collect(),
         });
         let change = |s: &mut Store| {
             if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -657,6 +698,18 @@ fn without_root(path: &str, root: &str) -> String {
 pub(super) fn is_padding(path: &str) -> bool {
     let path = path.replace('\\', "/");
     path.split('/').any(|p| p == ".pad") || path.rsplit('/').next().is_some_and(|n| n.starts_with("_____padding_file"))
+}
+
+fn common_torbox_root(e: &Entry) -> bool {
+    !e.name.is_empty() && !e.files.is_empty() && e.files.iter().all(|f| f.folder.first() == Some(&e.name))
+}
+
+/// TorBox wraps a rooted listing consistently. A mixed listing is already
+/// relative, so a real subdirectory named like the torrent is left intact.
+fn exact_torbox_path(rooted: bool, file: &crate::torbox::File) -> String {
+    let raw = torbox_path(file);
+    if !rooted { return raw }
+    raw.split_once('/').map_or_else(|| raw.clone(), |(_, relative)| relative.to_owned())
 }
 
 /// The numbers of a job's chosen files inside its torrent, none when all are taken; None when one of them is not there.

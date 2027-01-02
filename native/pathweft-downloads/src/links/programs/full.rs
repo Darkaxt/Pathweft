@@ -213,7 +213,7 @@ impl Links {
     /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added; a look ends there.
     pub async fn submission_add(self: Arc<Self>, o: Order, mut takes: Vec<Take>, mut plan: Plan, routes: Routes, go: Go) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
-        let known = self.program_find(&o).await?;
+        let known = self.program_find_selected(&o, plan.torrent_select.as_ref()).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
             let mut k = k.clone();
             k.insert("repeated".into(), json!(true));
@@ -221,6 +221,24 @@ impl Links {
         }
         if takes.is_empty() {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
+        }
+        if let Some(select) = &plan.torrent_select {
+            let [t] = takes.as_mut_slice() else { return Ok(refused("bad_selection", "An exact selection needs one torrent.")) };
+            if !select.valid() || plan.choose || !t.files.is_empty() || plan.options.contains_key("select-file") {
+                return Ok(refused("bad_selection", "An exact selection cannot be mixed with another file choice."));
+            }
+            match &t.found.kind {
+                Kind::Magnet => {
+                    if url::Url::parse(&t.found.url).is_ok_and(|u| u.query_pairs().any(|(k, _)| k == "so")) {
+                        return Ok(refused("bad_selection", "An exact selection cannot be mixed with magnet so=."));
+                    }
+                }
+                Kind::Torrent(_) => match select.find(t.found.files.iter().filter(|f| !is_padding(&f.path)).map(|f| (f.index, &f.path, f.size))) {
+                    Ok(n) => t.files.push(n),
+                    Err(why) => return Ok(refused("bad_selection", why)),
+                },
+                _ => return Ok(refused("bad_selection", "An exact selection needs one torrent.")),
+            }
         }
         // #862: settle kind and TorBox eligibility from current settings and site list without refetching sources.
         let scope = if routes.torbox { self.scope(true).await } else { crate::resolver::TorBoxScope::default() };
@@ -286,7 +304,9 @@ impl Links {
             let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
             let given = (list || magnet) && !routes.through_torbox(&t.found);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", here: true, wanted: named_by(&t.found), ..Default::default() });
+            let exact = plan.torrent_select.clone();
+            let auto = exact.is_some() && (magnet || given);
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet || auto, choose: held[part] || auto, later: auto, torrent_select: exact, held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", here: true, wanted: named_by(&t.found), ..Default::default() });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -297,7 +317,7 @@ impl Links {
             let mut one = Item::of(&t.found);
             one.part = part;
             // CHO-5: the files of a torrent stay with the engine until some are chosen.
-            if !list || given && held[part] && matches!(t.found.kind, Kind::Torrent(_)) {
+            if !list || given && (held[part] || auto) && matches!(t.found.kind, Kind::Torrent(_)) {
                 items.push(one);
                 continue;
             }
@@ -321,8 +341,9 @@ impl Links {
             let through = routes.through_torbox(&t.found);
             if !through && matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_) | Kind::Magnet) {
                 let dir = self.place(&plan, &settings, &t.found);
-                let chosen: &[usize] = if held[part] && matches!(t.found.kind, Kind::Torrent(_)) { &[] } else { &t.files };
-                self.give_list(&id, part, &t.found, chosen, &dir, &Plan { choose: held[part], ..plan.clone() }, routes.upload).await;
+                let choose = held[part] || plan.torrent_select.is_some();
+                let chosen: &[usize] = if choose && matches!(t.found.kind, Kind::Torrent(_)) { &[] } else { &t.files };
+                self.give_list(&id, part, &t.found, chosen, &dir, &Plan { choose, ..plan.clone() }, routes.upload).await;
                 continue;
             }
             let number = numbers[part];
