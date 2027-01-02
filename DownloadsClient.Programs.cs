@@ -15,7 +15,12 @@ internal sealed record ProgramTake(string Source, int[] Files)
 
 /// How the files of a submission are added: torrents behind links are started, each package gets a folder; Start is now, next or paused.
 /// TorBox: what it takes goes through the owner's account. Choose: files that are not named yet wait until they are.
-internal sealed record ProgramPlan(bool Torrents, string Start, bool Subfolders, Dictionary<string, string> Options, bool TorBox = false, bool Choose = false);
+internal sealed record ProgramPlan(bool Torrents, string Start, bool Subfolders, Dictionary<string, string> Options, bool TorBox = false, bool Choose = false, ProgramTorrentSelect TorrentSelect = null);
+
+internal sealed record ProgramTorrentSelect(string Path, long? Size)
+{
+    internal JsonObject ToJson() => new JsonObject { ["path"] = Path }.Also("size", Size);
+}
 
 /// A file of a submission and the download behind it. Whole: all that the submission has of that download was asked for. Shared: another program
 /// or the owner has it too. With: the unfinished files of the same download that were not asked for. Apart: a file of a torrent that only this
@@ -79,8 +84,11 @@ internal sealed partial class DownloadsClient
     internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, string[] folders = null, bool keep = false, CancellationToken cancel = default, string[] torboxSources = null)
     {
         bool check = folders == null;
-        var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
-            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, torbox_sources = torboxSources, keep }, !check, cancel));
+        var args = new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
+            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, torbox_sources = torboxSources, keep };
+        object payload = plan.TorrentSelect is { } selector
+            ? JsonSerializer.SerializeToNode(args).AsObject().Also("torrent_select", selector.ToJson()) : args;
+        var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", payload, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

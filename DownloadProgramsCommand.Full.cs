@@ -12,7 +12,7 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "torbox_auto", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh", "torrent_paths", "magnet_files", "file_ids", "file_priority"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "torbox_auto", "choose_files", "torrent_choice", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh", "torrent_paths", "torrent_select", "magnet_files", "file_ids", "file_priority"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     /// Given once, with submit.
@@ -124,9 +124,10 @@ internal sealed partial class DownloadProgramsCommand
         string id = ask.Session;
         try
         {
-            id ??= await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
+            bool exact = ask.Plan.TorrentSelect != null;
+            id ??= await LookAsync(ask, FetchTorBoxSites(ask.TorBox, allowed), !exact && UseTorBox(ask.TorBox, allowed) && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
-            var take = ask.Take ?? Everything(ask, found);
+            var take = exact ? ExactTorrentTake(ask, found) : ask.Take ?? Everything(ask, found);
             string site = ask.SignIn == null ? null : SiteOf(found, take);
             for (int again = 0; ; again++)
             {
@@ -241,6 +242,16 @@ internal sealed partial class DownloadProgramsCommand
         return at;
     }
 
+    static ProgramTake[] ExactTorrentTake(Request ask, ResolvedList found)
+    {
+        var links = ask.Take == null ? found.Links : found.Links.Where(l => l.Source == ask.Take[0].Source).ToArray();
+        if (links is not [{ Kind: "torrent" or "magnet", Source.Length: > 0 } link] || !link.Wanted || link.NoFile || link.Taken)
+            throw new Refusal(Refused, "refused", "not_supported", "torrent_select needs one available magnet or .torrent source.");
+        if (link.Kind == "magnet" && Request.HasMagnetSelection(link.Url))
+            throw new BadRequestException("torrent_select cannot be combined with a magnet's so= selection.");
+        return [new ProgramTake(link.Source, []) { Whole = false }];
+    }
+
     /// Without a choice: all that is there, with its mirrors, and every file of a torrent or a link list (PROG-04 holds).
     static ProgramTake[] Everything(Request ask, ResolvedList found)
     {
@@ -268,6 +279,13 @@ internal sealed partial class DownloadProgramsCommand
         foreach (var c in files.Where(c => look.TorBox.Contains(c.Link.Source))) rows.Add($"Through TorBox, with your account: {c.Link.ShownName}");
         if (upload)
             foreach (var c in files.Where(c => c.Link.Kind is "torrent" or "metalink" or "magnet" && !look.TorBox.Contains(c.Link.Source))) rows.Add($"May upload: {c.Link.ShownName} {(c.Link.Kind == "metalink" ? "is a link list; what comes of it as a torrent sends" : "is a torrent and sends")} to others while it runs");
+        if (ask.Plan.TorrentSelect is { } selector)
+        {
+            var link = chosen[0].Link;
+            rows.Add($"Only this torrent member: {selector.Path}" + (selector.Size is { } size ? $" (expected: {size} bytes)" : ""));
+            rows.Add($"From: {link.ShownName}");
+            return (rows, 1);
+        }
         long known = 0; int unknown = 0, count = 0;
         var each = new List<string>();
         foreach (var (link, numbers) in files)
@@ -313,6 +331,7 @@ internal sealed partial class DownloadProgramsCommand
         };
         // #721: non-default keep changes retention, without altering old default fingerprints.
         if (ask.Keep) said["keep"] = true;
+        if (ask.Plan.TorrentSelect is { } selector) said["torrent_select"] = selector.ToJson();
         string content = "-";
         if (ask.File != null)
             try { using var s = System.IO.File.OpenRead(ask.File); content = Convert.ToHexString(SHA256.HashData(s)); }
@@ -356,6 +375,7 @@ internal sealed partial class DownloadProgramsCommand
             Delete = Flag(e, "delete_files");
             if (Kind != "submit") return;
             ReadTake(e);
+            if (e.TryGetProperty("torrent_select", out var selector)) ReadTorrentSelect(e, selector);
             if (Given.Contains("sign_in")) SignIn = ReadSignIn(o.GetProperty("sign_in"));
             if (Session != null != (Take != null)) throw new BadRequestException("session and take go together.");
         }
@@ -369,6 +389,48 @@ internal sealed partial class DownloadProgramsCommand
             Take = [.. Items(e, "take", MaxFullLinks, JsonValueKind.Object).Select(TakeOne)];
             if (Take.Length == 0) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one link.");
             if (Take.Select(t => t.Source).Distinct().Count() != Take.Length) throw new BadRequestException("take names a source twice.");
+        }
+
+        void ReadTorrentSelect(JsonElement request, JsonElement select)
+        {
+            if (request.EnumerateObject().GroupBy(m => m.Name).Any(g => g.Count() > 1) || select.ValueKind != JsonValueKind.Object)
+                throw new BadRequestException("Give one torrent_select object and do not repeat request members.");
+            Only(select, ["path", "size"], "torrent_select.");
+            if (select.EnumerateObject().GroupBy(m => m.Name).Any(g => g.Count() > 1))
+                throw new BadRequestException("torrent_select members cannot be repeated.");
+            string path = Text(select, "path", MaxBytes);
+            if (string.IsNullOrEmpty(path) || path.Any(c => c is '\\' or ':' || char.IsControl(c)) || path.Split('/').Any(s => s is "" or "." or ".."))
+                throw new BadRequestException("torrent_select.path must be an exact torrent-relative path with / separators.");
+            long? size = null;
+            if (select.TryGetProperty("size", out var expected))
+            {
+                if (expected.ValueKind != JsonValueKind.Number || !expected.TryGetInt64(out long bytes) || bytes < 0)
+                    throw new BadRequestException("torrent_select.size must be a nonnegative integer in bytes.");
+                size = bytes;
+            }
+            if (request.TryGetProperty("take", out var choices) && choices.EnumerateArray().Any(t => t.EnumerateObject().GroupBy(m => m.Name).Any(g => g.Count() > 1)))
+                throw new BadRequestException("take members cannot be repeated with torrent_select.");
+            if (Plan.Choose || Take?.Any(t => t.Files.Length != 0 || t.Whole) == true)
+                throw new BadRequestException("torrent_select cannot be combined with choose_files or numeric or whole-torrent choices.");
+            if (Session != null ? Take?.Length != 1 : File != null ? !Path.GetExtension(File).Equals(".torrent", StringComparison.OrdinalIgnoreCase) : !SingleMagnet())
+                throw new BadRequestException("torrent_select needs one magnet link or .torrent file, or session with take naming one torrent source.");
+            Plan = Plan with { TorrentSelect = new(path, size) };
+        }
+
+        bool SingleMagnet()
+        {
+            string link = Links.Length == 1 ? Links[0] : Links.Length == 0 ? Typed?.Trim() : null;
+            if (string.IsNullOrEmpty(link) || link.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ||
+                !link.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase) || !Uri.TryCreate(link, UriKind.Absolute, out _)) return false;
+            if (HasMagnetSelection(link)) throw new BadRequestException("torrent_select cannot be combined with a magnet's so= selection.");
+            return true;
+        }
+
+        internal static bool HasMagnetSelection(string link)
+        {
+            const string prefix = "magnet:?";
+            return link?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true &&
+                link[prefix.Length..].Split('#', 2)[0].Split('&').Any(pair => Uri.UnescapeDataString(pair.Split('=', 2)[0]).Equals("so", StringComparison.OrdinalIgnoreCase));
         }
 
         static (string, string) ReadSignIn(JsonElement s)

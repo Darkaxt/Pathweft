@@ -79,6 +79,7 @@ internal static partial class DownloadsVerification
         ["status"] = "a submission is a program's own", ["list.since"] = "STATE-16", ["submit.torrents=save"] = "as before full requests",
         ["submit.options.upload_limit_kb"] = "in the window after adding", ["submit.options.seed_ratio"] = "in the window after adding", ["submit.options.seed_minutes"] = "in the window after adding", ["submit.options.max_peers"] = "in the window after adding",
         ["submit.options.piece_order"] = "in the window after adding",
+        ["submit.torrent_select"] = "initial exact source-member input for callers that already know the path; the window chooses manually",
     };
 
     static List<Bound> Walk(params DependencyObject[] roots)

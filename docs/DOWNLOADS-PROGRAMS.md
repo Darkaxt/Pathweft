@@ -107,6 +107,20 @@ What the owner allows a program besides its folders stands in `rights` of a full
 - `submit` takes a `session` with `take`, or `links`, `text` or `file` as they are. `files` in `take` are the numbers `find` gave; a torrent or link list needs them, also one behind a link that is started. Without `take` everything found is taken whole; more than 500 files are refused with `too_many`, never cut off. `"keep": true` with a `session` and `take` keeps the list for another submission with its own `key`: each file once, a second time is refused with `taken_already`. A list that is kept belongs to the program that took from it. For a linked one send `"choose_files": true` and name its files with `change`. `"torrents": "start"` starts a link to a torrent or metalink instead of saving it. `"torbox": true` sends what TorBox takes through it. `"choose_files": true` holds a torrent until `change` names its files, see "Waiting for a choice of files" below. Without `folder` the download folder of the settings holds, with its rules by file type; `"subfolders": true` makes one for each package. `start` is `now`, `next` or `paused`.
 - `options`: `name` (one file), `connections`, `download_limit_kb`, `upload_limit_kb`, `referer`, `user_agent`, `cookies`, `headers` (a list of `Name: value`), `checksum`, `sign_in` (`{"user":"…","password":"…"}`, saved for the site; for Mega it is checked once on save and reports any trouble in `account_trouble`), and for torrents `seed_ratio`, `seed_minutes`, `max_peers` and `piece_order` (`default`, `sequential`, `rarest-first`, `random`, `longest-sequence`, `priority` or `geometric`).
 
+### Select one exact member in the initial submission
+
+`torrent_select` in `can` advertises this input, independently of the `torrent_paths` output capability.
+
+```json
+{"protocol":1,"full":true,"request":"submit","program":{"name":"Example","key":"pwp_…"},"key":"exact-1","links":["magnet:?xt=urn:btih:…"],"torrent_select":{"path":"Set/B/report.bin","size":4096}}
+```
+
+- Give one magnet in `links` or `text`, or an absolute `.torrent` path in `file`. No `find` is needed. If you already have a `session` and the torrent's `source`, send `take: [{"source":"…"}]` with the selector; no member numbers are needed.
+- `torrent_select.path` is the exact case-sensitive `torrent_path`, relative to the torrent, not the output folder. Use `/`, no empty, `.` or `..` segments, and no backslash, colon or control characters. Dot-prefixed names are allowed. Paths are not normalized and patterns are not expanded. Optional `size` is a nonnegative integer in bytes.
+- Do not combine the selector with `choose_files: true`, numbered or whole-torrent choices, or a magnet's `so=` selection. The review shows the intended member and any expected size, not the whole torrent. Folder, start, TorBox and upload permissions still apply.
+- The submission receipt gives an ID without needing a second `change`/`take`. Follow it with `status`: payload stays held while the service verifies the member. A missing or ambiguous path or a size mismatch fails rather than downloading a substitute. When TorBox only offers the whole archive, any direct fallback must be allowed to upload and still selects only the verified member.
+- MCP `download_request` accepts the same selector inside its nested `request` object. Omit `protocol`, `full` and `program` there; Pathweft supplies them and requires Apply for the submission.
+
 ### Waiting for a choice of files
 
 `torrent_choice` in `can` (1.1.297) says that this holds.

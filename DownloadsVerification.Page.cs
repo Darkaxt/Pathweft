@@ -204,6 +204,7 @@ internal static partial class DownloadsVerification
 
             await VerifySummaryAndCutListAsync(check);
             await VerifyChoiceNumbersAsync(check);
+            await VerifyInitialTorrentSelectAsync(scratch, check);
             await VerifyMakingRoomAsync(check);
             await VerifyStartOfSeveralAsync(check);
             await VerifyFailedChoiceAsync(check);

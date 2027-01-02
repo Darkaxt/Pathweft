@@ -56,7 +56,7 @@ internal static partial class McpTools
             "download_resume" => "Asks the owner to resume one download or one file of a torrent (id) or all downloads (all: true). With all, torrents whose files are still to be chosen stay waiting; errors says how many. For a held TorBox candidate, start_candidate: true and its exact id ask the owner to start just that file before its program chooses. Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download, or one file of a torrent, by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
             "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit); those of a torrent hold for all its files. Nothing changes until Apply.",
-            "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again; from for the next 500 of a long list; fresh), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options; keep to submit a long list in parts), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now, priority of files inside a torrent: high/normal/low), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
+            "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again; from for the next 500 of a long list; fresh), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options; or torrent_select for one exact member of one magnet or .torrent, with no second choice; keep to submit a long list in parts), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now, priority of files inside a torrent: high/normal/low), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
             _ => null
         };
         if (desc == null) return null;
@@ -78,7 +78,19 @@ internal static partial class McpTools
                     "text" => new { type = "string", maxLength = 65536, description = "Links, or any text with links in it" },
                     "password" => new { type = "string", maxLength = 256, description = "Password of a protected share" },
                     "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
-                    "request" => new { type = "object", description = "The request, for example {\"request\":\"find\",\"file\":\"D:\\\\Staging\\\\pack.torrent\"}" },
+                    "request" => new
+                    {
+                        type = "object", description = "The full request. torrent_select is for submit only; use one magnet or .torrent and no other file selection.",
+                        properties = new { torrent_select = new
+                        {
+                            type = "object", additionalProperties = false, required = new[] { "path" },
+                            properties = new
+                            {
+                                path = new { type = "string", minLength = 1, description = "Exact case-sensitive torrent_path with / separators" },
+                                size = new { type = "integer", minimum = 0, maximum = long.MaxValue, description = "Optional expected size in bytes" }
+                            }
+                        } }
+                    },
                     "all" or "delete_files" => new { type = "boolean" },
                     "start_candidate" => new { type = "boolean", description = "Ask the owner to start this single held TorBox candidate before its program chooses; requires one exact candidate id and Apply" },
                     "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },

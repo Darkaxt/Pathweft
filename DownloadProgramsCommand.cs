@@ -29,7 +29,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         ["find"] = ["text", "file", "wait", "session", "from", "fresh", "forget", "torbox", "again", "review"], ["pause"] = ["downloads", "all"], ["resume"] = ["downloads", "all"], ["cancel"] = ["downloads", "all", "delete_files"],
         ["change"] = ["downloads", "all", "take", "options", "queue", "start", "priority"],
-        ["submit"] = ["text", "file", "session", "take", "keep", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
+        ["submit"] = ["text", "file", "session", "take", "keep", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files", "torrent_select"],
     };
     /// What answers each request: the only way in, so PROG-26 compares this with the page and with Members.
     static readonly Dictionary<string, Func<DownloadProgramsCommand, Request, AllowedProgram, Task<JsonObject>>> Handlers = new()
