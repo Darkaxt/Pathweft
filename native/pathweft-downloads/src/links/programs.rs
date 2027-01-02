@@ -811,7 +811,7 @@ impl Links {
         let mut errors: Vec<Value> = only_shown.iter().map(|n| json!({ "number": n, "message": waiting::CHOOSE_FIRST })).collect();
         let (mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
         let named = |at: usize| all || files.contains(&at);
-        let saved_holds: HashSet<_> = if action == "resume" {
+        let saved_holds = if action == "resume" {
             self.store().saved_torbox_holds()
         } else { BTreeMap::new() };
         // A file of a torrent is paused, resumed and let go by itself (TORR-06, TORR-08).

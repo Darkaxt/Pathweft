@@ -431,7 +431,7 @@ internal sealed class DownloadChangeWindow : Window
     internal sealed record Outcome(string State, string Detail, object After)
     {
         // Confirmed = read back; Accepted = the service took it, not read back; Partly applied; Unknown; Not applied.
-        internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
+        internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Completed with holds or errors" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
     /// PROG-08: what the owner may allow beside this one change, off until he turns it on, and the folder it holds for.
     internal sealed class Permission(string text, string[] folders, string folder, ProgramRights? rights = null)

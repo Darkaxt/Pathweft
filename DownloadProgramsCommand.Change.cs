@@ -48,13 +48,19 @@ internal sealed partial class DownloadProgramsCommand
                 if (again != null && (await again()).Except(beyond).Any())
                     throw new Refusal(Refused, "refused", "changed_meanwhile", "The list of downloads has changed meanwhile and this would reach more than was shown; nothing was changed.");
                 done = await act();
-                int bad = (done["errors"] as JsonArray)?.Count ?? 0;
-                return bad == 0 ? new("Accepted", "It was accepted.", null) : new("Partly applied", $"{bad} could not be done: " + (string)done["errors"][0]["message"], null);
+                return ReviewOutcome(ask.Kind, done);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or Refusal) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
         });
         if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
         return done;
+    }
+
+    internal static DownloadChangeWindow.Outcome ReviewOutcome(string action, JsonObject result)
+    {
+        if (result["errors"] is not JsonArray { Count: > 0 } errors) return new("Accepted", "It was accepted.", null);
+        string state = action == "resume" ? "Completed with holds or errors" : "Partly applied";
+        return new(state, $"{errors.Count} could not be done: " + (string)errors[0]["message"], null);
     }
 
     /// The service refuses a number that is not there or not chosen, or that means nothing while the files of a torrent could not be read (CHO-2).

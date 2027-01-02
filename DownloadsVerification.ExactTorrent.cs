@@ -207,6 +207,7 @@ internal static partial class DownloadsVerification
                 State(held) == "ok" && writes[^1].GetProperty("choose_files").GetBoolean() && !writes[^1].TryGetProperty("torrent_select", out _) &&
                 calls.Skip(legacyBoundary).Count(c => c == "pathweft.submissionAdd") == 4 && !calls.Skip(legacyBoundary).Contains("pathweft.submissionAddExact"),
                 "#1020 existing numeric and interactive submissions retain their separate wire contracts");
+            VerifySavedTorBoxResumeReview(check);
         }
         finally
         {
@@ -215,6 +216,29 @@ internal static partial class DownloadsVerification
             McpReview.HereForVerification = oldReviewThread;
             Directory.Delete(scratch, recursive: true);
         }
+    }
+
+    static void VerifySavedTorBoxResumeReview(Action<bool, string> check)
+    {
+        const string Hold = "The saved TorBox download is on hold";
+        JsonObject Result(bool mixed)
+        {
+            var rows = new JsonArray(new JsonObject { ["id"] = "job-held", ["state"] = "paused", ["phase"] = "remote_recovered" });
+            if (mixed) rows.Add(new JsonObject { ["id"] = "job-eligible", ["state"] = "waiting" });
+            return new JsonObject
+            {
+                ["downloads"] = rows,
+                ["errors"] = new JsonArray(new JsonObject { ["download"] = "job-held", ["message"] = Hold }),
+            };
+        }
+        foreach (bool mixed in new[] { false, true })
+        {
+            var outcome = DownloadProgramsCommand.ReviewOutcome("resume", Result(mixed));
+            check(outcome.State == "Completed with holds or errors" && outcome.Detail == "1 could not be done: " + Hold,
+                mixed ? "#1059 mixed reviewed Resume reports the hold without guessing how many changed" : "#1059 held-only reviewed Resume does not claim it was applied");
+        }
+        check(DownloadProgramsCommand.ReviewOutcome("pause", Result(false)).State == "Partly applied",
+            "#1059 other reviewed actions retain their outcome wording");
     }
 }
 #endif
