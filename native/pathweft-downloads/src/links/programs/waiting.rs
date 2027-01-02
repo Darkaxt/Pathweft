@@ -495,6 +495,18 @@ impl Programs {
     }
 }
 
+enum MetadataResume { Unpause, Retry }
+
+/// The UI and the authoritative command recognize exactly the same metadata-only starts.
+fn exact_metadata_resume(row: &Value, hold: Option<&str>) -> Option<MetadataResume> {
+    if hold != Some("Verifying selected torrent path") || described(row) { return None }
+    match row["status"].as_str() {
+        Some("paused") => Some(MetadataResume::Unpause),
+        Some("error") if crate::links::magnet_retry::is_unnamed(row) => Some(MetadataResume::Retry),
+        _ => None,
+    }
+}
+
 impl Links {
     /// Caller holds `programs.one` when using this to authorize a start or choice.
     /// A joined exact request does not own the other request's engine hold or files.
@@ -513,16 +525,16 @@ impl Links {
         let mut holds = self.automatic_torrent_holds();
         if holds.is_empty() { return holds; }
         if let Ok(rows) = self.rpc.tell_waiting_all_keys(DESCRIBED).await {
-            for row in rows.iter().filter(|row| row["status"] == "paused" && !described(row)) {
-                if let Some(gid) = row["gid"].as_str().filter(|gid| holds.get(*gid).is_some_and(|text| text == "Verifying selected torrent path")) {
+            for row in &rows {
+                if let Some(gid) = row["gid"].as_str().filter(|gid| exact_metadata_resume(row, holds.get(*gid).map(String::as_str)).is_some()) {
                     holds.remove(gid);
                 }
             }
         }
-        if holds.keys().any(|gid| self.magnets.held(gid))
-            && let Ok(rows) = self.rpc.tell_stopped_all_keys(DESCRIBED).await {
-            for row in rows.iter().filter(|row| row["status"] == "error" && !described(row)) {
-                if let Some(gid) = row["gid"].as_str().filter(|gid| self.magnets.held(gid) && holds.get(*gid).is_some_and(|text| text == "Verifying selected torrent path")) {
+        const RETRY_KEYS: &[&str] = &["gid", "status", "totalLength", "bittorrent", "pathweftChoose", "pathweftFiles"];
+        if !holds.is_empty() && let Ok(rows) = self.rpc.tell_stopped_all_keys(RETRY_KEYS).await {
+            for row in &rows {
+                if let Some(gid) = row["gid"].as_str().filter(|gid| exact_metadata_resume(row, holds.get(*gid).map(String::as_str)).is_some()) {
                     holds.remove(gid);
                 }
             }
@@ -537,12 +549,10 @@ impl Links {
     /// Only a live metadata fetch can be released without a validated member.
     /// `unpauseChosen` rechecks at the engine so a landing payload cannot race this read.
     pub(in crate::links) async fn resume_exact_metadata(&self, gid: &str, row: &Value) -> Result<Option<String>, String> {
-        if described(row) || self.automatic_torrent_hold(gid).as_deref() != Some("Verifying selected torrent path") {
-            return Ok(None);
-        }
-        let resumed = match row["status"].as_str() {
-            Some("paused") if !self.rpc.unpause_chosen(gid).await.map_err(said)? => gid.to_owned(),
-            Some("error") if crate::links::magnet_retry::is_unnamed(row) => self.try_again(gid).await?,
+        let hold = self.automatic_torrent_hold(gid);
+        let resumed = match exact_metadata_resume(row, hold.as_deref()) {
+            Some(MetadataResume::Unpause) if !self.rpc.unpause_chosen(gid).await.map_err(said)? => gid.to_owned(),
+            Some(MetadataResume::Retry) => self.try_again(gid).await?,
             _ => return Ok(None),
         };
         drop(self.programs.commit(|b| {

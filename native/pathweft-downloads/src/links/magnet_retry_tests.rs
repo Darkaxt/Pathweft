@@ -111,6 +111,12 @@ async fn a_paused_one_is_not_tried_again_by_itself() {
 
 #[tokio::test]
 async fn a_paused_exact_magnet_retry_resumes_only_the_verified_member() {
+    for (pause, program_resume) in [(false, false), (true, false), (true, true)] {
+        exact_magnet_retry(pause, program_resume).await;
+    }
+}
+
+async fn exact_magnet_retry(pause: bool, program_resume: bool) {
     use crate::links::{Go, Order, Routes, Take, TorrentSelect};
     use crate::resolver::{Found, Kind};
     let (dir, swarm) = (Scratch::new(), set_of(3, BLOCK, 0).await);
@@ -125,14 +131,22 @@ async fn a_paused_exact_magnet_retry_resumes_only_the_verified_member() {
         let d = s.ended("error", 1).await[0]["gid"].as_str()?.to_owned();
         (s.links.magnets.next(&d) > 0).then_some(d)
     }).await;
-    let paused = s.links.program_change(&id, "pause", &[]).await.unwrap();
-    assert_eq!((&paused["errors"], &paused["submission"]["state"]), (&json!([]), &json!("paused")), "{paused}");
-    assert!(s.links.magnets.held(&failed));
-    assert!(!s.links.visible_automatic_torrent_holds().await.contains_key(&failed));
+    assert!(s.links.magnets.next(&failed) > 0);
+    assert!(!s.links.visible_automatic_torrent_holds().await.contains_key(&failed), "a scheduled metadata retry offers Resume");
+    if pause {
+        let paused = s.links.program_change(&id, "pause", &[]).await.unwrap();
+        assert_eq!((&paused["errors"], &paused["submission"]["state"]), (&json!([]), &json!("paused")), "{paused}");
+        assert!(s.links.magnets.held(&failed));
+        assert!(!s.links.visible_automatic_torrent_holds().await.contains_key(&failed), "a deliberately held metadata retry still offers Resume");
+    }
     assert_eq!(swarm.seed.asked.load(SeqCst), 0);
     swarm.seed.allow.send_replace(ALL);
-    let resumed = s.links.program_change(&id, "resume", &[]).await.unwrap();
-    assert_eq!(resumed["errors"], json!([]), "{resumed}");
+    if program_resume {
+        let resumed = s.links.program_change(&id, "resume", &[]).await.unwrap();
+        assert_eq!(resumed["errors"], json!([]), "{resumed}");
+    } else {
+        assert_ne!(s.links.resume(&failed).await.unwrap(), failed);
+    }
     let v = until("the one requested member completes", async || {
         let v = s.links.program_status(&id).await.ok()?["submission"].clone();
         (v["state"] == "complete").then_some(v)
