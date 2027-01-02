@@ -331,6 +331,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
 
     internal static string ActivityOf(DownloadItem item)
     {
+        if (item.AutoTorrentHeld) return item.AutoTorrentSelection;
         if (item.Blocked != null) return item.Blocked.Text;
         if (item.Chooses != null && item.ProgramCandidates > 0 && item.Status == "paused") return DownloadsClient.ProgramChoiceActivity;
         if (item.Chooses != null && item.ProgramCandidates == 0) return "Choose files";
@@ -365,6 +366,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
     internal static string StatusOf(DownloadItem item, string extraNote, bool showError = true)
     {
         string status = ActivityOf(item);
+        if (item.AutoTorrentHeld) return status;
         if (item.ProgramCandidates > 0)
         {
             string candidates = $"{item.ProgramCandidates} candidate{(item.ProgramCandidates == 1 ? "" : "s")}";

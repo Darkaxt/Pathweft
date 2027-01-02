@@ -126,9 +126,16 @@ internal static partial class McpTools
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         var listResult = await McpDownloadsClient.ListAllPagedAsync(cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? "The Pathweft downloads service is not running.");
-        var rows = DownloadRows(listResult.Items);
+        var state = await DownloadStateForDisplayAsync(cancel);
+        var rows = DownloadRows(state == null ? listResult.Items : listResult.Items.Select(state.WithSelection).ToList());
         string status = $"{rows.Length} download{(rows.Length == 1 ? "" : "s")}." + (listResult.Complete ? "" : " List incomplete: " + listResult.Error);
         return new { enabled = true, complete = listResult.Complete, status, count = rows.Length, rows };
+    }
+
+    static async Task<DownloadsState> DownloadStateForDisplayAsync(CancellationToken cancel)
+    {
+        try { return await McpDownloadsClient.StateAsync(cancel); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return null; }
     }
 
     static async Task<object> DownloadStatus(Arguments arguments, CancellationToken cancel)
@@ -138,6 +145,7 @@ internal static partial class McpTools
         var set = DownloadSets.IsSet(id) ? await DownloadSetAsync(id, cancel) : default;
         var item = set.Item ?? await McpDownloadsClient.TellStatusAsync(DownloadFileItems.GidOf(id), cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? $"Download {id} was not found.");
+        item = (await DownloadStateForDisplayAsync(cancel))?.WithSelection(item) ?? item;
         if (DownloadFileItems.IsFile(id)) item = DownloadFileItems.Find([item], id, out string why) ?? throw new InvalidOperationException(why);
         return new
         {

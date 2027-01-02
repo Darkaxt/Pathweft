@@ -304,6 +304,7 @@ internal sealed partial class PerformancePanel
 
     void OpenChooseFilesForSelected()
     {
+        if (downloadsList.SelectedItem is not DownloadRow row || !CanChooseFiles(row.Engine)) return;
         downloadsDetailsOpen = true;
         UpdateDetailsVisibility();
         SelectDetailsTab(DetailsTab.Files);
@@ -346,7 +347,7 @@ internal sealed partial class PerformancePanel
         // Several files that TorBox fetches have no engine's download in common.
         bool isJob = row.Downloads.Length > 1 || DownloadsClient.IsJob(item.Gid);
         detailsTabButtons[(int)DetailsTab.Overview].Visibility = Visibility.Visible;
-        detailsTabButtons[(int)DetailsTab.Files].Visibility = !isJob ? Visibility.Visible : Visibility.Collapsed;
+        detailsTabButtons[(int)DetailsTab.Files].Visibility = !isJob && !item.AutoTorrentHeld ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Mirrors].Visibility = item.From?.Mirrors.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Peers].Visibility = !isJob && item.IsTorrent ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Trackers].Visibility = !isJob && item.IsTorrent ? Visibility.Visible : Visibility.Collapsed;
@@ -417,6 +418,7 @@ internal sealed partial class PerformancePanel
         }
         else if (tab == DetailsTab.Overview)
         {
+            if (row.Engine.AutoTorrentHeld) ovState.Text = row.Engine.AutoTorrentSelection;
             var detail = await DownloadsClientInstance.GetStatusDetailAsync(gid);
             (DateTimeOffset Time, double? Down, double? Up)[] speeds = [];
             try { speeds = await DownloadsClientInstance.SpeedsAsync(gid); }

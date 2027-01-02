@@ -170,7 +170,7 @@ internal sealed partial class PerformancePanel
     internal async Task ApplyDetailsFilesAsync()
     {
         if (!detailsFilesApply.IsEnabled || !detailsFilesDirty || string.IsNullOrEmpty(detailsFilesGid)
-            || (downloadsList.SelectedItem as DownloadRow)?.Engine.Gid != detailsFilesGid) return;
+            || (downloadsList.SelectedItem as DownloadRow)?.Engine is not { AutoTorrentHeld: false } engine || engine.Gid != detailsFilesGid) return;
         int[] indices = [.. detailsFileRows.Where(r => r.Selected).Select(r => r.Index)];
         if (indices.Length == 0) return;
         string gid = detailsFilesGid;

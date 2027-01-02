@@ -368,8 +368,10 @@ internal static partial class DownloadsVerification
             List<string> resumed = [], started = [];
             int? stillWaiting = 3;
             int programWaiting = 0;
+            var autoSelection = new Dictionary<string, string>();
             client.ResolverOverrideForVerification = (method, args) =>
             {
+                if (method == "pathweft.state") return Task.FromResult(JsonSerializer.SerializeToElement(new { notes = new { }, auto_torrent_selection = autoSelection }));
                 // Two files of one torrent that TorBox has: their note does not say that they wait for a choice.
                 if (method == "pathweft.jobs") return Task.FromResult(JsonDocument.Parse("""
                     {"jobs":[
@@ -461,6 +463,37 @@ internal static partial class DownloadsVerification
             check(started.SequenceEqual(["0000000000000006 whole"]), "CHO-2: Force start of one row that waits for a choice is the user's own start: " + string.Join(", ", started));
             string behind = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == "0000000000000008")?.StatusText;
             check(behind == "Waiting (Another download of this torrent is running)", "CHO-6, TORR-11: of two downloads of one torrent that an earlier version left, the one that waits says what for: " + behind);
+
+            const string AutoGid = "0000000000000006", Pending = "Verifying selected torrent path", Failed = "Selected torrent path was not found";
+            started.Clear(); resumed.Clear();
+            var autoMenu = panel.DownloadsListForVerification.ContextMenu;
+            MenuItem AutoAction(string label) => autoMenu.Items.OfType<MenuItem>().First(m => ((string)m.Header).StartsWith(label, StringComparison.Ordinal));
+            foreach (string note in new[] { Pending, Failed })
+            {
+                autoSelection[AutoGid] = note;
+                await SelectRowsAsync([AutoGid]);
+                panel.OpenDetailsForVerification();
+                await panel.RefreshDownloadDetailsAsync();
+                var heldRow = (DownloadRow)panel.DownloadsListForVerification.SelectedItem;
+                await panel.ResumeForVerification(all: false);
+                await panel.ForceStartSelectedAsync();
+                autoMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                check(heldRow.StatusText == note && heldRow.Engine.Status == "paused" && heldRow.Engine.Chooses == AutoGid &&
+                    AutoAction("Choose files").Visibility == Visibility.Collapsed && !AutoAction("Force start").IsEnabled && !AutoAction("Resume").IsEnabled &&
+                    !panel.DetailsFilesAvailableForVerification && resumed.Count == 0 && started.Count == 0,
+                    "#1020 an exact-owned engine hold shows its pending/failure note, keeps raw engine state, and offers no interactive chooser or start: " + note);
+            }
+            // Valid independent rows still respond while an exact-owned hold exists.
+            await SelectRowsAsync(["0000000000000007"]);
+            await panel.ForceStartSelectedAsync();
+            check(started.SequenceEqual(["0000000000000007"]), "#1020 an unmarked sibling is still startable while an exact engine hold exists");
+            autoSelection.Clear();
+            await SelectRowsAsync([AutoGid]);
+            await panel.RefreshDownloadDetailsAsync();
+            autoMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            check(panel.DetailsFilesAvailableForVerification && AutoAction("Choose files").Visibility == Visibility.Visible &&
+                AutoAction("Force start whole download").IsEnabled && AutoAction("Resume whole download").IsEnabled,
+                "#1020 an unmarked interactive hold retains its normal chooser and explicit whole-start controls");
 
             // #1019: the engine reports both requested before either side has chosen.
             const string HeldGid = "0000000000000006";

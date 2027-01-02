@@ -100,7 +100,8 @@ internal sealed partial class DownloadProgramsCommand
     {
         var list = await client.ListAllPagedAsync() ?? throw new IOException(client.LastError ?? "The downloads service did not answer.");
         if (list.Complete) await client.Blocks.LookUpAsync(list.Items); else gaps.Names.Add("downloads");
-        return (list.Items, await gaps.TryAsync("notes", () => client.StateAsync()));
+        var state = await gaps.TryAsync("notes", () => client.StateAsync());
+        return (state == null ? list.Items : list.Items.Select(state.WithSelection).ToList(), state);
     }
 
     static JsonObject Row(DownloadItem i, DownloadsState state) => Row(i, NoteOf(i, state));

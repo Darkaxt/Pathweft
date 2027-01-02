@@ -85,6 +85,7 @@ internal static class DownloadSets
 
     internal static string CandidateNote(DownloadItem item, string note)
     {
+        if (item.AutoTorrentHeld) return item.AutoTorrentSelection;
         if (item.ProgramCandidates > 0 && item.Chooses != null && item.Status == "paused")
             return string.IsNullOrEmpty(note) ? DownloadsClient.ProgramChoiceHelp : note + " · " + DownloadsClient.ProgramChoiceHelp;
         return string.IsNullOrEmpty(note) ? null : note;

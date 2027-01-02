@@ -17,7 +17,12 @@ internal sealed record DownloadsState(
     DownloadsScheduleState Schedule,
     Dictionary<string, string> Notes,
     /// By site: why its account is not used (MEGA-R1).
-    Dictionary<string, string> Accounts = null);
+    Dictionary<string, string> Accounts = null,
+    Dictionary<string, string> AutoTorrentSelection = null)
+{
+    internal DownloadItem WithSelection(DownloadItem item) => AutoTorrentSelection?.TryGetValue(item.Gid, out var note) == true
+        ? item with { AutoTorrentSelection = note } : item;
+}
 
 internal sealed partial class DownloadsClient
 {
@@ -156,7 +161,11 @@ internal sealed partial class DownloadsClient
         var accounts = new Dictionary<string, string>(StringComparer.Ordinal);
         if (r.TryGetProperty("accounts", out var ac) && ac.ValueKind == JsonValueKind.Object)
             foreach (var p in ac.EnumerateObject()) accounts[p.Name] = p.Value.GetString() ?? "";
-        return new DownloadsState(restart, refused, schedule, notes, accounts);
+        var selected = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.TryGetProperty("auto_torrent_selection", out var selection) && selection.ValueKind == JsonValueKind.Object)
+            foreach (var p in selection.EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { Length: > 0 } note) selected[p.Name] = note;
+        return new DownloadsState(restart, refused, schedule, notes, accounts, selected);
     }
 
     internal async Task<bool> RestartAsync(CancellationToken cancel = default)

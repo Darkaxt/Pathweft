@@ -181,7 +181,7 @@ internal sealed partial class PerformancePanel
             DownloadItem[] targets = [.. whole, .. files];
             open.IsEnabled = single && first.Status == "complete" && sel[0].Node?.Kind is not (DownloadRowKind.Folder or DownloadRowKind.Set);
             show.IsEnabled = single && first.FirstFile is { Length: > 0 };
-            chooseFiles.Visibility = one && !DownloadsClient.IsJob(engine.Gid) && (engine.IsTorrent || engine.Files.Length > 1 || DownloadsClient.WaitsForChoice(engine))
+            chooseFiles.Visibility = one && CanChooseFiles(engine)
                 ? Visibility.Visible : Visibility.Collapsed;
             limit.IsEnabled = all.Any(i => !DownloadsClient.IsJob(i.Gid));
             bool anyWaiting = all.Any(i => i.Status == "waiting" && !i.Returning && !DownloadsClient.IsJob(i.Gid));
@@ -189,11 +189,11 @@ internal sealed partial class PerformancePanel
             forceStart.ToolTip = bySpeed
                 ? "Starts now, besides those that run."
                 : "Starts now. If all places are taken, the last started download waits meanwhile.";
-            forceStart.IsEnabled = all.Any(i => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid));
+            forceStart.IsEnabled = all.Any(CanForceStart);
             moveTop.IsEnabled = moveUp.IsEnabled = moveDown.IsEnabled = moveBottom.IsEnabled = anyWaiting;
             pause.IsEnabled = targets.Any(i => i.Status is "active" or "waiting" && !i.Returning);
             resume.IsEnabled = targets.Any(CanResume);
-            tryAgain.Visibility = targets.Any(i => i.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
+            tryAgain.Visibility = targets.Any(i => i.Status == "error" && CanResume(i)) ? Visibility.Visible : Visibility.Collapsed;
             allow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             copyLink.IsEnabled = addAgain.IsEnabled = one && !DownloadsClient.IsJob(engine.Gid);
             bool part = sel.Any(r => r.IsPart);
@@ -427,20 +427,21 @@ internal sealed partial class PerformancePanel
         downloadsWaitingLine = null;
         downloadsEverLoaded = true;
 
-        Dictionary<string, string> stateNotes = null;
+        DownloadsState state = null;
         string schedBadge = null;
         try
         {
-            var st = await DownloadsClientInstance.StateAsync();
-            stateNotes = st?.Notes;
-            TellOfAccounts(st?.Accounts);
-            if (st?.Schedule is { On: true } s)
+            state = await DownloadsClientInstance.StateAsync();
+            TellOfAccounts(state?.Accounts);
+            if (state?.Schedule is { On: true } s)
                 schedBadge = string.IsNullOrEmpty(s.Until) ? "Schedule active" : $"Schedule until {s.Until}";
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
 
-        var items = result.Items;
-        (downloadsItems, downloadsNotes) = (items, stateNotes);
+        var priorHolds = state == null ? downloadsItems.Where(i => i.AutoTorrentHeld).ToDictionary(i => i.Gid, i => i.AutoTorrentSelection) : null;
+        var items = result.Items.Select(i => state != null ? state.WithSelection(i) :
+            priorHolds.TryGetValue(i.Gid, out var note) ? i with { AutoTorrentSelection = note } : i).ToList();
+        (downloadsItems, downloadsNotes) = (items, state?.Notes);
         ShowDownloadRows();
 
         ShowDownloadsAllow();
@@ -507,7 +508,10 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
+    static bool CanChooseFiles(DownloadItem i) => !i.AutoTorrentHeld && !DownloadsClient.IsJob(i.Gid)
+        && (i.IsTorrent || i.Files.Length > 1 || DownloadsClient.WaitsForChoice(i));
+    static bool CanForceStart(DownloadItem i) => !i.AutoTorrentHeld && i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid);
+    static bool CanResume(DownloadItem i) => !i.AutoTorrentHeld && (i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid)));
 
     // DL-34, DL-46: a failed one starts again too. A waiting row of ours (job or returning engine error) asks at once.
     // CHO-2: of several, the service leaves those alone whose files are still to be chosen; one alone starts.
@@ -646,7 +650,7 @@ internal sealed partial class PerformancePanel
     {
         var selected = SelectedWhole();
         bool alone = selected.Length == 1;
-        var targets = selected.Where(i => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid)).ToArray();
+        var targets = selected.Where(CanForceStart).ToArray();
         if (targets.Length == 0) return;
         var rows = downloadsItems.ToArray();
         var said = new List<string>();
@@ -664,7 +668,7 @@ internal sealed partial class PerformancePanel
     }
 
     // DL-26: Try again keeps all of the download's own options.
-    Task TryAgainSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status == "error", "Only a failed download can be tried again.", i => DownloadsClientInstance.ResumeAsync(i.Gid), "resume");
+    Task TryAgainSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status == "error" && CanResume(i), "Only a failed download can be tried again.", i => DownloadsClientInstance.ResumeAsync(i.Gid), "resume");
 
     // DL-26: Copy link using ClipboardText.
     async Task CopySelectedLinkAsync()

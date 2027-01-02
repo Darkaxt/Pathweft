@@ -34,6 +34,8 @@ internal sealed record DownloadItem(
     internal string SetPath { get; init; }
     /// Presentation metadata only; it does not change the job state or which actions are allowed.
     internal string Phase { get; init; }
+    internal string AutoTorrentSelection { get; init; }
+    internal bool AutoTorrentHeld => AutoTorrentSelection != null;
     internal string DisplayPhase => Phase ?? (Status == "active" && From?.TorBox == true && DownloadsClient.IsJob(Gid) ? "remote_fetching" : null);
     internal bool HasDeadline => Blocked == null && Chooses == null
         && (Status is "active" or "waiting" or "sending") && (DisplayPhase is "retry" or "recheck");

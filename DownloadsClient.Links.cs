@@ -414,7 +414,7 @@ internal sealed partial class DownloadsClient
     internal const string ProgramChoiceHelp = "On hold until the requesting program chooses files. There is no desktop chooser for these candidates.";
     internal static string StillWait(ResumedMany result) => StillWait(result.Waiting)
         + (result.Left.Any(IsJob) ? " " + ProgramChoiceHelp : "");
-    internal static bool WaitsForChoice(DownloadItem i) => i.Chooses != null;
+    internal static bool WaitsForChoice(DownloadItem i) => !i.AutoTorrentHeld && i.Chooses != null;
     /// CHO-2: what resuming several downloads left alone. No reason is named: a list is also held for another one than its files.
     internal static string StillWait(int torrents) => torrents == 1 ? "1 download is still on hold and was not started." : $"{torrents} downloads are still on hold and were not started.";
 
