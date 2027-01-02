@@ -409,6 +409,14 @@ internal sealed partial class DownloadsClient
     internal async Task StartCandidateAsync(string id, string choice, CancellationToken cancel = default) =>
         _ = await CallLinksAsync("pathweft.startCandidate", new { id, choice }, true, cancel);
 
+    // A held shared request is addressable by Resume but is not a second row in the Downloads page.
+    internal async Task<Dictionary<string, string>> SavedTorBoxHoldsAsync()
+    {
+        var r = await CallLinksAsync("pathweft.jobs", new { }, false, CancellationToken.None);
+        return r.TryGetProperty("savedTorBoxHolds", out var held) && held.ValueKind == JsonValueKind.Object
+            ? held.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString(), StringComparer.Ordinal) : new(StringComparer.Ordinal);
+    }
+
     internal const string ChooseFirst = "Its files are still to be chosen";
     internal const string ProgramChoiceActivity = "Waiting for requesting program";
     internal const string ProgramChoiceHelp = "On hold until the requesting program chooses files. There is no desktop chooser for these candidates.";

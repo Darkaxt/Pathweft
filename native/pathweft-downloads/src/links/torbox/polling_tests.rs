@@ -135,6 +135,7 @@ async fn retired_group_recovers_association_without_releasing_any_follower() {
     let work = {
         let mut s = l.store();
         let parent = &mut s.jobs[0];
+        parent.id = "job-parent".into();
         (parent.step, parent.remote, parent.hash) = (Step::Fetching, Some(41), TORRENT_HASH.into());
         parent.work.clone()
     };
@@ -143,6 +144,7 @@ async fn retired_group_recovers_association_without_releasing_any_follower() {
         test_job("job-paused", &dir.join("job-paused"), work, None, vec!["b.bin".into()]),
     ]);
     let claim = l.programs.with_file("job-paused");
+    let representative = l.programs.with_file("job-parent");
     l.join_same();
     assert!(l.pause_shared_job("job-paused", true).unwrap());
     for _ in 0..MISSING_POLLS { l.ask_torbox().await; }
@@ -150,8 +152,28 @@ async fn retired_group_recovers_association_without_releasing_any_follower() {
     l.save().unwrap();
     let reopened = Links::new(l.rpc.clone(), Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
     reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
-    reopened.pause(Some("new"), false).unwrap();
-    assert!(reopened.pause_shared_job("job-active", false).unwrap());
+    for id in ["job-parent", "job-active", "job-paused"] {
+        assert_eq!(reopened.resume(id).await, Err(Links::SAVED_TORBOX_HOLD.into()));
+    }
+    let mut sibling = test_job("job-eligible", &dir, Work::Link { link: WEB_URL.into(), key: None }, None, vec![]);
+    sibling.paused = true;
+    reopened.store().jobs.push(sibling);
+    let resumed = reopened.resume_many(&["job-parent".into(), "job-paused".into(), "job-eligible".into()]).await.unwrap();
+    assert_eq!(resumed["errors"], json!([
+        {"id":"job-parent","message":Links::SAVED_TORBOX_HOLD},
+        {"id":"job-paused","message":Links::SAVED_TORBOX_HOLD},
+    ]));
+    assert_eq!(resumed["left"], json!([]));
+    assert!(!reopened.store().jobs[1].paused);
+    reopened.edit("job-eligible", |j| j.paused = true);
+    let (errors, _) = reopened.resume_all().await.unwrap();
+    assert_eq!(errors.iter().filter(|e| e.ends_with(Links::SAVED_TORBOX_HOLD)).count(), 3);
+    assert!(!reopened.store().jobs[1].paused);
+    assert!(reopened.remove("job-eligible"));
+    for sub in [&representative, &claim] {
+        let status = reopened.program_status(sub).await.unwrap();
+        assert_eq!(status["submission"]["files"][0]["phase"], "remote_missing");
+    }
     let resumed = reopened.program_change(&claim, "resume", &[]).await.unwrap();
     assert_eq!(resumed["errors"][0]["message"], "The saved TorBox download is on hold");
     reopened.send_to_torbox().await;
@@ -162,7 +184,14 @@ async fn retired_group_recovers_association_without_releasing_any_follower() {
     assert!(reopened.store().jobs[0].note.contains("queued"));
     web.replies.lock().unwrap().0 = ok_list(json!([{"id":41,"hash":TORRENT_HASH,"download_present":true,"download_finished":true,"files":[{"id":1,"name":"a.bin","size":3},{"id":2,"name":"b.bin","size":4}]}]));
     reopened.ask_torbox().await;
-    reopened.pause(Some("new"), false).unwrap();
+    assert_eq!(reopened.resume("job-parent").await, Err(Links::SAVED_TORBOX_HOLD.into()));
+    for sub in [&representative, &claim] {
+        let status = reopened.program_status(sub).await.unwrap();
+        let row = &status["submission"]["files"][0];
+        assert_eq!(row["phase"], "remote_recovered");
+        assert_eq!(row["state"], "paused");
+        assert!(row["note"].as_str().unwrap().contains("still on hold"));
+    }
     reopened.ask_torbox().await;
     reopened.send_to_torbox().await;
     {
@@ -171,7 +200,7 @@ async fn retired_group_recovers_association_without_releasing_any_follower() {
         assert_eq!(s.jobs[0].remote, Some(41));
         let mut ids = Vec::new();
         for (f, parent) in s.through.rows(&s.jobs) {
-            assert_eq!(parent.unwrap().id, "new");
+            assert_eq!(parent.unwrap().id, "job-parent");
             assert_eq!(f.paused, f.id == "job-paused");
             assert_eq!(f.dir, dir.join(&f.id));
             assert_eq!(f.selected_paths, [if f.paused { "b.bin" } else { "a.bin" }]);
@@ -194,7 +223,7 @@ async fn retired_web_needs_a_complete_unique_and_consistent_identity() {
         (j.step, j.remote, j.hash, j.missing_polls) = (Step::Fetching, Some(61), "web-hash".into(), MISSING_POLLS - 1);
     });
     l.ask_torbox().await;
-    l.pause(Some("new"), false).unwrap();
+    assert_eq!(l.pause(Some("new"), false), Err(Links::SAVED_TORBOX_HOLD.into()));
     let positive = json!({"id":61,"hash":"web-hash","original_url":WEB_URL});
     let refused = Resp { status: 403, body: br#"{"success":false,"error":"FORBIDDEN"}"#.to_vec(), ..Default::default() };
     let full = std::iter::once(positive.clone()).chain((100..1099).map(|id| json!({"id":id,"hash":"other"}))).collect::<Vec<_>>();
@@ -240,7 +269,7 @@ async fn legacy_missing_reason_migrates_but_an_ordinary_failure_can_still_send()
     let reopened = Links::new(l.rpc.clone(), Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
     reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
     web.replies.lock().unwrap().0 = ok_list(json!([{"id":81,"hash":"not-known","original_url":"https://share.example/legacy"}]));
-    reopened.pause(Some("legacy"), false).unwrap();
+    assert_eq!(reopened.pause(Some("legacy"), false), Err(Links::SAVED_TORBOX_HOLD.into()));
     reopened.ask_torbox().await;
     reopened.send_to_torbox().await;
     assert!(web.create.lock().unwrap().is_some());
@@ -265,6 +294,9 @@ async fn recovery_pins_learned_identifiers_and_clears_only_current_confirmation(
         });
         let row = |id, hash| json!({"id":id,"hash":hash,"original_url":WEB_URL});
         web.replies.lock().unwrap().0 = ok_list(json!([row(41, hash), row(41, "different")]));
+        l.ask_torbox().await;
+        assert_eq!(l.store().jobs[0].remote, None);
+        web.replies.lock().unwrap().0 = ok_list(json!([row(41, hash), row(42, hash)]));
         l.ask_torbox().await;
         assert_eq!(l.store().jobs[0].remote, None);
         web.replies.lock().unwrap().0 = ok_list(json!([row(41, hash)]));

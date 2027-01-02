@@ -689,7 +689,7 @@ impl Links {
                 "again": j.again_in(at),
                 "withAccount": !j.account_user.is_empty(),
                 // CHO-2: the torrent whose files are still to be chosen, the same for each of its files.
-                "chooses": chooses.get(&j.id),
+                "chooses": if j.torbox_on_hold() { None } else { chooses.get(&j.id) },
             });
             if let Some(phase) = j.torbox_phase() { row["phase"] = json!(phase); }
             j.with_failure_episode(row)
@@ -701,7 +701,7 @@ impl Links {
         // One the engine is just taking is still shown as its job (#470).
         let replaced: Vec<&String> = s.replaced.iter().chain(s.adding()).collect();
         let (for_name, allowed) = Self::names_told(&s);
-        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "withAccount": with_account, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed, "torrents": s.torrents_told(), "torboxSets": Self::torbox_sets(&s) }))
+        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "withAccount": with_account, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed, "torrents": s.torrents_told(), "torboxSets": Self::torbox_sets(&s), "savedTorBoxHolds": s.saved_torbox_holds() }))
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.
@@ -727,12 +727,19 @@ impl Links {
 
     /// Pause, resume, or try a failed one again; None for every job. Nothing is changed when it cannot be written down (#476).
     pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
+        if !paused && id.is_some_and(|id| self.store().saved_torbox_holds().contains_key(id)) {
+            return Err(Self::SAVED_TORBOX_HOLD.into());
+        }
         let one = id.map(|id| vec![id.to_string()]);
         let (changed, waits) = self.pause_these(one.as_deref(), paused, true)?;
+        if !paused && id.is_some_and(|id| self.store().saved_torbox_holds().contains_key(id)) {
+            return Err(Self::SAVED_TORBOX_HOLD.into());
+        }
         if id.is_some_and(|id| waits.contains_key(id)) { return Err(Self::PROGRAM_CHOICE_REQUIRED.into()); }
         Ok(changed.len())
     }
 
+    const SAVED_TORBOX_HOLD: &str = "The saved TorBox download is on hold";
     const PROGRAM_CHOICE_REQUIRED: &str = "On hold until the requesting program chooses files; there is no desktop chooser for these candidates.";
 
     /// Only the program's explicit take may start a candidate before its selection is recorded.
@@ -762,15 +769,18 @@ impl Links {
             HashMap::new()
         } else { waits };
         let before = (s.jobs.clone(), s.names.clone());
-        let saved: HashSet<_> = s.jobs.iter().filter(|j| j.torbox_on_hold()).map(|j| j.id.clone()).collect();
+        let saved = s.saved_torbox_holds();
         match ids {
-            Some(ids) => ids.iter().filter(|i| !saved.contains(*i) && !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),
-            None => s.names.left_to_the_user(None),
+            Some(ids) => ids.iter().filter(|i| !saved.contains_key(*i) && !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),
+            None if saved.is_empty() => s.names.left_to_the_user(None),
+            None => s.names.left_to_the_user_except(&saved),
         }
         for j in s.jobs.iter_mut().filter(|j| ids.is_none_or(|i| i.contains(&j.id)) && !unchosen.contains_key(&j.id)) {
             if j.torbox_on_hold() {
-                if paused { j.paused = true; }
-                changed.push(j.id.clone());
+                if paused && !j.paused {
+                    j.paused = true;
+                    changed.push(j.id.clone());
+                }
                 continue;
             }
             if j.step == Step::Failed && paused {
@@ -789,7 +799,7 @@ impl Links {
             changed.push(j.id.clone());
         }
         if !paused {
-            s.names.by_hand.extend(changed.iter().filter(|id| !saved.contains(*id)).cloned());
+            s.names.by_hand.extend(changed.iter().cloned());
         }
         if changed.is_empty() && s.names == before.1 {
             return Ok((changed, unchosen));

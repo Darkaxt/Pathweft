@@ -348,6 +348,8 @@ internal static partial class McpTools
                 string now = all ? null : await McpDownloadsClient.ResumeAsync(id, ct); // a failed one gets a new id
                 var after = all ? null : await McpDownloadsClient.TellStatusAsync(now, ct);
                 bool done = after?.Status is "active" or "waiting" or "complete";
+                if (all && errors.Length > 0)
+                    return new DownloadChangeWindow.Outcome("Completed with holds or errors", "Resume all finished; see which downloads could not be started.", new { errors });
                 return new DownloadChangeWindow.Outcome(done ? "Confirmed" : "Accepted", done ? label + "." : label + " was accepted; the new state was not read back yet.", new { resumed = all ? "all" : id, id = now, status = after?.Status, errors });
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }

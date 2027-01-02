@@ -260,7 +260,7 @@ internal sealed partial class DownloadProgramsCommand
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
         if (agent && ask.Kind == "details" || allowed?.Rights.All == true) return await OnListNowAsync(ask);
         // Without the right for the whole list, "all" are the ones that are there now: a later one was in no question and may be the owner's.
-        var there = On(ask, await WholeListAsync());
+        var there = On(ask, await ListForActionAsync(ask));
         HashSet<string> seen = [.. there.Select(i => i.Gid)];
         var beyond = await ReachedAsync(ask, allowed, seen);
         if (allowed != null && beyond.Count == 0) return await OnListNowAsync(ask, seen);
@@ -282,7 +282,7 @@ internal sealed partial class DownloadProgramsCommand
     /// Contract 6, as the review shows it: of these downloads, those that are not the program's own.
     async Task<List<string>> ReachedAsync(Request ask, AllowedProgram allowed, HashSet<string> seen)
     {
-        var list = await WholeListAsync();
+        var list = await ListForActionAsync(ask);
         var ids = On(ask, list).Select(i => i.Gid).Where(seen.Contains).ToHashSet();
         HashSet<string> own = allowed == null ? [] : [.. await client.ProgramOwnAsync(allowed.Id)];
         var rows = new List<string>();
@@ -290,6 +290,19 @@ internal sealed partial class DownloadProgramsCommand
         rows.AddRange(DownloadFileItems.Named(list, ids).Where(i => !own.Contains(DownloadFileItems.GidOf(i.Gid))).Select(Named));
         if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows, chosen: ask.Files.Length > 0 ? ids : [], alone: NamesOne(ask));
         return rows;
+    }
+
+    async Task<List<DownloadItem>> ListForActionAsync(Request ask)
+    {
+        var list = await WholeListAsync();
+        if (ask.Kind != "resume" || ask.All) return list;
+        var known = list.Select(i => i.Gid).ToHashSet(StringComparer.Ordinal);
+        var missing = ask.Downloads.Where(id => DownloadsClient.IsJob(id) && !known.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        if (missing.Count == 0) return list;
+        foreach (var (id, name) in await client.SavedTorBoxHoldsAsync())
+            if (missing.Contains(id))
+                list.Add(new DownloadItem(id, name, "paused", 0, 0, 0, 0, "", [], null, null, false, null));
+        return list;
     }
 
     static DownloadItem[] On(Request ask, List<DownloadItem> list)
@@ -309,7 +322,7 @@ internal sealed partial class DownloadProgramsCommand
     /// `seen`: the downloads the request was looked at with; without it, all that are there.
     async Task<JsonObject> OnListNowAsync(Request ask, HashSet<string> seen = null)
     {
-        var items = On(ask, await WholeListAsync());
+        var items = On(ask, await ListForActionAsync(ask));
         string[] later = seen == null ? [] : [.. items.Where(i => !seen.Contains(i.Gid)).Select(i => i.Gid)];
         if (later.Length > 0) items = [.. items.Where(i => seen.Contains(i.Gid))];
         HashSet<string> ids = [.. items.Select(i => i.Gid)];

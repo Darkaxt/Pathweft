@@ -331,6 +331,8 @@ public sealed class DownloadRow : INotifyPropertyChanged
 
     internal static string ActivityOf(DownloadItem item)
     {
+        if (item.DisplayPhase == "remote_missing") return "Saved TorBox download on hold";
+        if (item.DisplayPhase == "remote_recovered") return "Found at TorBox; still on hold";
         if (item.AutoTorrentHeld) return item.AutoTorrentSelection;
         if (item.Blocked != null) return item.Blocked.Text;
         if (item.Chooses != null && item.ProgramCandidates > 0 && item.Status == "paused") return DownloadsClient.ProgramChoiceActivity;

@@ -65,6 +65,11 @@ impl Names {
         }
     }
 
+    pub(super) fn left_to_the_user_except(&mut self, held: &std::collections::BTreeMap<String, String>) {
+        self.stopped.retain(|id| held.contains_key(id));
+        self.allowed.retain(|a| held.contains_key(&a.id));
+    }
+
     fn forget(&mut self, id: &str) {
         self.stopped.remove(id);
         self.allowed.retain(|a| a.id != id);

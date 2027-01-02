@@ -43,6 +43,12 @@ impl Job {
 }
 
 impl Store {
+    pub(in crate::links) fn saved_torbox_holds(&self) -> BTreeMap<String, String> {
+        self.jobs.iter().map(|j| (j, None)).chain(self.through.rows(&self.jobs))
+            .filter(|(j, by)| by.unwrap_or(j).torbox_on_hold())
+            .map(|(j, _)| (j.id.clone(), j.name.clone())).collect()
+    }
+
     pub(in crate::links) fn migrate_torbox_recovery(&mut self) -> bool {
         let mut changed = false;
         for job in &mut self.jobs {
@@ -69,7 +75,11 @@ impl Recovery {
         if !list.complete || !list.well_formed { return None }
         let mut relevant = list.rows.iter().filter(|row| self.refers_to(row));
         let row = relevant.next()?;
-        if relevant.next().is_some() || list.rows.iter().filter(|e| e.id == row.id).count() != 1 || row.error.is_some() || (row.ready && row.files.is_empty()) {
+        if relevant.next().is_some()
+            || list.rows.iter().filter(|e| e.id == row.id).count() != 1
+            || list.rows.iter().filter(|e| e.hash.eq_ignore_ascii_case(&row.hash)).count() != 1
+            || row.error.is_some() || (row.ready && row.files.is_empty())
+        {
             return None;
         }
         // Do not switch a known ID to another job, or accept a reused ID with a
@@ -127,9 +137,10 @@ impl Links {
                 job.note = FOUND.into();
                 changed = true;
             } else {
-                let queued = job.recovery_needs_queue(list) && queue.is_some_and(|q| {
-                    q.as_ref().is_ok_and(|q| q.complete && q.well_formed && q.rows.contains(&saved.hash))
-                });
+                let needs_queue = job.recovery_needs_queue(list);
+                let complete_queue = queue.and_then(|q| q.as_ref().ok()).filter(|q| q.complete && q.well_formed);
+                if job.remote.is_none() && needs_queue && complete_queue.is_none() { continue; }
+                let queued = needs_queue && complete_queue.is_some_and(|q| q.rows.contains(&saved.hash));
                 // The complete main list no longer confirms the association.
                 // Keep the pinned identity; a queue result cannot restore it.
                 let note = if queued { QUEUED } else { MISSING };

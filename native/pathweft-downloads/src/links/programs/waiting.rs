@@ -257,12 +257,14 @@ impl Book {
             let live = lives.get(&i.id);
             let exact = s.parts.get(i.part).filter(|p| p.choose).and_then(|p| p.torrent_select.as_ref());
             let paused = live.is_some_and(|l| l.state == "paused");
-            let unread = (paused || s.stands_by(i)) && inside.is_none() && s.holds_place(i);
+            let recovery = live.and_then(|l| l.phase).filter(|phase| matches!(*phase, "remote_missing" | "remote_recovered"));
+            let unread = recovery.is_none() && (paused || s.stands_by(i)) && inside.is_none() && s.holds_place(i);
             let state = match i.state {
                 State::Uncertain if self.adding.as_deref() == Some(&s.id) => "waiting",
                 State::Uncertain => "uncertain",
                 State::Complete => "complete",
                 State::Cancelled => "cancelled",
+                State::Open | State::Failed if recovery.is_some() => live.map_or("paused", |l| l.state),
                 State::Failed => "failed",
                 State::Open if exact.is_some() && paused && live.is_some_and(|l| l.metadata_paused) => "paused",
                 State::Open if exact.is_some() => "waiting",
@@ -272,7 +274,7 @@ impl Book {
                 State::Open => live.map_or("waiting", |l| i.state_in(l)),
             };
             states.push(state);
-            let error = if state == "waiting" { "" } else { &i.error };
+            let error = if recovery.is_some() && state == "failed" { live.map_or("", |l| l.note.as_str()) } else if state == "waiting" || recovery.is_some() { "" } else { &i.error };
             let program_choice = state == "choose_files" && i.alone && i.torbox == Some(true);
             let note = if unread { Some("Its files are being read".into()) } else { live.and_then(|l| text(&l.note)).map(str::to_string) };
             let note = if program_choice {
@@ -283,7 +285,7 @@ impl Book {
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": note,
                 "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
             if program_choice { told["choice_actor"] = json!("requesting_program"); }
-            if let Some(phase) = live.filter(|_| state == "waiting" && !unread && !s.stands_by(i)).and_then(|l| l.phase) {
+            if let Some(phase) = recovery.or_else(|| live.filter(|_| state == "waiting" && !unread && !s.stands_by(i)).and_then(|l| l.phase)) {
                 told["phase"] = json!(phase);
             }
             if let Some(p) = s.parts.get(i.part) {
@@ -726,6 +728,9 @@ impl Links {
             self.keep_waiting().await?;
             // Not the engine's either then: it may have one of those that stay paused already (#490).
             self.pause(None, false)?;
+            errors.extend(self.store().saved_torbox_holds().into_iter().map(|(id, name)| {
+                format!("{}: {}", if name.is_empty() { &id } else { &name }, Self::SAVED_TORBOX_HOLD)
+            }));
             let automatic = self.automatic_torrent_holds();
             if automatic.is_empty() {
                 self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
@@ -767,7 +772,9 @@ impl Links {
             }
         }
         let _ = self.rpc.save_session().await;
-        let mut waiting: HashSet<String> = self.programs.torbox_waits().into_values().collect();
+        let saved = self.store().saved_torbox_holds();
+        let mut waiting: HashSet<String> = self.programs.torbox_waits().into_iter()
+            .filter(|(id, _)| !saved.contains_key(id)).map(|(_, from)| from).collect();
         let program_waiting = waiting.len();
         Ok((errors, self.wait_for_choice().await.ok().map(|here| {
             waiting.extend(here.into_iter().map(|(_, from)| from));
@@ -785,8 +792,11 @@ impl Links {
             // No choice is carried out meanwhile.
             let _one = self.programs.one.lock().await;
             let (changed, waits) = if jobs.is_empty() { Default::default() } else { self.pause_these(Some(&jobs), false, true)? };
+            let saved = self.store().saved_torbox_holds();
             for id in jobs {
-                if let Some(torrent) = waits.get(&id) {
+                if saved.contains_key(&id) {
+                    fail(&id, Self::SAVED_TORBOX_HOLD.into());
+                } else if let Some(torrent) = waits.get(&id) {
                     torrents.insert(torrent.clone());
                     left.push(id);
                 } else if !changed.contains(&id) {
