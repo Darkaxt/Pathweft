@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.308 | 2027-01-02 | Keep missing TorBox downloads on hold
+- When a download TorBox already accepted goes missing, Pathweft keeps the saved job and its file choices instead of sending it again or downloading it directly.
+- If Pathweft can identify the same item again, it restores the TorBox association without starting files. Resume does not release this hold.
+
 ## 1.1.307 | 2027-01-02 | Request one exact torrent file from the start
 - Programs can include the exact path and optional expected size of one file in a torrent submission, without sending a second choice request.
 - An incomplete TorBox file list is checked again instead of being treated as the whole torrent.

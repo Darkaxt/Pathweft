@@ -85,6 +85,8 @@ A share or a page can hold many files: `find` gives each with its own `url`, and
 
 A waiting TorBox file can also include `phase`: `remote_fetching` (processing remotely, not local payload), `remote_wait` (no remote rate or scheduled deadline), `retry`, or `recheck`. Its state stays `waiting`. For a timed action, use the existing absolute `retry_at` with the separate `note` reason; a `retry` or `recheck` phase without a future `retry_at` means the action is due, not that the file is waiting for a turn. Ordinary queue and choice waits have no such phase.
 
+For a saved torrent or web download that TorBox previously accepted, disappearance is a recovery hold, not an ordinary failure. Pathweft keeps the saved identity, local work, and existing shared requests with their choices, pauses, and destinations. `remote_missing` means the association has not been restored; a queue entry can indicate presence, but supplies no file list. `remote_recovered` means a complete list unambiguously identified the saved item and the association was restored; work is still held. Neither reconciliation nor ordinary `resume` releases this hold, starts files, resubmits the job, or switches to direct downloading. Older stores can retain the specific missing-item reason without enough identity to match, and previously detached shared requests are not reconstructed.
+
 ## Full requests
 
 `"full": true` in a request gives a program what the Downloads page has. `capabilities` lists in `can` what this Pathweft knows; without `full` in it, only the requests above work. Unknown members are refused, so nothing is left out in silence.
