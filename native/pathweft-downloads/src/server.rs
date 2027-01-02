@@ -347,6 +347,7 @@ impl Api {
                     "refused": refused,
                     "schedule": { "on": st.schedule_on, "until": st.schedule_until },
                     "notes": notes,
+                    "auto_torrent_selection": self.links.automatic_torrent_holds(),
                     "accounts": self.links.account_troubles(),
                 }))
             }

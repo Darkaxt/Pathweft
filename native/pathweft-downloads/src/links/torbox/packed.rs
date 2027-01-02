@@ -35,7 +35,7 @@ impl Links {
             return;
         }
         match self.wants_some(&job).await {
-            Some(false) => self.split_one(&job, Section::Torrents, e),
+            Some(false) => self.split_one(&job, Section::Torrents, e, None),
             Some(true) => {
                 tracing::info!("{PACKED}: {} is fetched here", job.id);
                 self.without_torbox(&job, PACKED.into()).await;

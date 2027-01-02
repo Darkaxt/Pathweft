@@ -390,6 +390,9 @@ impl Links {
             if s.parts[part].selection_failed {
                 return Ok(refused("bad_selection", "The initial exact selection failed; submit another request to change it."));
             }
+            if s.parts[part].choose && s.parts[part].torrent_select.is_some() {
+                return Ok(refused("not_ready", "Pathweft is verifying the requested torrent member."));
+            }
             if s.parts[part].names || s.parts[part].hand != Hand::Done {
                 return Ok(refused("not_ready", "Its files are not known yet; ask for the state again."));
             }
@@ -662,18 +665,20 @@ mod tests {
     async fn flat_torbox_exact_choice_survives_book_reload_and_never_takes_a_pack() {
         use crate::links::{Source, TorrentSelect};
         use crate::torbox::{Entry, File, Section};
-        for (files, why) in [
-            (vec![(0, "other", ".note", 4), (7, "wanted", ".note", 4)], None),
-            (vec![(0, "other", ".note", 4)], Some("not found")),
-            (vec![(0, "wanted", ".note", 3)], Some("byte size")),
-            (vec![(0, "wanted", ".note", 4), (7, "wanted", ".note", 4)], Some("ambiguous")),
-            (vec![(0, "", "Set.zip", 4)], Some("may not start torrents")),
+        for (files, why, target) in [
+            (vec![(0, "other", ".note", 4), (7, "wanted", ".note", 4)], None, "wanted/.note"),
+            (vec![(0, "", ".note", 4), (7, "Set", ".note", 4)], None, "Set/.note"),
+            (vec![(0, "other", ".note", 4)], Some("not found"), "wanted/.note"),
+            (vec![(0, "wanted", ".note", 3)], Some("byte size"), "wanted/.note"),
+            (vec![(0, "wanted", ".note", 4), (7, "wanted", ".note", 4)], Some("ambiguous"), "wanted/.note"),
+            (vec![(0, "", "Set.zip", 4)], Some("may not start torrents"), "wanted/.note"),
+            (vec![(0, "Set", ".note", 4)], Some("cannot verify the torrent-relative path"), ".note"),
         ] {
             let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
             l.enable_test_torbox("both", &[]);
             let f = Found { kind: Kind::Magnet, url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), ..Default::default() };
             let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
-            let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: "wanted/.note".into(), size: Some(4) }), ..Default::default() };
+            let plan = Plan { dir: Some(dir.clone()), start: "now".into(), torrent_select: Some(TorrentSelect { path: target.into(), size: Some(4) }), ..Default::default() };
             let takes = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
             let route = Routes { torbox: true, upload: false };
             let receipt = l.clone().submission_add(o.clone(), takes(), plan.clone(), route, Go::Add(None, None)).await.unwrap();
@@ -688,7 +693,7 @@ mod tests {
             assert_eq!(changed["refused"], "key_used");
             let job = l.store().jobs[0].clone();
             let ready = Entry { id: 8, ready: true, name: "Set".into(), files: files.into_iter().map(|(id, folder, name, size)| File {
-                id, folder: if folder.is_empty() { vec![] } else { vec!["Set".into(), folder.into()] }, name: name.into(), size, infected: false,
+                id, folder: if folder.is_empty() { vec![] } else { vec![folder.into()] }, name: name.into(), size, infected: false,
             }).collect(), ..Default::default() };
             l.split(&job, Section::Torrents, &ready).await;
             let s = l.store();

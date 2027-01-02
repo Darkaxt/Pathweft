@@ -239,7 +239,12 @@ impl Links {
     /// `whole`: the user starts this row, also a torrent that waits for a choice of its files. For anybody else that one is left as it is: true.
     pub(super) async fn resume_row(&self, id: &str, whole: bool) -> Result<(String, bool), String> {
         const GONE: &str = "It is no longer in the list as it was; look at the list again";
-        if let Some(f) = FileId::parse(id) {
+        let _one = self.programs.one.lock().await;
+        let file = FileId::parse(id);
+        if let Some(reason) = self.automatic_torrent_hold(file.as_ref().map_or(id, |f| f.gid.as_str())) {
+            return if whole { Err(reason) } else { Ok((id.into(), true)) };
+        }
+        if let Some(f) = file {
             let gid = self.pause_or_go_on(&f.gid, &[f.index], false).await?;
             return Ok((FileId { gid, ..f }.to_string(), false));
         }

@@ -263,6 +263,10 @@ impl Links {
     /// number: its permits say which rule is in force, the settings may be ahead of it (#478). `whole`: the user starts this one row, which he
     /// saw waiting for a choice of its files. Without it such a torrent is left as it is, and the second is true (#766).
     pub async fn force_start(&self, gid: &str, whole: bool) -> Result<(bool, bool), String> {
+        let _one = self.programs.one.lock().await;
+        if self.automatic_torrent_hold(gid).is_some() {
+            return Ok((false, true));
+        }
         let id = GroupId::from_hex_string(gid).ok_or("It is no longer in the list as it was; look at the list again")?;
         if !self.permits.is_enabled() {
             return Ok((false, false));

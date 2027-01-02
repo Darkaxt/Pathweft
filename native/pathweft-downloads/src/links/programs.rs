@@ -176,7 +176,7 @@ pub struct Programs {
     file: PathBuf,
     book: Mutex<Book>,
     /// One submission at a time: two with the same key must not both find nothing.
-    one: tokio::sync::Mutex<()>,
+    pub(super) one: tokio::sync::Mutex<()>,
     /// A chosen download is let go, or a pause takes that back: never both at once.
     go: tokio::sync::Mutex<()>,
 }
@@ -809,6 +809,11 @@ impl Links {
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
             let state = lives.get(&i.id).map_or("waiting", |l| i.state_in(l));
+            if action == "resume" && i.file == 0 && !i.id.starts_with("job-") && matches!(i.state, State::Open | State::Failed)
+                && of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.choose && p.torrent_select.is_some()) {
+                errors.push(json!({ "number": number(at), "message": if i.state == State::Failed { i.error.as_str() } else { "Verifying selected torrent path" } }));
+                continue;
+            }
             // It has no files of its own in that download yet: whoever has some goes on with them.
             if i.state == State::Open && matches!(action, "pause" | "resume") && of.as_ref().is_some_and(|s| s.stands_by(i)) {
                 match action {

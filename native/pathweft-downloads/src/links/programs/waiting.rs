@@ -255,6 +255,7 @@ impl Book {
         let files: Vec<Value> = self.numbered(s).into_iter().map(|(number, at, inside)| {
             let i = &s.items[at];
             let live = lives.get(&i.id);
+            let exact = s.parts.get(i.part).filter(|p| p.choose).and_then(|p| p.torrent_select.as_ref());
             let paused = live.is_some_and(|l| l.state == "paused");
             let unread = (paused || s.stands_by(i)) && inside.is_none() && s.holds_place(i);
             let state = match i.state {
@@ -263,6 +264,7 @@ impl Book {
                 State::Complete => "complete",
                 State::Cancelled => "cancelled",
                 State::Failed => "failed",
+                State::Open if exact.is_some() => "waiting",
                 State::Open if unread => "waiting",
                 State::Open if s.waits_now(i, live) => "choose_files",
                 State::Open if s.stands_by(i) => "waiting",
@@ -299,6 +301,15 @@ impl Book {
                 (told["file"], told["name"], told["size"], told["done"]) = (json!(file), json!(name), json!((*size > 0).then_some(size)), json!(0));
                 told["path"] = json!(folder.map(|f| format!("{f}{}", name.replace('/', "\\"))));
                 told["torrent_path"] = json!(name);
+            }
+            if let Some(exact) = exact {
+                told["torrent_path"] = json!(exact.path);
+                if state == "waiting" {
+                    if told["phase"] != "recheck" {
+                        told["phase"] = json!("verifying_torrent_path");
+                        told["note"] = json!("Verifying selected torrent path");
+                    }
+                }
             }
             told
         }).collect();
@@ -484,6 +495,23 @@ impl Programs {
 }
 
 impl Links {
+    /// Caller holds `programs.one` when using this to authorize a start or choice.
+    /// A joined exact request does not own the other request's engine hold or files.
+    pub(crate) fn automatic_torrent_holds(&self) -> BTreeMap<String, String> {
+        let b = self.programs.book();
+        b.submissions.iter().flat_map(|s| s.items.iter().filter_map(|i| {
+            let p = s.parts.get(i.part)?;
+            if !p.choose || p.joined || p.torrent_select.is_none() || !in_engine(&i.id) || !matches!(i.state, State::Open | State::Failed) {
+                return None;
+            }
+            Some((gid_of(&i.id).to_owned(), if p.selection_failed { i.error.clone() } else { "Verifying selected torrent path".into() }))
+        })).collect()
+    }
+
+    pub(in crate::links) fn automatic_torrent_hold(&self, gid: &str) -> Option<String> {
+        self.automatic_torrent_holds().remove(gid)
+    }
+
     /// A desktop-confirmed exact member; serializes against program take, then revalidates under the job store lock.
     pub async fn start_candidate(&self, id: &str, choice: &str) -> Result<(), String> {
         let _one = self.programs.one.lock().await;
@@ -632,26 +660,41 @@ impl Links {
     }
 
     pub async fn resume_all_with_choices(&self) -> Result<(Vec<String>, Option<usize>, usize), String> {
+        let mut errors = Vec::new();
         {
             // No choice is carried out between the look and the start.
             let _one = self.programs.one.lock().await;
             self.keep_waiting().await?;
             // Not the engine's either then: it may have one of those that stay paused already (#490).
             self.pause(None, false)?;
-            self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
-                CallError::Rejected(m) => plain_error(&m),
-                CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
-            })?;
+            let automatic = self.automatic_torrent_holds();
+            if automatic.is_empty() {
+                self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
+                    CallError::Rejected(m) => plain_error(&m),
+                    CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
+                })?;
+            } else {
+                let rows = self.rpc.tell_waiting_all_keys(&["gid", "status"]).await?;
+                for gid in rows.iter().filter(|d| d["status"] == "paused").filter_map(|d| d["gid"].as_str()) {
+                    if !automatic.contains_key(gid) && let Err(e) = self.resume_unless_waiting(gid).await {
+                        errors.push(said(e));
+                    }
+                }
+            }
         }
-        let mut errors = Vec::new();
         // The paused ones run by now: an error for the whole would hide that (#792).
         let stopped = self.rpc.tell_stopped_all_keys(&["gid", "status", "pathweftFiles"]).await.unwrap_or_else(|_| {
             errors.push(FAILED_UNREAD.into());
             Vec::new()
         });
+        let _one = self.programs.one.lock().await;
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
-            if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
+            let gid = d["gid"].as_str().unwrap_or("");
+            if self.automatic_torrent_hold(gid).is_some() {
+                continue;
+            }
+            if let Err(e) = self.try_again(gid).await {
                 let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("");
                 let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("A download");
                 errors.push(format!("{name}: {e}"));
@@ -685,6 +728,13 @@ impl Links {
                 }
             }
             for id in rows {
+                let file = crate::links::torrent_files::FileId::parse(&id);
+                let gid = file.as_ref().map_or(id.as_str(), |f| f.gid.as_str());
+                if self.automatic_torrent_hold(gid).is_some() {
+                    torrents.insert(self.programs.book().chosen_from(gid));
+                    left.push(id);
+                    continue;
+                }
                 match self.resume_unless_waiting(&id).await {
                     Ok(true) => {
                         torrents.insert(self.programs.book().chosen_from(&id));
