@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.307 | 2027-01-02 | Request one exact torrent file from the start
+- Programs can include the exact path and optional expected size of one file in a torrent submission, without sending a second choice request.
+- An incomplete TorBox file list is checked again instead of being treated as the whole torrent.
+
 ## 1.1.306 | 2027-01-01 | Show who needs to choose files in held TorBox groups
 - Listed TorBox candidates now say when they are waiting for the requesting program to choose. The group stays held until the choice is made.
 
