@@ -1,6 +1,7 @@
 //! A large torrent that TorBox has only as one packed archive (#1016), through the service, the engine and a peer on this PC.
 
 use super::*;
+use crate::links::TorrentSelect;
 use crate::links::programs::{Go, Order, Routes, Take};
 use crate::links::torbox::packed::tests::Account;
 
