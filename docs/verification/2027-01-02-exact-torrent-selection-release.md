@@ -1,0 +1,11 @@
+# Pathweft 1.1.307 verification — exact initial torrent selection and complete TorBox listings
+
+[Released as Latest](https://github.com/Darkaxt/Pathweft/releases/tag/v1.1.307) from `ca464a7f95b12bb436d55b9f13ada07c71ea9ae9`, authorized at that exact commit by Astra 6.3. All eight uploaded assets matched their local SHA-256 digests before publication.
+
+- Rust workspace passed with two test threads, including 587 downloads-service tests. The earlier run passed the feature fixtures but timed out in an unchanged host-script fixture; the same tests and timeouts passed with fewer concurrent test threads. The release service built successfully. All native source inputs are identical between that build and the tagged source.
+- The 15,000-file synthetic magnet fixture covered one exact selection without a second caller request, duplicate basenames, direct and permitted packed fallback, and no payload on mismatch. Other fixtures covered persisted selection and mismatch, restart and paused metadata retry, independent shared claims, numeric and interactive compatibility, and incomplete TorBox arrays for both torrent and web listings.
+- Windows Debug, release publish and the package-check probe built. Settings passed 155 checks, including invalid input, CLI exact selection, held status/actions, and exact MCP review: Decline writes nothing, replacement with an older service fails closed, and Apply sends the reviewed selector once. The earlier failing review fixture was corrected without changing production approval logic. Standalone Downloads base/tree passed 90 checks; Programs passed 142 checks. The final review-fixture correction did not touch those suites or their runtime inputs.
+- Packaging, corresponding-source verification and offline packaged checks passed. The outgoing commit and source archive scan read 3,397 lines with zero hits. The manifest identifies the exact audited source.
+- No installed app, live TorBox account, pending orders or owner data were accessed or changed. The outcome of the reported orders was not verified.
+
+The release fixes #1020, #1046, #1048, #1049, #1050, #1051 and #1053. Maintenance findings #1052 and #1054–#1056 are assigned to stage #889. The separate saved-order recovery work in #1047 starts when this release is published and both delivery issues close.
