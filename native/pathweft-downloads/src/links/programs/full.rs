@@ -306,7 +306,7 @@ impl Links {
             let given = (list || magnet) && !routes.through_torbox(&t.found);
             let exact = plan.torrent_select.clone();
             let auto = exact.is_some() && (magnet || given);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet || auto, choose: held[part] || auto, later: auto, torrent_select: exact, held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", here: true, wanted: named_by(&t.found), ..Default::default() });
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet || auto, choose: held[part] || auto, later: auto, exact_upload: exact.is_some() && routes.upload, torrent_select: exact, held: given && held[part] && matches!(t.found.kind, Kind::Metalink(_)), first: plan.start == "next", here: true, wanted: named_by(&t.found), ..Default::default() });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -349,7 +349,7 @@ impl Links {
             let number = numbers[part];
             if through {
                 rows.insert(number, t.files.len().max(1));
-                plan.asked.insert(number, Asked { mark: super::lists::mark(&id, part), upload: routes.upload, choose: held[part] });
+                plan.asked.insert(number, Asked { mark: super::lists::mark(&id, part), upload: routes.upload, choose: held[part], torrent_select: plan.torrent_select.clone() });
                 plan.files.insert(number, t.files);
             }
             plain.push((number, Some(t.found)));

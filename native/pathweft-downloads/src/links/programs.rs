@@ -30,6 +30,7 @@ pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use joined::{with_files, without_files};
 pub(super) use routes::Stands;
 pub use waiting::waiting_for_choice;
+pub(super) use waiting::described as is_described;
 
 const KEPT: usize = 1000;
 /// How long a file must be in no list before it counts as finished or removed: the engine moves one between its lists
@@ -170,6 +171,7 @@ struct Live {
     priority: String,
     /// The engine does not hold this download of a link list for a choice.
     free: bool,
+    metadata_paused: bool,
 }
 
 pub struct Programs {
@@ -466,7 +468,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), free: lists::holds(d) > 0 && d["pathweftChoose"] != "true", ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d), described: d["bittorrent"].is_object() && d["pathweftChoose"] != "true", ..Default::default() }
+    Seen { live: Live { state, metadata_paused: state == "paused" && !is_described(d), speed: number("downloadSpeed"), free: lists::holds(d) > 0 && d["pathweftChoose"] != "true", ..Default::default() }, name, path, dir, torrent_name, file_count, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d), described: d["bittorrent"].is_object() && d["pathweftChoose"] != "true", ..Default::default() }
 }
 
 impl Programs {
@@ -482,8 +484,12 @@ impl Programs {
             None => Book::default(),
         };
         // The engine tries failed ones of its session again when it starts.
-        for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
-            i.state = State::Open;
+        for s in &mut book.submissions {
+            for i in s.items.iter_mut().filter(|i| i.state == State::Failed && !i.id.is_empty()) {
+                if !s.parts.get(i.part).is_some_and(|p| p.selection_failed) {
+                    i.state = State::Open;
+                }
+            }
         }
         let shorter = book.shorten() | book.number_files();
         let programs = Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default(), go: tokio::sync::Mutex::default() };
@@ -644,7 +650,7 @@ impl Links {
                 let first = by.unwrap_or(j);
                 let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
+                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, metadata_paused: false, note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -747,7 +753,7 @@ impl Links {
             b.adding = None;
             return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
         }
-        if torbox { plan.asked = (0..files.len()).map(|n| (n, super::Asked { mark: lists::mark(&id, n), upload: false, choose: false })).collect(); }
+        if torbox { plan.asked = (0..files.len()).map(|n| (n, super::Asked { mark: lists::mark(&id, n), upload: false, choose: false, torrent_select: None })).collect(); }
         let mut number = 0;
         let numbered = links.into_iter().map(|f| {
             // A mirror has no number: what it answers belongs to its file.
@@ -811,7 +817,22 @@ impl Links {
             let state = lives.get(&i.id).map_or("waiting", |l| i.state_in(l));
             if action == "resume" && i.file == 0 && !i.id.starts_with("job-") && matches!(i.state, State::Open | State::Failed)
                 && of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.choose && p.torrent_select.is_some()) {
-                errors.push(json!({ "number": number(at), "message": if i.state == State::Failed { i.error.as_str() } else { "Verifying selected torrent path" } }));
+                let result = if i.state == State::Failed && of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.selection_failed) {
+                    Err(i.error.clone())
+                } else if of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.joined) {
+                    Ok(true)
+                } else {
+                    match self.rpc.tell_status(&i.id).await {
+                        Ok(d) if i.state == State::Failed && !is_described(&d) && d["status"] == "error" => self.try_again(&i.id).await.map(|_| true),
+                        Ok(d) => self.resume_exact_metadata(&i.id, &d).await,
+                        Err(e) => Err(e),
+                    }
+                };
+                match result {
+                    Ok(true) => self.programs.book().resumed(id, at),
+                    Ok(false) => errors.push(json!({ "number": number(at), "message": "Verifying selected torrent path" })),
+                    Err(e) => errors.push(json!({ "number": number(at), "message": e })),
+                }
                 continue;
             }
             // It has no files of its own in that download yet: whoever has some goes on with them.

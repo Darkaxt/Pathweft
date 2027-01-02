@@ -143,6 +143,8 @@ pub struct Asked {
     upload: bool,
     /// Its files wait until they are chosen.
     choose: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    torrent_select: Option<TorrentSelect>,
 }
 
 /// A job of a submission that became one download per file: written down with the jobs until programs.json has it too.

@@ -123,7 +123,8 @@ impl Links {
         let mut store = self.store();
         let s = &mut *store;
         let mut changed = false;
-        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed)).collect();
+        let agrees = |j: &Job| j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id));
+        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed || !agrees(j))).collect();
         for id in s.through.aside.keys().cloned().collect::<Vec<_>>() {
             match known.get(&id) {
                 // The owner took the row off the list, and with it the download for all.
@@ -133,10 +134,10 @@ impl Links {
             }
             changed = true;
         }
-        for j in s.jobs.iter_mut().filter(|j| j.hash.is_empty() && !j.paused && j.step == Step::Waiting && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. })) {
+        for j in s.jobs.iter_mut().filter(|j| j.hash.is_empty() && !j.paused && j.step == Step::Waiting && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && agrees(j)) {
             j.hash = hash_of(&j.work);
         }
-        let open = |j: &Job| !j.paused && !j.hash.is_empty() && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && matches!(j.step, Step::Waiting | Step::Sending | Step::Fetching);
+        let open = |j: &Job| !j.paused && agrees(j) && !j.hash.is_empty() && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && matches!(j.step, Step::Waiting | Step::Sending | Step::Fetching);
         let mut first: HashMap<String, (String, bool)> = HashMap::new();
         for j in s.jobs.iter().filter(|j| open(j)) {
             let sent = j.step != Step::Waiting;

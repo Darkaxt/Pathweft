@@ -88,10 +88,11 @@ impl Book {
                 let one = s.items[first].clone();
                 let mut given = s.given();
                 // The numbers that a magnet names are those of its files; a link to a page is no torrent.
+                let exact = s.parts.get(one.part).is_some_and(|p| p.torrent_select.is_some());
                 let named = s.parts.get(one.part).map(|p| p.wanted.clone()).unwrap_or_default();
                 let torrent = one.url.starts_with("magnet:");
                 for (n, f) in p.files.iter().enumerate() {
-                    let file = named.get(n).copied().unwrap_or(if several { n + 1 } else { 0 });
+                    let file = named.get(n).copied().unwrap_or(if several || exact { n + 1 } else { 0 });
                     let inside = if torrent { f.shown.clone() } else { String::new() };
                     let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file, alone: file > 0, torbox: Some(true), inside, at: f.at.clone(), missing: None, ..one.clone() };
                     s.put((n == 0).then_some(first), i, &mut given);
@@ -182,8 +183,17 @@ pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
 }
 
 impl Links {
+    /// Exact intent is stored twice. Do not interpret an orphan or a stale pair as an unrestricted job.
+    pub(in crate::links) fn torrent_intent_agrees(&self, a: &Asked, job: &str) -> bool {
+        let mut b = self.programs.book();
+        let Some((p, items)) = b.marked(&a.mark) else { return a.torrent_select.is_none() };
+        p.torrent_select == a.torrent_select && a.torrent_select.as_ref().is_none_or(|selector| {
+            !a.choose && a.upload == p.exact_upload && selector.valid() && items.iter().any(|i| i.id == job && matches!(i.state, State::Open | State::Failed))
+        })
+    }
+
     pub(in crate::links) fn torrent_select(&self, a: &Asked) -> Option<crate::links::TorrentSelect> {
-        self.programs.book().marked(&a.mark).and_then(|(p, _)| p.torrent_select.clone())
+        a.torrent_select.clone()
     }
 
     pub(in crate::links) fn stands(&self, a: &Asked, job: &str) -> Stands {
@@ -197,7 +207,11 @@ impl Links {
         let mut changed = false;
         for j in s.jobs.iter().chain(s.through.rows(&s.jobs).map(|(j, _)| j)) {
             if let Some(a) = &j.asked {
-                changed |= b.claim(&a.mark, &j.id);
+                let agreement = match b.marked(&a.mark) {
+                    Some((p, _)) => p.torrent_select == a.torrent_select && a.torrent_select.as_ref().is_none_or(|s| s.valid() && !a.choose && a.upload == p.exact_upload),
+                    None => a.torrent_select.is_none(),
+                };
+                if agreement { changed |= b.claim(&a.mark, &j.id); }
             }
         }
         drop(b);
@@ -276,6 +290,7 @@ impl Links {
         let Some(job) = self.store().jobs.iter().find(|j| j.id == job.id).cloned() else { return };
         let job = &job;
         let Some(a) = &job.asked else { return };
+        if !self.torrent_intent_agrees(a, &job.id) { return }
         let mut f = Found::default();
         let mut numbers = Vec::new();
         let exact = self.torrent_select(a).is_some();
@@ -691,10 +706,25 @@ mod tests {
             other.torrent_select.as_mut().unwrap().path = "other/.note".into();
             let changed = l.clone().submission_add(o, takes(), other, route, Go::Add(None, None)).await.unwrap();
             assert_eq!(changed["refused"], "key_used");
-            let job = l.store().jobs[0].clone();
+            let stored: Job = serde_json::from_slice(&serde_json::to_vec(&l.store().jobs[0]).unwrap()).unwrap();
+            assert_eq!(stored.asked.as_ref().and_then(|a| a.torrent_select.as_ref()).unwrap().path, target);
+            let job = stored;
             let ready = Entry { id: 8, ready: true, name: "Set".into(), files: files.into_iter().map(|(id, folder, name, size)| File {
                 id, folder: if folder.is_empty() { vec![] } else { vec![folder.into()] }, name: name.into(), size, infected: false,
             }).collect(), ..Default::default() };
+            if why.is_none() {
+                let mut valid = std::mem::take(&mut *l.programs.book());
+                l.send_to_torbox().await;
+                l.split(&job, Section::Torrents, &ready).await;
+                assert_eq!(l.store().jobs[0].id, job.id);
+                let selector = valid.submissions[0].parts[0].torrent_select.as_mut().unwrap();
+                let before = std::mem::replace(&mut selector.path, "stale.bin".into());
+                *l.programs.book() = valid;
+                l.send_to_torbox().await;
+                l.split(&job, Section::Torrents, &ready).await;
+                assert_eq!(l.store().jobs[0].id, job.id);
+                l.programs.book().submissions[0].parts[0].torrent_select.as_mut().unwrap().path = before;
+            }
             l.split(&job, Section::Torrents, &ready).await;
             let s = l.store();
             let [only] = s.jobs.as_slice() else { panic!("expected one job") };

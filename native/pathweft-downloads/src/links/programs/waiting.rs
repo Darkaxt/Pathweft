@@ -61,7 +61,7 @@ pub(super) fn in_engine(id: &str) -> bool {
 const DESCRIBED: &[&str] = &["gid", "status", "totalLength", "bittorrent", "pathweftChoose"];
 
 /// The description of a torrent is there: the engine tells what is in it, or holds the torrent for a choice. All its files may be empty (#780).
-pub(super) fn described(d: &Value) -> bool {
+pub(in crate::links) fn described(d: &Value) -> bool {
     d["bittorrent"].is_object() || d["pathweftChoose"] == "true" || d["totalLength"].as_str().is_some_and(|n| n != "0" && !n.is_empty())
 }
 
@@ -264,6 +264,7 @@ impl Book {
                 State::Complete => "complete",
                 State::Cancelled => "cancelled",
                 State::Failed => "failed",
+                State::Open if exact.is_some() && paused && live.is_some_and(|l| l.metadata_paused) => "paused",
                 State::Open if exact.is_some() => "waiting",
                 State::Open if unread => "waiting",
                 State::Open if s.waits_now(i, live) => "choose_files",
@@ -508,8 +509,43 @@ impl Links {
         })).collect()
     }
 
+    pub(crate) async fn visible_automatic_torrent_holds(&self) -> BTreeMap<String, String> {
+        let mut holds = self.automatic_torrent_holds();
+        if !holds.is_empty() && let Ok(rows) = self.rpc.tell_waiting_all_keys(DESCRIBED).await {
+            for row in rows.iter().filter(|row| row["status"] == "paused" && !described(row)) {
+                if let Some(gid) = row["gid"].as_str().filter(|gid| holds.get(*gid).is_some_and(|text| text == "Verifying selected torrent path")) {
+                    holds.remove(gid);
+                }
+            }
+        }
+        holds
+    }
+
     pub(in crate::links) fn automatic_torrent_hold(&self, gid: &str) -> Option<String> {
         self.automatic_torrent_holds().remove(gid)
+    }
+
+    /// Only a live metadata fetch can be released without a validated member.
+    /// `unpauseChosen` rechecks at the engine so a landing payload cannot race this read.
+    pub(in crate::links) async fn resume_exact_metadata(&self, gid: &str, row: &Value) -> Result<bool, String> {
+        if row["status"] != "paused" || described(row) || self.automatic_torrent_hold(gid).as_deref() != Some("Verifying selected torrent path") {
+            return Ok(false);
+        }
+        if self.rpc.unpause_chosen(gid).await.map_err(said)? { return Ok(false) }
+        drop(self.programs.commit(|b| {
+            let mut changed = false;
+            for s in &mut b.submissions {
+                for i in s.items.iter_mut().filter(|i| gid_of(&i.id) == gid && i.state == State::Open) {
+                    if let Some(p) = s.parts.get_mut(i.part).filter(|p| p.choose && !p.joined && p.torrent_select.is_some()) {
+                        changed |= p.paused || i.paused;
+                        p.paused = false;
+                        i.paused = false;
+                    }
+                }
+            }
+            changed
+        })?);
+        Ok(true)
     }
 
     /// A desktop-confirmed exact member; serializes against program take, then revalidates under the job store lock.
@@ -674,9 +710,12 @@ impl Links {
                     CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
                 })?;
             } else {
-                let rows = self.rpc.tell_waiting_all_keys(&["gid", "status"]).await?;
-                for gid in rows.iter().filter(|d| d["status"] == "paused").filter_map(|d| d["gid"].as_str()) {
-                    if !automatic.contains_key(gid) && let Err(e) = self.resume_unless_waiting(gid).await {
+                let rows = self.rpc.tell_waiting_all_keys(DESCRIBED).await?;
+                for row in rows.iter().filter(|d| d["status"] == "paused") {
+                    let Some(gid) = row["gid"].as_str() else { continue };
+                    if automatic.contains_key(gid) {
+                        if let Err(e) = self.resume_exact_metadata(gid, row).await { errors.push(e); }
+                    } else if let Err(e) = self.resume_unless_waiting(gid).await {
                         errors.push(said(e));
                     }
                 }
@@ -691,8 +730,8 @@ impl Links {
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             let gid = d["gid"].as_str().unwrap_or("");
-            if self.automatic_torrent_hold(gid).is_some() {
-                continue;
+            if let Some(reason) = self.automatic_torrent_hold(gid) {
+                if reason != "Verifying selected torrent path" || !self.rpc.tell_status(gid).await.is_ok_and(|row| row["status"] == "error" && !described(&row)) { continue }
             }
             if let Err(e) = self.try_again(gid).await {
                 let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("");
@@ -731,8 +770,12 @@ impl Links {
                 let file = crate::links::torrent_files::FileId::parse(&id);
                 let gid = file.as_ref().map_or(id.as_str(), |f| f.gid.as_str());
                 if self.automatic_torrent_hold(gid).is_some() {
-                    torrents.insert(self.programs.book().chosen_from(gid));
-                    left.push(id);
+                    if file.is_none() {
+                        others.push(id);
+                    } else {
+                        torrents.insert(self.programs.book().chosen_from(gid));
+                        left.push(id);
+                    }
                     continue;
                 }
                 match self.resume_unless_waiting(&id).await {

@@ -99,7 +99,8 @@ impl Job {
 impl Links {
     pub(super) async fn send_to_torbox(&self) {
         self.join_same();
-        let open = |j: &&Job| !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now();
+        let open = |j: &&Job| !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now()
+            && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id));
         for _ in 0..5 {
             let Some(job) = self.store().jobs.iter().find(open).cloned() else { return };
             if let Some(a) = &job.asked {
@@ -165,6 +166,7 @@ impl Links {
         {
             let mut s = self.store();
             let Some(live) = s.jobs.iter_mut().find(|j| j.id == job.id && !j.paused && matches!(j.step, Step::Waiting | Step::Sending)) else { return Ok(None) };
+            if live.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &live.id)) { return Ok(None) }
             live.step = Step::Sending;
             live.hash.clone_from(&hash);
         }
@@ -196,7 +198,7 @@ impl Links {
     pub(super) async fn not_sent(&self, job: &Job, e: TorBoxError) {
         // It may have been paused, changed or taken away while TorBox was asked.
         let Some(live) = self.store().jobs.iter().find(|j| j.id == job.id).cloned() else { return };
-        if live.paused {
+        if live.paused || live.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &live.id)) {
             return;
         }
         let job = &Job { tries: job.tries, ..live };
@@ -280,6 +282,7 @@ impl Links {
     }
 
     async fn refused_one(&self, job: &Job, message: &str) {
+        if job.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &job.id)) { return }
         let note = if message.starts_with("TorBox:") { message.to_string() } else { format!("TorBox: {message}") };
         if job.asked.is_none() && !self.programs.knows(&job.id) {
             self.edit(&job.id, |j| { j.remote = None; j.fail(message.to_string()); });
@@ -309,7 +312,8 @@ impl Links {
     pub(super) async fn ask_torbox(&self) {
         self.join_same();
         for section in [Section::Torrents, Section::Webdl] {
-            let jobs: Vec<Job> = self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused && j.after <= now() && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)).cloned().collect();
+            let jobs: Vec<Job> = self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused && j.after <= now() && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)
+                && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id))).cloned().collect();
             if jobs.is_empty() {
                 continue;
             }
@@ -402,8 +406,10 @@ impl Links {
 
     /// What is ready becomes one job per file, for everybody who waited for it. Whose files are not in it has them fetched here (#1016).
     pub(super) async fn split(&self, job: &Job, section: Section, e: &Entry) {
+        if job.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &job.id)) { return }
         let own = if section == Section::Torrents { self.own_files(job, e) } else { None };
         for job in self.ready_jobs(job, e) {
+            if job.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &job.id)) { continue }
             let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a)).is_some();
             let packed = if exact {
                 matches!(e.files.as_slice(), [f] if f.name.to_ascii_lowercase().ends_with(".zip"))
@@ -428,6 +434,7 @@ impl Links {
         let mut s = self.store();
         // It may have been paused or its files chosen while TorBox was asked. A paused one becomes its files once it goes on.
         let Some(job) = s.jobs.iter().find(|j| j.id == job.id && !j.paused).cloned() else { return };
+        if job.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &job.id)) { return }
         let named = if let Work::Magnet { link } = &job.work { aria2_protocol::bittorrent::magnet::files_in_link(link) } else { None };
         let exact = job.asked.as_ref().and_then(|a| self.torrent_select(a));
         let mut rooted = exact.is_some() && common_torbox_root(e);
@@ -856,7 +863,7 @@ mod tests {
     #[tokio::test]
     async fn refused_torrent_without_upload_fails_with_message() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
-        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false };
+        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false, torrent_select: None };
         let job = test_job("job-1", &dir, Work::Magnet { link: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into() }, Some(asked), vec![]);
         l.store().jobs.push(job.clone());
         l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "Too large for plan".into() }).await;
@@ -869,7 +876,7 @@ mod tests {
     #[tokio::test]
     async fn accepted_job_later_reported_failed_by_torbox_falls_back() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
-        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false };
+        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false, torrent_select: None };
         let mut job = test_job("job-1", &dir, Work::Link { link: "https://pixeldrain.com/u/abc12345".into(), key: None }, Some(asked), vec![]);
         job.step = Step::Fetching;
         job.remote = Some(42);
@@ -885,7 +892,7 @@ mod tests {
     #[tokio::test]
     async fn refused_host_link_falls_back_to_own_host_and_torbox_only_fails() {
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
-        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false };
+        let asked = Asked { mark: "sub-1:0".into(), upload: false, choose: false, torrent_select: None };
         let host_job = test_job("job-h", &dir, Work::Link { link: "https://pixeldrain.com/u/abc12345".into(), key: None }, Some(asked.clone()), vec![]);
         let only_job = test_job("job-o", &dir, Work::Link { link: "https://only-torbox.example/f".into(), key: None }, Some(asked), vec![]);
         l.store().jobs.extend([host_job.clone(), only_job.clone()]);

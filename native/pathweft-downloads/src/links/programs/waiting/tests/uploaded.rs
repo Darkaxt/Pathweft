@@ -21,7 +21,7 @@ fn torbox_job(l: &Links, dir: &Path) -> crate::links::Job {
     submit(&mut l.programs.book(), "job-1", false);
     let path = dir.join("kept.torrent");
     std::fs::write(&path, b"t").unwrap();
-    let asked = crate::links::Asked { mark: "sub-job-1:0".into(), upload: true, choose: true };
+    let asked = crate::links::Asked { mark: "sub-job-1:0".into(), upload: true, choose: true, torrent_select: None };
     let job = crate::links::Job { work: crate::links::Work::Torrent { path }, asked: Some(asked), ..crate::links::hand_over_tests::job(&[]) };
     l.store().jobs = vec![job.clone()];
     job

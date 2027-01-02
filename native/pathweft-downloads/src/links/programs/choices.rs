@@ -529,6 +529,7 @@ mod tests {
         list: String,
         held: bool,
         choosing: bool,
+        metadata_pending: bool,
         no_session: bool,
         /// The change is not taken and its answer is lost.
         deaf: bool,
@@ -548,7 +549,7 @@ mod tests {
             t.said.push(method.to_string());
             let row = |t: &Torrent| {
                 let files = [1, 2, 3].map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/{n}.bin"), "length": "4", "selected": t.list.contains(&n.to_string()).to_string() }));
-                json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftChoose": t.choosing.then_some("true"), "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12", "files": files })
+                json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftChoose": t.choosing.then_some("true"), "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": if t.metadata_pending { "0" } else { "12" }, "files": files })
             };
             match method {
                 "aria2.tellStatus" if t.blind > 0 && t.said.iter().any(|m| m == "aria2.unpause") => {
@@ -561,6 +562,7 @@ mod tests {
                     ok(json!("t"))
                 }
                 "aria2.tellActive" => ok(json!([row(&t)])),
+                "aria2.tellWaiting" if t.metadata_pending && t.held && params[1] == 0 => ok(json!([row(&t)])),
                 "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
                 "aria2.getOption" => ok(json!({ "select-file": t.list })),
                 "aria2.changeOption" if t.deaf => json!({}),
@@ -654,6 +656,14 @@ mod tests {
             let (part, _) = b.part("sub-x", 0).unwrap();
             (part.names, part.selection_failed) = (false, true);
         }
+        l.programs.save().unwrap();
+        let reopened = Programs::open(&dir).unwrap();
+        *l.programs.book() = std::mem::take(&mut *reopened.book());
+        assert_eq!(l.program_status("sub-x").await.unwrap()["submission"]["state"], "failed");
+        let order = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
+        let selector = crate::links::TorrentSelect { path: "2.bin".into(), size: Some(4) };
+        let repeated = l.program_find_selected(&order, Some(&selector)).await.unwrap();
+        assert_eq!(repeated["submission"]["files"][0]["error"], "The exact torrent member was not found");
         assert_eq!(l.resume("t").await.unwrap_err(), "The exact torrent member was not found");
         assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["refused"], "bad_selection");
         l.resume_all_with_choices().await.unwrap();
@@ -680,6 +690,39 @@ mod tests {
             assert_eq!((other.items[0].file, other.items[0].state, other.items[0].paused), (1, State::Open, false));
         }
         assert!(l.automatic_torrent_hold("t").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn paused_exact_metadata_restarts_without_releasing_the_payload_hold() {
+        let t = Arc::new(Mutex::new(Torrent { held: true, metadata_pending: true, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        {
+            let mut b = l.programs.book();
+            b.submissions[0].items.truncate(1);
+            b.submissions[0].items[0].file = 0;
+            let p = &mut b.submissions[0].parts[0];
+            (p.names, p.later, p.paused) = (true, true, true);
+            p.torrent_select = Some(crate::links::TorrentSelect { path: "2.bin".into(), size: Some(4) });
+        }
+        l.programs.save().unwrap();
+        let reopened = Programs::open(&dir).unwrap();
+        *l.programs.book() = std::mem::take(&mut *reopened.book());
+        assert_eq!(l.program_status("sub-x").await.unwrap()["submission"]["state"], "paused");
+        assert!(l.resume("t").await.is_ok());
+        { let mut e = t.lock().unwrap(); assert!(!e.held); e.held = true; }
+        l.resume_all_with_choices().await.unwrap();
+        { let mut e = t.lock().unwrap(); assert!(!e.held); e.held = true; }
+        let resumed = l.program_change("sub-x", "resume", &[]).await.unwrap();
+        assert_eq!(resumed["errors"], json!([]));
+        {
+            let mut e = t.lock().unwrap();
+            assert!(!e.held && e.list.is_empty());
+            assert!(e.said.iter().all(|m| m != "aria2.unpause" && m != "aria2.unpauseAll"));
+            (e.metadata_pending, e.held, e.choosing) = (false, true, true);
+        }
+        assert!(l.resume("t").await.is_err());
+        assert!(t.lock().unwrap().held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

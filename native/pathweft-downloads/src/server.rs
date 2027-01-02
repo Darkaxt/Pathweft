@@ -34,6 +34,27 @@ fn torrent_select(p: &Value) -> Result<Option<crate::links::TorrentSelect>, Stri
     }).transpose()
 }
 
+fn submission_selector(method: &str, p: &Value) -> Result<Option<crate::links::TorrentSelect>, String> {
+    let exact = torrent_select(p)?;
+    if (method == "pathweft.submissionAddExact") != exact.is_some() {
+        return Err("An exact torrent selector requires pathweft.submissionAddExact and vice versa".into());
+    }
+    Ok(exact)
+}
+
+#[cfg(test)]
+#[test]
+fn exact_wire_requires_distinct_method_for_both_preview_and_write() {
+    for check in [true, false] {
+        let selector = json!({"check": check, "torrent_select": {"path": "a.bin", "size": 4}});
+        assert!(submission_selector("pathweft.submissionAdd", &selector).is_err());
+        assert!(submission_selector("pathweft.submissionAddExact", &selector).unwrap().is_some());
+        let legacy = json!({"check": check});
+        assert!(submission_selector("pathweft.submissionAdd", &legacy).unwrap().is_none());
+        assert!(submission_selector("pathweft.submissionAddExact", &legacy).is_err());
+    }
+}
+
 mod subtle_eq {
     /// Compares without stopping at the first difference.
     pub fn same(a: &str, b: &str) -> bool {
@@ -101,10 +122,10 @@ impl Api {
                 self.sessions.cancel(&id);
                 r
             }
-            "pathweft.submissionAdd" => {
+            "pathweft.submissionAdd" | "pathweft.submissionAddExact" => {
                 let order = order(p, false)?;
+                let exact = submission_selector(method, p)?;
                 // PROG-03: a repeat is answered also when its list of links is long gone.
-                let exact = torrent_select(p)?;
                 let known = self.links.program_find_selected(&order, exact.as_ref()).await?;
                 if known.as_object().is_some_and(|k| !k.is_empty()) {
                     return Ok(known);
@@ -347,7 +368,7 @@ impl Api {
                     "refused": refused,
                     "schedule": { "on": st.schedule_on, "until": st.schedule_until },
                     "notes": notes,
-                    "auto_torrent_selection": self.links.automatic_torrent_holds(),
+                    "auto_torrent_selection": self.links.visible_automatic_torrent_holds().await,
                     "accounts": self.links.account_troubles(),
                 }))
             }
@@ -408,7 +429,7 @@ impl Api {
                 let (started, left) = self.links.force_start(&gid, flag("whole")).await?;
                 Ok(json!({ "started": started, "left": left }))
             }
-            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programDownloads" | "pathweft.programDeleted" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
+            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.submissionAddExact" | "pathweft.programTake" | "pathweft.programDownloads" | "pathweft.programDeleted" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;

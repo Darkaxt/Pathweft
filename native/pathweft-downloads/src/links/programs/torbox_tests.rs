@@ -11,6 +11,38 @@ fn tb_file(id: u64, name: &str, size: u64) -> TbFile {
 }
 
 #[tokio::test]
+async fn shared_exact_torbox_member_preserves_other_demands_and_interactive_hold() {
+    let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+    l.enable_test_torbox("both", &[]);
+    let mut ids = Vec::new();
+    for (key, interactive) in [("a", false), ("b", false), ("c", true)] {
+        let f = Found { kind: Kind::Magnet, url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(), ..Default::default() };
+        let o = Order { program: key.into(), name: key.into(), key: key.into(), fingerprint: "f".into(), folder: dir.clone() };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), choose: interactive, torrent_select: (!interactive).then(|| crate::links::TorrentSelect { path: "b.bin".into(), size: Some(4) }), ..Default::default() };
+        let result = l.clone().submission_add(o, vec![Take { source: "s".into(), found: f, files: vec![] }], plan, Routes { upload: false, torbox: true }, Go::Add(None, None)).await.unwrap();
+        ids.push(result["submission"]["id"].as_str().unwrap().to_string());
+    }
+    let ready = entry(7, vec![tb_file(80, "a.bin", 4), tb_file(99, "b.bin", 4)]);
+    let jobs = l.store().jobs.clone();
+    for job in &jobs { l.split(job, Section::Torrents, &ready).await; }
+    let member = {
+        let b = l.programs.book();
+        let a = &b.submissions[0].items[0];
+        let other = &b.submissions[1].items[0];
+        assert_eq!((&a.id, a.alone, a.inside.as_str()), (&other.id, true, "b.bin"));
+        a.id.clone()
+    };
+    l.program_change(&ids[0], "pause", &[]).await.unwrap();
+    assert!(l.store().jobs.iter().any(|j| j.id == member && !j.paused));
+    l.program_change(&ids[1], "pause", &[]).await.unwrap();
+    l.program_change(&ids[0], "resume", &[]).await.unwrap();
+    assert!(l.store().jobs.iter().any(|j| j.id == member && !j.paused));
+    let waiting = l.program_status(&ids[2]).await.unwrap();
+    assert_eq!(waiting["submission"]["state"], "choose_files");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn plain_torbox_split_updates_submission_and_controls() {
     let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
     l.enable_test_torbox("both", &["pixeldrain.com"]);
@@ -63,7 +95,7 @@ async fn plain_torbox_split_survives_restart_after_and_during_registration() {
     let sub2 = l.programs.book().begin(o2, &[f.clone()]);
     l.programs.save().unwrap();
     let mut plan = Plan { dir: Some(dir.clone()), plain: true, start: "now".into(), by_program: true, torbox: true, ..Default::default() };
-    plan.asked.insert(0, super::super::Asked { mark: lists::mark(&sub2, 0), upload: false, choose: false });
+    plan.asked.insert(0, super::super::Asked { mark: lists::mark(&sub2, 0), upload: false, choose: false, torrent_select: None });
     l.add(vec![(0, Some(f))], plan).await;
     let orig2 = l.store().jobs.iter().find(|j| j.asked.as_ref().is_some_and(|a| a.mark == lists::mark(&sub2, 0))).unwrap().clone();
     l.split(&orig2, Section::Webdl, &entry(9, vec![tb_file(1, "mid.bin", 200)])).await;
