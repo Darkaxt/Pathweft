@@ -28,7 +28,7 @@ internal static partial class DownloadsVerification
             var previews = new List<JsonElement>();
             var writes = new List<JsonElement>();
             string[] reviewed = [];
-            bool apply = false;
+            bool apply = false, oldExactPreview = false, oldExactWrite = false;
             DownloadChangeWindow.ShownForVerification = w => { reviewed = w.RowsForVerification; return apply ? w.ApplyForVerification() : Task.CompletedTask; };
             JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
             object Submission(JsonElement payload, bool waiting) => new
@@ -52,9 +52,12 @@ internal static partial class DownloadsVerification
                         // No member list is returned to the caller, even for an already-known source.
                         reply = new { state = "done", packages = new[] { new { name = "Set", links = new[] { new { id = 1, source = "source-1", kind = local ? "torrent" : "magnet", url = local ? torrent : Magnet, state = "unknown", name = "Set" } } } } };
                         break;
+                    case "pathweft.submissionAddExact":
                     case "pathweft.submissionAdd":
-                        bool box = a.GetProperty("torbox").GetBoolean();
-                        if (a.GetProperty("check").GetBoolean())
+                        bool box = a.GetProperty("torbox").GetBoolean(), preview = a.GetProperty("check").GetBoolean();
+                        if (method == "pathweft.submissionAddExact" && (preview ? oldExactPreview : oldExactWrite))
+                            throw new InvalidOperationException("Unknown method: pathweft.submissionAddExact");
+                        if (preview)
                         {
                             previews.Add(a);
                             reply = !box && !a.GetProperty("upload").GetBoolean()
@@ -130,6 +133,13 @@ internal static partial class DownloadsVerification
                 "#1020 no direct upload or TorBox submission without the corresponding right or Apply");
 
             programs.SetRights(program.Id, r => r with { Upload = true });
+            int firstBoundary = calls.Count;
+            oldExactPreview = true;
+            var oldPreview = await Cli(Submit("old-preview"));
+            oldExactPreview = false;
+            check(State(oldPreview) == "unavailable" && writes.Count == 0 &&
+                calls.Skip(firstBoundary).Where(c => c.StartsWith("pathweft.submissionAdd", StringComparison.Ordinal)).SequenceEqual(["pathweft.submissionAddExact"]),
+                "#1048 an older service rejects the exact preview before any ordinary add or accepted receipt");
             var receipt = await Cli(Submit("direct"));
             var direct = writes.Single();
             var status = await Cli(new() { ["request"] = "status", ["submission"] = "sub-exact" });
@@ -157,6 +167,15 @@ internal static partial class DownloadsVerification
             check(State(declined) == "declined" && writes.Count == 2 && reviewed.Any(r => r.Contains(Member) && r.Contains("0 bytes")),
                 "#1020 MCP review shows the exact .torrent member and expected size; closing adds nothing");
             apply = true;
+            DownloadChangeWindow.ShownForVerification = w => { oldExactWrite = true; return w.ApplyForVerification(); };
+            int swapBoundary = calls.Count;
+            var swapped = await Agent(Local());
+            check(State(swapped) == "refused" && swapped["submission"] == null && writes.Count == 2 &&
+                calls.Skip(swapBoundary).Where(c => c.StartsWith("pathweft.submissionAdd", StringComparison.Ordinal))
+                    .SequenceEqual(["pathweft.submissionAddExact", "pathweft.submissionAddExact"]),
+                "#1048 service replacement after an exact preview and during review fails closed at Apply, with no ordinary add or accepted receipt");
+            oldExactWrite = false;
+            DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
             var added = await Agent(Local());
             check(State(added) == "ok" && writes.Count == 3 && Narrow(writes[^1]) &&
                 writes[^1].GetProperty("torrent_select").GetRawText() == previews[^1].GetProperty("torrent_select").GetRawText() &&
@@ -174,13 +193,15 @@ internal static partial class DownloadsVerification
                 writes[^1].GetProperty("fingerprint").GetString() != direct.GetProperty("fingerprint").GetString(),
                 "#1020 changing the exact case or expected size changes the request fingerprint even under the same key");
 
+            int legacyBoundary = calls.Count;
             var numeric = Submit("numeric"); numeric.Remove("links"); numeric.Remove("torrent_select");
             numeric["session"] = "magnet"; numeric["take"] = new JsonArray(new JsonObject { ["source"] = "source-1", ["files"] = new JsonArray(3) });
             var numbers = await Cli(numeric);
             var choose = Submit("choose"); choose.Remove("torrent_select"); choose["choose_files"] = true;
             var held = await Cli(choose);
             check(State(numbers) == "ok" && writes[^2].GetProperty("take")[0].GetProperty("files")[0].GetInt32() == 3 &&
-                State(held) == "ok" && writes[^1].GetProperty("choose_files").GetBoolean() && !writes[^1].TryGetProperty("torrent_select", out _),
+                State(held) == "ok" && writes[^1].GetProperty("choose_files").GetBoolean() && !writes[^1].TryGetProperty("torrent_select", out _) &&
+                calls.Skip(legacyBoundary).Count(c => c == "pathweft.submissionAdd") == 4 && !calls.Skip(legacyBoundary).Contains("pathweft.submissionAddExact"),
                 "#1020 existing numeric and interactive submissions retain their separate wire contracts");
         }
         finally

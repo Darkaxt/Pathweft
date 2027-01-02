@@ -88,7 +88,9 @@ internal sealed partial class DownloadsClient
             take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, torbox_sources = torboxSources, keep };
         object payload = plan.TorrentSelect is { } selector
             ? JsonSerializer.SerializeToNode(args).AsObject().Also("torrent_select", selector.ToJson()) : args;
-        var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", payload, !check, cancel));
+        // Use the narrow method for both calls: an older service must not reinterpret an exact choice as an ordinary add.
+        string method = plan.TorrentSelect == null ? "pathweft.submissionAdd" : "pathweft.submissionAddExact";
+        var answer = Submission(await CallLinksAsync(method, payload, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }
