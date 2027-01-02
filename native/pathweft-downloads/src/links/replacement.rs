@@ -151,7 +151,9 @@ impl Links {
         s.split_headers();
         let Store { jobs, stages, .. } = &mut *s;
         stages.retain(|id, _| jobs.iter().any(|job| job.id == *id));
-        crate::modules::write_json_atomic(&self.dir.join("links.json"), &*s)
+        crate::modules::write_json_atomic(&self.dir.join("links.json"), &*s)?;
+        s.torbox_recovery_dirty = false;
+        Ok(())
     }
 
     /// Module replacement under one reservation: revalidates the old row is still failed before adding (#413).

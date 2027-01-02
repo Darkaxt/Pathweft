@@ -327,6 +327,8 @@ struct Moving {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Store {
+    #[serde(skip)]
+    torbox_recovery_dirty: bool,
     /// The files that a failed torrent wants, by its id, while it joins another download of the torrent: both keep their places (#972).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     joins: BTreeMap<String, Vec<torrent_files::Want>>,

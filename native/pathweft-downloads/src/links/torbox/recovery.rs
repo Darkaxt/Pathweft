@@ -25,6 +25,18 @@ impl Job {
         self.fail(MISSING);
     }
 
+    pub(super) fn recovery_needs_queue(&self, list: &Observation<Vec<Entry>>) -> bool {
+        list.complete && self.torbox_recovery.as_ref().is_some_and(|r| {
+            !r.hash.is_empty() && !list.rows.iter().any(|row| r.refers_to(row))
+        })
+    }
+
+    pub(super) fn may_check_recovery(&self, at: u64) -> bool {
+        self.after <= at && self.torbox_recovery.as_ref().is_some_and(|r| {
+            !r.hash.is_empty() || r.id.is_some() && matches!(self.work, Work::Link { .. })
+        })
+    }
+
     pub(super) fn recovery_phase(&self) -> Option<&'static str> {
         self.torbox_on_hold().then_some(if self.remote.is_some() { "remote_recovered" } else { "remote_missing" })
     }
@@ -43,6 +55,7 @@ impl Store {
                 changed = true;
             }
         }
+        self.torbox_recovery_dirty |= changed;
         changed
     }
 }
@@ -56,7 +69,7 @@ impl Recovery {
         if !list.complete || !list.well_formed { return None }
         let mut relevant = list.rows.iter().filter(|row| self.refers_to(row));
         let row = relevant.next()?;
-        if relevant.next().is_some() || row.error.is_some() || (row.ready && row.files.is_empty()) {
+        if relevant.next().is_some() || list.rows.iter().filter(|e| e.id == row.id).count() != 1 || row.error.is_some() || (row.ready && row.files.is_empty()) {
             return None;
         }
         // Do not switch a known ID to another job, or accept a reused ID with a
@@ -79,12 +92,17 @@ impl Recovery {
 }
 
 impl Links {
-    pub(super) async fn reconcile_saved_torbox(&self, t: &TorBox, section: Section, jobs: &[Job], list: &Observation<Vec<Entry>>) {
-        let needs_queue = jobs.iter().any(|j| j.torbox_recovery.as_ref().is_some_and(|saved| {
-            !saved.hash.is_empty() && !list.rows.iter().any(|row| saved.refers_to(row))
-        }));
-        let queue = if needs_queue && list.complete { t.queued(section).await.ok() } else { None };
+    pub(super) fn cool_recovery<'a>(&self, jobs: impl IntoIterator<Item = &'a Job>, error: &TorBoxError) {
+        let after = now() + error.retry.unwrap_or(if error.unreachable { 15 } else { 60 });
+        for old in jobs {
+            self.edit(&old.id, |j| if j.torbox_on_hold() { j.after = j.after.max(after); });
+        }
+    }
+
+    pub(super) fn reconcile_saved_torbox(&self, section: Section, jobs: &[Job], list: &Observation<Vec<Entry>>, queue: Option<&Result<Observation<HashSet<String>>, TorBoxError>>) {
+        if !list.complete || !list.well_formed { return; }
         let mut s = self.store();
+        let mut changed = false;
         for old in jobs {
             let Some(saved) = &old.torbox_recovery else { continue };
             let Some(at) = s.jobs.iter().position(|j| j.id == old.id && j.torbox_recovery.as_ref() == Some(saved)) else { continue };
@@ -100,15 +118,27 @@ impl Links {
             });
             let job = &mut s.jobs[at];
             if let Some(row) = entry {
+                let pinned = Recovery { id: Some(row.id), hash: row.hash.clone() };
+                if job.remote == Some(row.id) && job.torbox_recovery.as_ref() == Some(&pinned) { continue; }
+                job.torbox_recovery = Some(pinned);
                 job.remote = Some(row.id);
                 job.step = Step::Fetching;
                 job.failure_episode.clear();
                 job.note = FOUND.into();
-            } else if job.remote.is_none() {
-                let queued = !list.rows.iter().any(|row| saved.refers_to(row))
-                    && queue.as_ref().is_some_and(|q| q.complete && q.well_formed && q.rows.contains(&saved.hash));
-                job.note = if queued { QUEUED } else { MISSING }.into();
+                changed = true;
+            } else {
+                let queued = job.recovery_needs_queue(list) && queue.is_some_and(|q| {
+                    q.as_ref().is_ok_and(|q| q.complete && q.well_formed && q.rows.contains(&saved.hash))
+                });
+                // The complete main list no longer confirms the association.
+                // Keep the pinned identity; a queue result cannot restore it.
+                let note = if queued { QUEUED } else { MISSING };
+                if job.remote.take().is_some() || job.note != note {
+                    job.fail(note);
+                    changed = true;
+                }
             }
         }
+        s.torbox_recovery_dirty |= changed;
     }
 }

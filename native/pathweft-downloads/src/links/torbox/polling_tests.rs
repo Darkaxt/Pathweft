@@ -209,6 +209,7 @@ async fn retired_web_needs_a_complete_unique_and_consistent_identity() {
         ok_list(json!([{"id":61,"hash":"web-hash","download_state":"failed"}])),
         ok_list(json!([{"id":61,"hash":"web-hash","download_present":true,"download_finished":true,"files":[{"name":"bad.bin","size":4}]}])),
     ] {
+        l.edit("new", |j| j.after = 0);
         web.replies.lock().unwrap().0 = main;
         l.ask_torbox().await;
         l.send_to_torbox().await;
@@ -218,6 +219,10 @@ async fn retired_web_needs_a_complete_unique_and_consistent_identity() {
     web.replies.lock().unwrap().0 = ok_list(json!([positive]));
     l.ask_torbox().await;
     assert_eq!(l.store().jobs[0].remote, Some(61));
+    web.replies.lock().unwrap().0 = ok_list(json!([{"id":61,"hash":"replacement","original_url":WEB_URL}]));
+    l.ask_torbox().await;
+    assert_eq!(l.store().jobs[0].remote, None);
+    assert_eq!(l.view(vec![], vec![]).await.unwrap()["jobs"][0]["phase"], "remote_missing");
     assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -245,6 +250,82 @@ async fn legacy_missing_reason_migrates_but_an_ordinary_failure_can_still_send()
     assert!(web.create.lock().unwrap().is_none());
     assert_eq!(reopened.store().jobs[0].remote, Some(82));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn recovery_pins_learned_identifiers_and_clears_only_current_confirmation() {
+    for is_web in [false, true] {
+        let (l, dir, web) = new_add(is_web, ok_list(json!([])), ok_list(json!(null))).await;
+        web.create.lock().unwrap().take();
+        let hash = if is_web { "web-hash" } else { TORRENT_HASH };
+        l.edit("new", |j| {
+            j.remote = is_web.then_some(41);
+            if !is_web { j.hash = hash.into(); }
+            j.retire_torbox();
+        });
+        let row = |id, hash| json!({"id":id,"hash":hash,"original_url":WEB_URL});
+        web.replies.lock().unwrap().0 = ok_list(json!([row(41, hash), row(41, "different")]));
+        l.ask_torbox().await;
+        assert_eq!(l.store().jobs[0].remote, None);
+        web.replies.lock().unwrap().0 = ok_list(json!([row(41, hash)]));
+        l.ask_torbox().await;
+        assert_eq!(l.store().jobs[0].remote, Some(41));
+        let reopened = Links::new(l.rpc.clone(), Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
+        reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+        for observation in [json!([row(41, hash), {"hash":"no-id"}]), json!([]), json!([row(42, hash)]), json!([row(41, "different")]), json!([row(41, hash)])] {
+            let expected = if observation[0]["hash"] == hash && observation[0]["id"] == 41 { Some(41) } else { None };
+            web.replies.lock().unwrap().0 = ok_list(observation);
+            reopened.ask_torbox().await;
+            assert_eq!(reopened.store().jobs[0].remote, expected);
+        }
+        assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn recovery_shares_queue_cooldown_and_only_writes_durable_changes() {
+    for mixed in [false, true] {
+        let (l, dir, web) = new_add(false, ok_list(json!([])), ok_list(json!(null))).await;
+        web.create.lock().unwrap().take();
+        let refused = Resp { status: 429, headers: vec![("retry-after".into(), "120".into())], body: br#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#.to_vec(), ..Default::default() };
+        l.edit("new", |j| { j.hash = TORRENT_HASH.into(); j.retire_torbox(); });
+        if mixed {
+            let mut active = test_job("job-mixed", &dir, Work::Magnet { link: "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into() }, None, vec![]);
+            (active.step, active.remote, active.hash) = (Step::Fetching, Some(92), "other".into());
+            l.store().jobs.push(active);
+        }
+        l.save().unwrap();
+        let file = dir.join("links.json");
+        let mut sentinel = std::fs::read(&file).unwrap();
+        sentinel.push(b' ');
+        std::fs::write(&file, &sentinel).unwrap();
+        web.replies.lock().unwrap().0 = refused.clone();
+        l.ask_torbox().await;
+        l.ask_torbox().await;
+        assert_eq!(web.calls.lock().unwrap().len(), 1);
+        if !mixed { assert_eq!(std::fs::read(&file).unwrap(), sentinel); }
+        for j in &mut l.store().jobs { j.after = 0; }
+        *web.replies.lock().unwrap() = (ok_list(json!([])), refused);
+        l.ask_torbox().await;
+        l.ask_torbox().await;
+        assert_eq!(web.calls.lock().unwrap().len(), 3); // one shared queue attempt
+        if !mixed {
+            assert_eq!(std::fs::read(&file).unwrap(), sentinel);
+            l.edit("new", |j| j.after = 0);
+            web.replies.lock().unwrap().0 = ok_list(json!([{"id":91,"hash":TORRENT_HASH}]));
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir(&file).unwrap();
+            l.ask_torbox().await;
+            assert!(l.store().torbox_recovery_dirty);
+            std::fs::remove_dir(&file).unwrap();
+            l.ask_torbox().await;
+            assert!(!l.store().torbox_recovery_dirty);
+            let saved: Store = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved.jobs[0].remote, Some(91));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 async fn new_add(is_web: bool, main: Resp, reply: Resp) -> (Arc<Links>, PathBuf, Arc<PollReplies>) {

@@ -314,10 +314,11 @@ impl Links {
     /// Progress of what TorBox is fetching; what is ready becomes one job per file.
     pub(super) async fn ask_torbox(&self) {
         self.join_same();
+        if self.store().torbox_recovery_dirty { let _ = self.save(); }
         for section in [Section::Torrents, Section::Webdl] {
             let (recovery, jobs): (Vec<Job>, Vec<Job>) = self.store().jobs.iter().filter(|j| {
                 !matches!(j.work, Work::File { .. }) && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)
-                    && (j.torbox_on_hold() || j.step == Step::Fetching && !j.paused && j.after <= now())
+                    && (j.may_check_recovery(now()) || !j.torbox_on_hold() && j.step == Step::Fetching && !j.paused && j.after <= now())
                     && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id))
             }).cloned().partition(Job::torbox_on_hold);
             if jobs.is_empty() && recovery.is_empty() {
@@ -325,17 +326,20 @@ impl Links {
             }
             let Some(t) = self.torbox() else {
                 for j in &jobs { self.edit(&j.id, |j| { j.missing_polls = 0; j.remote_sample = Some(RemoteSample::Waiting); j.note = "Waiting: TorBox is off or has no key".into(); }); }
-                let _ = self.save();
+                if !jobs.is_empty() { let _ = self.save(); }
                 continue;
             };
             let list = match t.list(section).await {
                 Ok(l) => l,
                 Err(e) => {
                     for j in &jobs { self.edit(&j.id, |j| poll_later(j, &e)); }
-                    let _ = self.save();
+                    self.cool_recovery(&recovery, &e);
+                    if !jobs.is_empty() { let _ = self.save(); }
                     continue;
                 }
             };
+            let ordinary = !jobs.is_empty();
+            let mut retired = false;
             let mut missing = Vec::new();
             // Process visible items first, even if the queue is slow or unavailable.
             for job in jobs {
@@ -375,8 +379,10 @@ impl Links {
                     });
                 }
             }
-            if !missing.is_empty() {
-                let queued = t.queued(section).await;
+            let queued = if !missing.is_empty() || recovery.iter().any(|j| j.recovery_needs_queue(&list)) {
+                Some(t.queued(section).await)
+            } else { None };
+            if let Some(queued) = &queued {
                 for job in &missing {
                     self.edit(&job.id, |j| {
                         if j.step != Step::Fetching || j.paused {
@@ -395,6 +401,7 @@ impl Links {
                                 // Count polls, not wall time: a suspension or slow response is not evidence.
                                 if j.missing_polls >= MISSING_POLLS {
                                     j.retire_torbox();
+                                    retired = true;
                                 } else {
                                     j.note = "Checking whether TorBox still has this download".into();
                                 }
@@ -405,10 +412,14 @@ impl Links {
                     });
                 }
             }
-            if !recovery.is_empty() {
-                self.reconcile_saved_torbox(&t, section, &recovery, &list).await;
+            if let Some(Err(e)) = &queued {
+                self.cool_recovery(recovery.iter().filter(|j| j.recovery_needs_queue(&list)), e);
             }
-            let _ = self.save();
+            if !recovery.is_empty() {
+                self.reconcile_saved_torbox(section, &recovery, &list, queued.as_ref());
+            }
+            if retired { self.store().torbox_recovery_dirty = true; }
+            if ordinary || self.store().torbox_recovery_dirty { let _ = self.save(); }
         }
     }
 
