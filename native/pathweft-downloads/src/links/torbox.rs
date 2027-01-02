@@ -5,7 +5,9 @@ use super::programs::Stands;
 use super::*;
 
 pub(super) mod packed;
+mod recovery;
 mod same;
+pub(super) use recovery::Recovery;
 #[cfg(test)]
 mod polling_tests;
 pub(super) use same::{Kept, hash_of};
@@ -34,6 +36,7 @@ impl Job {
     }
 
     pub(super) fn torbox_phase(&self) -> Option<&'static str> {
+        if let Some(phase) = self.recovery_phase() { return Some(phase); }
         if self.paused { return None; }
         // Keep the action and provider reason at zero until it is actually
         // handled. A deadline expiring isn't an engine state transition.
@@ -99,7 +102,7 @@ impl Job {
 impl Links {
     pub(super) async fn send_to_torbox(&self) {
         self.join_same();
-        let open = |j: &&Job| !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now()
+        let open = |j: &&Job| !j.torbox_on_hold() && !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now()
             && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id));
         for _ in 0..5 {
             let Some(job) = self.store().jobs.iter().find(open).cloned() else { return };
@@ -165,7 +168,7 @@ impl Links {
         }
         {
             let mut s = self.store();
-            let Some(live) = s.jobs.iter_mut().find(|j| j.id == job.id && !j.paused && matches!(j.step, Step::Waiting | Step::Sending)) else { return Ok(None) };
+            let Some(live) = s.jobs.iter_mut().find(|j| j.id == job.id && !j.torbox_on_hold() && !j.paused && matches!(j.step, Step::Waiting | Step::Sending)) else { return Ok(None) };
             if live.asked.as_ref().is_some_and(|a| !self.torrent_intent_agrees(a, &live.id)) { return Ok(None) }
             live.step = Step::Sending;
             live.hash.clone_from(&hash);
@@ -312,9 +315,12 @@ impl Links {
     pub(super) async fn ask_torbox(&self) {
         self.join_same();
         for section in [Section::Torrents, Section::Webdl] {
-            let jobs: Vec<Job> = self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused && j.after <= now() && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)
-                && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id))).cloned().collect();
-            if jobs.is_empty() {
+            let (recovery, jobs): (Vec<Job>, Vec<Job>) = self.store().jobs.iter().filter(|j| {
+                !matches!(j.work, Work::File { .. }) && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)
+                    && (j.torbox_on_hold() || j.step == Step::Fetching && !j.paused && j.after <= now())
+                    && j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id))
+            }).cloned().partition(Job::torbox_on_hold);
+            if jobs.is_empty() && recovery.is_empty() {
                 continue;
             }
             let Some(t) = self.torbox() else {
@@ -388,8 +394,7 @@ impl Links {
                                 j.missing_polls += 1;
                                 // Count polls, not wall time: a suspension or slow response is not evidence.
                                 if j.missing_polls >= MISSING_POLLS {
-                                    j.remote = None;
-                                    j.fail("TorBox no longer has this download");
+                                    j.retire_torbox();
                                 } else {
                                     j.note = "Checking whether TorBox still has this download".into();
                                 }
@@ -399,6 +404,9 @@ impl Links {
                         }
                     });
                 }
+            }
+            if !recovery.is_empty() {
+                self.reconcile_saved_torbox(&t, section, &recovery, &list).await;
             }
             let _ = self.save();
         }
@@ -516,7 +524,7 @@ impl Links {
             let new = Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected".into() } else { "Through TorBox".into() },
-                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
+                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, torbox_recovery: None, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None,
             };
             ids.push(new.id.clone());
             Some(new)
@@ -828,7 +836,7 @@ mod tests {
     pub(super) fn test_job(id: &str, dir: &std::path::Path, work: Work, asked: Option<Asked>, selected_paths: Vec<String>) -> Job {
         Job {
             id: id.into(), work, name: "box".into(), size: 30, size_precision: None, dir: dir.to_path_buf(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
-            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
+            note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, torbox_recovery: None, missing_polls: 0, progress: 0.0, remote_sample: None, selected_paths, options: Default::default(), start: "now".into(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked, damage: Default::default(), account_user: String::new(), password: None,
         }
     }
 

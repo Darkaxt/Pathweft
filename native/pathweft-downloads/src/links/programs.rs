@@ -649,9 +649,10 @@ impl Links {
                 let failed = j.step == Step::Failed;
                 // One that joined another does what that one does.
                 let first = by.unwrap_or(j);
-                let state = if failed { "failed" } else if j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
+                let held = first.torbox_on_hold();
+                let state = if failed { "failed" } else if held || j.paused || first.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, metadata_paused: state == "paused", note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" { first.torbox_phase() } else { None } };
+                let live = Live { state, speed: if state == "waiting" { first.remote_speed(at) } else { 0 }, torbox: Some(torbox), with_account: !j.account_user.is_empty(), priority: String::new(), free: false, metadata_paused: state == "paused", note: if failed { String::new() } else { first.row_note(on_the_way.contains(&first.id), &turn) }, retry_at: if first.after > at { first.after } else { 0 }, phase: if state == "waiting" || held { first.torbox_phase() } else { None } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: first.done(), error: if failed { j.note.clone() } else { String::new() }, read: Some(read), ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -810,11 +811,20 @@ impl Links {
         let mut errors: Vec<Value> = only_shown.iter().map(|n| json!({ "number": n, "message": waiting::CHOOSE_FIRST })).collect();
         let (mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
         let named = |at: usize| all || files.contains(&at);
+        let saved_holds: HashSet<_> = if action == "resume" {
+            let s = self.store();
+            s.jobs.iter().map(|j| (j, None)).chain(s.through.rows(&s.jobs))
+                .filter(|(j, by)| by.unwrap_or(j).torbox_on_hold()).map(|(j, _)| j.id.clone()).collect()
+        } else { HashSet::new() };
         // A file of a torrent is paused, resumed and let go by itself (TORR-06, TORR-08).
-        let mut apart = self.change_parts(id, action, delete, items.iter().enumerate().filter(|(at, _)| named(*at)).collect()).await;
+        let mut apart = self.change_parts(id, action, delete, items.iter().enumerate().filter(|(at, i)| named(*at) && !saved_holds.contains(&i.id)).collect()).await;
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
         for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
+            if saved_holds.contains(&i.id) {
+                errors.push(json!({ "number": number(at), "message": "The saved TorBox download is on hold" }));
+                continue;
+            }
             let state = lives.get(&i.id).map_or("waiting", |l| i.state_in(l));
             if action == "resume" && i.file == 0 && !i.id.starts_with("job-") && matches!(i.state, State::Open | State::Failed)
                 && of.as_ref().and_then(|s| s.parts.get(i.part)).is_some_and(|p| p.choose && p.torrent_select.is_some()) {

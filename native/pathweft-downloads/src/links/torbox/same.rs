@@ -110,6 +110,8 @@ impl Store {
         let mut new = those.remove(n);
         (new.step, new.remote, new.hash, new.missing_polls, new.after, new.tries) = (old.step, old.remote, old.hash.clone(), old.missing_polls, old.after, old.tries);
         (new.progress, new.remote_sample, new.size, new.note) = (old.progress, old.remote_sample, old.size, old.note.clone());
+        new.torbox_recovery.clone_from(&old.torbox_recovery);
+        if new.torbox_on_hold() { new.failure_episode.clone_from(&old.failure_episode); }
         those.push(std::mem::replace(&mut self.jobs[at], new));
         self.through.aside.insert(other.into(), those);
         true
@@ -126,7 +128,7 @@ impl Links {
         let agrees = |j: &Job| j.asked.as_ref().is_none_or(|a| self.torrent_intent_agrees(a, &j.id));
         // A disagreement blocks the representative, not its accepted remote identity.
         // Leave followers attached instead of turning them into independent creates.
-        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed && agrees(j))).collect();
+        let known: HashMap<String, bool> = s.jobs.iter().map(|j| (j.id.clone(), j.step == Step::Failed && !j.torbox_on_hold() && agrees(j))).collect();
         for id in s.through.aside.keys().cloned().collect::<Vec<_>>() {
             match known.get(&id) {
                 // The owner took the row off the list, and with it the download for all.
@@ -139,7 +141,7 @@ impl Links {
         for j in s.jobs.iter_mut().filter(|j| j.hash.is_empty() && !j.paused && j.step == Step::Waiting && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && agrees(j)) {
             j.hash = hash_of(&j.work);
         }
-        let open = |j: &Job| !j.paused && agrees(j) && !j.hash.is_empty() && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && matches!(j.step, Step::Waiting | Step::Sending | Step::Fetching);
+        let open = |j: &Job| !j.torbox_on_hold() && !j.paused && agrees(j) && !j.hash.is_empty() && matches!(j.work, Work::Magnet { .. } | Work::Torrent { .. }) && matches!(j.step, Step::Waiting | Step::Sending | Step::Fetching);
         let mut first: HashMap<String, (String, bool)> = HashMap::new();
         for j in s.jobs.iter().filter(|j| open(j)) {
             let sent = j.step != Step::Waiting;
@@ -173,7 +175,7 @@ impl Links {
     /// TorBox has the files: whoever waited for the same torrent takes its own. Gives the jobs that are ready, the first one first.
     pub(super) fn ready_jobs(&self, job: &Job, e: &Entry) -> Vec<Job> {
         let mut s = self.store();
-        let Some(first) = s.jobs.iter().find(|j| j.id == job.id && !j.paused).cloned() else { return Vec::new() };
+        let Some(first) = s.jobs.iter().find(|j| j.id == job.id && !j.paused && !j.torbox_on_hold()).cloned() else { return Vec::new() };
         let mut ready = vec![first];
         if let Some(those) = s.through.aside.get_mut(&job.id) {
             for j in those.iter_mut() {
@@ -242,6 +244,9 @@ impl Links {
         let mut s = self.store();
         let before = (s.jobs.clone(), s.through.clone());
         if let Some(first) = s.through.first_of(id) {
+            if s.jobs.iter().any(|j| j.id == first && j.torbox_on_hold()) && !paused {
+                return Ok(true); // Resume is not a release of a saved remote hold.
+            }
             if let Some(j) = s.through.aside.get_mut(&first).and_then(|those| those.iter_mut().find(|j| j.id == id)) {
                 j.paused = paused;
             }
@@ -249,7 +254,7 @@ impl Links {
                 s.change_first(&first, id);
             }
         } else {
-            let next = s.through.aside.get(id).filter(|_| paused).and_then(|those| those.iter().find(|j| !j.paused)).map(|j| j.id.clone());
+            let next = s.through.aside.get(id).filter(|_| paused && !s.jobs.iter().any(|j| j.id == id && j.torbox_on_hold())).and_then(|those| those.iter().find(|j| !j.paused)).map(|j| j.id.clone());
             let Some(next) = next else { return Ok(false) };
             if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
                 j.paused = true;

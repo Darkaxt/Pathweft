@@ -287,7 +287,7 @@ impl Links {
         let Some((id, part)) = whose(&a.mark) else { return };
         // No request of a program comes between; what the owner did to the job meanwhile counts.
         let _one = self.programs.one.lock().await;
-        let Some(job) = self.store().jobs.iter().find(|j| j.id == job.id).cloned() else { return };
+        let Some(job) = self.store().jobs.iter().find(|j| j.id == job.id && !j.torbox_on_hold()).cloned() else { return };
         let job = &job;
         let Some(a) = &job.asked else { return };
         if !self.torrent_intent_agrees(a, &job.id) { return }

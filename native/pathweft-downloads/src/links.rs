@@ -200,6 +200,8 @@ struct Job {
     cached: bool,
     #[serde(default)]
     remote: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    torbox_recovery: Option<torbox::Recovery>,
     #[serde(default)]
     hash: String,
     /// Not before this time (seconds since 1970).
@@ -454,6 +456,7 @@ impl Links {
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
         let mut migrated = store.migrate_failure_episodes();
+        migrated |= store.migrate_torbox_recovery();
         migrated |= store.migrate_limits();
         if !store.legacy_damaged.is_empty() {
             store.legacy_damaged.clear();
@@ -679,7 +682,7 @@ impl Links {
             let mut row = json!({
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
                 "done": j.done(), "speed": j.remote_speed(at),
-                "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
+                "state": if j.step == Step::Failed { "failed" } else if j.paused || j.torbox_on_hold() { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
                 "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
                 "again": j.again_in(at),
                 "withAccount": !j.account_user.is_empty(),
@@ -757,11 +760,17 @@ impl Links {
             HashMap::new()
         } else { waits };
         let before = (s.jobs.clone(), s.names.clone());
+        let saved: HashSet<_> = s.jobs.iter().filter(|j| j.torbox_on_hold()).map(|j| j.id.clone()).collect();
         match ids {
-            Some(ids) => ids.iter().filter(|i| !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),
+            Some(ids) => ids.iter().filter(|i| !saved.contains(*i) && !unchosen.contains_key(*i)).for_each(|i| s.names.left_to_the_user(Some(i))),
             None => s.names.left_to_the_user(None),
         }
         for j in s.jobs.iter_mut().filter(|j| ids.is_none_or(|i| i.contains(&j.id)) && !unchosen.contains_key(&j.id)) {
+            if j.torbox_on_hold() {
+                if paused { j.paused = true; }
+                changed.push(j.id.clone());
+                continue;
+            }
             if j.step == Step::Failed && paused {
                 continue;
             }
@@ -778,7 +787,7 @@ impl Links {
             changed.push(j.id.clone());
         }
         if !paused {
-            s.names.by_hand.extend(changed.iter().cloned());
+            s.names.by_hand.extend(changed.iter().filter(|id| !saved.contains(*id)).cloned());
         }
         if changed.is_empty() && s.names == before.1 {
             return Ok((changed, unchosen));
@@ -935,7 +944,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, missing_polls: 0, progress: 0.5, remote_sample: None, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, torbox_recovery: None, missing_polls: 0, progress: 0.5, remote_sample: None, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

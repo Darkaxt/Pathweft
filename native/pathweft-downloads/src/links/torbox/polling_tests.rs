@@ -127,6 +127,126 @@ async fn file_link_cooldowns_do_not_use_up_torbox_recovery() {
 const TORRENT_HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 const WEB_URL: &str = "https://share.example/one";
 
+#[tokio::test]
+async fn retired_group_recovers_association_without_releasing_any_follower() {
+    let (l, dir, web) = new_add(false, ok_list(json!([])), ok_list(json!(null))).await;
+    // Any POST from this point is unexpected, including a follower's.
+    web.create.lock().unwrap().take();
+    let work = {
+        let mut s = l.store();
+        let parent = &mut s.jobs[0];
+        (parent.step, parent.remote, parent.hash) = (Step::Fetching, Some(41), TORRENT_HASH.into());
+        parent.work.clone()
+    };
+    l.store().jobs.extend([
+        test_job("job-active", &dir.join("job-active"), work.clone(), None, vec!["a.bin".into()]),
+        test_job("job-paused", &dir.join("job-paused"), work, None, vec!["b.bin".into()]),
+    ]);
+    let claim = l.programs.with_file("job-paused");
+    l.join_same();
+    assert!(l.pause_shared_job("job-paused", true).unwrap());
+    for _ in 0..MISSING_POLLS { l.ask_torbox().await; }
+    assert_eq!(l.store().jobs[0].step, Step::Failed);
+    l.save().unwrap();
+    let reopened = Links::new(l.rpc.clone(), Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
+    reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+    reopened.pause(Some("new"), false).unwrap();
+    assert!(reopened.pause_shared_job("job-active", false).unwrap());
+    let resumed = reopened.program_change(&claim, "resume", &[]).await.unwrap();
+    assert_eq!(resumed["errors"][0]["message"], "The saved TorBox download is on hold");
+    reopened.send_to_torbox().await;
+    assert_eq!(reopened.view(vec![], vec![]).await.unwrap()["jobs"][0]["phase"], "remote_missing");
+    web.replies.lock().unwrap().1 = ok_list(json!([{"hash":TORRENT_HASH}]));
+    reopened.ask_torbox().await;
+    assert_eq!(reopened.store().jobs[0].remote, None);
+    assert!(reopened.store().jobs[0].note.contains("queued"));
+    web.replies.lock().unwrap().0 = ok_list(json!([{"id":41,"hash":TORRENT_HASH,"download_present":true,"download_finished":true,"files":[{"id":1,"name":"a.bin","size":3},{"id":2,"name":"b.bin","size":4}]}]));
+    reopened.ask_torbox().await;
+    reopened.pause(Some("new"), false).unwrap();
+    reopened.ask_torbox().await;
+    reopened.send_to_torbox().await;
+    {
+        let s = reopened.store();
+        assert_eq!(s.jobs.len(), 1);
+        assert_eq!(s.jobs[0].remote, Some(41));
+        let mut ids = Vec::new();
+        for (f, parent) in s.through.rows(&s.jobs) {
+            assert_eq!(parent.unwrap().id, "new");
+            assert_eq!(f.paused, f.id == "job-paused");
+            assert_eq!(f.dir, dir.join(&f.id));
+            assert_eq!(f.selected_paths, [if f.paused { "b.bin" } else { "a.bin" }]);
+            ids.push(f.id.as_str());
+        }
+        assert_eq!(ids, ["job-active", "job-paused"]);
+    }
+    let visible = reopened.view(vec![], vec![]).await.unwrap();
+    assert_eq!(visible["jobs"][0]["phase"], "remote_recovered");
+    assert_eq!(visible["jobs"][0]["state"], "paused");
+    assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn retired_web_needs_a_complete_unique_and_consistent_identity() {
+    let (l, dir, web) = new_add(true, ok_list(json!([])), ok_list(json!(null))).await;
+    web.create.lock().unwrap().take();
+    l.edit("new", |j| {
+        (j.step, j.remote, j.hash, j.missing_polls) = (Step::Fetching, Some(61), "web-hash".into(), MISSING_POLLS - 1);
+    });
+    l.ask_torbox().await;
+    l.pause(Some("new"), false).unwrap();
+    let positive = json!({"id":61,"hash":"web-hash","original_url":WEB_URL});
+    let refused = Resp { status: 403, body: br#"{"success":false,"error":"FORBIDDEN"}"#.to_vec(), ..Default::default() };
+    let full = std::iter::once(positive.clone()).chain((100..1099).map(|id| json!({"id":id,"hash":"other"}))).collect::<Vec<_>>();
+    for main in [
+        refused,
+        ok_list(json!([])),
+        ok_list(json!([positive.clone(), {"hash":"missing-id"}])),
+        ok_list(json!(full)),
+        ok_list(json!([positive.clone(), {"id":62,"hash":"web-hash"}])),
+        ok_list(json!([{"id":61,"hash":"changed","original_url":WEB_URL}])),
+        ok_list(json!([{"id":61,"hash":"web-hash","original_url":"https://wrong.example/"}])),
+        ok_list(json!([{"id":61,"hash":"web-hash","download_state":"failed"}])),
+        ok_list(json!([{"id":61,"hash":"web-hash","download_present":true,"download_finished":true,"files":[{"name":"bad.bin","size":4}]}])),
+    ] {
+        web.replies.lock().unwrap().0 = main;
+        l.ask_torbox().await;
+        l.send_to_torbox().await;
+        assert_eq!(l.store().jobs[0].step, Step::Failed);
+        assert_eq!(l.view(vec![], vec![]).await.unwrap()["jobs"][0]["phase"], "remote_missing");
+    }
+    web.replies.lock().unwrap().0 = ok_list(json!([positive]));
+    l.ask_torbox().await;
+    assert_eq!(l.store().jobs[0].remote, Some(61));
+    assert!(web.calls.lock().unwrap().iter().all(|url| !url.contains("/requestdl")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn legacy_missing_reason_migrates_but_an_ordinary_failure_can_still_send() {
+    let (l, dir, web) = new_add(true, ok_list(json!([])), ok_list(json!({"webdownload_id":82,"hash":"fresh"}))).await;
+    l.edit("new", |j| j.fail("A genuine new request was refused"));
+    let mut legacy = test_job("legacy", &dir, Work::Link { link: "https://share.example/legacy".into(), key: None }, None, vec![]);
+    // The old writer kept this reason and URL but erased the ID; a URL alone
+    // is not enough to adopt a subsequent item at the same address.
+    legacy.fail("TorBox no longer has this download");
+    l.store().jobs.push(legacy);
+    l.save().unwrap();
+    let reopened = Links::new(l.rpc.clone(), Arc::new(RwLock::new(Clients::new(Default::default()).unwrap())), Arc::new(RwLock::new(Settings::default())), Default::default(), &dir, Default::default()).unwrap();
+    reopened.set_test_torbox_account(TorBox::new(web.clone(), "test-key".into()), "both");
+    web.replies.lock().unwrap().0 = ok_list(json!([{"id":81,"hash":"not-known","original_url":"https://share.example/legacy"}]));
+    reopened.pause(Some("legacy"), false).unwrap();
+    reopened.ask_torbox().await;
+    reopened.send_to_torbox().await;
+    assert!(web.create.lock().unwrap().is_some());
+    assert_eq!(reopened.store().jobs[1].remote, None);
+    reopened.pause(Some("new"), false).unwrap();
+    reopened.send_to_torbox().await;
+    assert!(web.create.lock().unwrap().is_none());
+    assert_eq!(reopened.store().jobs[0].remote, Some(82));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn new_add(is_web: bool, main: Resp, reply: Resp) -> (Arc<Links>, PathBuf, Arc<PollReplies>) {
     let (main_path, queue, create, work) = if is_web {
         ("webdl/mylist?bypass_cache=true&limit=1000", "queued/getqueued?type=webdl&bypass_cache=true", "webdl/createwebdownload", Work::Link { link: WEB_URL.into(), key: None })
